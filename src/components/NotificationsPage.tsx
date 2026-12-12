@@ -152,7 +152,7 @@ export function NotificationsPage({
             All Notifications
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            Every exam alert, scheduled test reminder, and platform update with full date and time.
+            Exam alerts, scheduled test reminders, and updates with date &amp; time. Alerts stay up to 3 months.
           </p>
         </div>
 

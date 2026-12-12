@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Bookmark,
-  BookOpen,
+  Brain,
   CheckCircle2,
-  Cloud,
+  Clock,
   HelpCircle,
   Layers,
   Loader2,
@@ -21,18 +21,26 @@ import {
   deleteErrorNotebookEntry,
   fetchMistakeTwins,
   setErrorNotebookMastered,
+  updateErrorNotebookRevisionTag,
   subscribeToErrorNotebook,
 } from '../lib/errorNotebookService';
 import {
+  deriveSmartRevisionTag,
+  extractTestNumberAndLabel,
   loadStudyVault,
   markVaultQuestionMastered,
+  markVaultQuestionReviewed,
   removeVaultQuestion,
+  REVISION_TAG_META,
+  toggleVaultQuestionBookmark,
   updateVaultQuestionNote,
+  updateVaultQuestionRevisionTag,
   type SavedVaultQuestion,
 } from '../lib/studyVault';
 import type {
   ErrorNotebookEntry,
   MistakeTwinQuestion,
+  RevisionTag,
   TestQuestion,
   UserProfile,
 } from '../types/platform';
@@ -44,43 +52,85 @@ interface RevisionVaultPageProps {
   onSignIn?: () => void;
   onUpgradePass?: () => void;
   onBrowseExams: () => void;
-  onOpenFormulaSheet: () => void;
   onReattemptErrorNotebook?: (questions: TestQuestion[]) => void;
 }
 
 interface UnifiedNotebookItem {
   id: string;
-  source: 'cloud' | 'local';
+  hasCloudRecord: boolean;
+  examId: string;
   examName: string;
-  topic: string;
+  testId: string;
   testTitle: string;
+  testNumber: number | null;
+  testLabel: string;
+  topic: string;
   prompt: string;
   statements?: string[];
-  options: string[];
+  options: [string, string, string, string];
   correctIndex: number;
   explanation: string;
   shortcutTip?: string;
   lastSelectedOption?: number | null;
   confidenceTag?: string;
+  timeSpentSeconds?: number;
+  revisionTag: RevisionTag;
   isMistake: boolean;
   isBookmarked: boolean;
   mastered: boolean;
+  reviewCount: number;
+  nextReviewAt: number;
   note?: string;
   doubtNotes?: string;
+  savedAt: number;
 }
 
+type CategoryFilter =
+  | 'all_active'
+  | 'wild_guess'
+  | 'lack_of_knowledge'
+  | 'silly_mistake'
+  | 'time_trap'
+  | 'bookmarks'
+  | 'mastered';
+
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const;
+
+const REVISION_TAGS: RevisionTag[] = [
+  'wild_guess',
+  'lack_of_knowledge',
+  'silly_mistake',
+  'time_trap',
+  'important',
+];
+
+function inferTagFromCloud(c: ErrorNotebookEntry): RevisionTag {
+  if (c.confidenceTag === 'guess') return 'wild_guess';
+  if (c.confidenceTag === 'sure' && c.lastOutcome === 'incorrect') return 'silly_mistake';
+  if (c.confidenceTag === 'fifty_fifty') return 'time_trap';
+  if (c.confidenceTag === 'sure') return 'important';
+  return 'lack_of_knowledge';
+}
+
+function toFourOptions(opts: string[]): [string, string, string, string] {
+  return [
+    opts[0] ?? 'Option A',
+    opts[1] ?? 'Option B',
+    opts[2] ?? 'Option C',
+    opts[3] ?? 'Option D',
+  ];
+}
 
 export function RevisionVaultPage({
   userId,
   onBrowseExams,
-  onOpenFormulaSheet,
   onReattemptErrorNotebook,
 }: RevisionVaultPageProps) {
   const [localItems, setLocalItems] = useState<SavedVaultQuestion[]>(() => loadStudyVault(userId));
   const [cloudItems, setCloudItems] = useState<ErrorNotebookEntry[]>([]);
-  const [tab, setTab] = useState<'mistakes' | 'bookmarks' | 'mastered'>('mistakes');
+  const [categoryTab, setCategoryTab] = useState<CategoryFilter>('all_active');
   const [examFilter, setExamFilter] = useState<string>('all');
+  const [testFilter, setTestFilter] = useState<string>('all');
   const [topicFilter, setTopicFilter] = useState<string>('all');
 
   // Inline AI Mistake-Twin State
@@ -89,7 +139,7 @@ export function RevisionVaultPage({
   const [twinErrorById, setTwinErrorById] = useState<Record<string, string>>({});
   const [twinPicks, setTwinPicks] = useState<Record<string, number>>({});
 
-  // Interactive Mistake Drill State (fallback if no external launcher)
+  // Interactive Drill State
   const [drillQueue, setDrillQueue] = useState<UnifiedNotebookItem[] | null>(null);
   const [drillIndex, setDrillIndex] = useState(0);
   const [drillPicked, setDrillPicked] = useState<number | null>(null);
@@ -100,7 +150,7 @@ export function RevisionVaultPage({
   const [flashIndex, setFlashIndex] = useState(0);
   const [flashFlipped, setFlashFlipped] = useState(false);
 
-  // Inline Note Editing State (local vault notes)
+  // Inline Note Editing State
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
 
@@ -132,103 +182,333 @@ export function RevisionVaultPage({
     return () => window.removeEventListener('keydown', onKey);
   }, [flashQueue]);
 
-  // Merge Firestore Error Notebook + local Study Vault seamlessly (deduped by prompt/id)
+  // Merge Firestore Error Notebook + local Study Vault cleanly
   const items: UnifiedNotebookItem[] = useMemo(() => {
     const map = new Map<string, UnifiedNotebookItem>();
 
     cloudItems.forEach((c) => {
+      const parsedTest = extractTestNumberAndLabel(c.testTitle || 'Mock Test');
+      const updatedMs =
+        c.updatedAt && typeof c.updatedAt.toMillis === 'function'
+          ? c.updatedAt.toMillis()
+          : Date.now();
+
       map.set(c.id, {
         id: c.id,
-        source: 'cloud',
-        examName: c.examTag || 'UPSC',
+        hasCloudRecord: true,
+        examId: 'cloud_exam',
+        examName: (c.examTag || 'General Exam').trim(),
+        testId: c.testTitle || 'mock_test',
+        testTitle: c.testTitle || 'Mock Test',
+        testNumber: parsedTest.testNumber,
+        testLabel: parsedTest.testLabel,
         topic: c.topic || 'General Studies',
-        testTitle: c.testTitle || 'UPSC Mock Test',
         prompt: c.prompt,
         statements: c.statements,
-        options: c.options,
+        options: toFourOptions(c.options),
         correctIndex: c.correctIndex,
         explanation: c.explanation,
         shortcutTip: c.shortcutTip,
         confidenceTag: c.confidenceTag,
+        revisionTag: inferTagFromCloud(c),
         isMistake: true,
-        isBookmarked: false,
+        isBookmarked: c.confidenceTag === 'sure' && c.lastOutcome === 'guess_correct',
         mastered: Boolean(c.mastered),
+        reviewCount: 0,
+        nextReviewAt: updatedMs,
         doubtNotes: c.doubtNotes,
+        savedAt: updatedMs,
       });
     });
 
     localItems.forEach((l) => {
+      const parsedTest = extractTestNumberAndLabel(l.testTitle || 'Mock Test');
+      const resolvedNum = l.testNumber ?? parsedTest.testNumber;
+      const resolvedLabel =
+        resolvedNum !== null
+          ? `Test #${resolvedNum} · ${(l.testTitle || 'Mock Test').trim()}`
+          : (l.testTitle || 'Mock Test').trim();
+
       const existing = map.get(l.id);
       if (existing) {
+        existing.examId = l.examId || existing.examId;
+        existing.examName = l.examName || existing.examName;
+        existing.testId = l.testId || existing.testId;
+        existing.testTitle = l.testTitle || existing.testTitle;
+        existing.testNumber = resolvedNum ?? existing.testNumber;
+        existing.testLabel = resolvedLabel;
         existing.isBookmarked = existing.isBookmarked || l.isBookmarked;
         existing.note = l.note || existing.note;
         existing.lastSelectedOption = l.lastSelectedOption;
+        existing.timeSpentSeconds = l.timeSpentSeconds;
+        existing.revisionTag =
+          l.revisionTag ??
+          deriveSmartRevisionTag({
+            outcome: l.isMistake ? 'incorrect' : 'correct',
+            confidenceTag: l.confidenceTag,
+            timeSpentSeconds: l.timeSpentSeconds,
+          });
+        existing.reviewCount = l.reviewCount ?? existing.reviewCount;
+        existing.nextReviewAt = l.nextReviewAt ?? existing.nextReviewAt;
+        existing.mastered = l.mastered;
       } else {
         map.set(l.id, {
           id: l.id,
-          source: 'local',
-          examName: l.examName || 'UPSC',
+          hasCloudRecord: false,
+          examId: l.examId || 'local_exam',
+          examName: (l.examName || 'General Exam').trim(),
+          testId: l.testId || l.testTitle || 'mock_test',
+          testTitle: l.testTitle || 'Mock Test',
+          testNumber: resolvedNum,
+          testLabel: resolvedLabel,
           topic: l.topic || 'General Studies',
-          testTitle: l.testTitle || 'UPSC Mock Test',
           prompt: l.prompt,
-          options: l.options,
+          statements: l.statements,
+          options: toFourOptions(l.options),
           correctIndex: l.correctIndex,
           explanation: l.explanation,
+          shortcutTip: l.shortcutTip,
           lastSelectedOption: l.lastSelectedOption,
+          confidenceTag: l.confidenceTag,
+          timeSpentSeconds: l.timeSpentSeconds,
+          revisionTag:
+            l.revisionTag ??
+            deriveSmartRevisionTag({
+              outcome: l.isMistake ? 'incorrect' : 'correct',
+              confidenceTag: l.confidenceTag,
+              timeSpentSeconds: l.timeSpentSeconds,
+            }),
           isMistake: l.isMistake,
           isBookmarked: l.isBookmarked,
           mastered: l.mastered,
+          reviewCount: l.reviewCount ?? 0,
+          nextReviewAt: l.nextReviewAt ?? l.savedAt,
           note: l.note,
+          savedAt: l.savedAt,
         });
       }
     });
 
-    return Array.from(map.values());
+    return Array.from(map.values()).sort((a, b) => b.savedAt - a.savedAt);
   }, [cloudItems, localItems]);
 
-  const activeMistakes = useMemo(
-    () => items.filter((i) => i.isMistake && !i.mastered),
-    [items]
-  );
-  const bookmarkedList = useMemo(() => items.filter((i) => i.isBookmarked), [items]);
-  const masteredList = useMemo(() => items.filter((i) => i.mastered), [items]);
+  // Step 1 Segregation: Exam Types the user actually has items for
+  const examOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    items.forEach((item) => {
+      counts.set(item.examName, (counts.get(item.examName) ?? 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [items]);
 
-  const currentTabList =
-    tab === 'mistakes' ? activeMistakes : tab === 'bookmarks' ? bookmarkedList : masteredList;
+  const examScopedItems = useMemo(() => {
+    if (examFilter === 'all') return items;
+    return items.filter((i) => i.examName === examFilter);
+  }, [items, examFilter]);
 
-  const examNames = useMemo(() => {
-    const set = new Set<string>();
-    currentTabList.forEach((i) => set.add(i.examName));
-    return Array.from(set).sort();
-  }, [currentTabList]);
+  // Step 2 Segregation: Test Numbers / Papers within the selected Exam
+  const testOptions = useMemo(() => {
+    const map = new Map<
+      string,
+      { key: string; label: string; testNumber: number | null; count: number }
+    >();
+    examScopedItems.forEach((item) => {
+      const key = `${item.examName}::${item.testTitle}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(key, {
+          key,
+          label:
+            examFilter === 'all' ? `${item.examName} · ${item.testLabel}` : item.testLabel,
+          testNumber: item.testNumber,
+          count: 1,
+        });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.testNumber !== null && b.testNumber !== null && a.testNumber !== b.testNumber) {
+        return a.testNumber - b.testNumber;
+      }
+      if (a.testNumber !== null && b.testNumber === null) return -1;
+      if (a.testNumber === null && b.testNumber !== null) return 1;
+      return a.label.localeCompare(b.label);
+    });
+  }, [examScopedItems, examFilter]);
 
-  const examFilteredList = useMemo(() => {
-    if (examFilter === 'all') return currentTabList;
-    return currentTabList.filter((i) => i.examName === examFilter);
-  }, [currentTabList, examFilter]);
+  const testScopedItems = useMemo(() => {
+    if (testFilter === 'all') return examScopedItems;
+    return examScopedItems.filter((i) => `${i.examName}::${i.testTitle}` === testFilter);
+  }, [examScopedItems, testFilter]);
+
+  // Scoped Category Counts (reflecting selected Exam + Test!)
+  const categoryCounts = useMemo(() => {
+    const active = testScopedItems.filter((i) => !i.mastered);
+    return {
+      all_active: active.length,
+      wild_guess: active.filter((i) => i.revisionTag === 'wild_guess').length,
+      lack_of_knowledge: active.filter((i) => i.revisionTag === 'lack_of_knowledge').length,
+      silly_mistake: active.filter((i) => i.revisionTag === 'silly_mistake').length,
+      time_trap: active.filter((i) => i.revisionTag === 'time_trap').length,
+      bookmarks: testScopedItems.filter((i) => i.isBookmarked).length,
+      mastered: testScopedItems.filter((i) => i.mastered).length,
+    };
+  }, [testScopedItems]);
+
+  const categoryScopedItems = useMemo(() => {
+    return testScopedItems.filter((i) => {
+      if (categoryTab === 'mastered') return i.mastered;
+      if (categoryTab === 'bookmarks') return i.isBookmarked;
+      if (i.mastered) return false;
+      if (categoryTab === 'all_active') return true;
+      return i.revisionTag === categoryTab;
+    });
+  }, [testScopedItems, categoryTab]);
 
   const topics = useMemo(() => {
     const set = new Set<string>();
-    examFilteredList.forEach((i) => set.add(i.topic));
+    categoryScopedItems.forEach((i) => set.add(i.topic));
     return Array.from(set).sort();
-  }, [examFilteredList]);
+  }, [categoryScopedItems]);
 
   const filteredList = useMemo(() => {
-    if (topicFilter === 'all') return examFilteredList;
-    return examFilteredList.filter((i) => i.topic === topicFilter);
-  }, [examFilteredList, topicFilter]);
+    if (topicFilter === 'all') return categoryScopedItems;
+    return categoryScopedItems.filter((i) => i.topic === topicFilter);
+  }, [categoryScopedItems, topicFilter]);
+
+  // Intelligent Diagnosis & Spaced Repetition Queue for current Exam/Test slice
+  const intelligence = useMemo(() => {
+    const now = Date.now();
+    const active = testScopedItems.filter((i) => !i.mastered);
+    const dueToday = active.filter((i) => i.nextReviewAt <= now);
+
+    const tagTotals: Array<{ tag: RevisionTag; count: number }> = [
+      { tag: 'wild_guess', count: active.filter((i) => i.revisionTag === 'wild_guess').length },
+      {
+        tag: 'lack_of_knowledge',
+        count: active.filter((i) => i.revisionTag === 'lack_of_knowledge').length,
+      },
+      { tag: 'silly_mistake', count: active.filter((i) => i.revisionTag === 'silly_mistake').length },
+      { tag: 'time_trap', count: active.filter((i) => i.revisionTag === 'time_trap').length },
+    ];
+    tagTotals.sort((a, b) => b.count - a.count);
+    const topCause = tagTotals[0] && tagTotals[0].count > 0 ? tagTotals[0] : null;
+
+    const topicMap = new Map<string, number>();
+    active.forEach((i) => topicMap.set(i.topic, (topicMap.get(i.topic) ?? 0) + 1));
+    const topWeakTopics = Array.from(topicMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3);
+
+    return {
+      activeCount: active.length,
+      dueCount: dueToday.length,
+      dueQueue: dueToday.length > 0 ? dueToday : active,
+      topCause,
+      topWeakTopics,
+    };
+  }, [testScopedItems]);
+
+  // Group filteredList cleanly by Exam Type -> Test #N
+  const groupedSections = useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        groupKey: string;
+        examName: string;
+        testTitle: string;
+        testNumber: number | null;
+        testLabel: string;
+        items: UnifiedNotebookItem[];
+      }
+    >();
+
+    filteredList.forEach((item) => {
+      const groupKey = `${item.examName}::${item.testTitle}`;
+      const existing = groups.get(groupKey);
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        groups.set(groupKey, {
+          groupKey,
+          examName: item.examName,
+          testTitle: item.testTitle,
+          testNumber: item.testNumber,
+          testLabel: item.testLabel,
+          items: [item],
+        });
+      }
+    });
+
+    return Array.from(groups.values()).sort((a, b) => {
+      const examCmp = a.examName.localeCompare(b.examName);
+      if (examCmp !== 0) return examCmp;
+      if (a.testNumber !== null && b.testNumber !== null && a.testNumber !== b.testNumber) {
+        return a.testNumber - b.testNumber;
+      }
+      return a.testTitle.localeCompare(b.testTitle);
+    });
+  }, [filteredList]);
+
+  function buildFallbackOverlay(item: UnifiedNotebookItem): Omit<SavedVaultQuestion, 'savedAt'> {
+    return {
+      id: item.id,
+      testId: item.testId,
+      testTitle: item.testTitle,
+      testNumber: item.testNumber,
+      examId: item.examId,
+      examName: item.examName,
+      topic: item.topic,
+      prompt: item.prompt,
+      statements: item.statements,
+      options: item.options,
+      correctIndex: item.correctIndex,
+      lastSelectedOption: item.lastSelectedOption ?? null,
+      explanation: item.explanation,
+      shortcutTip: item.shortcutTip,
+      source: item.isMistake ? 'mistake' : 'bookmark',
+      revisionTag: item.revisionTag,
+      timeSpentSeconds: item.timeSpentSeconds,
+      isBookmarked: item.isBookmarked,
+      isMistake: item.isMistake,
+      mastered: item.mastered,
+      reviewCount: item.reviewCount,
+      nextReviewAt: item.nextReviewAt,
+      note: item.note,
+    };
+  }
 
   const handleToggleMastered = (item: UnifiedNotebookItem) => {
     const nextMastered = !item.mastered;
-    if (item.source === 'cloud' && userId) {
-      void setErrorNotebookMastered(userId, item.id, nextMastered);
+    if (item.hasCloudRecord && userId) {
+      void setErrorNotebookMastered(userId, item.id, nextMastered).catch(() => undefined);
     }
-    setLocalItems(markVaultQuestionMastered(userId, item.id, nextMastered));
+    setLocalItems(
+      markVaultQuestionMastered(userId, item.id, nextMastered, buildFallbackOverlay(item))
+    );
+  };
+
+  const handleToggleBookmark = (item: UnifiedNotebookItem) => {
+    setLocalItems(
+      toggleVaultQuestionBookmark(userId, item.id, buildFallbackOverlay(item))
+    );
+  };
+
+  const handleChangeRevisionTag = (item: UnifiedNotebookItem, nextTag: RevisionTag) => {
+    if (item.hasCloudRecord && userId) {
+      void updateErrorNotebookRevisionTag(userId, item.id, nextTag).catch(() => undefined);
+    }
+    setLocalItems(
+      updateVaultQuestionRevisionTag(userId, item.id, nextTag, buildFallbackOverlay(item))
+    );
   };
 
   const handleRemoveItem = (item: UnifiedNotebookItem) => {
-    if (item.source === 'cloud' && userId) {
-      void deleteErrorNotebookEntry(userId, item.id);
+    if (item.hasCloudRecord && userId) {
+      void deleteErrorNotebookEntry(userId, item.id).catch(() => undefined);
     }
     setLocalItems(removeVaultQuestion(userId, item.id));
   };
@@ -261,17 +541,12 @@ export function RevisionVaultPage({
       const converted: TestQuestion[] = queue.slice(0, 25).map((item, idx) => ({
         id: item.id,
         testId: 'error_notebook_reattempt',
-        examId: 'exam_upsc',
+        examId: item.examId || 'exam_general',
         subjectId: '',
         topic: item.topic,
         prompt: item.prompt,
         statements: item.statements,
-        options: [
-          item.options[0] ?? '',
-          item.options[1] ?? '',
-          item.options[2] ?? '',
-          item.options[3] ?? '',
-        ],
+        options: item.options,
         correctIndex: item.correctIndex,
         explanation: item.explanation,
         shortcutTip: item.shortcutTip,
@@ -294,9 +569,11 @@ export function RevisionVaultPage({
     setDrillPicked(optIdx);
     if (optIdx === current.correctIndex) {
       setDrillCorrectCount((c) => c + 1);
-      if (current.isMistake && !current.mastered) {
+      if (!current.mastered) {
         handleToggleMastered(current);
       }
+    } else {
+      setLocalItems(markVaultQuestionReviewed(userId, current.id, buildFallbackOverlay(current)));
     }
   };
 
@@ -321,23 +598,26 @@ export function RevisionVaultPage({
         <div className="flex items-center justify-between gap-4">
           <div>
             <p className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-              Error Notebook Drill · Card {drillIndex + 1} of {drillQueue.length} · Score{' '}
+              Smart Revision Drill · Card {drillIndex + 1} of {drillQueue.length} · Score{' '}
               {drillCorrectCount}/{drillIndex + (isAnswered ? 1 : 0)}
             </p>
             <h1 className="text-xl font-bold text-[#0F172A] dark:text-white mt-1">
-              {q.topic} · {q.examName}
+              {q.examName} · {q.testLabel}
             </h1>
           </div>
           <button
             type="button"
             onClick={() => setDrillQueue(null)}
-            className="px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+            className="px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer whitespace-nowrap shrink-0"
           >
             Exit Drill
           </button>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 space-y-6">
+          <div className="text-xs font-semibold text-amber-700 dark:text-[#FACC15]">
+            {q.topic} · {REVISION_TAG_META[q.revisionTag].label}
+          </div>
           <h2 className="text-lg font-semibold text-[#0F172A] dark:text-white leading-relaxed whitespace-pre-line">
             {q.prompt}
           </h2>
@@ -383,14 +663,15 @@ export function RevisionVaultPage({
                   <>
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                     <span className="text-emerald-700 dark:text-emerald-300">
-                      Correct — marked as Mastered in your Error Notebook!
+                      Correct — marked as Mastered!
                     </span>
                   </>
                 ) : (
                   <>
                     <XCircle className="w-4 h-4 text-red-600 dark:text-red-400" />
                     <span className="text-red-700 dark:text-red-300">
-                      Keep practicing — correct option is {OPTION_LETTERS[q.correctIndex]}.
+                      Scheduled for spaced repetition — correct option is{' '}
+                      {OPTION_LETTERS[q.correctIndex]}.
                     </span>
                   </>
                 )}
@@ -405,7 +686,7 @@ export function RevisionVaultPage({
                 <button
                   type="button"
                   onClick={handleNextDrill}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer whitespace-nowrap shrink-0"
                 >
                   {drillIndex + 1 < drillQueue.length ? 'Next Question' : 'Finish Drill'}
                   <ArrowRight className="w-4 h-4" />
@@ -424,6 +705,8 @@ export function RevisionVaultPage({
     const advanceFlash = (markMastered: boolean) => {
       if (markMastered && !card.mastered) {
         handleToggleMastered(card);
+      } else {
+        setLocalItems(markVaultQuestionReviewed(userId, card.id, buildFallbackOverlay(card)));
       }
       if (flashIndex + 1 < flashQueue.length) {
         setFlashIndex((i) => i + 1);
@@ -442,13 +725,13 @@ export function RevisionVaultPage({
               Flashcard Recall Mode · Card {flashIndex + 1} of {flashQueue.length}
             </p>
             <h1 className="text-xl font-bold text-[#0F172A] dark:text-white mt-1">
-              {card.topic} · {card.examName}
+              {card.examName} · {card.topic}
             </h1>
           </div>
           <button
             type="button"
             onClick={() => setFlashQueue(null)}
-            className="px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+            className="px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer whitespace-nowrap shrink-0"
           >
             Exit Flashcards
           </button>
@@ -529,445 +812,561 @@ export function RevisionVaultPage({
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 space-y-8">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+      {/* Header (Clean — Formula Sheet removed as requested) */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-[11px] font-black uppercase tracking-wider mb-2">
-            <Cloud className="w-3.5 h-3.5" />
-            Auto-Synced UPSC Error Notebook
-          </div>
-          <h1 className="text-3xl font-extrabold text-[#0F172A] dark:text-white tracking-tight">
-            My Error &amp; Revision Notebook
+          <p className="text-xs font-mono uppercase tracking-wider text-amber-700 dark:text-[#FACC15] font-bold">
+            Smart Revision &amp; Mistake Vault
+          </p>
+          <h1 className="text-3xl font-extrabold text-[#0F172A] dark:text-white tracking-tight mt-1">
+            Segregated Error &amp; Revision Notebook
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Wrong answers and Guess-tagged traps automatically land here—filter by exam/subject,
-            re-attempt in 1 click, or spawn AI Mistake-Twin drills.
+            Organized uniquely by your attempted Exam &amp; Test Number—grouped by Wild Guess,
+            Lack of Knowledge, Silly Mistake, and Time Trap.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 print:hidden">
-          <button
-            type="button"
-            onClick={onOpenFormulaSheet}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl cursor-pointer whitespace-nowrap"
-          >
-            <BookOpen className="w-4 h-4 text-[#EAB308]" />
-            Formula Sheet
-          </button>
-
-          {filteredList.length > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl cursor-pointer whitespace-nowrap"
-              >
-                <Printer className="w-4 h-4" />
-                Print
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setFlashQueue(filteredList);
-                  setFlashIndex(0);
-                  setFlashFlipped(false);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-bold text-[#0F172A] dark:text-white bg-amber-50 dark:bg-slate-800 hover:bg-amber-100 dark:hover:bg-slate-700 border border-amber-200 dark:border-slate-700 rounded-xl cursor-pointer whitespace-nowrap"
-              >
-                <Layers className="w-4 h-4 text-[#EAB308]" />
-                Flashcards ({filteredList.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => handleReattemptMistakes(filteredList)}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl transition-colors whitespace-nowrap cursor-pointer shadow-sm"
-              >
-                <Target className="w-4 h-4" />
-                Re-Attempt My Mistakes ({filteredList.length})
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Vault KPI Strip */}
-      <section className="grid grid-cols-1 sm:grid-cols-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
-        <div className="p-5">
-          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Mistakes &amp; Guesses Pending
-          </p>
-          <p className="mt-1.5 font-mono text-2xl font-black text-red-600 dark:text-red-400 tabular-nums">
-            {activeMistakes.length}
-          </p>
-        </div>
-        <div className="p-5">
-          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Saved Bookmarks
-          </p>
-          <p className="mt-1.5 font-mono text-2xl font-black text-[#0F172A] dark:text-[#FACC15] tabular-nums">
-            {bookmarkedList.length}
-          </p>
-        </div>
-        <div className="p-5">
-          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Mastered Concepts
-          </p>
-          <p className="mt-1.5 font-mono text-2xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
-            {masteredList.length}
-          </p>
-        </div>
-      </section>
-
-      {/* Tabs + Exam/Subject Filters */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
-          {(
-            [
-              { id: 'mistakes', label: `Mistakes (${activeMistakes.length})` },
-              { id: 'bookmarks', label: `Bookmarks (${bookmarkedList.length})` },
-              { id: 'mastered', label: `Mastered (${masteredList.length})` },
-            ] as const
-          ).map((t) => (
+        {filteredList.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2.5 print:hidden">
             <button
-              key={t.id}
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Printer className="w-4 h-4" />
+              Print
+            </button>
+            <button
               type="button"
               onClick={() => {
-                setTab(t.id);
-                setExamFilter('all');
-                setTopicFilter('all');
+                setFlashQueue(filteredList);
+                setFlashIndex(0);
+                setFlashFlipped(false);
               }}
-              className={`px-3.5 py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                tab === t.id
-                  ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-bold text-[#0F172A] dark:text-white bg-amber-50 dark:bg-slate-800 hover:bg-amber-100 dark:hover:bg-slate-700 border border-amber-200 dark:border-slate-700 rounded-xl cursor-pointer whitespace-nowrap shrink-0"
             >
-              {t.label}
+              <Layers className="w-4 h-4 text-[#EAB308]" />
+              Flashcards ({filteredList.length})
             </button>
-          ))}
-        </div>
+            <button
+              type="button"
+              onClick={() => handleReattemptMistakes(filteredList)}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+            >
+              <Target className="w-4 h-4" />
+              Practice Filtered ({filteredList.length})
+            </button>
+          </div>
+        )}
+      </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {examNames.length > 0 && (
+      {/* Intelligent Revision Insights & Spaced-Repetition Due Strip */}
+      {items.length > 0 && (
+        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-[#FACC15]">
+              <Brain className="w-4 h-4" />
+              Revision Intelligence
+              {examFilter !== 'all' ? ` · ${examFilter}` : ''}
+            </div>
+            <p className="text-sm font-semibold text-[#0F172A] dark:text-white">
+              {intelligence.topCause
+                ? `Primary score leak: ${REVISION_TAG_META[intelligence.topCause.tag].label} (${intelligence.topCause.count} pending)`
+                : 'All saved items in this exam filter are mastered.'}
+            </p>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
+              <span>
+                Due for review today:{' '}
+                <strong className="font-mono text-[#0F172A] dark:text-white">
+                  {intelligence.dueCount}
+                </strong>
+              </span>
+              {intelligence.topWeakTopics.length > 0 && (
+                <span>
+                  Focus topics:{' '}
+                  <strong className="text-[#0F172A] dark:text-slate-200">
+                    {intelligence.topWeakTopics.map(([t, c]) => `${t} (${c})`).join(' · ')}
+                  </strong>
+                </span>
+              )}
+            </div>
+          </div>
+
+          {intelligence.activeCount > 0 && (
+            <button
+              type="button"
+              onClick={() => handleReattemptMistakes(intelligence.dueQueue)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start lg:self-center"
+            >
+              <Clock className="w-4 h-4" />
+              Start Due-Today Drill ({intelligence.dueCount || intelligence.activeCount})
+            </button>
+          )}
+        </section>
+      )}
+
+      {/* Exam & Test Number Segregation Selectors */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+              1. Exam Type (Your Exams)
+            </label>
             <select
               value={examFilter}
               onChange={(e) => {
                 setExamFilter(e.target.value);
+                setTestFilter('all');
                 setTopicFilter('all');
               }}
-              className="px-3 py-2 text-xs font-semibold bg-white dark:bg-slate-900 text-[#0F172A] dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl"
+              className="w-full px-3 py-2 text-xs font-semibold bg-slate-50 dark:bg-slate-950 text-[#0F172A] dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-xl"
             >
-              <option value="all">All Exams ({currentTabList.length})</option>
-              {examNames.map((exName) => (
-                <option key={exName} value={exName}>
-                  {exName}
+              <option value="all">All My Exams ({items.length})</option>
+              {examOptions.map((ex) => (
+                <option key={ex.name} value={ex.name}>
+                  {ex.name} ({ex.count})
                 </option>
               ))}
             </select>
-          )}
-          {topics.length > 0 && (
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+              2. Test Number / Paper
+            </label>
+            <select
+              value={testFilter}
+              onChange={(e) => {
+                setTestFilter(e.target.value);
+                setTopicFilter('all');
+              }}
+              className="w-full px-3 py-2 text-xs font-semibold bg-slate-50 dark:bg-slate-950 text-[#0F172A] dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-xl"
+            >
+              <option value="all">All Tests ({examScopedItems.length})</option>
+              {testOptions.map((t) => (
+                <option key={t.key} value={t.key}>
+                  {t.label} ({t.count})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+              3. Subject / Topic
+            </label>
             <select
               value={topicFilter}
               onChange={(e) => setTopicFilter(e.target.value)}
-              className="px-3 py-2 text-xs font-semibold bg-white dark:bg-slate-900 text-[#0F172A] dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl"
+              className="w-full px-3 py-2 text-xs font-semibold bg-slate-50 dark:bg-slate-950 text-[#0F172A] dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-xl"
             >
-              <option value="all">All Subjects / Topics ({examFilteredList.length})</option>
+              <option value="all">All Topics ({categoryScopedItems.length})</option>
               {topics.map((topic) => (
                 <option key={topic} value={topic}>
                   {topic}
                 </option>
               ))}
             </select>
-          )}
+          </div>
         </div>
-      </div>
 
-      {/* Vault List */}
-      {filteredList.length === 0 ? (
+        {/* Reason Segregation Tabs */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+          {(
+            [
+              { id: 'all_active', label: `All Active (${categoryCounts.all_active})` },
+              { id: 'wild_guess', label: `Wild Guess (${categoryCounts.wild_guess})` },
+              {
+                id: 'lack_of_knowledge',
+                label: `Lack of Knowledge (${categoryCounts.lack_of_knowledge})`,
+              },
+              { id: 'silly_mistake', label: `Silly Mistake (${categoryCounts.silly_mistake})` },
+              { id: 'time_trap', label: `Time Trap (${categoryCounts.time_trap})` },
+              { id: 'bookmarks', label: `Bookmarked (${categoryCounts.bookmarks})` },
+              { id: 'mastered', label: `Mastered (${categoryCounts.mastered})` },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => {
+                setCategoryTab(t.id);
+                setTopicFilter('all');
+              }}
+              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                categoryTab === t.id
+                  ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
+                  : 'bg-slate-100 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* Segregated List Grouped by Exam Type & Test Number */}
+      {groupedSections.length === 0 ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center space-y-4">
           <h2 className="text-lg font-bold text-[#0F172A] dark:text-white">
-            {tab === 'mistakes'
-              ? 'Zero unmastered mistakes right now'
-              : tab === 'bookmarks'
-              ? 'No bookmarked questions yet'
-              : 'No mastered questions logged yet'}
+            {items.length === 0
+              ? 'Your Revision Notebook is empty'
+              : 'No questions match this Exam / Reason filter'}
           </h2>
           <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-            Attempt any UPSC mock test—wrong answers and Guess-tagged questions automatically sync
-            here so you can re-attempt them before exam day.
+            Attempt any mock test or open Solutions after completing a test to bookmark and tag
+            questions under Wild Guess, Lack of Knowledge, Silly Mistake, or Time Trap.
           </p>
           <button
             type="button"
             onClick={onBrowseExams}
-            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer whitespace-nowrap shrink-0"
           >
             <Play className="w-4 h-4" />
-            Attempt a UPSC Paper
+            Attempt a Mock Test
           </button>
         </div>
       ) : (
-        <div className="space-y-4">
-          {filteredList.map((item) => {
-            const twins = twinsByItemId[item.id];
-            const twinLoading = loadingTwinId === item.id;
-            const twinErr = twinErrorById[item.id];
-
-            return (
-              <div
-                key={item.id}
-                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-500/20 text-amber-900 dark:text-[#FACC15] font-bold">
-                        {item.examName}
-                      </span>
-                      <span className="font-bold text-[#0F172A] dark:text-slate-100">
-                        {item.topic}
-                      </span>
-                      <span className="text-slate-400">· {item.testTitle}</span>
-                      {item.confidenceTag === 'guess' && (
-                        <span className="px-2 py-0.5 rounded-md bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-300 font-bold">
-                          Tagged: Guess
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-sm sm:text-base font-semibold text-[#0F172A] dark:text-white leading-relaxed whitespace-pre-line">
-                      {item.prompt}
-                    </p>
-                    {item.statements && item.statements.length > 0 && (
-                      <ol className="list-decimal list-inside space-y-1 text-xs text-slate-700 dark:text-slate-300 pt-1">
-                        {item.statements.map((st, sIdx) => (
-                          <li key={sIdx}>{st}</li>
-                        ))}
-                      </ol>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0 print:hidden">
-                    {item.isBookmarked && (
-                      <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-[#FACC15]">
-                        <Bookmark className="w-3.5 h-3.5 fill-current" />
-                        Saved
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      disabled={twinLoading}
-                      onClick={() => void handleGenerateTwins(item)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] disabled:opacity-60 rounded-lg cursor-pointer"
-                    >
-                      {twinLoading ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Sparkles className="w-3.5 h-3.5" />
-                      )}
-                      Generate 3 Twin Questions
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleMastered(item)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer"
-                    >
-                      {item.mastered ? (
-                        <>
-                          <RotateCcw className="w-3 h-3" />
-                          Re-open
-                        </>
-                      ) : (
-                        <>
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                          Mastered
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveItem(item)}
-                      className="p-1.5 text-slate-400 hover:text-red-600 rounded cursor-pointer"
-                      aria-label="Remove from notebook"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+        <div className="space-y-8">
+          {groupedSections.map((group) => (
+            <section key={group.groupKey} className="space-y-4">
+              {/* Group Header: Exam Type + Test # */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-amber-700 dark:text-[#FACC15]">
+                    {group.examName}
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">/</span>
+                  <h2 className="text-base font-extrabold text-[#0F172A] dark:text-white">
+                    {group.testLabel}
+                  </h2>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  {item.options.map((opt, idx) => (
-                    <div
-                      key={idx}
-                      className={`px-3 py-2 rounded-xl border ${
-                        idx === item.correctIndex
-                          ? 'border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 font-semibold'
-                          : idx === item.lastSelectedOption
-                          ? 'border-red-300 dark:border-red-500/40 bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-300'
-                          : 'border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      <span className="font-mono font-bold mr-2">{OPTION_LETTERS[idx]}.</span>
-                      {opt}
-                    </div>
-                  ))}
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                  <strong className="text-[#0F172A] dark:text-white">Explanation:</strong>{' '}
-                  {item.explanation}
-                </div>
-
-                {item.doubtNotes && (
-                  <div className="p-3.5 rounded-xl bg-[#0F172A]/[0.03] dark:bg-slate-950/70 border border-amber-300/70 dark:border-[#FACC15]/30 text-xs text-slate-700 dark:text-slate-200 space-y-1">
-                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-800 dark:text-[#FACC15] flex items-center gap-1.5">
-                      <HelpCircle className="w-3.5 h-3.5" />
-                      Saved UPSC Doubt Clarifications
-                    </p>
-                    <p className="whitespace-pre-line leading-relaxed">{item.doubtNotes}</p>
-                  </div>
-                )}
-
-                {twinErr && (
-                  <p className="text-xs font-semibold text-red-600 dark:text-red-400">{twinErr}</p>
-                )}
-
-                {/* Inline AI Mistake-Twin 3-Question Mini-Drill */}
-                {twins && twins.length > 0 && (
-                  <div className="rounded-xl border border-amber-300 dark:border-[#FACC15]/40 bg-amber-50/60 dark:bg-amber-500/10 p-4 space-y-4">
-                    <p className="text-xs font-extrabold uppercase tracking-wider text-amber-900 dark:text-[#FACC15] flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5" />
-                      AI Mistake-Twin Drill (3 Conceptual Variants)
-                    </p>
-                    <div className="space-y-4">
-                      {twins.map((tw, tIdx) => {
-                        const pickKey = `${item.id}_${tIdx}`;
-                        const picked = twinPicks[pickKey];
-                        const answered = picked !== undefined;
-                        return (
-                          <div
-                            key={tIdx}
-                            className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-2.5"
-                          >
-                            <p className="text-xs font-bold text-[#0F172A] dark:text-white leading-relaxed">
-                              Twin {tIdx + 1}: {tw.prompt}
-                            </p>
-                            {tw.statements && tw.statements.length > 0 && (
-                              <ol className="list-decimal list-inside text-xs text-slate-600 dark:text-slate-300 space-y-0.5">
-                                {tw.statements.map((st, sIdx) => (
-                                  <li key={sIdx}>{st}</li>
-                                ))}
-                              </ol>
-                            )}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              {tw.options.map((opt, oIdx) => {
-                                let cls =
-                                  'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-800 dark:text-slate-200 hover:border-[#EAB308]';
-                                if (answered) {
-                                  if (oIdx === tw.correctIndex) {
-                                    cls =
-                                      'border-emerald-400 bg-emerald-50 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 font-semibold';
-                                  } else if (oIdx === picked) {
-                                    cls =
-                                      'border-red-400 bg-red-50 dark:bg-red-500/20 text-red-700 dark:text-red-300';
-                                  } else {
-                                    cls =
-                                      'border-slate-100 dark:border-slate-800 text-slate-400 opacity-70';
-                                  }
-                                }
-                                return (
-                                  <button
-                                    key={oIdx}
-                                    type="button"
-                                    disabled={answered}
-                                    onClick={() =>
-                                      setTwinPicks((prev) => ({ ...prev, [pickKey]: oIdx }))
-                                    }
-                                    className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors cursor-pointer disabled:cursor-default ${cls}`}
-                                  >
-                                    <span className="font-mono font-bold mr-1.5">
-                                      {OPTION_LETTERS[oIdx]}.
-                                    </span>
-                                    {opt}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                            {answered && (
-                              <p className="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/70 p-2.5 rounded-lg">
-                                <strong className="text-[#0F172A] dark:text-white">
-                                  Key Takeaway:
-                                </strong>{' '}
-                                {tw.explanation}
-                              </p>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Personal Study Note Display / Inline Editor */}
-                {editingNoteId === item.id ? (
-                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2.5 print:hidden">
-                    <textarea
-                      rows={2}
-                      value={noteDraft}
-                      onChange={(e) => setNoteDraft(e.target.value)}
-                      placeholder="Add a personal elimination trick or UPSC syllabus pointer..."
-                      className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#EAB308] resize-none"
-                    />
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setEditingNoteId(null)}
-                        className="px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLocalItems(updateVaultQuestionNote(userId, item.id, noteDraft));
-                          setEditingNoteId(null);
-                        }}
-                        className="px-3.5 py-1.5 text-xs font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-lg cursor-pointer"
-                      >
-                        Save Note
-                      </button>
-                    </div>
-                  </div>
-                ) : item.note ? (
-                  <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-950 dark:text-amber-200 flex items-start justify-between gap-3">
-                    <div>
-                      <strong>My Note:</strong> {item.note}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingNoteId(item.id);
-                        setNoteDraft(item.note || '');
-                      }}
-                      className="text-[11px] font-bold text-amber-800 dark:text-[#FACC15] hover:underline shrink-0 cursor-pointer print:hidden"
-                    >
-                      Edit
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingNoteId(item.id);
-                      setNoteDraft('');
-                    }}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-[#FACC15] cursor-pointer print:hidden"
-                  >
-                    <StickyNote className="w-3.5 h-3.5" />
-                    Add personal revision note
-                  </button>
-                )}
+                <span className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                  {group.items.length} {group.items.length === 1 ? 'question' : 'questions'}
+                </span>
               </div>
-            );
-          })}
+
+              <div className="space-y-4">
+                {group.items.map((item) => {
+                  const twins = twinsByItemId[item.id];
+                  const twinLoading = loadingTwinId === item.id;
+                  const twinErr = twinErrorById[item.id];
+
+                  return (
+                    <article
+                      key={item.id}
+                      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="space-y-1.5 flex-1 min-w-[240px]">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-bold text-[#0F172A] dark:text-slate-100">
+                              {item.topic}
+                            </span>
+                            <span className="text-slate-300 dark:text-slate-700">·</span>
+                            <span className="font-semibold text-amber-700 dark:text-[#FACC15]">
+                              {REVISION_TAG_META[item.revisionTag].label}
+                            </span>
+                            {typeof item.timeSpentSeconds === 'number' &&
+                              item.timeSpentSeconds > 0 && (
+                                <>
+                                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                                  <span className="font-mono text-slate-500 dark:text-slate-400">
+                                    {item.timeSpentSeconds}s
+                                  </span>
+                                </>
+                              )}
+                          </div>
+                          <p className="text-sm sm:text-base font-semibold text-[#0F172A] dark:text-white leading-relaxed whitespace-pre-line">
+                            {item.prompt}
+                          </p>
+                          {item.statements && item.statements.length > 0 && (
+                            <ol className="list-decimal list-inside space-y-1 text-xs text-slate-700 dark:text-slate-300 pt-1">
+                              {item.statements.map((st, sIdx) => (
+                                <li key={sIdx}>{st}</li>
+                              ))}
+                            </ol>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0 print:hidden">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleBookmark(item)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                              item.isBookmarked
+                                ? 'border-amber-400 bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-[#FACC15]'
+                                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-amber-400'
+                            }`}
+                          >
+                            <Bookmark
+                              className={`w-3.5 h-3.5 ${item.isBookmarked ? 'fill-current' : ''}`}
+                            />
+                            {item.isBookmarked ? 'Saved' : 'Bookmark'}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={twinLoading}
+                            onClick={() => void handleGenerateTwins(item)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] disabled:opacity-60 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            {twinLoading ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Sparkles className="w-3.5 h-3.5" />
+                            )}
+                            Generate 3 Twin Questions
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleToggleMastered(item)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            {item.mastered ? (
+                              <>
+                                <RotateCcw className="w-3 h-3" />
+                                Re-open
+                              </>
+                            ) : (
+                              <>
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                                Mastered
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveItem(item)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                            aria-label="Delete from Revision Notebook"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        {item.options.map((opt, idx) => (
+                          <div
+                            key={idx}
+                            className={`px-3 py-2 rounded-xl border ${
+                              idx === item.correctIndex
+                                ? 'border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 font-semibold'
+                                : idx === item.lastSelectedOption
+                                ? 'border-red-300 dark:border-red-500/40 bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-300'
+                                : 'border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            <span className="font-mono font-bold mr-2">
+                              {OPTION_LETTERS[idx]}.
+                            </span>
+                            {opt}
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                        <strong className="text-[#0F172A] dark:text-white">Explanation:</strong>{' '}
+                        {item.explanation}
+                      </div>
+
+                      {/* Inline Category Re-Classifier */}
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1 print:hidden">
+                        <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 mr-1">
+                          Tag:
+                        </span>
+                        {REVISION_TAGS.map((tagKey) => {
+                          const active = item.revisionTag === tagKey;
+                          return (
+                            <button
+                              key={tagKey}
+                              type="button"
+                              onClick={() => handleChangeRevisionTag(item, tagKey)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                                active
+                                  ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] border-[#0F172A] dark:border-[#FACC15]'
+                                  : 'bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-amber-400'
+                              }`}
+                            >
+                              {REVISION_TAG_META[tagKey].shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {item.doubtNotes && (
+                        <div className="p-3.5 rounded-xl bg-[#0F172A]/[0.03] dark:bg-slate-950/70 border border-amber-300/70 dark:border-[#FACC15]/30 text-xs text-slate-700 dark:text-slate-200 space-y-1">
+                          <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-800 dark:text-[#FACC15] flex items-center gap-1.5">
+                            <HelpCircle className="w-3.5 h-3.5" />
+                            Saved Doubt Clarifications
+                          </p>
+                          <p className="whitespace-pre-line leading-relaxed">{item.doubtNotes}</p>
+                        </div>
+                      )}
+
+                      {twinErr && (
+                        <p className="text-xs font-semibold text-red-600 dark:text-red-400">
+                          {twinErr}
+                        </p>
+                      )}
+
+                      {/* Inline AI Mistake-Twin 3-Question Mini-Drill */}
+                      {twins && twins.length > 0 && (
+                        <div className="rounded-xl border border-amber-300 dark:border-[#FACC15]/40 bg-amber-50/60 dark:bg-amber-500/10 p-4 space-y-4">
+                          <p className="text-xs font-extrabold uppercase tracking-wider text-amber-900 dark:text-[#FACC15] flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5" />
+                            AI Mistake-Twin Drill (3 Conceptual Variants)
+                          </p>
+                          <div className="space-y-4">
+                            {twins.map((tw, tIdx) => {
+                              const pickKey = `${item.id}_${tIdx}`;
+                              const picked = twinPicks[pickKey];
+                              const answered = picked !== undefined;
+                              return (
+                                <div
+                                  key={tIdx}
+                                  className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-2.5"
+                                >
+                                  <p className="text-xs font-bold text-[#0F172A] dark:text-white leading-relaxed">
+                                    Twin {tIdx + 1}: {tw.prompt}
+                                  </p>
+                                  {tw.statements && tw.statements.length > 0 && (
+                                    <ol className="list-decimal list-inside text-xs text-slate-600 dark:text-slate-300 space-y-0.5">
+                                      {tw.statements.map((st, sIdx) => (
+                                        <li key={sIdx}>{st}</li>
+                                      ))}
+                                    </ol>
+                                  )}
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    {tw.options.map((opt, oIdx) => {
+                                      let cls =
+                                        'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-800 dark:text-slate-200 hover:border-[#EAB308]';
+                                      if (answered) {
+                                        if (oIdx === tw.correctIndex) {
+                                          cls =
+                                            'border-emerald-400 bg-emerald-50 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 font-semibold';
+                                        } else if (oIdx === picked) {
+                                          cls =
+                                            'border-red-400 bg-red-50 dark:bg-red-500/20 text-red-700 dark:text-red-300';
+                                        } else {
+                                          cls =
+                                            'border-slate-100 dark:border-slate-800 text-slate-400 opacity-70';
+                                        }
+                                      }
+                                      return (
+                                        <button
+                                          key={oIdx}
+                                          type="button"
+                                          disabled={answered}
+                                          onClick={() =>
+                                            setTwinPicks((prev) => ({
+                                              ...prev,
+                                              [pickKey]: oIdx,
+                                            }))
+                                          }
+                                          className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors cursor-pointer disabled:cursor-default ${cls}`}
+                                        >
+                                          <span className="font-mono font-bold mr-1.5">
+                                            {OPTION_LETTERS[oIdx]}.
+                                          </span>
+                                          {opt}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                  {answered && (
+                                    <p className="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/70 p-2.5 rounded-lg">
+                                      <strong className="text-[#0F172A] dark:text-white">
+                                        Key Takeaway:
+                                      </strong>{' '}
+                                      {tw.explanation}
+                                    </p>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Personal Study Note Display / Inline Editor */}
+                      {editingNoteId === item.id ? (
+                        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2.5 print:hidden">
+                          <textarea
+                            rows={2}
+                            value={noteDraft}
+                            onChange={(e) => setNoteDraft(e.target.value)}
+                            placeholder="Add a personal elimination trick or syllabus pointer..."
+                            className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#EAB308] resize-none"
+                          />
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingNoteId(null)}
+                              className="px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setLocalItems(
+                                  updateVaultQuestionNote(
+                                    userId,
+                                    item.id,
+                                    noteDraft,
+                                    buildFallbackOverlay(item)
+                                  )
+                                );
+                                setEditingNoteId(null);
+                              }}
+                              className="px-3.5 py-1.5 text-xs font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-lg cursor-pointer"
+                            >
+                              Save Note
+                            </button>
+                          </div>
+                        </div>
+                      ) : item.note ? (
+                        <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-950 dark:text-amber-200 flex items-start justify-between gap-3">
+                          <div>
+                            <strong>My Note:</strong> {item.note}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingNoteId(item.id);
+                              setNoteDraft(item.note || '');
+                            }}
+                            className="text-[11px] font-bold text-amber-800 dark:text-[#FACC15] hover:underline shrink-0 cursor-pointer print:hidden"
+                          >
+                            Edit
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingNoteId(item.id);
+                            setNoteDraft('');
+                          }}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-[#FACC15] cursor-pointer print:hidden"
+                        >
+                          <StickyNote className="w-3.5 h-3.5" />
+                          Add personal revision note
+                        </button>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
         </div>
       )}
     </div>

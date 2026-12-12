@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -10,9 +11,10 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { auth, db } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { savePermissionChoice } from './permissionsManager';
 import type {
   ExamCategory,
@@ -23,6 +25,40 @@ import type {
 
 const LOCAL_SUB_ID_KEY = 'sv_push_sub_id_v1';
 const LOCAL_NOTIF_LAST_READ_KEY = 'sv_notif_last_read_ms_v1';
+
+export const MAX_NOTIFICATION_RETENTION_MONTHS = 3;
+
+export function getNotificationRetentionCutoffMs(nowMs = Date.now()): number {
+  const cutoff = new Date(nowMs);
+  cutoff.setMonth(cutoff.getMonth() - MAX_NOTIFICATION_RETENTION_MONTHS);
+  return cutoff.getTime();
+}
+
+export function extractNotificationCreatedAtMs(createdAt: unknown): number | null {
+  if (!createdAt) return null;
+  if (typeof createdAt === 'number' && Number.isFinite(createdAt)) return createdAt;
+  if (typeof createdAt === 'string') {
+    const parsed = Date.parse(createdAt);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  if (typeof createdAt === 'object') {
+    const obj = createdAt as { toMillis?: () => number; seconds?: number };
+    if (typeof obj.toMillis === 'function') {
+      const ms = obj.toMillis();
+      return Number.isFinite(ms) ? ms : null;
+    }
+    if (typeof obj.seconds === 'number' && Number.isFinite(obj.seconds)) {
+      return obj.seconds * 1000;
+    }
+  }
+  return null;
+}
+
+export function isNotificationWithinRetention(createdAt: unknown, nowMs = Date.now()): boolean {
+  const createdMs = extractNotificationCreatedAtMs(createdAt);
+  if (createdMs === null) return true; // Keep optimistic/pending local serverTimestamp records
+  return createdMs >= getNotificationRetentionCutoffMs(nowMs);
+}
 
 export function isWebPushSupported(): boolean {
   return (
@@ -388,7 +424,7 @@ export function formatNotificationDateTime(ms: number): string {
 
 /**
  * Live website notification inbox stream — works for BOTH logged-out visitors and signed-in users.
- * Strips sender identity fields (sentByUid / sentByEmail) so recipients never see who sent a notification.
+ * Enforces the 3-month max retention window and strips sender identity fields.
  */
 export function subscribeToPublicNotifications(
   onData: (items: PushNotificationRecord[]) => void,
@@ -402,6 +438,7 @@ export function subscribeToPublicNotifications(
   return onSnapshot(
     q,
     (snap) => {
+      const nowMs = Date.now();
       const list = snap.docs
         .map((d) => {
           const data = d.data() as PushNotificationRecord;
@@ -412,9 +449,10 @@ export function subscribeToPublicNotifications(
             sentByEmail: '',
           };
         })
+        .filter((item) => isNotificationWithinRetention(item.createdAt, nowMs))
         .sort((a, b) => {
-          const ta = a.createdAt && typeof a.createdAt.toMillis === 'function' ? a.createdAt.toMillis() : 0;
-          const tb = b.createdAt && typeof b.createdAt.toMillis === 'function' ? b.createdAt.toMillis() : 0;
+          const ta = extractNotificationCreatedAtMs(a.createdAt) ?? 0;
+          const tb = extractNotificationCreatedAtMs(b.createdAt) ?? 0;
           return tb - ta;
         })
         .slice(0, 100);
@@ -433,7 +471,7 @@ export function subscribeToAdminNotifications(
   const q = query(
     collection(db, 'push_notifications'),
     orderBy('createdAt', 'desc'),
-    limit(40)
+    limit(60)
   );
   return onSnapshot(
     q,
@@ -472,6 +510,49 @@ export function subscribeToAdminPushSubscriptions(
   );
 }
 
+export async function purgeExpiredPushNotifications(): Promise<number> {
+  try {
+    const snap = await getDocs(query(collection(db, 'push_notifications'), limit(500)));
+    const nowMs = Date.now();
+    const expiredDocs = snap.docs.filter(
+      (d) => !isNotificationWithinRetention((d.data() as { createdAt?: unknown }).createdAt, nowMs)
+    );
+    if (expiredDocs.length === 0) return 0;
+
+    let deletedCount = 0;
+    for (let i = 0; i < expiredDocs.length; i += 400) {
+      const batch = writeBatch(db);
+      const chunk = expiredDocs.slice(i, i + 400);
+      for (const docSnap of chunk) {
+        batch.delete(docSnap.ref);
+      }
+      await batch.commit();
+      deletedCount += chunk.length;
+    }
+    return deletedCount;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, 'push_notifications');
+  }
+}
+
+export async function cleanupExpiredNotificationsViaApi(): Promise<number> {
+  const token = auth.currentUser ? await auth.currentUser.getIdToken() : '';
+  if (!token) return 0;
+
+  const res = await fetch('/api/admin/push/cleanup-expired', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  if (!res.ok) {
+    throw new Error('Could not clean up expired notifications.');
+  }
+  const data = (await res.json().catch(() => ({}))) as { deletedCount?: number };
+  return typeof data.deletedCount === 'number' ? data.deletedCount : 0;
+}
+
 export async function sendAdminPushNotification(params: {
   title: string;
   body: string;
@@ -489,6 +570,7 @@ export async function sendAdminPushNotification(params: {
   deliveredCount: number;
   failedCount: number;
   expiredCleaned: number;
+  expiredNotifsDeleted: number;
   configuredViaEnv: boolean;
 }> {
   const token = auth.currentUser ? await auth.currentUser.getIdToken() : '';
@@ -513,6 +595,7 @@ export async function sendAdminPushNotification(params: {
     deliveredCount?: number;
     failedCount?: number;
     expiredCleaned?: number;
+    expiredNotifsDeleted?: number;
     configuredViaEnv?: boolean;
   };
 
@@ -527,17 +610,26 @@ export async function sendAdminPushNotification(params: {
     deliveredCount: data.deliveredCount || 0,
     failedCount: data.failedCount || 0,
     expiredCleaned: data.expiredCleaned || 0,
+    expiredNotifsDeleted: data.expiredNotifsDeleted || 0,
     configuredViaEnv: Boolean(data.configuredViaEnv),
   };
 }
 
 export async function deleteAdminPushNotification(notifId: string): Promise<void> {
-  await deleteDoc(doc(db, 'push_notifications', notifId));
+  try {
+    await deleteDoc(doc(db, 'push_notifications', notifId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `push_notifications/${notifId}`);
+  }
 }
 
 export async function setAdminPushNotificationActive(
   notifId: string,
   isActive: boolean
 ): Promise<void> {
-  await updateDoc(doc(db, 'push_notifications', notifId), { isActive });
+  try {
+    await updateDoc(doc(db, 'push_notifications', notifId), { isActive });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `push_notifications/${notifId}`);
+  }
 }

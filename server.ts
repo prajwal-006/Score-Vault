@@ -5559,6 +5559,10 @@ Requirements:
       return;
     }
 
+    const expiredNotifsDeleted = await purgeExpiredPushNotificationsAsCaller(admin.rawToken).catch(
+      () => 0
+    );
+
     res.json({
       ok: true,
       notificationId: notifId,
@@ -5566,8 +5570,67 @@ Requirements:
       deliveredCount,
       failedCount,
       expiredCleaned: expiredDocIds.length,
+      expiredNotifsDeleted,
       configuredViaEnv: hasEnvVapidKeys,
     });
+  });
+
+  async function purgeExpiredPushNotificationsAsCaller(idToken: string): Promise<number> {
+    const cutoff = new Date();
+    cutoff.setMonth(cutoff.getMonth() - 3);
+    const cutoffMs = cutoff.getTime();
+
+    const allNotifs = await listCollectionDocsAsCaller('push_notifications', idToken, 2000);
+    const expiredIds: string[] = [];
+    for (const item of allNotifs) {
+      if (!item.__docId) continue;
+      const rawCreatedAt = item.createdAt;
+      let createdMs: number | null = null;
+      if (typeof rawCreatedAt === 'string') {
+        const parsed = Date.parse(rawCreatedAt);
+        if (Number.isFinite(parsed)) createdMs = parsed;
+      } else if (typeof rawCreatedAt === 'number' && Number.isFinite(rawCreatedAt)) {
+        createdMs = rawCreatedAt;
+      }
+      if (createdMs !== null && createdMs < cutoffMs) {
+        expiredIds.push(item.__docId);
+      }
+    }
+
+    if (expiredIds.length === 0) return 0;
+
+    let deletedCount = 0;
+    for (let i = 0; i < expiredIds.length; i += 400) {
+      const chunk = expiredIds.slice(i, i + 400);
+      const deleteWrites = chunk.map((docId) => ({
+        delete: getFirestoreDocResourceName(`push_notifications/${docId}`),
+      }));
+      const res = await commitFirestoreWritesAsCaller(deleteWrites, idToken);
+      if (!res.ok) {
+        throw new Error(res.error || 'Could not delete expired notifications.');
+      }
+      deletedCount += chunk.length;
+    }
+    return deletedCount;
+  }
+
+  app.post('/api/admin/push/cleanup-expired', async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_push', 'manage_banners']);
+    if (!admin) {
+      res.status(403).json({
+        error: 'Admin sign-in with Push Alerts or Banners permission is required.',
+      });
+      return;
+    }
+
+    try {
+      const deletedCount = await purgeExpiredPushNotificationsAsCaller(admin.rawToken);
+      res.json({ ok: true, deletedCount });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to purge expired notifications.',
+      });
+    }
   });
 
   // ---------------------------------------------------------------------------

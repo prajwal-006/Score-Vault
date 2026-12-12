@@ -295,6 +295,14 @@ export interface BroadcastBanner {
   updatedAt?: Timestamp;
 }
 
+export type RevisionTag =
+  | 'wild_guess'
+  | 'lack_of_knowledge'
+  | 'silly_mistake'
+  | 'time_trap'
+  | 'important';
+
+
 export interface AdminHierarchyMember {
   id: string; // normalized lowercase email
   email: string;

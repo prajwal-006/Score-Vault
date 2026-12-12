@@ -13,12 +13,14 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { auth, db } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import type {
+  ConfidenceTag,
   DoubtDrawerQuestionContext,
   ErrorNotebookEntry,
   GradedSolution,
   MistakeTwinQuestion,
+  RevisionTag,
   UserProfile,
 } from '../types/platform';
 
@@ -56,12 +58,24 @@ function sanitizeDocId(raw: string): string {
 }
 
 export function deriveUpscExamTag(examName: string): string {
-  const upper = examName.toUpperCase();
-  if (upper.includes('CAPF')) return 'CAPF';
-  if (upper.includes('CDS')) return 'CDS';
-  if (upper.includes('NDA')) return 'NDA';
-  if (upper.includes('CSE') || upper.includes('CIVIL')) return 'CSE';
-  return 'UPSC';
+  const cleaned = examName.trim();
+  if (cleaned.length >= 1) return cleaned.slice(0, 40);
+  return 'General Exam';
+}
+
+export function revisionTagToConfidenceTag(tag: RevisionTag): ConfidenceTag | 'untagged' {
+  switch (tag) {
+    case 'wild_guess':
+      return 'guess';
+    case 'silly_mistake':
+    case 'important':
+      return 'sure';
+    case 'time_trap':
+      return 'fifty_fifty';
+    case 'lack_of_knowledge':
+    default:
+      return 'untagged';
+  }
 }
 
 export function getDailyDoubtStatus(
@@ -469,6 +483,89 @@ export async function saveMistakesToErrorNotebook(params: {
   return candidates.length;
 }
 
+export async function upsertPostTestQuestionToErrorNotebook(params: {
+  uid: string;
+  examName: string;
+  testTitle: string;
+  solution: GradedSolution;
+  revisionTag: RevisionTag;
+}): Promise<void> {
+  const docId = sanitizeDocId(params.solution.id);
+  const path = `users/${params.uid}/errorNotebook/${docId}`;
+  const ref = doc(db, 'users', params.uid, 'errorNotebook', docId);
+  const lastOutcome: ErrorNotebookEntry['lastOutcome'] =
+    params.solution.outcome === 'incorrect'
+      ? 'incorrect'
+      : params.solution.outcome === 'skipped'
+      ? 'skipped'
+      : 'guess_correct';
+  const confidenceTag = revisionTagToConfidenceTag(params.revisionTag);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        examTag: deriveUpscExamTag(params.examName),
+        testTitle: (params.testTitle || 'Mock Test').slice(0, 140),
+        confidenceTag,
+        mastered: false,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    const opts = params.solution.options
+      .slice(0, 4)
+      .map((o) => String(o || 'Option').slice(0, 450));
+    while (opts.length < 4) opts.push('N/A');
+
+    await setDoc(ref, {
+      id: docId,
+      questionId: params.solution.id.slice(0, 96),
+      examTag: deriveUpscExamTag(params.examName),
+      topic: (params.solution.topic || 'General Studies').slice(0, 80),
+      testTitle: (params.testTitle || 'Mock Test').slice(0, 140),
+      prompt: params.solution.prompt.slice(0, 1800),
+      ...(Array.isArray(params.solution.statements) && params.solution.statements.length > 0
+        ? { statements: params.solution.statements.slice(0, 5).map((st) => st.slice(0, 350)) }
+        : {}),
+      options: opts,
+      correctIndex: Math.min(3, Math.max(0, params.solution.correctIndex)),
+      explanation: (
+        params.solution.explanation || 'Review standard reference notes.'
+      ).slice(0, 1800),
+      ...(params.solution.shortcutTip
+        ? { shortcutTip: params.solution.shortcutTip.slice(0, 400) }
+        : {}),
+      confidenceTag,
+      wrongCount: 1,
+      lastOutcome,
+      mastered: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function updateErrorNotebookRevisionTag(
+  uid: string,
+  entryId: string,
+  revisionTag: RevisionTag
+): Promise<void> {
+  const cleanId = sanitizeDocId(entryId);
+  const path = `users/${uid}/errorNotebook/${cleanId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'errorNotebook', cleanId), {
+      confidenceTag: revisionTagToConfidenceTag(revisionTag),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 export function subscribeToErrorNotebook(
   uid: string,
   onData: (entries: ErrorNotebookEntry[]) => void,
@@ -477,7 +574,7 @@ export function subscribeToErrorNotebook(
   const q = query(
     collection(db, 'users', uid, 'errorNotebook'),
     orderBy('updatedAt', 'desc'),
-    limit(100)
+    limit(150)
   );
   return onSnapshot(
     q,
@@ -500,15 +597,25 @@ export async function setErrorNotebookMastered(
   mastered: boolean
 ): Promise<void> {
   const cleanId = sanitizeDocId(entryId);
-  await updateDoc(doc(db, 'users', uid, 'errorNotebook', cleanId), {
-    mastered,
-    updatedAt: serverTimestamp(),
-  });
+  const path = `users/${uid}/errorNotebook/${cleanId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'errorNotebook', cleanId), {
+      mastered,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
 }
 
 export async function deleteErrorNotebookEntry(uid: string, entryId: string): Promise<void> {
   const cleanId = sanitizeDocId(entryId);
-  await deleteDoc(doc(db, 'users', uid, 'errorNotebook', cleanId));
+  const path = `users/${uid}/errorNotebook/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'errorNotebook', cleanId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
 }
 
 export async function fetchMistakeTwins(params: {

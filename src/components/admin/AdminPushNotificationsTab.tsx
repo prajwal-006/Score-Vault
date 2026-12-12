@@ -15,8 +15,12 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  cleanupExpiredNotificationsViaApi,
   deleteAdminPushNotification,
   fetchVapidPublicKey,
+  isNotificationWithinRetention,
+  MAX_NOTIFICATION_RETENTION_MONTHS,
+  purgeExpiredPushNotifications,
   sendAdminPushNotification,
   setAdminPushNotificationActive,
   subscribeToAdminNotifications,
@@ -89,6 +93,7 @@ export function AdminPushNotificationsTab({ onNotify }: AdminPushNotificationsTa
   const [ttlSeconds, setTtlSeconds] = useState<number>(86400);
   const [sendPhonePush, setSendPhonePush] = useState(true);
   const [sending, setSending] = useState(false);
+  const [cleaningExpired, setCleaningExpired] = useState(false);
 
   useEffect(() => {
     const unsubSubs = subscribeToAdminPushSubscriptions(
@@ -103,11 +108,52 @@ export function AdminPushNotificationsTab({ onNotify }: AdminPushNotificationsTa
       .then((res) => setConfiguredViaEnv(res.configuredViaEnv))
       .catch(() => setConfiguredViaEnv(null));
 
+    // Auto-purge notifications older than 3 months from Firebase to reduce storage cost
+    void cleanupExpiredNotificationsViaApi()
+      .catch(() => purgeExpiredPushNotifications().catch(() => 0))
+      .then((deletedCount) => {
+        if (deletedCount > 0) {
+          onNotify(
+            `Auto-deleted ${deletedCount} expired notification${deletedCount === 1 ? '' : 's'} older than ${MAX_NOTIFICATION_RETENTION_MONTHS} months from Firebase.`,
+            'success'
+          );
+        }
+      });
+
     return () => {
       unsubSubs();
       unsubNotifs();
     };
-  }, []);
+  }, [onNotify]);
+
+  const expiredNotificationsCount = useMemo(
+    () => notifications.filter((n) => !isNotificationWithinRetention(n.createdAt)).length,
+    [notifications]
+  );
+
+  const handleCleanupExpired = async () => {
+    setCleaningExpired(true);
+    try {
+      const deleted = await cleanupExpiredNotificationsViaApi().catch(() =>
+        purgeExpiredPushNotifications()
+      );
+      if (deleted > 0) {
+        onNotify(
+          `Permanently deleted ${deleted} notification${deleted === 1 ? '' : 's'} older than ${MAX_NOTIFICATION_RETENTION_MONTHS} months.`,
+          'success'
+        );
+      } else {
+        onNotify(
+          `All stored notifications are within the ${MAX_NOTIFICATION_RETENTION_MONTHS}-month retention limit.`,
+          'success'
+        );
+      }
+    } catch {
+      onNotify('Could not clean up expired notifications right now.', 'error');
+    } finally {
+      setCleaningExpired(false);
+    }
+  };
 
   const stats = useMemo(() => {
     const activeSubs = subscriptions.filter((s) => s.isActive);
@@ -393,11 +439,27 @@ export function AdminPushNotificationsTab({ onNotify }: AdminPushNotificationsTa
 
       {/* Sent Notifications History */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <h3 className="text-sm font-extrabold text-[#0F172A] dark:text-white flex items-center gap-2">
-            <Bell className="w-4 h-4 text-[#EAB308]" />
-            Recent Sent Notifications ({notifications.length})
-          </h3>
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-extrabold text-[#0F172A] dark:text-white flex items-center gap-2">
+              <Bell className="w-4 h-4 text-[#EAB308]" />
+              Recent Sent Notifications ({notifications.length})
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              Notifications are kept in Firebase for up to {MAX_NOTIFICATION_RETENTION_MONTHS} months, then permanently auto-deleted.
+            </p>
+          </div>
+          {expiredNotificationsCount > 0 && (
+            <button
+              type="button"
+              disabled={cleaningExpired}
+              onClick={() => void handleCleanupExpired()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 dark:bg-red-500/10 dark:hover:bg-red-500/20 text-xs font-bold text-red-700 dark:text-red-300 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+            >
+              {cleaningExpired ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+              Purge {expiredNotificationsCount} Expired (&gt;{MAX_NOTIFICATION_RETENTION_MONTHS}mo)
+            </button>
+          )}
         </div>
 
         {notifications.length === 0 ? (

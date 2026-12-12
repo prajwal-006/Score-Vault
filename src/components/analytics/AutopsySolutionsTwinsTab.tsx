@@ -1,19 +1,37 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  Bookmark,
   CheckCircle2,
   Clock,
   Loader2,
   Sparkles,
+  Trash2,
   XCircle,
 } from 'lucide-react';
-import { fetchMistakeTwins } from '../../lib/errorNotebookService';
+import {
+  deleteErrorNotebookEntry,
+  fetchMistakeTwins,
+  upsertPostTestQuestionToErrorNotebook,
+} from '../../lib/errorNotebookService';
+import {
+  deriveSmartRevisionTag,
+  loadStudyVault,
+  removeVaultQuestion,
+  REVISION_TAG_META,
+  setSolutionRevisionTagInVault,
+  toggleBookmarkSolutionInVault,
+  type SavedVaultQuestion,
+} from '../../lib/studyVault';
 import type {
   GradedResult,
   MistakeTwinQuestion,
+  MockTest,
+  RevisionTag,
   UserProfile,
 } from '../../types/platform';
 
 interface AutopsySolutionsTwinsTabProps {
+  test?: MockTest;
   result: GradedResult;
   examName: string;
   testTitle?: string;
@@ -27,17 +45,55 @@ interface AutopsySolutionsTwinsTabProps {
 
 const LETTERS = ['A', 'B', 'C', 'D'] as const;
 
+const TAG_ORDER: RevisionTag[] = [
+  'wild_guess',
+  'lack_of_knowledge',
+  'silly_mistake',
+  'time_trap',
+  'important',
+];
+
 export default function AutopsySolutionsTwinsTab({
+  test,
   result,
   examName,
+  testTitle,
+  userId,
   isGuest,
   onSignInToSave,
 }: AutopsySolutionsTwinsTabProps) {
   const [filter, setFilter] = useState<'all' | 'incorrect' | 'guess' | 'skipped' | 'correct'>('all');
+  const [vaultItems, setVaultItems] = useState<SavedVaultQuestion[]>(() => loadStudyVault(userId));
   const [twinsByQuestionId, setTwinsByQuestionId] = useState<Record<string, MistakeTwinQuestion[]>>({});
   const [loadingTwinId, setLoadingTwinId] = useState<string | null>(null);
   const [twinErrorById, setTwinErrorById] = useState<Record<string, string>>({});
   const [twinPicks, setTwinPicks] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    setVaultItems(loadStudyVault(userId));
+  }, [userId]);
+
+  const vaultById = useMemo(
+    () => new Map<string, SavedVaultQuestion>(vaultItems.map((item) => [item.id, item])),
+    [vaultItems]
+  );
+
+  const resolvedTest: MockTest = useMemo(
+    () =>
+      test ?? {
+        id: result.attemptId || `test_${Date.now()}`,
+        examId: 'exam_general',
+        title: testTitle || 'Mock Test',
+        durationMinutes: 60,
+        marksPerQuestion: 2,
+        negativeMarks: result.negativeMarks ?? 0.66,
+        expectedCutoff: result.expectedCutoff ?? 90,
+        orderIndex: 0,
+        isPublished: true,
+        isFreeSample: true,
+      },
+    [test, result.attemptId, result.negativeMarks, result.expectedCutoff, testTitle]
+  );
 
   const filteredSolutions = useMemo(() => {
     return result.solutions.filter((s) => {
@@ -48,6 +104,71 @@ export default function AutopsySolutionsTwinsTab({
       return true;
     });
   }, [result.solutions, filter]);
+
+  const handleToggleBookmark = (sol: GradedResult['solutions'][number]) => {
+    const existing = vaultById.get(sol.id);
+    const activeTag =
+      existing?.revisionTag ??
+      deriveSmartRevisionTag({
+        outcome: sol.outcome,
+        confidenceTag: sol.confidenceTag,
+        timeSpentSeconds: sol.timeSpentSeconds,
+      });
+    const nextVault = toggleBookmarkSolutionInVault({
+      uid: userId,
+      test: resolvedTest,
+      examName,
+      solution: sol,
+      revisionTag: activeTag,
+    });
+    setVaultItems(nextVault);
+
+    if (userId) {
+      const stillInVault = nextVault.some((v) => v.id === sol.id);
+      if (stillInVault) {
+        void upsertPostTestQuestionToErrorNotebook({
+          uid: userId,
+          examName,
+          testTitle: resolvedTest.title,
+          solution: sol,
+          revisionTag: activeTag,
+        }).catch(() => undefined);
+      } else {
+        void deleteErrorNotebookEntry(userId, sol.id).catch(() => undefined);
+      }
+    }
+  };
+
+  const handleSelectRevisionTag = (
+    sol: GradedResult['solutions'][number],
+    revisionTag: RevisionTag
+  ) => {
+    const nextVault = setSolutionRevisionTagInVault({
+      uid: userId,
+      test: resolvedTest,
+      examName,
+      solution: sol,
+      revisionTag,
+    });
+    setVaultItems(nextVault);
+
+    if (userId) {
+      void upsertPostTestQuestionToErrorNotebook({
+        uid: userId,
+        examName,
+        testTitle: resolvedTest.title,
+        solution: sol,
+        revisionTag,
+      }).catch(() => undefined);
+    }
+  };
+
+  const handleRemoveFromRevision = (solId: string) => {
+    setVaultItems(removeVaultQuestion(userId, solId));
+    if (userId) {
+      void deleteErrorNotebookEntry(userId, solId).catch(() => undefined);
+    }
+  };
 
   const handleGenerateTwins = async (sol: GradedResult['solutions'][number]) => {
     if (isGuest) {
@@ -96,7 +217,7 @@ export default function AutopsySolutionsTwinsTab({
               key={tab.id}
               type="button"
               onClick={() => setFilter(tab.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 filter === tab.id
                   ? 'bg-[#0F172A] text-[#FACC15] dark:bg-[#FACC15] dark:text-[#0F172A]'
                   : 'text-slate-600 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
@@ -106,6 +227,9 @@ export default function AutopsySolutionsTwinsTab({
             </button>
           ))}
         </div>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Bookmark or classify any question below to organize it inside Revision by Exam &amp; Test.
+        </p>
       </div>
 
       {/* Solution Cards */}
@@ -114,6 +238,10 @@ export default function AutopsySolutionsTwinsTab({
           const twins = twinsByQuestionId[sol.id];
           const isLoadingTwins = loadingTwinId === sol.id;
           const twinErr = twinErrorById[sol.id];
+          const savedItem = vaultById.get(sol.id);
+          const isSaved = Boolean(savedItem);
+          const isBookmarked = Boolean(savedItem?.isBookmarked);
+          const activeTag = savedItem?.revisionTag;
 
           return (
             <article
@@ -145,7 +273,8 @@ export default function AutopsySolutionsTwinsTab({
                       : 'Skipped'}
                   </span>
                   {sol.confidenceTag && (
-                    <span className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      ·{' '}
                       {sol.confidenceTag === 'sure'
                         ? '100% Sure'
                         : sol.confidenceTag === 'fifty_fifty'
@@ -159,13 +288,38 @@ export default function AutopsySolutionsTwinsTab({
                   </span>
                 </div>
 
-                {/* Mistake-Twin Action */}
+                {/* Bookmark, Remove & Mistake-Twin Actions */}
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleBookmark(sol)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      isBookmarked
+                        ? 'border-amber-400 bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-[#FACC15]'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-amber-400'
+                    }`}
+                  >
+                    <Bookmark className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-current' : ''}`} />
+                    {isBookmarked ? 'Bookmarked' : 'Save to Revision'}
+                  </button>
+
+                  {isSaved && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveFromRevision(sol.id)}
+                      title="Delete from Revision Vault"
+                      aria-label="Delete from Revision Vault"
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-red-600 hover:border-red-300 dark:hover:border-red-500/40 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     disabled={isLoadingTwins}
                     onClick={() => void handleGenerateTwins(sol)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-60"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
                   >
                     {isLoadingTwins ? (
                       <>
@@ -222,8 +376,34 @@ export default function AutopsySolutionsTwinsTab({
               </div>
 
               <div className="p-3.5 rounded-xl bg-[#FAF8F5] dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                <strong className="text-[#0F172A] dark:text-white">UPSC Explanation:</strong>{' '}
+                <strong className="text-[#0F172A] dark:text-white">Explanation:</strong>{' '}
                 {sol.explanation}
+              </div>
+
+              {/* Post-Test Revision Classification Strip */}
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">
+                  Classify for Revision:
+                </span>
+                {TAG_ORDER.map((tagKey) => {
+                  const isSelected = activeTag === tagKey;
+                  const meta = REVISION_TAG_META[tagKey];
+                  return (
+                    <button
+                      key={tagKey}
+                      type="button"
+                      onClick={() => handleSelectRevisionTag(sol, tagKey)}
+                      title={meta.description}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        isSelected
+                          ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] border-[#0F172A] dark:border-[#FACC15]'
+                          : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-amber-400'
+                      }`}
+                    >
+                      {meta.shortLabel}
+                    </button>
+                  );
+                })}
               </div>
 
               {twinErr && (

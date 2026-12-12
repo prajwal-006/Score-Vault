@@ -5,26 +5,117 @@ import type {
   GradedResult,
   GradedSolution,
   MockTest,
+  RevisionTag,
 } from '../types/platform';
 
 export interface SavedVaultQuestion {
   id: string;
   testId: string;
   testTitle: string;
+  testNumber?: number | null;
   examId: string;
   examName: string;
   topic: string;
   prompt: string;
+  statements?: string[];
   options: [string, string, string, string];
   correctIndex: number;
   lastSelectedOption: number | null;
   explanation: string;
+  shortcutTip?: string;
   source: 'mistake' | 'bookmark';
+  revisionTag?: RevisionTag;
+  confidenceTag?: ConfidenceTag;
+  timeSpentSeconds?: number;
   isBookmarked: boolean;
   isMistake: boolean;
   mastered: boolean;
+  reviewCount?: number;
+  nextReviewAt?: number;
   note?: string;
   savedAt: number;
+}
+
+export const REVISION_TAG_META: Record<
+  RevisionTag,
+  { label: string; shortLabel: string; description: string }
+> = {
+  wild_guess: {
+    label: 'Wild Guess',
+    shortLabel: 'Wild Guess',
+    description: 'Guessed blindly or risked negative marks without elimination.',
+  },
+  lack_of_knowledge: {
+    label: 'Lack of Knowledge',
+    shortLabel: 'Knowledge Gap',
+    description: 'Concept, fact, or formula was unfamiliar or forgotten.',
+  },
+  silly_mistake: {
+    label: 'Silly Mistake',
+    shortLabel: 'Silly Mistake',
+    description: 'Knew the concept but misread "NOT", units, or marked wrong option.',
+  },
+  time_trap: {
+    label: 'Time Trap',
+    shortLabel: 'Time Trap',
+    description: 'Spent 90s+ getting stuck on length or calculation.',
+  },
+  important: {
+    label: 'Key Concept',
+    shortLabel: 'Key Concept',
+    description: 'High-yield question worth revisiting before the exam.',
+  },
+};
+
+export function extractTestNumberAndLabel(testTitle: string): {
+  testNumber: number | null;
+  testLabel: string;
+} {
+  const cleanTitle = (testTitle || 'Mock Test').trim();
+  const match =
+    cleanTitle.match(/(?:mock\s*test|full\s*length\s*test|test|mock|paper|set)\s*#?\s*(\d{1,3})\b/i) ||
+    cleanTitle.match(/#\s*(\d{1,3})\b/);
+  if (match && match[1]) {
+    const num = Number.parseInt(match[1], 10);
+    if (Number.isFinite(num) && num > 0) {
+      return {
+        testNumber: num,
+        testLabel: `Test #${num} · ${cleanTitle}`,
+      };
+    }
+  }
+  return {
+    testNumber: null,
+    testLabel: cleanTitle,
+  };
+}
+
+export function deriveSmartRevisionTag(params: {
+  outcome: 'correct' | 'incorrect' | 'skipped';
+  confidenceTag?: ConfidenceTag | string;
+  timeSpentSeconds?: number;
+}): RevisionTag {
+  if (params.confidenceTag === 'guess') return 'wild_guess';
+  if ((params.timeSpentSeconds ?? 0) >= 90 && params.outcome !== 'correct') {
+    return 'time_trap';
+  }
+  if (params.confidenceTag === 'sure' && params.outcome === 'incorrect') {
+    return 'silly_mistake';
+  }
+  if (params.outcome === 'incorrect' || params.outcome === 'skipped') {
+    return 'lack_of_knowledge';
+  }
+  return 'important';
+}
+
+export function computeNextReviewAt(reviewCount: number, mastered: boolean, now = Date.now()): number {
+  const DAY = 24 * 60 * 60 * 1000;
+  if (mastered) return now + 21 * DAY;
+  if (reviewCount <= 0) return now;
+  if (reviewCount === 1) return now + 1 * DAY;
+  if (reviewCount === 2) return now + 3 * DAY;
+  if (reviewCount === 3) return now + 7 * DAY;
+  return now + 14 * DAY;
 }
 
 export interface ExamSessionDraft {
@@ -184,29 +275,46 @@ export function recordResultToStudyVault(params: {
   const byId = new Map<string, SavedVaultQuestion>(existing.map((item) => [item.id, item]));
   const bookmarkedSet = new Set(params.bookmarkedQuestionIds ?? []);
   const now = Date.now();
+  const { testNumber } = extractTestNumberAndLabel(params.test.title);
 
   params.result.solutions.forEach((sol) => {
     const isWrong = sol.outcome === 'incorrect';
+    const isWildGuess = sol.confidenceTag === 'guess';
+    const isTimeTrap = sol.timeSpentSeconds >= 90 && sol.outcome !== 'correct';
     const isBookmarked = bookmarkedSet.has(sol.id);
     const prev = byId.get(sol.id);
 
-    if (isWrong || isBookmarked || prev) {
+    if (isWrong || isWildGuess || isTimeTrap || isBookmarked || prev) {
+      const smartTag = deriveSmartRevisionTag({
+        outcome: sol.outcome,
+        confidenceTag: sol.confidenceTag,
+        timeSpentSeconds: sol.timeSpentSeconds,
+      });
+      const shouldResetMastery = isWrong || isWildGuess;
       byId.set(sol.id, {
         id: sol.id,
         testId: params.test.id,
         testTitle: params.test.title,
+        testNumber,
         examId: params.test.examId,
         examName: params.examName,
         topic: sol.topic,
         prompt: sol.prompt,
+        statements: sol.statements,
         options: sol.options,
         correctIndex: sol.correctIndex,
         lastSelectedOption: sol.selectedOption,
         explanation: sol.explanation,
-        source: isWrong ? 'mistake' : prev?.source ?? 'bookmark',
+        shortcutTip: sol.shortcutTip,
+        source: isWrong || isWildGuess ? 'mistake' : prev?.source ?? 'bookmark',
+        revisionTag: isWrong || !prev?.revisionTag ? smartTag : prev.revisionTag,
+        confidenceTag: sol.confidenceTag,
+        timeSpentSeconds: sol.timeSpentSeconds,
         isBookmarked: isBookmarked || Boolean(prev?.isBookmarked),
-        isMistake: isWrong || Boolean(prev?.isMistake),
-        mastered: isWrong ? false : sol.outcome === 'correct' ? true : Boolean(prev?.mastered),
+        isMistake: isWrong || isWildGuess || Boolean(prev?.isMistake),
+        mastered: shouldResetMastery ? false : sol.outcome === 'correct' ? true : Boolean(prev?.mastered),
+        reviewCount: prev?.reviewCount ?? 0,
+        nextReviewAt: shouldResetMastery ? now : prev?.nextReviewAt ?? now,
         note: prev?.note,
         savedAt: now,
       });
@@ -223,10 +331,13 @@ export function toggleBookmarkSolutionInVault(params: {
   test: MockTest;
   examName: string;
   solution: GradedSolution;
+  revisionTag?: RevisionTag;
 }): SavedVaultQuestion[] {
   const existing = loadStudyVault(params.uid);
   const byId = new Map<string, SavedVaultQuestion>(existing.map((item) => [item.id, item]));
   const prev = byId.get(params.solution.id);
+  const { testNumber } = extractTestNumberAndLabel(params.test.title);
+  const now = Date.now();
 
   if (prev) {
     const nextBookmarked = !prev.isBookmarked;
@@ -236,27 +347,104 @@ export function toggleBookmarkSolutionInVault(params: {
       byId.set(params.solution.id, {
         ...prev,
         isBookmarked: nextBookmarked,
-        savedAt: Date.now(),
+        revisionTag: params.revisionTag ?? prev.revisionTag,
+        savedAt: now,
       });
     }
+  } else {
+    const smartTag =
+      params.revisionTag ??
+      deriveSmartRevisionTag({
+        outcome: params.solution.outcome,
+        confidenceTag: params.solution.confidenceTag,
+        timeSpentSeconds: params.solution.timeSpentSeconds,
+      });
+    byId.set(params.solution.id, {
+      id: params.solution.id,
+      testId: params.test.id,
+      testTitle: params.test.title,
+      testNumber,
+      examId: params.test.examId,
+      examName: params.examName,
+      topic: params.solution.topic,
+      prompt: params.solution.prompt,
+      statements: params.solution.statements,
+      options: params.solution.options,
+      correctIndex: params.solution.correctIndex,
+      lastSelectedOption: params.solution.selectedOption,
+      explanation: params.solution.explanation,
+      shortcutTip: params.solution.shortcutTip,
+      source: 'bookmark',
+      revisionTag: smartTag,
+      confidenceTag: params.solution.confidenceTag,
+      timeSpentSeconds: params.solution.timeSpentSeconds,
+      isBookmarked: true,
+      isMistake: params.solution.outcome === 'incorrect' || params.solution.confidenceTag === 'guess',
+      mastered: false,
+      reviewCount: 0,
+      nextReviewAt: now,
+      savedAt: now,
+    });
+  }
+
+  const nextList = Array.from(byId.values()).sort((a, b) => b.savedAt - a.savedAt);
+  saveStudyVault(params.uid, nextList);
+  return nextList;
+}
+
+export function setSolutionRevisionTagInVault(params: {
+  uid: string | null | undefined;
+  test: MockTest;
+  examName: string;
+  solution: GradedSolution;
+  revisionTag: RevisionTag;
+}): SavedVaultQuestion[] {
+  const existing = loadStudyVault(params.uid);
+  const byId = new Map<string, SavedVaultQuestion>(existing.map((item) => [item.id, item]));
+  const prev = byId.get(params.solution.id);
+  const { testNumber } = extractTestNumberAndLabel(params.test.title);
+  const now = Date.now();
+
+  if (prev) {
+    byId.set(params.solution.id, {
+      ...prev,
+      revisionTag: params.revisionTag,
+      isBookmarked: prev.isBookmarked || params.revisionTag === 'important',
+      isMistake:
+        prev.isMistake ||
+        params.revisionTag === 'wild_guess' ||
+        params.revisionTag === 'lack_of_knowledge' ||
+        params.revisionTag === 'silly_mistake' ||
+        params.revisionTag === 'time_trap',
+      mastered: false,
+      savedAt: now,
+    });
   } else {
     byId.set(params.solution.id, {
       id: params.solution.id,
       testId: params.test.id,
       testTitle: params.test.title,
+      testNumber,
       examId: params.test.examId,
       examName: params.examName,
       topic: params.solution.topic,
       prompt: params.solution.prompt,
+      statements: params.solution.statements,
       options: params.solution.options,
       correctIndex: params.solution.correctIndex,
       lastSelectedOption: params.solution.selectedOption,
       explanation: params.solution.explanation,
-      source: 'bookmark',
+      shortcutTip: params.solution.shortcutTip,
+      source: params.revisionTag === 'important' ? 'bookmark' : 'mistake',
+      revisionTag: params.revisionTag,
+      confidenceTag: params.solution.confidenceTag,
+      timeSpentSeconds: params.solution.timeSpentSeconds,
       isBookmarked: true,
-      isMistake: params.solution.outcome === 'incorrect',
-      mastered: params.solution.outcome === 'correct',
-      savedAt: Date.now(),
+      isMistake: params.revisionTag !== 'important',
+      mastered: false,
+      reviewCount: 0,
+      nextReviewAt: now,
+      savedAt: now,
     });
   }
 
@@ -276,33 +464,47 @@ export function saveSolutionNoteToVault(params: {
   const byId = new Map<string, SavedVaultQuestion>(existing.map((item) => [item.id, item]));
   const prev = byId.get(params.solution.id);
   const trimmed = params.note.trim();
+  const { testNumber } = extractTestNumberAndLabel(params.test.title);
+  const now = Date.now();
 
   if (prev) {
     byId.set(params.solution.id, {
       ...prev,
       note: trimmed || undefined,
       isBookmarked: trimmed ? true : prev.isBookmarked,
-      savedAt: Date.now(),
+      savedAt: now,
     });
   } else if (trimmed) {
     byId.set(params.solution.id, {
       id: params.solution.id,
       testId: params.test.id,
       testTitle: params.test.title,
+      testNumber,
       examId: params.test.examId,
       examName: params.examName,
       topic: params.solution.topic,
       prompt: params.solution.prompt,
+      statements: params.solution.statements,
       options: params.solution.options,
       correctIndex: params.solution.correctIndex,
       lastSelectedOption: params.solution.selectedOption,
       explanation: params.solution.explanation,
+      shortcutTip: params.solution.shortcutTip,
       source: 'bookmark',
+      revisionTag: deriveSmartRevisionTag({
+        outcome: params.solution.outcome,
+        confidenceTag: params.solution.confidenceTag,
+        timeSpentSeconds: params.solution.timeSpentSeconds,
+      }),
+      confidenceTag: params.solution.confidenceTag,
+      timeSpentSeconds: params.solution.timeSpentSeconds,
       isBookmarked: true,
       isMistake: params.solution.outcome === 'incorrect',
       mastered: params.solution.outcome === 'correct',
+      reviewCount: 0,
+      nextReviewAt: now,
       note: trimmed,
-      savedAt: Date.now(),
+      savedAt: now,
     });
   }
 
@@ -311,15 +513,91 @@ export function saveSolutionNoteToVault(params: {
   return nextList;
 }
 
+export function upsertCloudOverlayInVault(
+  uid: string | null | undefined,
+  overlay: SavedVaultQuestion
+): SavedVaultQuestion[] {
+  const existing = loadStudyVault(uid);
+  const byId = new Map<string, SavedVaultQuestion>(existing.map((item) => [item.id, item]));
+  byId.set(overlay.id, overlay);
+  const next = Array.from(byId.values()).sort((a, b) => b.savedAt - a.savedAt);
+  saveStudyVault(uid, next);
+  return next;
+}
+
 export function updateVaultQuestionNote(
   uid: string | null | undefined,
   questionId: string,
-  note: string
+  note: string,
+  fallback?: Omit<SavedVaultQuestion, 'savedAt'>
 ): SavedVaultQuestion[] {
   const trimmed = note.trim();
-  const list = loadStudyVault(uid).map((item) =>
-    item.id === questionId ? { ...item, note: trimmed || undefined, savedAt: Date.now() } : item
-  );
+  const existing = loadStudyVault(uid);
+  const has = existing.some((item) => item.id === questionId);
+  const now = Date.now();
+  const list = has
+    ? existing.map((item) =>
+        item.id === questionId ? { ...item, note: trimmed || undefined, savedAt: now } : item
+      )
+    : fallback
+    ? [{ ...fallback, note: trimmed || undefined, savedAt: now }, ...existing]
+    : existing;
+  saveStudyVault(uid, list);
+  return list;
+}
+
+export function updateVaultQuestionRevisionTag(
+  uid: string | null | undefined,
+  questionId: string,
+  revisionTag: RevisionTag,
+  fallback?: Omit<SavedVaultQuestion, 'savedAt'>
+): SavedVaultQuestion[] {
+  const existing = loadStudyVault(uid);
+  const has = existing.some((item) => item.id === questionId);
+  const now = Date.now();
+  const list = has
+    ? existing.map((item) =>
+        item.id === questionId
+          ? {
+              ...item,
+              revisionTag,
+              isBookmarked: item.isBookmarked || revisionTag === 'important',
+              savedAt: now,
+            }
+          : item
+      )
+    : fallback
+    ? [
+        {
+          ...fallback,
+          revisionTag,
+          isBookmarked: fallback.isBookmarked || revisionTag === 'important',
+          savedAt: now,
+        },
+        ...existing,
+      ]
+    : existing;
+  saveStudyVault(uid, list);
+  return list;
+}
+
+export function toggleVaultQuestionBookmark(
+  uid: string | null | undefined,
+  questionId: string,
+  fallback?: Omit<SavedVaultQuestion, 'savedAt'>
+): SavedVaultQuestion[] {
+  const existing = loadStudyVault(uid);
+  const has = existing.some((item) => item.id === questionId);
+  const now = Date.now();
+  const list = has
+    ? existing.map((item) =>
+        item.id === questionId
+          ? { ...item, isBookmarked: !item.isBookmarked, savedAt: now }
+          : item
+      )
+    : fallback
+    ? [{ ...fallback, isBookmarked: !fallback.isBookmarked, savedAt: now }, ...existing]
+    : existing;
   saveStudyVault(uid, list);
   return list;
 }
@@ -327,11 +605,70 @@ export function updateVaultQuestionNote(
 export function markVaultQuestionMastered(
   uid: string | null | undefined,
   questionId: string,
-  mastered: boolean
+  mastered: boolean,
+  fallback?: Omit<SavedVaultQuestion, 'savedAt'>
 ): SavedVaultQuestion[] {
-  const list = loadStudyVault(uid).map((item) =>
-    item.id === questionId ? { ...item, mastered, savedAt: Date.now() } : item
-  );
+  const existing = loadStudyVault(uid);
+  const has = existing.some((item) => item.id === questionId);
+  const now = Date.now();
+  const list = has
+    ? existing.map((item) => {
+        if (item.id !== questionId) return item;
+        const nextCount = (item.reviewCount ?? 0) + 1;
+        return {
+          ...item,
+          mastered,
+          reviewCount: nextCount,
+          nextReviewAt: computeNextReviewAt(nextCount, mastered, now),
+          savedAt: now,
+        };
+      })
+    : fallback
+    ? [
+        {
+          ...fallback,
+          mastered,
+          reviewCount: 1,
+          nextReviewAt: computeNextReviewAt(1, mastered, now),
+          savedAt: now,
+        },
+        ...existing,
+      ]
+    : existing;
+  saveStudyVault(uid, list);
+  return list;
+}
+
+export function markVaultQuestionReviewed(
+  uid: string | null | undefined,
+  questionId: string,
+  fallback?: Omit<SavedVaultQuestion, 'savedAt'>
+): SavedVaultQuestion[] {
+  const existing = loadStudyVault(uid);
+  const has = existing.some((item) => item.id === questionId);
+  const now = Date.now();
+  const list = has
+    ? existing.map((item) => {
+        if (item.id !== questionId) return item;
+        const nextCount = (item.reviewCount ?? 0) + 1;
+        return {
+          ...item,
+          reviewCount: nextCount,
+          nextReviewAt: computeNextReviewAt(nextCount, Boolean(item.mastered), now),
+          savedAt: now,
+        };
+      })
+    : fallback
+    ? [
+        {
+          ...fallback,
+          reviewCount: 1,
+          nextReviewAt: computeNextReviewAt(1, Boolean(fallback.mastered), now),
+          savedAt: now,
+        },
+        ...existing,
+      ]
+    : existing;
   saveStudyVault(uid, list);
   return list;
 }

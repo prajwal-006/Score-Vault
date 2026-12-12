@@ -285,6 +285,7 @@ export function ResultAnalysisDashboard({
         {activeTab === 'traps' && <AutopsyTimeTrapsTab result={result} />}
         {activeTab === 'solutions' && (
           <AutopsySolutionsTwinsTab
+            test={test}
             result={result}
             examName={examName}
             testTitle={test.title}
