@@ -1,6 +1,7 @@
 import type { User } from 'firebase/auth';
 import type { ResolvedResumeTarget } from '../lib/sessionRestore';
 import type {
+  ActiveRecallGame,
   Exam,
   ExamMode,
   MockTest,
@@ -19,6 +20,7 @@ interface HomePageProps {
   legacyTests?: MockTest[];
   legacyExams?: Exam[];
   scheduledTests?: ScheduledTestEvent[];
+  activeRecallGames?: ActiveRecallGame[];
   userAttempts: TestAttempt[];
   userPasses: PassPurchase[];
   resumeTarget?: ResolvedResumeTarget | null;
@@ -39,6 +41,7 @@ interface HomePageProps {
   onDismissResumeTarget?: () => void;
   onNavigatePasses: () => void;
   onSeedUpscTree: () => void;
+  onNotify?: (message: string, tone?: 'success' | 'error') => void;
 }
 
 export function HomePage({
@@ -47,9 +50,11 @@ export function HomePage({
   legacyTests = [],
   legacyExams = [],
   scheduledTests = [],
+  activeRecallGames = [],
   userAttempts,
   userPasses,
   loading,
+  user,
   profile,
   isAdmin,
   seeding,
@@ -63,6 +68,7 @@ export function HomePage({
   onEditHomeSettings,
   onNavigatePasses,
   onSeedUpscTree,
+  onNotify,
 }: HomePageProps) {
   return (
     <div className="min-h-[calc(100vh-4rem)] bg-[#FFFDF7] dark:bg-[#0B1120] transition-colors">
@@ -72,6 +78,8 @@ export function HomePage({
         legacyTests={legacyTests}
         legacyExams={legacyExams}
         scheduledTests={scheduledTests}
+        activeRecallGames={activeRecallGames}
+        userId={user?.uid ?? null}
         loading={loading}
         userAttempts={userAttempts}
         userPasses={userPasses}
@@ -88,6 +96,7 @@ export function HomePage({
         onEditHomeSettings={onEditHomeSettings}
         onUnlockPass={onNavigatePasses}
         onSeedUpscTree={onSeedUpscTree}
+        onNotify={onNotify}
       />
     </div>
   );

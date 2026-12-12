@@ -1,10 +1,10 @@
 import {
-  BarChart3,
   Bell,
   BookOpen,
-  CalendarCheck,
+  Brain,
   Menu,
   Ticket,
+  TrendingUp,
 } from 'lucide-react';
 import {
   hasActivePass,
@@ -26,7 +26,7 @@ interface MobileBottomNavProps {
 /**
  * Thumb-zone Bottom Navigation Bar for Phone & Tablet (< lg).
  * Keeps every primary section 1 tap away while leaving full access to
- * AI Doubt Solver, Revision Notebook, Leaderboard, Refer & Earn, Admin,
+ * AI Doubt Solver, Revision Notebook, Refer & Earn, Admin,
  * Profile & Settings inside the slide-over drawer.
  */
 export function MobileBottomNav({
@@ -39,16 +39,13 @@ export function MobileBottomNav({
   onOpenDrawer,
 }: MobileBottomNavProps) {
   const hasCourseAccess = isAdmin || hasActivePass(profile);
-  const calendarEnabled = siteSettings.calendarEnabled !== false;
   const passesEnabled = siteSettings.passesEnabled !== false;
 
   const isExamsActive =
     route.view === 'home' || route.view === 'exam' || route.view === 'analysis';
-  const isCalendarActive = route.view === 'planner';
+  const isRecallActive = route.view === 'active_recall';
+  const isProgressActive = route.view === 'progress' || route.view === 'history';
   const isNotifActive = route.view === 'notifications';
-  const isFourthActive = hasCourseAccess
-    ? route.view === 'history'
-    : route.view === 'passes';
 
   const items: Array<{
     id: string;
@@ -65,47 +62,43 @@ export function MobileBottomNav({
       active: isExamsActive,
       onClick: () => onNavigate({ view: 'home' }),
     },
+    {
+      id: 'recall',
+      label: 'Recall',
+      icon: Brain,
+      active: isRecallActive,
+      onClick: () => onNavigate({ view: 'active_recall' }),
+    },
+    {
+      id: 'progress',
+      label: 'Progress',
+      icon: TrendingUp,
+      active: isProgressActive,
+      onClick: () => onNavigate({ view: 'progress' }),
+    },
   ];
 
-  if (calendarEnabled) {
-    items.push({
-      id: 'calendar',
-      label: 'Calendar',
-      icon: CalendarCheck,
-      active: isCalendarActive,
-      onClick: () => onNavigate({ view: 'planner' }),
-    });
-  }
-
-  items.push({
-    id: 'notifications',
-    label: 'Alerts',
-    icon: Bell,
-    active: isNotifActive,
-    badge:
-      unreadNotificationsCount > 0
-        ? unreadNotificationsCount > 9
-          ? '9+'
-          : String(unreadNotificationsCount)
-        : undefined,
-    onClick: () => onNavigate({ view: 'notifications' }),
-  });
-
-  if (hasCourseAccess) {
-    items.push({
-      id: 'analytics',
-      label: 'Analytics',
-      icon: BarChart3,
-      active: isFourthActive,
-      onClick: () => onNavigate({ view: 'history' }),
-    });
-  } else if (passesEnabled) {
+  if (!hasCourseAccess && passesEnabled) {
     items.push({
       id: 'passes',
       label: 'Passes',
       icon: Ticket,
-      active: isFourthActive,
+      active: route.view === 'passes',
       onClick: () => onNavigate({ view: 'passes' }),
+    });
+  } else {
+    items.push({
+      id: 'notifications',
+      label: 'Alerts',
+      icon: Bell,
+      active: isNotifActive,
+      badge:
+        unreadNotificationsCount > 0
+          ? unreadNotificationsCount > 9
+            ? '9+'
+            : String(unreadNotificationsCount)
+          : undefined,
+      onClick: () => onNavigate({ view: 'notifications' }),
     });
   }
 

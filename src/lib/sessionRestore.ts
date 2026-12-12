@@ -43,18 +43,18 @@ export function serializeRoute(route: AppRoute): string {
       return '/history';
     case 'revision':
       return '/revision';
+    case 'progress':
+      return '/progress';
+    case 'active_recall':
+      return route.examId
+        ? `/active-recall/${encodeURIComponent(route.examId)}`
+        : '/active-recall';
     case 'planner':
       return '/planner';
-    case 'rivals':
-      return '/rivals';
-    case 'challenge':
-      return `/challenge/${encodeURIComponent(route.challengeId)}`;
     case 'faq':
       return '/faq';
     case 'refer':
       return '/refer';
-    case 'leaderboard':
-      return '/leaderboard';
     case 'legal':
       return `/legal/${route.section || 'terms'}`;
     case 'admin':

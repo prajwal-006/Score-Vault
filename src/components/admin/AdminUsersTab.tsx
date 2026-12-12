@@ -15,7 +15,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { fetchOfficialPublicProfiles, getEffectiveUsername } from '../../lib/rivalsService';
+import { fetchOfficialPublicProfiles, getEffectiveUsername } from '../../lib/officialIdentity';
 import {
   adminCreateUserAccount,
   adminDeleteUserAccount,

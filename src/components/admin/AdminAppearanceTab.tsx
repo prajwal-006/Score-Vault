@@ -58,7 +58,6 @@ export function AdminAppearanceTab({
     dailyQuizTitle: s.dailyQuizTitle || DEFAULT_DAILY_QUIZ_TITLE,
     dailyQuizSubtitle: s.dailyQuizSubtitle || DEFAULT_DAILY_QUIZ_SUBTITLE,
     calendarEnabled: s.calendarEnabled !== false,
-    leaderboardEnabled: s.leaderboardEnabled !== false,
     passesEnabled: s.passesEnabled !== false,
     voiceInputEnabled: s.voiceInputEnabled !== false,
     requireMicPrePrompt: s.requireMicPrePrompt !== false,
@@ -444,20 +443,6 @@ export function AdminAppearanceTab({
               </div>
               {renderToggle(form.calendarEnabled, 'Enable Test Calendar', () =>
                 setForm({ ...form, calendarEnabled: !form.calendarEnabled })
-              )}
-            </div>
-
-            <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800">
-              <div>
-                <p className="text-xs font-bold text-slate-900 dark:text-white">
-                  All-India Leaderboard
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Show student rankings in sidebar
-                </p>
-              </div>
-              {renderToggle(form.leaderboardEnabled, 'Enable Leaderboard', () =>
-                setForm({ ...form, leaderboardEnabled: !form.leaderboardEnabled })
               )}
             </div>
 

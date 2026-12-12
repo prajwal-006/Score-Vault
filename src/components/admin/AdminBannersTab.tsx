@@ -99,11 +99,10 @@ const AUDIENCE_LABELS: Record<BannerAudience, string> = {
   pass_holders: 'Active Pass Holders Only',
 };
 
-const CTA_LABELS: Record<BannerCtaAction, string> = {
+const CTA_LABELS: Partial<Record<BannerCtaAction, string>> = {
   passes: 'Open Pass Checkout / Plans',
   exams: 'Go to Mock Tests',
   refer: 'Open Refer & Earn',
-  leaderboard: 'Open All-India Leaderboard',
   planner: 'Open Study Planner',
   none: 'No Action Button',
 };
@@ -630,7 +629,7 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
                   {b.ctaAction !== 'none' && b.ctaLabel && (
                     <p className="text-[11px] text-slate-500">
                       Button: <strong className="text-slate-700">{b.ctaLabel}</strong> →{' '}
-                      {CTA_LABELS[b.ctaAction]}
+                      {CTA_LABELS[b.ctaAction] ?? 'Go to Mock Tests'}
                     </p>
                   )}
                 </div>

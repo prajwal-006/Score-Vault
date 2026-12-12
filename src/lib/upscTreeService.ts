@@ -42,7 +42,12 @@ export function subscribeToUpscTree(
     (snap) => {
       const list = snap.docs
         .map((d) => d.data() as UpscTreeNode)
-        .filter((node) => includeUnpublished || node.isPublished !== false)
+        .filter(
+          (node) =>
+            node.parentId !== 'active_recall_vault' &&
+            node.sectionTag !== 'ACTIVE_RECALL' &&
+            (includeUnpublished || node.isPublished !== false)
+        )
         .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title));
       onData(list);
     },

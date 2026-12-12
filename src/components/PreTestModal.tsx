@@ -185,8 +185,7 @@ export function PreTestModal({
                   <Play className="w-3.5 h-3.5 text-[#FACC15] fill-current" />
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  Strict {test.durationMinutes}-min countdown with Performance Autopsy &amp; Duel
-                  link.
+                  Strict {test.durationMinutes}-min countdown with Performance Autopsy &amp; Test Leaderboard.
                 </p>
               </button>
 

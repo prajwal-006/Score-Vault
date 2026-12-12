@@ -1,19 +1,21 @@
+import type { User } from 'firebase/auth';
 import {
   BarChart3,
   Bell,
   BookMarked,
   BookOpen,
+  Brain,
   CalendarCheck,
   ChevronLeft,
   ChevronRight,
   Flame,
   Gift,
   HelpCircle,
+  LogIn,
   Settings,
   ShieldCheck,
-  Swords,
   Ticket,
-  Trophy,
+  TrendingUp,
   User as UserIcon,
   X,
 } from 'lucide-react';
@@ -28,12 +30,12 @@ import {
 interface EdTechSidebarProps {
   siteSettings: SiteSettings;
   route: AppRoute;
+  user?: User | null;
   profile: UserProfile | null;
   userPasses: PassPurchase[];
   exams: Exam[];
   unreadNotificationsCount?: number;
   totalNotificationsCount?: number;
-  pendingChallengesCount?: number;
   isAdmin: boolean;
   walletBalanceInr: number;
   collapsed: boolean;
@@ -43,6 +45,7 @@ interface EdTechSidebarProps {
   onToggleCollapse: () => void;
   onCloseMobile: () => void;
   onNavigate: (route: AppRoute) => void;
+  onSignIn?: () => void;
   onLaunchDailyQuiz: () => void;
   onOpenFormulaSheet: () => void;
   onOpenSearch?: () => void;
@@ -52,7 +55,7 @@ interface EdTechSidebarProps {
 interface SidebarActionItem {
   id: string;
   label: string;
-  icon: typeof Trophy;
+  icon: typeof BookOpen;
   active?: boolean;
   metaText?: string;
   metaTone?: 'emerald' | 'alert' | 'muted';
@@ -68,9 +71,9 @@ interface SidebarActionItem {
 export function EdTechSidebar({
   siteSettings,
   route,
+  user = null,
   unreadNotificationsCount = 0,
   totalNotificationsCount = 0,
-  pendingChallengesCount = 0,
   isAdmin,
   walletBalanceInr,
   collapsed,
@@ -80,11 +83,11 @@ export function EdTechSidebar({
   onToggleCollapse,
   onCloseMobile,
   onNavigate,
+  onSignIn,
   onLaunchDailyQuiz,
 }: EdTechSidebarProps) {
   const referralEnabled = siteSettings.referralEnabled !== false;
   const calendarEnabled = siteSettings.calendarEnabled !== false;
-  const leaderboardEnabled = siteSettings.leaderboardEnabled !== false;
   const passesEnabled = siteSettings.passesEnabled !== false;
 
   const go = (target: AppRoute) => {
@@ -111,18 +114,18 @@ export function EdTechSidebar({
       onClick: () => go({ view: 'home' }),
     },
     {
-      id: 'rivals',
-      label: 'Rivals & Duels',
-      icon: Swords,
-      active: route.view === 'rivals' || route.view === 'challenge',
-      metaText:
-        pendingChallengesCount > 0
-          ? pendingChallengesCount > 9
-            ? '9+'
-            : String(pendingChallengesCount)
-          : undefined,
-      metaTone: pendingChallengesCount > 0 ? 'alert' : 'muted',
-      onClick: () => go({ view: 'rivals' }),
+      id: 'active_recall',
+      label: 'Active Recall',
+      icon: Brain,
+      active: route.view === 'active_recall',
+      onClick: () => go({ view: 'active_recall' }),
+    },
+    {
+      id: 'progress',
+      label: 'Progress Graphs',
+      icon: TrendingUp,
+      active: route.view === 'progress',
+      onClick: () => go({ view: 'progress' }),
     },
   ];
   mobilePrimaryItems.push({
@@ -134,7 +137,7 @@ export function EdTechSidebar({
   });
   mobilePrimaryItems.push({
     id: 'history',
-    label: 'Analytics',
+    label: 'Attempt History',
     icon: BarChart3,
     active: route.view === 'history',
     onClick: () => go({ view: 'history' }),
@@ -189,15 +192,6 @@ export function EdTechSidebar({
     metaTone: unreadNotificationsCount > 0 ? 'alert' : 'muted',
     onClick: () => go({ view: 'notifications' }),
   });
-  if (leaderboardEnabled) {
-    studyItems.push({
-      id: 'leaderboard',
-      label: 'Leaderboard',
-      icon: Trophy,
-      active: route.view === 'leaderboard',
-      onClick: () => go({ view: 'leaderboard' }),
-    });
-  }
   if (referralEnabled) {
     studyItems.push({
       id: 'refer',
@@ -219,6 +213,20 @@ export function EdTechSidebar({
 
   // Bottom zone: Account & preferences — Settings is strictly last
   const accountItems: SidebarActionItem[] = [
+    ...(!user && onSignIn
+      ? [
+          {
+            id: 'signin',
+            label: 'Sign In / Join',
+            icon: LogIn,
+            active: false,
+            onClick: () => {
+              onCloseMobile();
+              onSignIn();
+            },
+          },
+        ]
+      : []),
     {
       id: 'profile',
       label: 'My Profile',

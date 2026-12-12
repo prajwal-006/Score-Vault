@@ -20,15 +20,7 @@ import {
   subscribeToPublicNotifications,
   syncExistingPushSubscriptionIdentity,
 } from './lib/pushNotificationService';
-import {
-  ensureFounderScorevaultUsername,
-  fetchPublicProfileByUsername,
-  FOUNDER_USERNAME,
-  isFounderEmail,
-  subscribeToMyChallenges,
-  syncPublicCompetitiveProfile,
-} from './lib/rivalsService';
-import { resolveOfficialIdentityFromAdminAccess } from './components/OfficialHandleBadge';
+import { subscribeToActiveRecallGames } from './lib/activeRecallService';
 import type { SubExamSearchEntry } from './lib/subExamSearch';
 import {
   buildEmptyAdminContext,
@@ -54,7 +46,6 @@ import {
   subscribeToExams,
   subscribeToMyAdminAccess,
   subscribeToPassPlans,
-  subscribeToPublicLeaderboardScores,
   subscribeToPublicTestAttemptCounts,
   subscribeToSiteSettings,
   subscribeToSubjects,
@@ -63,7 +54,6 @@ import {
   subscribeToUserPasses,
   subscribeToUserProfile,
   subscribeToUserReferrals,
-  type PublicBenchmarkScore,
   type UserReferralSummary,
 } from './lib/platformService';
 import { getNextRecommendedTest } from './lib/gamification';
@@ -101,13 +91,13 @@ import {
   hasActivePass,
   hasPassAccessForExam,
   resolveExamCategory,
+  type ActiveRecallGame,
   type AdminAccessContext,
   type AdminAuditLog,
   type AdminHierarchyMember,
   type AppRoute,
   type BannerCtaAction,
   type BroadcastBanner,
-  type CompetitionChallenge,
   type CouponCode,
   type Exam,
   type ExamCategory,
@@ -118,7 +108,6 @@ import {
   type MockTest,
   type PassPlan,
   type PassPurchase,
-  type PublicCompetitiveProfile,
   type PushNotificationRecord,
   type ReferralRecord,
   type SanitizedQuestion,
@@ -133,23 +122,17 @@ import {
 } from './types/platform';
 
 const SettingsPage = lazyWithRetry(() => import('./components/SettingsPage'));
-const DuelChallengePage = lazyWithRetry(() => import('./components/DuelChallengePage'));
+const ProgressPage = lazyWithRetry(() => import('./components/ProgressPage'));
+const ActiveRecallHub = lazyWithRetry(() =>
+  import('./components/active-recall/ActiveRecallHub').then((m) => ({
+    default: m.ActiveRecallHub,
+  }))
+);
 const AdminControlPanel = lazyWithRetry(() =>
   import('./components/AdminControlPanel').then((m) => ({ default: m.AdminControlPanel }))
 );
-const ChallengeMatchRunner = lazyWithRetry(() =>
-  import('./components/ChallengeMatchRunner').then((m) => ({ default: m.ChallengeMatchRunner }))
-);
 const FaqPage = lazyWithRetry(() =>
   import('./components/FaqPage').then((m) => ({ default: m.FaqPage }))
-);
-const RivalsPage = lazyWithRetry(() =>
-  import('./components/RivalsPage').then((m) => ({ default: m.RivalsPage }))
-);
-const UsernameOnboardingModal = lazyWithRetry(() =>
-  import('./components/UsernameOnboardingModal').then((m) => ({
-    default: m.UsernameOnboardingModal,
-  }))
 );
 const AttemptHistoryPage = lazyWithRetry(() =>
   import('./components/AttemptHistoryPage').then((m) => ({ default: m.AttemptHistoryPage }))
@@ -165,9 +148,6 @@ const FormulaSheetModal = lazyWithRetry(() =>
 );
 const GamifiedQuizRunner = lazyWithRetry(() =>
   import('./components/GamifiedQuizRunner').then((m) => ({ default: m.GamifiedQuizRunner }))
-);
-const LeaderboardPage = lazyWithRetry(() =>
-  import('./components/LeaderboardPage').then((m) => ({ default: m.LeaderboardPage }))
 );
 const LegalCompliancePage = lazyWithRetry(() =>
   import('./components/LegalCompliancePage').then((m) => ({ default: m.LegalCompliancePage }))
@@ -327,25 +307,21 @@ const VALID_LEGAL_SECTIONS: LegalSectionId[] = [
 function parsePathToRoute(pathname: string): AppRoute {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/admin') return { view: 'admin' };
-  if (clean === '/rivals') return { view: 'rivals' };
-  if (clean.startsWith('/challenge/')) {
-    const challengeId = decodeURIComponent(clean.slice('/challenge/'.length));
-    if (challengeId) return { view: 'challenge', challengeId };
+  if (clean === '/progress') return { view: 'progress' };
+  if (clean === '/active-recall') return { view: 'active_recall' };
+  if (clean.startsWith('/active-recall/')) {
+    const examId = decodeURIComponent(clean.slice('/active-recall/'.length));
+    if (examId) return { view: 'active_recall', examId };
   }
   if (clean === '/faq') return { view: 'faq' };
   if (clean === '/revision') return { view: 'revision' };
   if (clean === '/passes') return { view: 'passes' };
   if (clean === '/history') return { view: 'history' };
   if (clean === '/refer') return { view: 'refer' };
-  if (clean === '/leaderboard') return { view: 'leaderboard' };
   if (clean === '/planner') return { view: 'planner' };
   if (clean === '/notifications') return { view: 'notifications' };
   if (clean === '/profile') return { view: 'profile' };
   if (clean === '/settings') return { view: 'settings' };
-  if (clean.startsWith('/duel/')) {
-    const attemptId = decodeURIComponent(clean.slice('/duel/'.length));
-    if (attemptId) return { view: 'duel', attemptId };
-  }
   if (clean === '/legal') return { view: 'legal', section: 'terms' };
   if (clean.startsWith('/legal/')) {
     const sec = clean.slice('/legal/'.length) as LegalSectionId;
@@ -375,10 +351,12 @@ function routeToPath(route: AppRoute): string | null {
       return '/';
     case 'exam':
       return `/exam/${encodeURIComponent(route.examId)}`;
-    case 'rivals':
-      return '/rivals';
-    case 'challenge':
-      return `/challenge/${encodeURIComponent(route.challengeId)}`;
+    case 'active_recall':
+      return route.examId
+        ? `/active-recall/${encodeURIComponent(route.examId)}`
+        : '/active-recall';
+    case 'progress':
+      return '/progress';
     case 'faq':
       return '/faq';
     case 'revision':
@@ -389,8 +367,6 @@ function routeToPath(route: AppRoute): string | null {
       return '/history';
     case 'refer':
       return '/refer';
-    case 'leaderboard':
-      return '/leaderboard';
     case 'planner':
       return '/planner';
     case 'notifications':
@@ -399,8 +375,6 @@ function routeToPath(route: AppRoute): string | null {
       return '/profile';
     case 'settings':
       return '/settings';
-    case 'duel':
-      return `/duel/${encodeURIComponent(route.attemptId)}`;
     case 'analysis':
       return route.attemptId ? `/results/${encodeURIComponent(route.attemptId)}` : null;
     case 'legal':
@@ -478,6 +452,7 @@ export default function App() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [tests, setTests] = useState<MockTest[]>([]);
   const [upscNodes, setUpscNodes] = useState<UpscTreeNode[]>([]);
+  const [activeRecallGames, setActiveRecallGames] = useState<ActiveRecallGame[]>([]);
   const [upscLoaded, setUpscLoaded] = useState(false);
   const [activeUpscBundle, setActiveUpscBundle] = useState<{
     mockTest: MockTest;
@@ -486,11 +461,10 @@ export default function App() {
   } | null>(null);
   const [, setCatalogLoaded] = useState(false);
 
-  // Learner-scoped state, live community attempt counts, referrals & leaderboard
+  // Learner-scoped state, live community attempt counts & referrals
   const [userAttempts, setUserAttempts] = useState<TestAttempt[]>([]);
   const [userPasses, setUserPasses] = useState<PassPurchase[]>([]);
   const [attemptCountsByTest, setAttemptCountsByTest] = useState<Record<string, number>>({});
-  const [leaderboardScores, setLeaderboardScores] = useState<PublicBenchmarkScore[]>([]);
   const [referralSummary, setReferralSummary] = useState<UserReferralSummary>({
     referredFriends: [],
     claimedByMe: null,
@@ -556,35 +530,10 @@ export default function App() {
   const [checkoutRequiredCategory, setCheckoutRequiredCategory] = useState<ExamCategory | null>(null);
   const [lockedTestTitle, setLockedTestTitle] = useState<string | null>(null);
 
-  // Unified Phone OTP + Google Auth & Coaching Registration Modal
+  // Unified Email & Password + Google Auth & Profile Modal
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register' | 'complete_profile'>('register');
   const [profilePromptDismissed, setProfilePromptDismissed] = useState(false);
-
-  // Rivals, Public Competitive Profile & 1v1/Group Challenges State
-  const [myPublicProfile, setMyPublicProfile] = useState<PublicCompetitiveProfile | null>(null);
-  const [myChallenges, setMyChallenges] = useState<CompetitionChallenge[]>([]);
-  const [usernameModalForceOpen, setUsernameModalForceOpen] = useState(false);
-  const [usernamePromptDismissed, setUsernamePromptDismissed] = useState(false);
-
-  const markUsernamePromptSeen = useCallback((uid?: string | null) => {
-    setUsernamePromptDismissed(true);
-    if (!uid || typeof window === 'undefined') return;
-    try {
-      window.localStorage.setItem(`sv_username_prompt_seen_${uid}`, '1');
-    } catch {
-      // Ignore storage restrictions
-    }
-  }, []);
-
-  const hasSeenUsernamePrompt = useCallback((uid?: string | null): boolean => {
-    if (!uid || typeof window === 'undefined') return false;
-    try {
-      return window.localStorage.getItem(`sv_username_prompt_seen_${uid}`) === '1';
-    } catch {
-      return false;
-    }
-  }, []);
 
   // Global notice banner / toast
   const [notice, setNotice] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
@@ -620,15 +569,15 @@ export default function App() {
     (targetPath: string) => {
       const clean = targetPath.split('?')[0].toLowerCase();
       if (clean === '/passes') navigate({ view: 'passes' });
+      else if (clean === '/progress') navigate({ view: 'progress' });
+      else if (clean === '/active-recall') navigate({ view: 'active_recall' });
+      else if (clean.startsWith('/active-recall/')) {
+        const examId = decodeURIComponent(clean.slice('/active-recall/'.length));
+        navigate({ view: 'active_recall', examId });
+      }
       else if (clean === '/revision') navigate({ view: 'revision' });
       else if (clean === '/planner') navigate({ view: 'planner' });
-      else if (clean === '/leaderboard') navigate({ view: 'leaderboard' });
       else if (clean === '/notifications') navigate({ view: 'notifications' });
-      else if (clean === '/rivals') navigate({ view: 'rivals' });
-      else if (clean.startsWith('/challenge/')) {
-        const id = decodeURIComponent(clean.slice('/challenge/'.length));
-        if (id) navigate({ view: 'challenge', challengeId: id });
-      }
       else if (clean === '/faq') navigate({ view: 'faq' });
       else if (clean === '/refer') navigate({ view: 'refer' });
       else if (clean === '/history') navigate({ view: 'history' });
@@ -717,10 +666,7 @@ export default function App() {
       'settings',
       'history',
       'revision',
-      'rivals',
-      'challenge',
       'refer',
-      'leaderboard',
       'planner',
       'notifications',
       'analysis',
@@ -813,10 +759,6 @@ export default function App() {
       if (!nextUser) {
         setUser(null);
         setProfile(null);
-        setMyPublicProfile(null);
-        setMyChallenges([]);
-        setUsernameModalForceOpen(false);
-        setUsernamePromptDismissed(false);
         const empty = buildEmptyAdminContext(null);
         setAdminAccess(empty);
         setActiveAdminAuditContext(null);
@@ -926,16 +868,21 @@ export default function App() {
     [navigate]
   );
 
-  // Essential First-Page live subscriptions (always active: site settings & Exam Tree)
+  // Essential First-Page live subscriptions (always active: site settings, Exam Tree & Active Recall Games)
   useEffect(() => {
     const unsubSettings = subscribeToSiteSettings(setSiteSettings);
     const unsubUpscTree = subscribeToUpscTree(canSeeDraftCurriculum, (list) => {
       setUpscNodes(list);
       setUpscLoaded(true);
     });
+    const unsubActiveRecall = subscribeToActiveRecallGames(
+      canSeeDraftCurriculum,
+      setActiveRecallGames
+    );
     return () => {
       unsubSettings();
       unsubUpscTree();
+      unsubActiveRecall();
     };
   }, [canSeeDraftCurriculum]);
 
@@ -975,12 +922,11 @@ export default function App() {
     return subscribeToBroadcastBanners(canSeeInactiveBanners, setBroadcastBanners);
   }, [needBanners, canSeeInactiveBanners]);
 
-  // Legacy catalog & community attempt counts — attach only on exam/planner/history/leaderboard/admin
+  // Legacy catalog & community attempt counts — attach only on exam/planner/history/admin
   const needLegacyCatalog =
     route.view === 'exam' ||
     route.view === 'admin' ||
     route.view === 'history' ||
-    route.view === 'leaderboard' ||
     route.view === 'planner';
   useEffect(() => {
     if (!needLegacyCatalog) return;
@@ -999,12 +945,6 @@ export default function App() {
     };
   }, [needLegacyCatalog, canSeeDraftCurriculum]);
 
-  // Public leaderboard scores — only attach on the Leaderboard screen
-  useEffect(() => {
-    if (route.view !== 'leaderboard') return;
-    return subscribeToPublicLeaderboardScores(setLeaderboardScores);
-  }, [route.view]);
-
   // User-scoped subscriptions
   useEffect(() => {
     if (!user) {
@@ -1020,106 +960,14 @@ export default function App() {
     const unsubAttempts = subscribeToUserAttempts(user.uid, setUserAttempts);
     const unsubPasses = subscribeToUserPasses(user.uid, setUserPasses);
     const unsubReferrals = subscribeToUserReferrals(user.uid, setReferralSummary);
-    const unsubChallenges = subscribeToMyChallenges(user.uid, setMyChallenges);
 
     return () => {
       unsubProfile();
       unsubAttempts();
       unsubPasses();
       unsubReferrals();
-      unsubChallenges();
     };
   }, [user]);
-
-  // Auto-assign reserved @scorevault handle exclusively to Ultimate Owner (scorevault47@gmail.com)
-  const founderUsernameClaimedRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!user || !profile) return;
-    if (!isFounderEmail(user.email)) return;
-    if (profile.usernameLower === FOUNDER_USERNAME) return;
-    if (founderUsernameClaimedRef.current === user.uid) return;
-    founderUsernameClaimedRef.current = user.uid;
-
-    void ensureFounderScorevaultUsername({
-      uid: user.uid,
-      email: user.email,
-      displayName: profile.displayName || user.displayName || 'ScoreVault',
-      oldUsernameLower: profile.usernameLower,
-      attempts: userAttempts,
-    })
-      .then((pub) => {
-        if (pub) {
-          setMyPublicProfile(pub);
-        }
-      })
-      .catch((err) => {
-        console.warn('Auto-claiming @scorevault skipped:', err);
-        founderUsernameClaimedRef.current = null;
-      });
-  }, [user, profile, userAttempts]);
-
-  // Fetch own public competitive profile when usernameLower is set (1 single getDoc)
-  useEffect(() => {
-    const handle =
-      profile?.usernameLower || (isFounderEmail(user?.email) ? FOUNDER_USERNAME : '');
-    if (!user || !handle) {
-      setMyPublicProfile(null);
-      return;
-    }
-    let cancelled = false;
-    void fetchPublicProfileByUsername(handle)
-      .then((pub) => {
-        if (!cancelled) setMyPublicProfile(pub);
-      })
-      .catch(() => {
-        if (!cancelled) setMyPublicProfile(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [user, profile?.usernameLower]);
-
-  // Auto-sync unique Official Admin identity (zero student scores/ratings) to public_profiles for ALL admin types
-  const syncedAdminPublicKeyRef = useRef<string>('');
-  useEffect(() => {
-    if (!user || !profile || !adminAccess.isAdmin) return;
-    const officialIdentity = resolveOfficialIdentityFromAdminAccess(adminAccess);
-    if (!officialIdentity) return;
-    const handle =
-      profile.usernameLower || (officialIdentity.isPrimaryFounder ? FOUNDER_USERNAME : '');
-    if (!handle) return;
-
-    const needsSync =
-      !myPublicProfile ||
-      myPublicProfile.usernameLower !== handle ||
-      myPublicProfile.isOfficialAdmin !== true ||
-      myPublicProfile.adminTierLevel !== officialIdentity.adminTierLevel ||
-      Boolean(myPublicProfile.isPrimaryFounder) !== officialIdentity.isPrimaryFounder ||
-      myPublicProfile.adminRoleTitle !== officialIdentity.adminRoleTitle ||
-      myPublicProfile.allowChallenges !== false;
-
-    const syncKey = `${user.uid}:${handle}:${officialIdentity.adminTierLevel}:${officialIdentity.isPrimaryFounder}:${officialIdentity.adminRoleTitle}`;
-    if (!needsSync || syncedAdminPublicKeyRef.current === syncKey) return;
-    syncedAdminPublicKeyRef.current = syncKey;
-
-    void syncPublicCompetitiveProfile({
-      profile: {
-        ...profile,
-        username: handle,
-        usernameLower: handle,
-      },
-      attempts: [],
-      isPublic: myPublicProfile?.isPublic ?? true,
-      allowChallenges: false,
-      adminIdentity: officialIdentity,
-    })
-      .then((pub) => {
-        if (pub) setMyPublicProfile(pub);
-      })
-      .catch(() => {
-        syncedAdminPublicKeyRef.current = '';
-      });
-  }, [user, profile, adminAccess, myPublicProfile]);
 
   // Silently attach signed-in user identity to any already-granted browser push subscription
   useEffect(() => {
@@ -1678,7 +1526,6 @@ export default function App() {
             confidenceTags: payload.confidenceTags,
             perQuestionSeconds: payload.questionTimes,
             paperHallMode: payload.paperHallMode,
-            challengerName: profile?.displayName || user.displayName || 'UPSC Aspirant',
           });
           // Sync wrong & Guess-tagged questions to Firestore users/{uid}/errorNotebook
           void saveMistakesToErrorNotebook({
@@ -1689,41 +1536,6 @@ export default function App() {
           }).catch(() => {
             // Local studyVault still preserves mistakes offline
           });
-          // Keep public_profiles competitive stats in sync if the user has claimed a @username
-          if (profile?.usernameLower) {
-            const syntheticLatestAttempt: TestAttempt = {
-              id: savedAttemptId || `att_${Date.now()}`,
-              userId: user.uid,
-              testId: test.id,
-              examId: test.examId,
-              testTitle: test.title,
-              examName,
-              mode,
-              score: result.score,
-              maxScore: result.maxScore,
-              correctCount: result.correctCount,
-              incorrectCount: result.incorrectCount,
-              skippedCount: result.skippedCount,
-              accuracyPct: result.accuracyPct,
-              percentile: result.percentile,
-              durationSeconds: result.durationSeconds,
-              status: 'completed',
-            };
-            const officialIdentity = isAdmin
-              ? resolveOfficialIdentityFromAdminAccess(adminAccess)
-              : null;
-            void syncPublicCompetitiveProfile({
-              profile,
-              attempts: officialIdentity ? [] : [syntheticLatestAttempt, ...userAttempts],
-              adminIdentity: officialIdentity,
-            })
-              .then((pub) => {
-                if (pub) setMyPublicProfile(pub);
-              })
-              .catch(() => {
-                // Non-fatal
-              });
-          }
         }
 
         // Irreversible Final Submission Hard Lock:
@@ -1838,27 +1650,6 @@ export default function App() {
     });
   }, []);
 
-  // Accept Head-to-Head Duel Challenge (/duel/:attemptId)
-  const handleAcceptDuel = useCallback(
-    (attempt: TestAttempt) => {
-      const upscTestNode = upscNodes.find(
-        (n) => n.id === attempt.testId && n.nodeType === 'test'
-      );
-      if (upscTestNode) {
-        handleStartUpscTest(upscTestNode);
-        return;
-      }
-      const catalogTest = testsById.get(attempt.testId);
-      if (catalogTest) {
-        handleRequestStartTest(catalogTest);
-        return;
-      }
-      showNotice('This challenged paper is no longer published. Pick another UPSC test to practice.', 'error');
-      navigate({ view: 'home' });
-    },
-    [upscNodes, testsById, handleStartUpscTest, handleRequestStartTest, showNotice, navigate]
-  );
-
   // Active exam/test lookups for current route (supports upscTree Level-4 tests seamlessly)
   const currentExam = route.view === 'exam' ? examsById.get(route.examId) ?? null : null;
   const runnerTest =
@@ -1899,11 +1690,9 @@ export default function App() {
         }
       } else if (action === 'refer') {
         navigate({ view: 'refer' });
-      } else if (action === 'leaderboard') {
-        navigate({ view: 'leaderboard' });
       } else if (action === 'planner') {
         navigate({ view: 'planner' });
-      } else if (action === 'exams') {
+      } else if (action === 'exams' || action === 'leaderboard') {
         navigate({ view: 'home' });
       }
     },
@@ -1939,34 +1728,6 @@ export default function App() {
     [visibleNotifications, notifLastReadMs]
   );
 
-  const pendingChallengesCount = useMemo(
-    () =>
-      myChallenges.filter(
-        (c) => user && c.opponentUid === user.uid && c.status === 'pending'
-      ).length,
-    [myChallenges, user]
-  );
-
-  const hasRegisteredUsername = Boolean(
-    profile?.usernameLower ||
-      profile?.username ||
-      myPublicProfile?.usernameLower ||
-      isFounderEmail(user?.email)
-  );
-
-  // Only open the username modal when explicitly requested, or ONCE for a signed-in user who has no username yet
-  const shouldPromptUsernameOnboarding =
-    usernameModalForceOpen ||
-    (Boolean(user) &&
-      Boolean(profile) &&
-      !hasRegisteredUsername &&
-      !usernamePromptDismissed &&
-      !hasSeenUsernamePrompt(user?.uid) &&
-      !authModalOpen &&
-      route.view !== 'runner' &&
-      route.view !== 'blitz' &&
-      route.view !== 'admin');
-
   const isMaintenanceBlocked = siteSettings.maintenanceMode && !isAdmin;
 
   return (
@@ -1985,7 +1746,6 @@ export default function App() {
             profile={profile}
             userPasses={userPasses}
             notifications={visibleNotifications}
-            pendingChallengesCount={pendingChallengesCount}
             isAdmin={isAdmin}
             adminAccess={isAdmin ? adminAccess : undefined}
             authLoading={authLoading}
@@ -2043,12 +1803,12 @@ export default function App() {
             <EdTechSidebar
               siteSettings={siteSettings}
               route={route}
+              user={user}
               profile={profile}
               userPasses={userPasses}
               exams={exams}
               unreadNotificationsCount={unreadNotificationsCount}
               totalNotificationsCount={visibleNotifications.length}
-              pendingChallengesCount={pendingChallengesCount}
               isAdmin={isAdmin}
               walletBalanceInr={walletBalanceInr}
               collapsed={sidebarCollapsed}
@@ -2058,6 +1818,7 @@ export default function App() {
               onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
               onCloseMobile={() => setMobileSidebarOpen(false)}
               onNavigate={navigate}
+              onSignIn={() => void handleSignIn()}
               onLaunchDailyQuiz={handleLaunchDailySprint}
               onOpenFormulaSheet={() => setFormulaSheetOpen(true)}
               onOpenPermissions={() => setPermissionsModalOpen(true)}
@@ -2077,10 +1838,6 @@ export default function App() {
               <QuickSubExamSearch
                 upscNodes={upscNodes}
                 onSelectSubExam={handleSelectSubExam}
-                canSearchRivals={Boolean(user)}
-                onSelectRival={(rival) =>
-                  navigate({ view: 'rivals', openUsername: rival.usernameLower })
-                }
                 focusSignal={searchFocusSignal}
               />
             )}
@@ -2112,6 +1869,7 @@ export default function App() {
                   legacyTests={tests}
                   legacyExams={exams}
                   scheduledTests={scheduledTests}
+                  activeRecallGames={activeRecallGames}
                   userAttempts={userAttempts}
                   userPasses={userPasses}
                   resumeTarget={resumeTarget}
@@ -2140,6 +1898,29 @@ export default function App() {
                   }}
                   onNavigatePasses={() => navigate({ view: 'passes' })}
                   onSeedUpscTree={() => void handleSeedUpscTree()}
+                  onNotify={showNotice}
+                />
+              )}
+
+              {route.view === 'active_recall' && (
+                <ActiveRecallHub
+                  games={activeRecallGames}
+                  upscNodes={upscNodes}
+                  userId={user?.uid ?? null}
+                  initialExamId={route.examId}
+                  initialGameId={route.gameId}
+                  onBack={() => navigate({ view: 'home' })}
+                  onNotify={showNotice}
+                />
+              )}
+
+              {route.view === 'progress' && (
+                <ProgressPage
+                  user={user}
+                  attempts={userAttempts}
+                  siteSettings={siteSettings}
+                  onNavigate={navigate}
+                  onSignIn={() => void handleSignIn()}
                 />
               )}
 
@@ -2182,36 +1963,6 @@ export default function App() {
                     </button>
                   </div>
                 ))}
-
-              {route.view === 'rivals' && (
-                <RivalsPage
-                  user={user}
-                  profile={profile}
-                  myPublicProfile={myPublicProfile}
-                  myChallenges={myChallenges}
-                  tests={tests}
-                  upscNodes={upscNodes}
-                  initialOpenUsername={route.openUsername}
-                  onNavigate={navigate}
-                  onSignIn={() => void handleSignIn()}
-                  onRequestUsernameSetup={() => setUsernameModalForceOpen(true)}
-                  onNotify={showNotice}
-                />
-              )}
-
-              {route.view === 'challenge' && (
-                <ChallengeMatchRunner
-                  challengeId={route.challengeId}
-                  myUid={user?.uid ?? null}
-                  myPublicProfile={myPublicProfile}
-                  displayName={profile?.displayName || user?.displayName || 'Aspirant'}
-                  tests={tests}
-                  upscNodes={upscNodes}
-                  onBack={() => navigate({ view: 'rivals' })}
-                  onSignIn={() => void handleSignIn()}
-                  onNotify={showNotice}
-                />
-              )}
 
               {route.view === 'faq' && (
                 <FaqPage siteSettings={siteSettings} plans={passPlans} onNavigate={navigate} />
@@ -2399,16 +2150,6 @@ export default function App() {
                 />
               )}
 
-              {route.view === 'leaderboard' && (
-                <LeaderboardPage
-                  user={user}
-                  tests={tests}
-                  scores={leaderboardScores}
-                  onBrowseExams={() => navigate({ view: 'home' })}
-                  onStartTest={handleRequestStartTest}
-                />
-              )}
-
               {route.view === 'planner' && (
                 <StudyPlannerPage
                   user={user}
@@ -2460,10 +2201,6 @@ export default function App() {
                 <ProfilePage
                   user={user}
                   profile={profile}
-                  myPublicProfile={myPublicProfile}
-                  myChallenges={myChallenges}
-                  tests={tests}
-                  upscNodes={upscNodes}
                   siteSettings={siteSettings}
                   userAttempts={userAttempts}
                   walletBalanceInr={walletBalanceInr}
@@ -2471,7 +2208,6 @@ export default function App() {
                   adminAccess={adminAccess}
                   onNavigate={navigate}
                   onOpenPermissions={() => setPermissionsModalOpen(true)}
-                  onRequestUsernameSetup={() => setUsernameModalForceOpen(true)}
                   onSignIn={() => void handleSignIn()}
                   onSignOut={() => void handleSignOut()}
                   onNotify={showNotice}
@@ -2493,23 +2229,6 @@ export default function App() {
                     onNavigate={navigate}
                     onOpenPermissions={() => setPermissionsModalOpen(true)}
                     onNotify={showNotice}
-                  />
-                </Suspense>
-              )}
-
-              {route.view === 'duel' && (
-                <Suspense
-                  fallback={
-                    <div className="max-w-3xl mx-auto px-4 py-16 text-center text-sm font-semibold text-slate-500 flex items-center justify-center gap-2">
-                      <Loader2 className="w-4 h-4 animate-spin text-[#EAB308]" />
-                      Loading Duel Challenge...
-                    </div>
-                  }
-                >
-                  <DuelChallengePage
-                    attemptId={route.attemptId}
-                    onAcceptChallenge={handleAcceptDuel}
-                    onBackHome={() => navigate({ view: 'home' })}
                   />
                 </Suspense>
               )}
@@ -2538,6 +2257,7 @@ export default function App() {
                   subjects={subjects}
                   tests={tests}
                   upscNodes={upscNodes}
+                  activeRecallGames={activeRecallGames}
                   users={allUsers}
                   passes={allPasses}
                   attempts={allAttempts}
@@ -2706,9 +2426,6 @@ export default function App() {
               onAuthComplete={(authedUser, updatedProfile, msg) => {
                 setUser(authedUser);
                 setProfile(updatedProfile);
-                if (updatedProfile.usernameLower || updatedProfile.username) {
-                  markUsernamePromptSeen(authedUser.uid);
-                }
                 setAuthModalOpen(false);
                 setProfilePromptDismissed(false);
                 if (msg) showNotice(msg);
@@ -2772,38 +2489,6 @@ export default function App() {
               />
             </Suspense>
           )}
-
-        {/* Post-Login Unique @username Onboarding Modal */}
-        {shouldPromptUsernameOnboarding && user && (
-          <Suspense fallback={null}>
-            <UsernameOnboardingModal
-              open={shouldPromptUsernameOnboarding}
-              uid={user.uid}
-              displayName={profile?.displayName || user.displayName || 'Aspirant'}
-              attempts={userAttempts}
-              adminIdentity={isAdmin ? resolveOfficialIdentityFromAdminAccess(adminAccess) : null}
-              onCompleted={(pub) => {
-                setMyPublicProfile(pub);
-                setProfile((prev) =>
-                  prev
-                    ? { ...prev, username: pub.username, usernameLower: pub.usernameLower }
-                    : prev
-                );
-                setUsernameModalForceOpen(false);
-                markUsernamePromptSeen(user.uid);
-                showNotice(
-                  pub.isOfficialAdmin
-                    ? `Welcome @${pub.usernameLower}! Your official username is live.`
-                    : `Welcome @${pub.usernameLower}! Your username is now active.`
-                );
-              }}
-              onDismiss={() => {
-                setUsernameModalForceOpen(false);
-                markUsernamePromptSeen(user.uid);
-              }}
-            />
-          </Suspense>
-        )}
 
         {/* On-Demand Install Guide (lazy mounted only when iOS guide opens) */}
         {pwaInstall.iosGuideOpen && (

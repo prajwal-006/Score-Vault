@@ -5570,6 +5570,636 @@ Requirements:
     });
   });
 
+  // ---------------------------------------------------------------------------
+  // Active Recall AI Bot Generator (Crosswords, Puzzles, Match Pairs, Flashcards, Cloze)
+  // ---------------------------------------------------------------------------
+  interface RawCrosswordClue {
+    answer: string;
+    clue: string;
+    hint?: string;
+  }
+
+  function buildDeterministicCrossword(
+    rawItems: RawCrosswordClue[],
+    factNote: string
+  ): {
+    kind: 'crossword';
+    rows: number;
+    cols: number;
+    entries: Array<{
+      number: number;
+      direction: 'across' | 'down';
+      answer: string;
+      clue: string;
+      row: number;
+      col: number;
+      hint?: string;
+    }>;
+    factNote: string;
+  } {
+    const cleaned = rawItems
+      .map((item) => ({
+        answer: String(item.answer || '')
+          .toUpperCase()
+          .replace(/[^A-Z]/g, ''),
+        clue: String(item.clue || '').trim().slice(0, 220),
+        hint: String(item.hint || '').trim().slice(0, 120),
+      }))
+      .filter((item) => item.answer.length >= 3 && item.answer.length <= 12 && item.clue.length >= 4);
+
+    // Deduplicate answers and sort longest-first so center spine anchors strong intersections
+    const dedupMap = new Map<string, RawCrosswordClue>();
+    for (const item of cleaned) {
+      if (!dedupMap.has(item.answer)) {
+        dedupMap.set(item.answer, item);
+      }
+    }
+    const words = Array.from(dedupMap.values())
+      .sort((a, b) => b.answer.length - a.answer.length)
+      .slice(0, 14);
+
+    const GRID_SIZE = 24;
+    type PlacedWord = {
+      answer: string;
+      clue: string;
+      hint?: string;
+      row: number;
+      col: number;
+      direction: 'across' | 'down';
+    };
+
+    const attemptPlacement = (ordered: RawCrosswordClue[]): PlacedWord[] => {
+      const grid: string[][] = Array.from({ length: GRID_SIZE }, () =>
+        Array.from({ length: GRID_SIZE }, () => '')
+      );
+      const placed: PlacedWord[] = [];
+      if (ordered.length === 0) return placed;
+
+      const first = ordered[0];
+      const startRow = Math.floor(GRID_SIZE / 2);
+      const startCol = Math.max(1, Math.floor((GRID_SIZE - first.answer.length) / 2));
+      for (let i = 0; i < first.answer.length; i += 1) {
+        grid[startRow][startCol + i] = first.answer[i];
+      }
+      placed.push({
+        answer: first.answer,
+        clue: first.clue,
+        hint: first.hint,
+        row: startRow,
+        col: startCol,
+        direction: 'across',
+      });
+
+      const canPlace = (
+        word: string,
+        r: number,
+        c: number,
+        dir: 'across' | 'down'
+      ): number => {
+        const dr = dir === 'down' ? 1 : 0;
+        const dc = dir === 'across' ? 1 : 0;
+        const endR = r + dr * (word.length - 1);
+        const endC = c + dc * (word.length - 1);
+        if (r < 0 || c < 0 || endR >= GRID_SIZE || endC >= GRID_SIZE) return -1;
+
+        // Cell immediately before start and after end must be empty
+        const beforeR = r - dr;
+        const beforeC = c - dc;
+        const afterR = endR + dr;
+        const afterC = endC + dc;
+        if (beforeR >= 0 && beforeC >= 0 && grid[beforeR][beforeC]) return -1;
+        if (afterR < GRID_SIZE && afterC < GRID_SIZE && grid[afterR][afterC]) return -1;
+
+        let intersections = 0;
+        for (let i = 0; i < word.length; i += 1) {
+          const cr = r + dr * i;
+          const cc = c + dc * i;
+          const existing = grid[cr][cc];
+          if (existing) {
+            if (existing !== word[i]) return -1;
+            intersections += 1;
+          } else {
+            // Check perpendicular neighbors so parallel adjacent letters don't fuse
+            const pr1 = dir === 'across' ? cr - 1 : cr;
+            const pc1 = dir === 'across' ? cc : cc - 1;
+            const pr2 = dir === 'across' ? cr + 1 : cr;
+            const pc2 = dir === 'across' ? cc : cc + 1;
+            if (pr1 >= 0 && pc1 >= 0 && grid[pr1][pc1]) return -1;
+            if (pr2 < GRID_SIZE && pc2 < GRID_SIZE && grid[pr2][pc2]) return -1;
+          }
+        }
+        return intersections;
+      };
+
+      const commitWord = (word: RawCrosswordClue, r: number, c: number, dir: 'across' | 'down') => {
+        const dr = dir === 'down' ? 1 : 0;
+        const dc = dir === 'across' ? 1 : 0;
+        for (let i = 0; i < word.answer.length; i += 1) {
+          grid[r + dr * i][c + dc * i] = word.answer[i];
+        }
+        placed.push({
+          answer: word.answer,
+          clue: word.clue,
+          hint: word.hint,
+          row: r,
+          col: c,
+          direction: dir,
+        });
+      };
+
+      // Multi-pass greedy placement so words that intersect later-placed words also fit
+      const remaining = ordered.slice(1);
+      for (let pass = 0; pass < 3 && remaining.length > 0; pass += 1) {
+        for (let idx = remaining.length - 1; idx >= 0; idx -= 1) {
+          const candidate = remaining[idx];
+          let bestMove: { r: number; c: number; dir: 'across' | 'down'; score: number } | null = null;
+          for (const pw of placed) {
+            const targetDir: 'across' | 'down' = pw.direction === 'across' ? 'down' : 'across';
+            for (let i = 0; i < pw.answer.length; i += 1) {
+              const pwR = pw.row + (pw.direction === 'down' ? i : 0);
+              const pwC = pw.col + (pw.direction === 'across' ? i : 0);
+              const ch = pw.answer[i];
+              for (let j = 0; j < candidate.answer.length; j += 1) {
+                if (candidate.answer[j] !== ch) continue;
+                const candR = pwR - (targetDir === 'down' ? j : 0);
+                const candC = pwC - (targetDir === 'across' ? j : 0);
+                const hits = canPlace(candidate.answer, candR, candC, targetDir);
+                if (hits > 0 && (!bestMove || hits > bestMove.score)) {
+                  bestMove = { r: candR, c: candC, dir: targetDir, score: hits };
+                }
+              }
+            }
+          }
+          if (bestMove) {
+            commitWord(candidate, bestMove.r, bestMove.c, bestMove.dir);
+            remaining.splice(idx, 1);
+          }
+        }
+      }
+
+      return placed;
+    };
+
+    // Pick best layout across a few anchor shifts
+    let bestLayout: PlacedWord[] = [];
+    for (let shift = 0; shift < Math.min(4, words.length); shift += 1) {
+      const rotated = [...words.slice(shift), ...words.slice(0, shift)];
+      const layout = attemptPlacement(rotated);
+      if (layout.length > bestLayout.length) {
+        bestLayout = layout;
+      }
+    }
+
+    if (bestLayout.length === 0) {
+      return {
+        kind: 'crossword',
+        rows: 5,
+        cols: 7,
+        entries: [
+          {
+            number: 1,
+            direction: 'across',
+            answer: 'POLITY',
+            clue: 'Constitutional framework & governance studies',
+            row: 2,
+            col: 0,
+            hint: '6 letters',
+          },
+        ],
+        factNote,
+      };
+    }
+
+    let minR = GRID_SIZE;
+    let maxR = 0;
+    let minC = GRID_SIZE;
+    let maxC = 0;
+    for (const pw of bestLayout) {
+      const endR = pw.row + (pw.direction === 'down' ? pw.answer.length - 1 : 0);
+      const endC = pw.col + (pw.direction === 'across' ? pw.answer.length - 1 : 0);
+      minR = Math.min(minR, pw.row);
+      maxR = Math.max(maxR, endR);
+      minC = Math.min(minC, pw.col);
+      maxC = Math.max(maxC, endC);
+    }
+
+    const normalized = bestLayout.map((pw) => ({
+      ...pw,
+      row: pw.row - minR,
+      col: pw.col - minC,
+    }));
+
+    // Assign standard crossword clue numbers (top-to-bottom, left-to-right, sharing number on same start cell)
+    normalized.sort((a, b) => a.row - b.row || a.col - b.col || (a.direction === 'across' ? -1 : 1));
+    const startNumberMap = new Map<string, number>();
+    let nextNum = 1;
+    const entries = normalized.map((pw) => {
+      const key = `${pw.row},${pw.col}`;
+      let num = startNumberMap.get(key);
+      if (!num) {
+        num = nextNum;
+        nextNum += 1;
+        startNumberMap.set(key, num);
+      }
+      return {
+        number: num,
+        direction: pw.direction,
+        answer: pw.answer,
+        clue: pw.clue,
+        row: pw.row,
+        col: pw.col,
+        hint: pw.hint || undefined,
+      };
+    });
+
+    return {
+      kind: 'crossword',
+      rows: Math.max(3, maxR - minR + 1),
+      cols: Math.max(3, maxC - minC + 1),
+      entries,
+      factNote: factNote.slice(0, 320),
+    };
+  }
+
+  app.post('/api/admin/active-recall/generate', async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions']);
+    if (!admin) {
+      res.status(403).json({
+        error: 'Only authorized curriculum or question administrators can use the Active Recall Bot.',
+      });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini AI is not configured on the server (GEMINI_API_KEY missing).',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      examId?: string;
+      examTitle?: string;
+      subject?: string;
+      gameType?: string;
+      difficulty?: string;
+      itemCount?: number;
+      customRequirement?: string;
+    };
+
+    const allowedGameTypes = new Set(['crossword', 'puzzle', 'match_pairs', 'flashcards', 'cloze']);
+    const gameType = allowedGameTypes.has(String(body.gameType || ''))
+      ? (String(body.gameType) as 'crossword' | 'puzzle' | 'match_pairs' | 'flashcards' | 'cloze')
+      : 'crossword';
+
+    const allowedDiff = new Set(['foundation', 'moderate', 'advanced']);
+    const difficulty = allowedDiff.has(String(body.difficulty || ''))
+      ? (String(body.difficulty) as 'foundation' | 'moderate' | 'advanced')
+      : 'moderate';
+
+    const examId = String(body.examId || 'upsc')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '_')
+      .slice(0, 64) || 'upsc';
+    const examTitle = String(body.examTitle || 'UPSC CSE').trim().slice(0, 100) || 'UPSC CSE';
+    const subject = String(body.subject || 'General Studies').trim().slice(0, 80) || 'General Studies';
+    const itemCount = Math.max(4, Math.min(12, Math.round(Number(body.itemCount) || 8)));
+    const customRequirement = String(body.customRequirement || '').trim().slice(0, 500);
+
+    const baseContext = `Exam: ${examTitle}\nSubject / Topic: ${subject}\nDifficulty: ${difficulty}\nTarget items: ${itemCount}\nAdmin Special Requirement: ${
+      customRequirement || 'Make it crisp, high-yield, exam-accurate, and engaging for active recall.'
+    }`;
+
+    try {
+      let generatedTitle = `${subject} Active Recall`;
+      let generatedDesc = `Interactive ${gameType.replace('_', ' ')} drill for ${examTitle}.`;
+      let estimatedMinutes = 5;
+      let payloadObj: Record<string, unknown>;
+
+      if (gameType === 'crossword') {
+        const resp = await generateWithRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: `Design an exam-grade educational crossword dataset.\n${baseContext}\nRules:\n- Generate ${Math.max(8, itemCount)} distinct single-word answers (3 to 11 letters, A-Z only, NO spaces or hyphens).\n- Ensure answers share common vowels/letters (E, A, I, O, R, N, T, S, L) so they cross cleanly in a grid.\n- Write sharp exam-relevant clues (e.g., constitutional articles, committees, Acts, banking terms, treaties, formulas).`,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  description: { type: Type.STRING },
+                  estimatedMinutes: { type: Type.INTEGER },
+                  factNote: { type: Type.STRING },
+                  clues: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        answer: { type: Type.STRING },
+                        clue: { type: Type.STRING },
+                        hint: { type: Type.STRING },
+                      },
+                      required: ['answer', 'clue'],
+                    },
+                  },
+                },
+                required: ['title', 'description', 'estimatedMinutes', 'factNote', 'clues'],
+              },
+            },
+          })
+        );
+        const raw = JSON.parse(resp.text || '{}') as {
+          title?: string;
+          description?: string;
+          estimatedMinutes?: number;
+          factNote?: string;
+          clues?: RawCrosswordClue[];
+        };
+        generatedTitle = String(raw.title || `${subject} Crossword`).trim().slice(0, 140);
+        generatedDesc = String(raw.description || generatedDesc).trim().slice(0, 400);
+        estimatedMinutes = Math.max(2, Math.min(20, Math.round(Number(raw.estimatedMinutes) || 6)));
+        payloadObj = buildDeterministicCrossword(
+          Array.isArray(raw.clues) ? raw.clues : [],
+          String(raw.factNote || '')
+        );
+      } else if (gameType === 'puzzle') {
+        const puzzleCount = Math.max(4, Math.min(8, itemCount));
+        const resp = await generateWithRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: `Create an ordering/sequence Active Recall puzzle.\n${baseContext}\nRules:\n- Return exactly ${puzzleCount} items ALREADY sorted in the TRUE correct order from position 1 (earliest / smallest / top priority) to position ${puzzleCount}.\n- Every item has a concise label, an optional sublabel (no revealing years in label itself if chronology—put year in detail!), and a 1-sentence detail shown after verification.`,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  description: { type: Type.STRING },
+                  estimatedMinutes: { type: Type.INTEGER },
+                  puzzleStyle: { type: Type.STRING, enum: ['chronology', 'ranking', 'deduction_grid'] },
+                  instruction: { type: Type.STRING },
+                  explanation: { type: Type.STRING },
+                  items: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        id: { type: Type.STRING },
+                        label: { type: Type.STRING },
+                        sublabel: { type: Type.STRING },
+                        detail: { type: Type.STRING },
+                      },
+                      required: ['id', 'label', 'detail'],
+                    },
+                  },
+                },
+                required: ['title', 'description', 'estimatedMinutes', 'puzzleStyle', 'instruction', 'explanation', 'items'],
+              },
+            },
+          })
+        );
+        const raw = JSON.parse(resp.text || '{}') as {
+          title?: string;
+          description?: string;
+          estimatedMinutes?: number;
+          puzzleStyle?: 'chronology' | 'ranking' | 'deduction_grid';
+          instruction?: string;
+          explanation?: string;
+          items?: Array<{ id?: string; label?: string; sublabel?: string; detail?: string }>;
+        };
+        generatedTitle = String(raw.title || `${subject} Sequence Puzzle`).trim().slice(0, 140);
+        generatedDesc = String(raw.description || generatedDesc).trim().slice(0, 400);
+        estimatedMinutes = Math.max(2, Math.min(20, Math.round(Number(raw.estimatedMinutes) || 4)));
+        const validItems = (Array.isArray(raw.items) ? raw.items : [])
+          .slice(0, 8)
+          .map((item, idx) => ({
+            id: String(item.id || `p_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_'),
+            label: String(item.label || `Item ${idx + 1}`).trim().slice(0, 140),
+            sublabel: item.sublabel ? String(item.sublabel).trim().slice(0, 100) : undefined,
+            detail: String(item.detail || '').trim().slice(0, 240),
+          }));
+        payloadObj = {
+          kind: 'puzzle',
+          puzzleStyle: raw.puzzleStyle || 'chronology',
+          instruction: String(raw.instruction || 'Arrange the items in the correct sequence from top to bottom.').trim().slice(0, 300),
+          items: validItems,
+          explanation: String(raw.explanation || '').trim().slice(0, 600),
+        };
+      } else if (gameType === 'match_pairs') {
+        const pairCount = Math.max(4, Math.min(10, itemCount));
+        const resp = await generateWithRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: `Create a Match-the-Pairs active recall challenge.\n${baseContext}\nRules:\n- Return ${pairCount} unambiguous 1-to-1 pairs with concise Left (term/entity/article) and Right (definition/feature/outcome) strings plus a short explanation.`,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  description: { type: Type.STRING },
+                  estimatedMinutes: { type: Type.INTEGER },
+                  leftColumnLabel: { type: Type.STRING },
+                  rightColumnLabel: { type: Type.STRING },
+                  pairs: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        id: { type: Type.STRING },
+                        left: { type: Type.STRING },
+                        right: { type: Type.STRING },
+                        explanation: { type: Type.STRING },
+                      },
+                      required: ['id', 'left', 'right'],
+                    },
+                  },
+                },
+                required: ['title', 'description', 'estimatedMinutes', 'leftColumnLabel', 'rightColumnLabel', 'pairs'],
+              },
+            },
+          })
+        );
+        const raw = JSON.parse(resp.text || '{}') as {
+          title?: string;
+          description?: string;
+          estimatedMinutes?: number;
+          leftColumnLabel?: string;
+          rightColumnLabel?: string;
+          pairs?: Array<{ id?: string; left?: string; right?: string; explanation?: string }>;
+        };
+        generatedTitle = String(raw.title || `${subject} Match Matrix`).trim().slice(0, 140);
+        generatedDesc = String(raw.description || generatedDesc).trim().slice(0, 400);
+        estimatedMinutes = Math.max(2, Math.min(20, Math.round(Number(raw.estimatedMinutes) || 4)));
+        payloadObj = {
+          kind: 'match_pairs',
+          leftColumnLabel: String(raw.leftColumnLabel || 'Concept').trim().slice(0, 60),
+          rightColumnLabel: String(raw.rightColumnLabel || 'Key Fact').trim().slice(0, 60),
+          pairs: (Array.isArray(raw.pairs) ? raw.pairs : []).slice(0, 10).map((p, idx) => ({
+            id: String(p.id || `m_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_'),
+            left: String(p.left || '').trim().slice(0, 140),
+            right: String(p.right || '').trim().slice(0, 180),
+            explanation: p.explanation ? String(p.explanation).trim().slice(0, 220) : undefined,
+          })),
+        };
+      } else if (gameType === 'flashcards') {
+        const cardCount = Math.max(5, Math.min(12, itemCount));
+        const resp = await generateWithRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: `Create a high-yield Active Recall Flashcard deck.\n${baseContext}\nRules:\n- Return ${cardCount} crisp front/back cards with memorable mnemonics or trap warnings.`,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  description: { type: Type.STRING },
+                  estimatedMinutes: { type: Type.INTEGER },
+                  cards: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        id: { type: Type.STRING },
+                        front: { type: Type.STRING },
+                        back: { type: Type.STRING },
+                        mnemonic: { type: Type.STRING },
+                        tag: { type: Type.STRING },
+                      },
+                      required: ['id', 'front', 'back'],
+                    },
+                  },
+                },
+                required: ['title', 'description', 'estimatedMinutes', 'cards'],
+              },
+            },
+          })
+        );
+        const raw = JSON.parse(resp.text || '{}') as {
+          title?: string;
+          description?: string;
+          estimatedMinutes?: number;
+          cards?: Array<{ id?: string; front?: string; back?: string; mnemonic?: string; tag?: string }>;
+        };
+        generatedTitle = String(raw.title || `${subject} Flashcard Deck`).trim().slice(0, 140);
+        generatedDesc = String(raw.description || generatedDesc).trim().slice(0, 400);
+        estimatedMinutes = Math.max(2, Math.min(20, Math.round(Number(raw.estimatedMinutes) || 5)));
+        payloadObj = {
+          kind: 'flashcards',
+          cards: (Array.isArray(raw.cards) ? raw.cards : []).slice(0, 12).map((c, idx) => ({
+            id: String(c.id || `fc_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_'),
+            front: String(c.front || '').trim().slice(0, 260),
+            back: String(c.back || '').trim().slice(0, 420),
+            mnemonic: c.mnemonic ? String(c.mnemonic).trim().slice(0, 180) : undefined,
+            tag: c.tag ? String(c.tag).trim().slice(0, 50) : undefined,
+          })),
+        };
+      } else {
+        const clozeCount = Math.max(4, Math.min(10, itemCount));
+        const resp = await generateWithRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: `Create a Fill-in-the-Blank Cloze Recall drill.\n${baseContext}\nRules:\n- Return ${clozeCount} crisp sentences split cleanly into promptBefore, blankAnswer (1-3 exact words), and promptAfter.\n- Provide 4 plausible multiple-choice options (including blankAnswer) and an explanation.`,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  description: { type: Type.STRING },
+                  estimatedMinutes: { type: Type.INTEGER },
+                  items: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        id: { type: Type.STRING },
+                        promptBefore: { type: Type.STRING },
+                        blankAnswer: { type: Type.STRING },
+                        promptAfter: { type: Type.STRING },
+                        options: { type: Type.ARRAY, items: { type: Type.STRING } },
+                        explanation: { type: Type.STRING },
+                      },
+                      required: ['id', 'promptBefore', 'blankAnswer', 'promptAfter', 'options', 'explanation'],
+                    },
+                  },
+                },
+                required: ['title', 'description', 'estimatedMinutes', 'items'],
+              },
+            },
+          })
+        );
+        const raw = JSON.parse(resp.text || '{}') as {
+          title?: string;
+          description?: string;
+          estimatedMinutes?: number;
+          items?: Array<{
+            id?: string;
+            promptBefore?: string;
+            blankAnswer?: string;
+            promptAfter?: string;
+            options?: string[];
+            explanation?: string;
+          }>;
+        };
+        generatedTitle = String(raw.title || `${subject} Cloze Recall`).trim().slice(0, 140);
+        generatedDesc = String(raw.description || generatedDesc).trim().slice(0, 400);
+        estimatedMinutes = Math.max(2, Math.min(20, Math.round(Number(raw.estimatedMinutes) || 4)));
+        payloadObj = {
+          kind: 'cloze',
+          items: (Array.isArray(raw.items) ? raw.items : []).slice(0, 10).map((it, idx) => {
+            const ans = String(it.blankAnswer || '').trim().slice(0, 80);
+            const opts = Array.isArray(it.options) ? it.options.map((o) => String(o).trim().slice(0, 80)).filter(Boolean) : [];
+            if (ans && !opts.some((o) => o.toLowerCase() === ans.toLowerCase())) {
+              opts.unshift(ans);
+            }
+            return {
+              id: String(it.id || `cl_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_'),
+              promptBefore: String(it.promptBefore || '').trim().slice(0, 240),
+              blankAnswer: ans,
+              promptAfter: String(it.promptAfter || '').trim().slice(0, 240),
+              options: opts.slice(0, 4),
+              explanation: String(it.explanation || '').trim().slice(0, 260),
+            };
+          }),
+        };
+      }
+
+      const payloadJson = JSON.stringify(payloadObj);
+      if (payloadJson.length > 23500) {
+        res.status(422).json({
+          error: 'Generated game payload exceeded maximum size. Try fewer items.',
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        draft: {
+          examId,
+          examTitle,
+          subject,
+          title: generatedTitle,
+          description: generatedDesc,
+          gameType,
+          difficulty,
+          estimatedMinutes,
+          createdByBot: true,
+          botPrompt: customRequirement || `${examTitle} · ${subject} · ${gameType}`,
+          payloadJson,
+        },
+      });
+    } catch (err) {
+      console.error('Active Recall Bot generation failed:', err);
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Active Recall Bot generation failed.',
+      });
+    }
+  });
+
   // JSON 404 for unknown API routes (never return HTML for mistyped /api/* calls)
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API endpoint not found.' });

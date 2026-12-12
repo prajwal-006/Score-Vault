@@ -71,7 +71,6 @@ const DESTINATION_OPTIONS = [
   { label: 'Home / Explore Exams', path: '/' },
   { label: 'Unlimited Passes Page', path: '/passes' },
   { label: 'Revision & Error Notebook', path: '/revision' },
-  { label: 'All-India Leaderboard', path: '/leaderboard' },
   { label: 'AI Doubt Solver', path: '/doubt-solver' },
   { label: 'Refer & Earn', path: '/refer' },
 ];

@@ -49,8 +49,10 @@ import type {
   MockTest,
   SanitizedQuestion,
 } from '../types/platform';
+import { useTestContentGuard } from '../hooks/useTestContentGuard';
 import { ExamCalculator } from './ExamCalculator';
 import { ExamScratchpad } from './ExamScratchpad';
+import { TestShieldOverlay } from './TestShieldOverlay';
 
 const MainsQcabRunner = lazy(() => import('./paper/MainsQcabRunner'));
 const PrintablePaperModal = lazy(() => import('./paper/PrintablePaperModal'));
@@ -237,6 +239,13 @@ export function ExamRunner({
 
   const autoSubmittedRef = useRef(false);
   const draftLoadedRef = useRef(false);
+
+  const testGuardActive =
+    !submitting &&
+    (hallStyle === 'paper_mains' ||
+      (!loading && questions.length > 0 && !(hallStyle === 'paper_prelims' && sealOpen)));
+  const { privacyVeilActive, shieldNotice, dismissPrivacyVeil } =
+    useTestContentGuard(testGuardActive);
 
   // Refs for stable submission & autosave without resetting intervals every second
   const latestRef = useRef({
@@ -754,26 +763,35 @@ export function ExamRunner({
   // Lazy-loaded UPSC Mains QCAB Mode view
   if (hallStyle === 'paper_mains') {
     return (
-      <Suspense
-        fallback={
-          <div className="min-h-screen bg-[#FAF8F5] dark:bg-[#0B1120] flex items-center justify-center p-6">
-            <div className="flex items-center gap-2.5 text-sm font-semibold text-[#0F172A] dark:text-white">
-              <Loader2 className="w-5 h-5 animate-spin text-[#EAB308]" />
-              Loading UPSC Mains QCAB Booklet...
-            </div>
-          </div>
-        }
-      >
-        <MainsQcabRunner
-          paperTitle={test.title}
-          prompts={test.mainsPrompts}
-          initialPaperSurface={nightExamMode ? 'charcoal' : 'paper'}
-          onSwitchToPrelims={
-            questions.length > 0 ? () => setHallStyle('paper_prelims') : undefined
-          }
-          onExit={onExit}
+      <>
+        <TestShieldOverlay
+          privacyVeilActive={privacyVeilActive}
+          shieldNotice={shieldNotice}
+          onDismissVeil={dismissPrivacyVeil}
         />
-      </Suspense>
+        <div className={privacyVeilActive ? 'blur-xl pointer-events-none select-none' : ''}>
+          <Suspense
+            fallback={
+              <div className="min-h-screen bg-[#FAF8F5] dark:bg-[#0B1120] flex items-center justify-center p-6">
+                <div className="flex items-center gap-2.5 text-sm font-semibold text-[#0F172A] dark:text-white">
+                  <Loader2 className="w-5 h-5 animate-spin text-[#EAB308]" />
+                  Loading UPSC Mains QCAB Booklet...
+                </div>
+              </div>
+            }
+          >
+            <MainsQcabRunner
+              paperTitle={test.title}
+              prompts={test.mainsPrompts}
+              initialPaperSurface={nightExamMode ? 'charcoal' : 'paper'}
+              onSwitchToPrelims={
+                questions.length > 0 ? () => setHallStyle('paper_prelims') : undefined
+              }
+              onExit={onExit}
+            />
+          </Suspense>
+        </div>
+      </>
     );
   }
 
@@ -1140,7 +1158,17 @@ export function ExamRunner({
   );
 
   return (
-    <div className={`min-h-screen flex flex-col transition-colors ${pageBg}`}>
+    <>
+      <TestShieldOverlay
+        privacyVeilActive={privacyVeilActive}
+        shieldNotice={shieldNotice}
+        onDismissVeil={dismissPrivacyVeil}
+      />
+      <div
+        className={`min-h-screen flex flex-col transition-colors ${pageBg} ${
+          privacyVeilActive ? 'blur-xl pointer-events-none select-none' : ''
+        }`}
+      >
       {/* Top Distraction-Free Exam Bar */}
       <header className={`sticky top-0 z-30 border-b ${surfaceBg}`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
@@ -2890,6 +2918,7 @@ export function ExamRunner({
           />
         </Suspense>
       )}
-    </div>
+      </div>
+    </>
   );
 }

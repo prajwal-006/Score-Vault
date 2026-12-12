@@ -137,4 +137,29 @@
   aside {
     display: none !important;
   }
+  body.sv-test-active #root {
+    display: none !important;
+  }
+  body.sv-test-active::after {
+    content: "Protected Exam Session — Copying, printing, and screenshots are disabled while taking a test.";
+    display: block;
+    padding: 3rem;
+    font-family: var(--font-sans);
+    font-size: 1.125rem;
+    font-weight: 700;
+    color: #0F172A;
+    text-align: center;
+  }
+}
+
+body.sv-test-active {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+body.sv-test-active input,
+body.sv-test-active textarea {
+  -webkit-user-select: text;
+  user-select: text;
 }

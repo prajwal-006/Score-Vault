@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BellRing,
+  Brain,
   Calendar,
   CheckCircle2,
   ChevronRight,
@@ -12,7 +13,6 @@ import {
   LayoutDashboard,
   Megaphone,
   MessageCircle,
-  MessageSquare,
   Palette,
   Search,
   ShieldCheck,
@@ -27,6 +27,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import {
   getGovernanceTierMeta,
+  type ActiveRecallGame,
   type AdminAccessContext,
   AdminAuditLog,
   AdminHierarchyMember,
@@ -45,6 +46,7 @@ import {
   UpscTreeNode,
   UserProfile,
 } from '../types/platform';
+import { AdminActiveRecallTab } from './admin/AdminActiveRecallTab';
 import { AdminAiArchitectTab } from './admin/AdminAiArchitectTab';
 import { AdminAppearanceTab } from './admin/AdminAppearanceTab';
 import { AdminBannersTab } from './admin/AdminBannersTab';
@@ -66,6 +68,7 @@ import { AdminUsersTab } from './admin/AdminUsersTab';
 export type AdminTabId =
   | 'overview'
   | 'upsc_tree'
+  | 'active_recall'
   | 'test_calendar'
   | 'ai_architect'
   | 'curriculum'
@@ -110,6 +113,7 @@ interface AdminControlPanelProps {
   subjects: Subject[];
   tests: MockTest[];
   upscNodes: UpscTreeNode[];
+  activeRecallGames?: ActiveRecallGame[];
   users: UserProfile[];
   passes: PassPurchase[];
   attempts: TestAttempt[];
@@ -173,6 +177,16 @@ const ADMIN_WORKSPACES: WorkspaceDef[] = [
         icon: Layers,
         requiredPerms: ['manage_curriculum', 'manage_questions'],
         keywords: 'upsc exams sub exams sections tabs tests reorder position order questions tree',
+      },
+      {
+        id: 'active_recall',
+        label: 'Active Recall & Bot',
+        shortLabel: 'Active Recall & Bot',
+        plainSummary:
+          'Generate and publish Crosswords, Puzzles, Match Pairs, Flashcards, and Cloze drills across exams using the Active Recall Bot.',
+        icon: Brain,
+        requiredPerms: ['manage_curriculum', 'manage_questions'],
+        keywords: 'active recall bot crossword puzzle flashcards match pairs cloze games upsc banking ssc',
       },
       {
         id: 'ai_architect',
@@ -337,6 +351,7 @@ export function AdminControlPanel({
   subjects,
   tests,
   upscNodes,
+  activeRecallGames = [],
   users,
   passes,
   attempts,
@@ -462,6 +477,7 @@ export function AdminControlPanel({
   const tabCountMap: Partial<Record<AdminTabId, number>> = useMemo(
     () => ({
       upsc_tree: upscTestsCount,
+      active_recall: activeRecallGames.length,
       curriculum: tests.length,
       comments: unrepliedCommentsCount || comments.length,
       banners: banners.filter((b) => b.isActive).length,
@@ -473,6 +489,7 @@ export function AdminControlPanel({
     }),
     [
       upscTestsCount,
+      activeRecallGames.length,
       tests.length,
       unrepliedCommentsCount,
       comments.length,
@@ -937,6 +954,14 @@ export function AdminControlPanel({
                   nodes={upscNodes}
                   seeding={seeding}
                   onSeedUpscTree={onSeedUpscTree}
+                  onNotify={notify}
+                />
+              )}
+
+              {activeTab === 'active_recall' && (
+                <AdminActiveRecallTab
+                  games={activeRecallGames}
+                  upscNodes={upscNodes}
                   onNotify={notify}
                 />
               )}

@@ -15,7 +15,9 @@ import {
   Zap,
 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { useTestContentGuard } from '../hooks/useTestContentGuard';
 import type { MockTest, TestQuestion } from '../types/platform';
+import { TestShieldOverlay } from './TestShieldOverlay';
 
 interface GamifiedQuizRunnerProps {
   title: string;
@@ -102,6 +104,10 @@ export function GamifiedQuizRunner({
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [shareCopied, setShareCopied] = useState(false);
   const completedReportedRef = useRef(false);
+
+  const { privacyVeilActive, shieldNotice, dismissPrivacyVeil } = useTestContentGuard(
+    !loading && !finished && questions.length > 0
+  );
 
   useEffect(() => {
     setCurrentIdx(0);
@@ -353,7 +359,17 @@ export function GamifiedQuizRunner({
   const isCorrect = isAnswered && selectedIdx === currentQuestion.correctIndex;
 
   return (
-    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-5">
+    <>
+      <TestShieldOverlay
+        privacyVeilActive={privacyVeilActive}
+        shieldNotice={shieldNotice}
+        onDismissVeil={dismissPrivacyVeil}
+      />
+      <div
+        className={`max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-5 ${
+          privacyVeilActive ? 'blur-xl pointer-events-none select-none' : ''
+        }`}
+      >
       {/* Top Arena Bar */}
       <div className="bg-[#0F172A] text-white rounded-2xl px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -540,6 +556,7 @@ export function GamifiedQuizRunner({
           </motion.div>
         )}
       </motion.div>
-    </div>
+      </div>
+    </>
   );
 }

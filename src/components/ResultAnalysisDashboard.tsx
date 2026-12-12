@@ -26,6 +26,7 @@ import type {
 const AutopsyScoreTab = lazy(() => import('./analytics/AutopsyScoreTab'));
 const AutopsyTimeTrapsTab = lazy(() => import('./analytics/AutopsyTimeTrapsTab'));
 const AutopsySolutionsTwinsTab = lazy(() => import('./analytics/AutopsySolutionsTwinsTab'));
+const AutopsyLeaderboardTab = lazy(() => import('./analytics/AutopsyLeaderboardTab'));
 
 interface ResultAnalysisDashboardProps {
   user?: User | null;
@@ -54,7 +55,7 @@ interface ResultAnalysisDashboardProps {
   onOpenLegal?: (section: LegalSectionId) => void;
 }
 
-type AutopsyTab = 'score' | 'traps' | 'solutions';
+type AutopsyTab = 'score' | 'traps' | 'solutions' | 'leaderboard';
 
 function formatDuration(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -193,7 +194,7 @@ export function ResultAnalysisDashboard({
         {isGuest && (
           <div className="rounded-2xl bg-amber-400/10 border border-[#FACC15]/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-amber-100">
-              Sign in to permanently sync your Error Notebook, Duel Challenge link, and AI Mistake-Twin drills.
+              Sign in to permanently sync your Error Notebook, Progress Graphs, and AI Mistake-Twin drills.
             </p>
             <button
               type="button"
@@ -206,10 +207,10 @@ export function ResultAnalysisDashboard({
         )}
       </section>
 
-      {/* 3 Focused Lazy-Loaded Performance Autopsy Tabs */}
+      {/* 4 Focused Lazy-Loaded Performance Autopsy Tabs */}
       <nav
         aria-label="Performance Autopsy Tabs"
-        className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
       >
         <button
           type="button"
@@ -254,6 +255,19 @@ export function ResultAnalysisDashboard({
           <Sparkles className="w-4 h-4 shrink-0" />
           <span>3. Solutions &amp; Mistake Twins</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('leaderboard')}
+          className={`flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
+            activeTab === 'leaderboard'
+              ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] shadow-sm'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+          }`}
+        >
+          <Trophy className="w-4 h-4 shrink-0" />
+          <span>4. Test Leaderboard</span>
+        </button>
       </nav>
 
       {/* Active Tab Content (Lazy-Loaded) */}
@@ -280,6 +294,16 @@ export function ResultAnalysisDashboard({
             isGuest={isGuest}
             onSignInToSave={onSignInToSave}
             onUpgradePass={onUpgradePass}
+          />
+        )}
+        {activeTab === 'leaderboard' && (
+          <AutopsyLeaderboardTab
+            test={test}
+            result={result}
+            userId={userId}
+            displayName={displayName}
+            isGuest={isGuest}
+            onSignInToSave={onSignInToSave}
           />
         )}
       </Suspense>

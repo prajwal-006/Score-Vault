@@ -1,12 +1,8 @@
-import { useState } from 'react';
 import {
   AlertTriangle,
   Award,
-  Check,
   CheckCircle2,
-  Copy,
   ShieldCheck,
-  Swords,
   TrendingUp,
 } from 'lucide-react';
 import type { ConfidenceBucketStats, GradedResult, MockTest } from '../../types/platform';
@@ -79,26 +75,9 @@ function computeFallbackAutopsy(result: GradedResult) {
   };
 }
 
-export default function AutopsyScoreTab({ test, result, domain }: AutopsyScoreTabProps) {
-  const [copiedDuel, setCopiedDuel] = useState(false);
-
+export default function AutopsyScoreTab({ test, result }: AutopsyScoreTabProps) {
   const { negativeLeakage, disciplinedScore, guessWrongCount, confidenceStats } =
     computeFallbackAutopsy(result);
-
-  const duelUrl = result.attemptId
-    ? `${typeof window !== 'undefined' ? window.location.origin : `https://${domain}`}/duel/${result.attemptId}`
-    : null;
-
-  const handleCopyDuel = async () => {
-    if (!duelUrl) return;
-    try {
-      await navigator.clipboard.writeText(duelUrl);
-      setCopiedDuel(true);
-      window.setTimeout(() => setCopiedDuel(false), 2500);
-    } catch {
-      // Fallback ignored safely
-    }
-  };
 
   return (
     <div className="space-y-6">
@@ -274,44 +253,6 @@ export default function AutopsyScoreTab({ test, result, domain }: AutopsyScoreTa
           })}
         </div>
       </section>
-
-      {/* Challenge a Friend Duel Link Card */}
-      {duelUrl && (
-        <section className="rounded-2xl border border-amber-300/80 dark:border-[#FACC15]/30 bg-[#FEFCE8] dark:bg-slate-900 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#0F172A] text-[#FACC15] flex items-center justify-center shrink-0">
-              <Swords className="w-5 h-5" />
-            </div>
-            <div className="space-y-0.5">
-              <h3 className="text-sm font-extrabold text-[#0F172A] dark:text-white">
-                Challenge a Study Partner on {test.title}
-              </h3>
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                Share your Duel link—your friend attempts this exact paper to try beating your{' '}
-                <strong className="font-mono">{result.score}/{result.maxScore}</strong> score.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => void handleCopyDuel()}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold whitespace-nowrap cursor-pointer shrink-0"
-          >
-            {copiedDuel ? (
-              <>
-                <Check className="w-3.5 h-3.5" />
-                Duel Link Copied!
-              </>
-            ) : (
-              <>
-                <Copy className="w-3.5 h-3.5" />
-                Copy Duel Link
-              </>
-            )}
-          </button>
-        </section>
-      )}
     </div>
   );
 }

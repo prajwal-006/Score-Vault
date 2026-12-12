@@ -2358,5 +2358,65 @@ service cloud.firestore {
         existing().challengerUid == request.auth.uid &&
         existing().status in ['pending', 'declined', 'expired'];
     }
+
+    // =========================================================================
+    // Collection: /active_recall_games/{gameId} (Crosswords, Puzzles, Recall Games)
+    // =========================================================================
+    function isValidActiveRecallGame(data, gameId) {
+      return data.keys().hasAll([
+          'id', 'examId', 'examTitle', 'subject', 'title', 'gameType',
+          'difficulty', 'estimatedMinutes', 'isPublished', 'sortOrder',
+          'payloadJson', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'examId', 'examTitle', 'subject', 'title', 'description',
+          'gameType', 'difficulty', 'estimatedMinutes', 'isPublished', 'sortOrder',
+          'createdByBot', 'botPrompt', 'payloadJson', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == gameId && isValidId(data.id) &&
+        data.examId is string && isValidId(data.examId) &&
+        data.examTitle is string && data.examTitle.size() >= 1 && data.examTitle.size() <= 100 &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        data.gameType in ['crossword', 'puzzle', 'match_pairs', 'flashcards', 'cloze'] &&
+        data.difficulty in ['foundation', 'moderate', 'advanced'] &&
+        data.estimatedMinutes is int && data.estimatedMinutes >= 1 && data.estimatedMinutes <= 120 &&
+        data.isPublished is bool &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+        (!('createdByBot' in data) || data.createdByBot is bool) &&
+        (!('botPrompt' in data) || (data.botPrompt is string && data.botPrompt.size() <= 500)) &&
+        data.payloadJson is string && data.payloadJson.size() >= 10 && data.payloadJson.size() <= 24000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /active_recall_games/{gameId} {
+      allow get: if isValidId(gameId) && (
+        existing().isPublished == true || isAdmin()
+      );
+      allow list: if (request.query.limit != null && request.query.limit <= 250) && (
+        existing().isPublished == true || isAdmin()
+      );
+
+      allow create: if isVerifiedSignedIn() &&
+        isValidId(gameId) &&
+        (hasAdminPerm('manage_curriculum') || hasAdminPerm('manage_questions')) &&
+        isValidActiveRecallGame(incoming(), gameId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedSignedIn() &&
+        isValidId(gameId) &&
+        (hasAdminPerm('manage_curriculum') || hasAdminPerm('manage_questions')) &&
+        isValidActiveRecallGame(incoming(), gameId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isVerifiedSignedIn() &&
+        isValidId(gameId) &&
+        (hasAdminPerm('manage_curriculum') || hasAdminPerm('manage_questions'));
+    }
   }
 }

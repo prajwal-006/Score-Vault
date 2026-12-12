@@ -6,9 +6,12 @@ import {
   type AdminHierarchyMember,
   type GovernanceLevel,
   type OfficialAdminIdentity,
-  type PublicCompetitiveProfile,
 } from '../types/platform';
-import { FOUNDER_USERNAME, isFounderEmail } from '../lib/rivalsService';
+import {
+  FOUNDER_USERNAME,
+  isFounderEmail,
+  type OfficialPublicProfile,
+} from '../lib/officialIdentity';
 
 export type OfficialTierKey =
   | 'ultimate_owner'
@@ -32,14 +35,14 @@ export interface OfficialTierTheme {
 }
 
 export function isOfficialPublicProfile(
-  profile?: Partial<PublicCompetitiveProfile> | null
+  profile?: Partial<OfficialPublicProfile> | null
 ): boolean {
   if (!profile) return false;
   return Boolean(profile.isOfficialAdmin || profile.usernameLower === FOUNDER_USERNAME);
 }
 
 export function resolveOfficialIdentityFromPublicProfile(
-  profile?: Partial<PublicCompetitiveProfile> | null
+  profile?: Partial<OfficialPublicProfile> | null
 ): OfficialAdminIdentity | null {
   if (!profile || !isOfficialPublicProfile(profile)) return null;
   const isPrimaryFounder = Boolean(

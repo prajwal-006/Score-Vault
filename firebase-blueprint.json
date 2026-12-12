@@ -729,6 +729,30 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "inviteCode", "challengerUid", "challengerUsername", "challengerName", "opponentUid", "opponentUsername", "opponentName", "participantUids", "format", "questionCount", "durationMinutes", "subject", "mode", "status", "testId", "testTitle", "markingPositive", "markingNegative", "results", "createdAt", "updatedAt"]
+    },
+    "ActiveRecallGame": {
+      "title": "ActiveRecallGame",
+      "description": "Interactive exam-specific Active Recall learning game (crossword, logic puzzle, match pairs, flashcards, cloze).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "examTitle": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 400 },
+        "gameType": { "type": "string", "enum": ["crossword", "puzzle", "match_pairs", "flashcards", "cloze"] },
+        "difficulty": { "type": "string", "enum": ["foundation", "moderate", "advanced"] },
+        "estimatedMinutes": { "type": "number" },
+        "isPublished": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdByBot": { "type": "boolean" },
+        "botPrompt": { "type": "string", "maxLength": 500 },
+        "payloadJson": { "type": "string", "minLength": 10, "maxLength": 24000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "examId", "examTitle", "subject", "title", "gameType", "difficulty", "estimatedMinutes", "isPublished", "sortOrder", "payloadJson", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -835,6 +859,10 @@
     "/challenges/{challengeId}": {
       "schema": { "$ref": "#/entities/CompetitionChallenge" },
       "description": "1v1 Live Synced and Async 24-Hour competitive challenges with participant-only updates and optional invite-link group join."
+    },
+    "/active_recall_games/{gameId}": {
+      "schema": { "$ref": "#/entities/ActiveRecallGame" },
+      "description": "Admin-managed and AI-bot generated Active Recall games (crosswords, puzzles, match pairs, flashcards, cloze) per competitive exam; published games are publicly readable."
     }
   }
 }

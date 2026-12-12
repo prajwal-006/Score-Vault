@@ -15,7 +15,7 @@ interface FaqPageProps {
   onNavigate: (route: AppRoute) => void;
 }
 
-type FaqCategory = 'all' | 'exams' | 'passes' | 'rivals' | 'account';
+type FaqCategory = 'all' | 'exams' | 'passes' | 'account';
 
 interface FaqEntry {
   id: string;
@@ -91,28 +91,12 @@ export function FaqPage({ siteSettings, plans, onNavigate }: FaqPageProps) {
           'During Pass Checkout, eligible global and exam-specific coupon codes appear automatically for the pass you selected. You can apply a coupon code and also redeem your Refer & Earn wallet balance on the same order.',
       },
       {
-        id: 'faq-rivals-username',
-        category: 'rivals',
-        categoryLabel: 'Rivals & Duels',
-        question: 'How do unique @usernames and Public Competitive Profiles protect my privacy?',
+        id: 'faq-active-recall',
+        category: 'exams',
+        categoryLabel: 'Exams & Tests',
+        question: 'How do Active Recall games (Crosswords, Puzzles, Flashcards) help revision?',
         answer:
-          'Your unique @username identifies you in Rivals search and 1v1 competitions without ever exposing your email address, phone number, or payment history. You can change your @username or toggle profile visibility and challenge requests anytime from My Profile.',
-      },
-      {
-        id: 'faq-challenges-scoring',
-        category: 'rivals',
-        categoryLabel: 'Rivals & Duels',
-        question: 'How are 1v1 Live Blitz, Subject Clash, and Async 24-Hour Challenges scored?',
-        answer:
-          'Both competitors receive the exact same question set and timer (Live Blitz: 10 Qs / 12m, Subject Clash: 25 Qs / 30m, Full Mock Duel: 100 Qs / 120m). Winner is decided by net marks after negative marking, tie-broken first by accuracy percentage and then fastest completion time. Completed duels update your Elo rating and tier (Bronze through Scholar).',
-      },
-      {
-        id: 'faq-group-invite',
-        category: 'rivals',
-        categoryLabel: 'Rivals & Duels',
-        question: 'Can I invite friends to a competition via a shareable link?',
-        answer:
-          'Yes. Every competition created from a Rival Profile generates a direct invite link and code so your opponent—or a study group when Group Join is enabled—can open and enter the exact same challenge window.',
+          'Under Explore Exams, switch to Active Recall to practice exam-specific Crosswords, Chronology & Logic Puzzles, Match-the-Pairs, Flashcards, and Cloze drills. Active Recall strengthens long-term retention between full mock tests.',
       },
       {
         id: 'faq-account-sync',
@@ -174,7 +158,7 @@ export function FaqPage({ siteSettings, plans, onNavigate }: FaqPageProps) {
           Everything you need to know about {siteSettings.siteTitle || 'ScoreVault'}
         </h1>
         <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
-          Clear answers on mock tests, exam passes, coupon codes, rival challenges, and account
+          Clear answers on mock tests, Active Recall games, exam passes, coupon codes, and account
           privacy.
         </p>
       </header>
@@ -187,7 +171,7 @@ export function FaqPage({ siteSettings, plans, onNavigate }: FaqPageProps) {
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search questions (e.g. negative marking, coupon, username, duel, pass renewal)..."
+            placeholder="Search questions (e.g. negative marking, coupon, active recall, pass renewal)..."
             className="w-full pl-10 pr-4 py-2.5 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
           />
         </div>
@@ -196,9 +180,8 @@ export function FaqPage({ siteSettings, plans, onNavigate }: FaqPageProps) {
           {(
             [
               { id: 'all', label: 'All Topics' },
-              { id: 'exams', label: 'Exams & Tests' },
+              { id: 'exams', label: 'Exams & Recall' },
               { id: 'passes', label: 'Passes & Coupons' },
-              { id: 'rivals', label: 'Rivals & Duels' },
               { id: 'account', label: 'Account & Privacy' },
             ] as const
           ).map((tab) => {
@@ -306,10 +289,10 @@ export function FaqPage({ siteSettings, plans, onNavigate }: FaqPageProps) {
           </button>
           <button
             type="button"
-            onClick={() => onNavigate({ view: 'rivals' })}
+            onClick={() => onNavigate({ view: 'active_recall' })}
             className="px-3.5 py-2 text-xs font-semibold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-lg cursor-pointer whitespace-nowrap"
           >
-            Find Rivals
+            Try Active Recall
           </button>
         </div>
       </section>

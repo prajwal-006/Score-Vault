@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Brain,
   CheckCircle2,
   ChevronRight,
   FileText,
@@ -16,10 +17,12 @@ import {
   Target,
   Timer,
 } from 'lucide-react';
+import { ActiveRecallHub } from './active-recall/ActiveRecallHub';
 import { UPSC_BOARD_ID } from '../lib/upscTreeService';
 import { listActiveExamDrafts, type ExamSessionDraft } from '../lib/studyVault';
 import {
   hasActivePass,
+  type ActiveRecallGame,
   type Exam,
   type MockTest,
   type PassPurchase,
@@ -38,6 +41,8 @@ interface UpscExplorerFlowProps {
   legacyTests?: MockTest[];
   legacyExams?: Exam[];
   scheduledTests?: ScheduledTestEvent[];
+  activeRecallGames?: ActiveRecallGame[];
+  userId?: string | null;
   loading: boolean;
   userAttempts: TestAttempt[];
   userPasses: PassPurchase[];
@@ -54,6 +59,7 @@ interface UpscExplorerFlowProps {
   onEditHomeSettings?: () => void;
   onUnlockPass: () => void;
   onSeedUpscTree: () => void;
+  onNotify?: (message: string, tone?: 'success' | 'error') => void;
 }
 
 export function UpscExplorerFlow({
@@ -62,6 +68,8 @@ export function UpscExplorerFlow({
   legacyTests = [],
   legacyExams = [],
   scheduledTests = [],
+  activeRecallGames = [],
+  userId = null,
   loading,
   userAttempts,
   userPasses,
@@ -78,9 +86,11 @@ export function UpscExplorerFlow({
   onEditHomeSettings,
   onUnlockPass,
   onSeedUpscTree,
+  onNotify,
 }: UpscExplorerFlowProps) {
   const [internalView, setInternalView] = useState<ExplorerScreenView>('portal');
   const [internalPathIds, setInternalPathIds] = useState<string[]>([]);
+  const [exploreMode, setExploreMode] = useState<'test_series' | 'active_recall'>('test_series');
   const [activeCategoryId, setActiveCategoryId] = useState<string | null>(null);
   const [activeSubjectTag, setActiveSubjectTag] = useState<string>('all');
 
@@ -740,7 +750,7 @@ export function UpscExplorerFlow({
                         </h1>
                         <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-xl mx-auto">
                           {siteSettings?.heroSubtitle?.trim() ||
-                            'From UPSC, Banking, and SSC to State PSC, Railways, and Defence — crack every test with real exam-hall mocks, instant analytics, and live rival duels.'}
+                            'From UPSC, Banking, and SSC to State PSC, Railways, and Defence — master every exam with real mocks, Active Recall games, and visual progress graphs.'}
                         </p>
                         <p className="pt-1 font-mono text-[11px] sm:text-xs tracking-wide text-slate-400">
                           UPSC · Banking · SSC · State PSC · Railways · Defence · More
@@ -784,9 +794,9 @@ export function UpscExplorerFlow({
                     </div>
                     <div className="px-2 sm:px-4 space-y-0.5">
                       <p className="font-mono text-sm sm:text-base font-bold text-[#FACC15]">
-                        Instant AIR
+                        Active Recall
                       </p>
-                      <p className="text-[11px] sm:text-xs text-slate-400">Analytics &amp; Duels</p>
+                      <p className="text-[11px] sm:text-xs text-slate-400">Games &amp; Progress Graphs</p>
                     </div>
                   </div>
                 </div>
@@ -834,18 +844,111 @@ export function UpscExplorerFlow({
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
                 <div className="space-y-1">
                   <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#0F172A] dark:text-white">
-                    Select Your Exam
+                    {exploreMode === 'active_recall' ? 'Active Recall Arena' : 'Select Your Exam'}
                   </h2>
                   <p className="text-sm text-slate-600 dark:text-slate-400">
-                    Choose an exam below to explore sub-exams, test series, and practice papers.
+                    {exploreMode === 'active_recall'
+                      ? 'Pick an exam below to play Crosswords, Logic Puzzles, Match Pairs, Flashcards, and Cloze drills.'
+                      : 'Choose an exam below to explore sub-exams, test series, and practice papers.'}
                   </p>
                 </div>
                 <p className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                  {topExamNodes.length} {topExamNodes.length === 1 ? 'exam' : 'exams'} available
+                  {exploreMode === 'test_series'
+                    ? `${topExamNodes.length} ${topExamNodes.length === 1 ? 'exam' : 'exams'} available`
+                    : 'Crosswords · Puzzles · Flashcards'}
                 </p>
               </div>
 
-              {topExamNodes.length === 0 ? (
+              {/* Dual Mode Selector: Test Series vs Active Recall */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <button
+                  type="button"
+                  onClick={() => setExploreMode('test_series')}
+                  className={`text-left rounded-2xl border p-5 transition-all cursor-pointer flex items-start gap-4 ${
+                    exploreMode === 'test_series'
+                      ? 'bg-[#0F172A] text-white border-[#0F172A] dark:border-[#FACC15] shadow-md'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15]'
+                  }`}
+                >
+                  <div
+                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                      exploreMode === 'test_series'
+                        ? 'bg-[#FACC15] text-[#0F172A]'
+                        : 'bg-[#FEF9C3] text-[#0F172A] dark:bg-slate-800 dark:text-[#FACC15]'
+                    }`}
+                  >
+                    <Target className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-display text-lg font-extrabold">Test Series</span>
+                      {exploreMode === 'test_series' && (
+                        <span className="px-2 py-0.5 rounded-md bg-[#FACC15] text-[#0F172A] text-[10px] font-extrabold uppercase">
+                          Selected
+                        </span>
+                      )}
+                    </div>
+                    <p
+                      className={`text-xs leading-relaxed ${
+                        exploreMode === 'test_series'
+                          ? 'text-slate-300'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      Exam-hall CBT &amp; OMR mocks, sectional drills, and previous year papers across exams.
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setExploreMode('active_recall')}
+                  className={`text-left rounded-2xl border p-5 transition-all cursor-pointer flex items-start gap-4 ${
+                    exploreMode === 'active_recall'
+                      ? 'bg-[#0F172A] text-white border-[#0F172A] dark:border-[#FACC15] shadow-md'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15]'
+                  }`}
+                >
+                  <div
+                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                      exploreMode === 'active_recall'
+                        ? 'bg-[#FACC15] text-[#0F172A]'
+                        : 'bg-[#FEF9C3] text-[#0F172A] dark:bg-slate-800 dark:text-[#FACC15]'
+                    }`}
+                  >
+                    <Brain className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-display text-lg font-extrabold">Active Recall</span>
+                      {exploreMode === 'active_recall' && (
+                        <span className="px-2 py-0.5 rounded-md bg-[#FACC15] text-[#0F172A] text-[10px] font-extrabold uppercase">
+                          Selected
+                        </span>
+                      )}
+                    </div>
+                    <p
+                      className={`text-xs leading-relaxed ${
+                        exploreMode === 'active_recall'
+                          ? 'text-slate-300'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      Interactive Crosswords, Logic Puzzles, Match Pairs, Flashcards, and Cloze drills by exam.
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              {exploreMode === 'active_recall' ? (
+                <ActiveRecallHub
+                  games={activeRecallGames}
+                  upscNodes={nodes}
+                  userId={userId}
+                  embedded
+                  onNotify={onNotify}
+                />
+              ) : topExamNodes.length === 0 ? (
                 <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center space-y-4">
                   <div className="w-12 h-12 rounded-2xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center mx-auto">
                     <Landmark className="w-6 h-6" />

@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { NotificationBellMenu } from './NotificationBellMenu';
-import { getEffectiveUsername } from '../lib/rivalsService';
+import { getEffectiveUsername } from '../lib/officialIdentity';
 import {
   getOfficialTierTheme,
   OfficialHandlePill,
@@ -57,7 +57,6 @@ interface NavbarProps {
   onInstallApp?: () => void;
   effectiveTheme?: 'light' | 'dark';
   onToggleTheme?: () => void;
-  pendingChallengesCount?: number;
 }
 
 export function Navbar({
@@ -82,7 +81,6 @@ export function Navbar({
   onInstallApp,
   effectiveTheme = 'light',
   onToggleTheme,
-  pendingChallengesCount = 0,
 }: NavbarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
@@ -121,14 +119,10 @@ export function Navbar({
 
   const navItems: { id: AppRoute['view']; label: string; target: AppRoute; count?: number }[] = [
     { id: 'home', label: 'Exams', target: { view: 'home' } },
-    {
-      id: 'rivals',
-      label: 'Rivals',
-      target: { view: 'rivals' },
-      count: pendingChallengesCount > 0 ? pendingChallengesCount : undefined,
-    },
+    { id: 'active_recall', label: 'Active Recall', target: { view: 'active_recall' } },
+    { id: 'progress', label: 'Progress', target: { view: 'progress' } },
+    { id: 'history', label: 'History', target: { view: 'history' } },
     { id: 'revision', label: 'Revision', target: { view: 'revision' } },
-    { id: 'history', label: 'Analytics', target: { view: 'history' } },
     ...(passesEnabled
       ? [{ id: 'passes' as const, label: 'Passes', target: { view: 'passes' as const } }]
       : []),
@@ -215,8 +209,7 @@ export function Navbar({
               const isActive =
                 route.view === item.id ||
                 (item.id === 'home' &&
-                  (route.view === 'exam' || route.view === 'analysis' || route.view === 'blitz')) ||
-                (item.id === 'rivals' && route.view === 'challenge');
+                  (route.view === 'exam' || route.view === 'analysis' || route.view === 'blitz'));
               return (
                 <button
                   key={item.id}

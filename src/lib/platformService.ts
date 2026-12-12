@@ -1297,7 +1297,6 @@ export async function saveTestAttemptAndScore(params: {
   confidenceTags?: Record<string, 'sure' | 'fifty_fifty' | 'guess'>;
   perQuestionSeconds?: Record<string, number>;
   paperHallMode?: 'cbt' | 'paper_prelims' | 'paper_mains';
-  challengerName?: string;
   includeInLeaderboard?: boolean;
 }): Promise<string> {
   const attemptId = makeUniqueId('att');
@@ -1327,11 +1326,6 @@ export async function saveTestAttemptAndScore(params: {
       });
   }
 
-  const safeChallengerName = (params.challengerName || 'UPSC Aspirant')
-    .replace(/[^a-zA-Z0-9 ._-]/g, '')
-    .trim()
-    .slice(0, 60) || 'UPSC Aspirant';
-
   try {
     const batch = writeBatch(db);
     batch.set(doc(db, 'attempts', attemptId), {
@@ -1354,8 +1348,6 @@ export async function saveTestAttemptAndScore(params: {
       paperHallMode: params.paperHallMode ?? 'cbt',
       confidenceTags: cleanConfidence,
       perQuestionSeconds: cleanTimes,
-      duelEnabled: true,
-      challengerName: safeChallengerName,
       completedAt: serverTimestamp(),
     });
 
@@ -1376,20 +1368,6 @@ export async function saveTestAttemptAndScore(params: {
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `attempts/${attemptId}`);
     return attemptId;
-  }
-}
-
-export async function fetchDuelAttempt(attemptId: string): Promise<TestAttempt | null> {
-  const cleanId = attemptId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
-  if (!cleanId) return null;
-  try {
-    const snap = await getDoc(doc(db, 'attempts', cleanId));
-    if (!snap.exists()) return null;
-    const data = snap.data() as TestAttempt;
-    if (!data.duelEnabled) return null;
-    return { ...data, id: snap.id };
-  } catch {
-    return null;
   }
 }
 
@@ -3343,18 +3321,23 @@ export interface PublicBenchmarkScore {
   createdAt?: Timestamp;
 }
 
-export function subscribeToPublicLeaderboardScores(
-  onData: (scores: PublicBenchmarkScore[]) => void
-): Unsubscribe {
-  const q = query(collection(db, 'test_scores'), where('isPublicBenchmark', '==', true), limit(500));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs.map((d) => d.data() as PublicBenchmarkScore);
-      onData(list);
-    },
-    () => onData([])
-  );
+export async function fetchTestLeaderboardScores(
+  testId: string
+): Promise<PublicBenchmarkScore[]> {
+  const cleanId = testId.trim();
+  if (!cleanId) return [];
+  try {
+    const q = query(
+      collection(db, 'test_scores'),
+      where('isPublicBenchmark', '==', true),
+      where('testId', '==', cleanId),
+      limit(300)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as PublicBenchmarkScore);
+  } catch {
+    return [];
+  }
 }
 
 // ============================================================================
