@@ -68,6 +68,7 @@ interface VisualDataTreeProps<T = unknown> {
   searchPlaceholder?: string;
   defaultLayout?: 'diagram' | 'outline';
   legendItems?: Array<{ label: string; colorClass: string }>;
+  legendHint?: string;
 }
 
 function collectStats<T>(nodes: VisualTreeNode<T>[], depth = 1): { count: number; maxDepth: number } {
@@ -193,6 +194,7 @@ export function VisualDataTree<T = unknown>({
   searchPlaceholder = 'Search tree nodes...',
   defaultLayout = 'diagram',
   legendItems,
+  legendHint,
 }: VisualDataTreeProps<T>) {
   const [layout, setLayout] = useState<'diagram' | 'outline'>(defaultLayout);
   const [zoom, setZoom] = useState<number>(100);
@@ -727,7 +729,11 @@ export function VisualDataTree<T = unknown>({
               </span>
             ))}
           </div>
-          {layout === 'diagram' ? (
+          {legendHint ? (
+            <span className="hidden md:inline text-[11px] text-slate-500 dark:text-slate-400">
+              {legendHint}
+            </span>
+          ) : layout === 'diagram' ? (
             <span className="hidden md:inline text-[11px] text-slate-500 dark:text-slate-400">
               Use the ← → arrows on any box to change its order on the live website · Drag empty
               space to move around

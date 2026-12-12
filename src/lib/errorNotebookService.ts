@@ -451,7 +451,8 @@ export async function saveMistakesToErrorNotebook(params: {
   if (candidates.length === 0) return 0;
 
   const examTag = deriveUpscExamTag(params.examName);
-  const { testNumber } = extractTestNumberAndLabel(params.testTitle || 'Mock Test');
+  const safeTestTitle = (params.testTitle || '').trim().slice(0, 140) || 'Mock Test';
+  const { testNumber } = extractTestNumberAndLabel(safeTestTitle);
   const clampedTestNumber =
     testNumber !== null && testNumber >= 1 && testNumber <= 500 ? testNumber : null;
   const batch = writeBatch(db);
@@ -477,19 +478,25 @@ export async function saveMistakesToErrorNotebook(params: {
         ? Math.floor(sol.selectedOption)
         : null;
     const spentSec = Math.min(7200, Math.max(0, Math.round(sol.timeSpentSeconds || 0)));
+    const safeQuestionId = (sol.id || '').trim().slice(0, 96) || docId;
+    const safeTopic = (sol.topic || '').trim().slice(0, 80) || 'General Studies';
+    const rawPrompt = (sol.prompt || '').trim();
+    const safePrompt = (
+      rawPrompt.length >= 2 ? rawPrompt : rawPrompt ? `${rawPrompt}.` : 'Question prompt'
+    ).slice(0, 1800);
 
     batch.set(
       ref,
       {
         id: docId,
-        questionId: sol.id.slice(0, 96),
+        questionId: safeQuestionId,
         examTag,
         ...(params.examId ? { examId: params.examId.slice(0, 128) } : {}),
         ...(params.testId ? { testId: params.testId.slice(0, 128) } : {}),
         testNumber: clampedTestNumber,
-        topic: (sol.topic || 'General Studies').slice(0, 80),
-        testTitle: (params.testTitle || 'Mock Test').slice(0, 140),
-        prompt: (sol.prompt || 'Question').slice(0, 1800),
+        topic: safeTopic,
+        testTitle: safeTestTitle,
+        prompt: safePrompt,
         ...(Array.isArray(sol.statements) && sol.statements.length > 0
           ? { statements: sol.statements.slice(0, 5).map((st) => st.slice(0, 350)) }
           : {}),
@@ -525,6 +532,7 @@ export async function upsertPostTestQuestionToErrorNotebook(params: {
   examId?: string;
   testId?: string;
   isBookmarked?: boolean;
+  mastered?: boolean;
   note?: string;
 }): Promise<void> {
   const docId = sanitizeDocId(params.solution.id);
@@ -537,7 +545,8 @@ export async function upsertPostTestQuestionToErrorNotebook(params: {
       ? 'skipped'
       : 'guess_correct';
   const confidenceTag = revisionTagToConfidenceTag(params.revisionTag);
-  const { testNumber } = extractTestNumberAndLabel(params.testTitle || 'Mock Test');
+  const safeTestTitle = (params.testTitle || '').trim().slice(0, 140) || 'Mock Test';
+  const { testNumber } = extractTestNumberAndLabel(safeTestTitle);
   const clampedTestNumber =
     testNumber !== null && testNumber >= 1 && testNumber <= 500 ? testNumber : null;
   const selectedOpt =
@@ -547,6 +556,12 @@ export async function upsertPostTestQuestionToErrorNotebook(params: {
       ? Math.floor(params.solution.selectedOption)
       : null;
   const spentSec = Math.min(7200, Math.max(0, Math.round(params.solution.timeSpentSeconds || 0)));
+  const safeQuestionId = (params.solution.id || '').trim().slice(0, 96) || docId;
+  const safeTopic = (params.solution.topic || '').trim().slice(0, 80) || 'General Studies';
+  const rawPrompt = (params.solution.prompt || '').trim();
+  const safePrompt = (
+    rawPrompt.length >= 2 ? rawPrompt : rawPrompt ? `${rawPrompt}.` : 'Question prompt'
+  ).slice(0, 1800);
 
   try {
     const snap = await getDoc(ref);
@@ -556,14 +571,14 @@ export async function upsertPostTestQuestionToErrorNotebook(params: {
         ...(params.examId ? { examId: params.examId.slice(0, 128) } : {}),
         ...(params.testId ? { testId: params.testId.slice(0, 128) } : {}),
         testNumber: clampedTestNumber,
-        testTitle: (params.testTitle || 'Mock Test').slice(0, 140),
+        testTitle: safeTestTitle,
         confidenceTag,
         revisionTag: params.revisionTag,
         ...(typeof params.isBookmarked === 'boolean' ? { isBookmarked: params.isBookmarked } : {}),
         ...(params.note !== undefined ? { note: params.note.trim().slice(0, 1000) } : {}),
         lastSelectedOption: selectedOpt,
         timeSpentSeconds: spentSec,
-        mastered: false,
+        mastered: typeof params.mastered === 'boolean' ? params.mastered : false,
         updatedAt: serverTimestamp(),
       });
       return;
@@ -576,14 +591,14 @@ export async function upsertPostTestQuestionToErrorNotebook(params: {
 
     await setDoc(ref, {
       id: docId,
-      questionId: params.solution.id.slice(0, 96),
+      questionId: safeQuestionId,
       examTag: deriveUpscExamTag(params.examName),
       ...(params.examId ? { examId: params.examId.slice(0, 128) } : {}),
       ...(params.testId ? { testId: params.testId.slice(0, 128) } : {}),
       testNumber: clampedTestNumber,
-      topic: (params.solution.topic || 'General Studies').slice(0, 80),
-      testTitle: (params.testTitle || 'Mock Test').slice(0, 140),
-      prompt: (params.solution.prompt || 'Question').slice(0, 1800),
+      topic: safeTopic,
+      testTitle: safeTestTitle,
+      prompt: safePrompt,
       ...(Array.isArray(params.solution.statements) && params.solution.statements.length > 0
         ? { statements: params.solution.statements.slice(0, 5).map((st) => st.slice(0, 350)) }
         : {}),
@@ -603,7 +618,7 @@ export async function upsertPostTestQuestionToErrorNotebook(params: {
       ...(params.note !== undefined ? { note: params.note.trim().slice(0, 1000) } : {}),
       wrongCount: 1,
       lastOutcome,
-      mastered: false,
+      mastered: typeof params.mastered === 'boolean' ? params.mastered : false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

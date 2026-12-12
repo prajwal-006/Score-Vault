@@ -26,6 +26,7 @@ import {
   subscribeToErrorNotebook,
   updateErrorNotebookNote,
   updateErrorNotebookRevisionTag,
+  upsertPostTestQuestionToErrorNotebook,
 } from '../lib/errorNotebookService';
 import {
   deriveSmartRevisionTag,
@@ -41,7 +42,9 @@ import {
   type SavedVaultQuestion,
 } from '../lib/studyVault';
 import type {
+  ConfidenceTag,
   ErrorNotebookEntry,
+  GradedSolution,
   MistakeTwinQuestion,
   RevisionTag,
   TestQuestion,
@@ -510,10 +513,71 @@ export function RevisionVaultPage({
     };
   }
 
+  function toGradedSolution(item: UnifiedNotebookItem): GradedSolution {
+    const selectedOption = item.lastSelectedOption ?? null;
+    const outcome: GradedSolution['outcome'] =
+      selectedOption === null
+        ? item.isMistake
+          ? 'skipped'
+          : 'correct'
+        : selectedOption === item.correctIndex
+        ? 'correct'
+        : 'incorrect';
+    const validConfidence: ConfidenceTag | undefined =
+      item.confidenceTag === 'sure' ||
+      item.confidenceTag === 'fifty_fifty' ||
+      item.confidenceTag === 'guess'
+        ? item.confidenceTag
+        : undefined;
+
+    return {
+      id: item.id,
+      topic: item.topic,
+      statements: item.statements,
+      prompt: item.prompt,
+      options: item.options,
+      selectedOption,
+      correctIndex: item.correctIndex,
+      explanation: item.explanation,
+      shortcutTip: item.shortcutTip,
+      outcome,
+      timeSpentSeconds: item.timeSpentSeconds ?? 0,
+      confidenceTag: validConfidence,
+    };
+  }
+
+  const syncItemCloudState = (
+    item: UnifiedNotebookItem,
+    overrides: {
+      revisionTag?: RevisionTag;
+      isBookmarked?: boolean;
+      mastered?: boolean;
+      note?: string;
+    }
+  ) => {
+    if (!userId) return;
+    void upsertPostTestQuestionToErrorNotebook({
+      uid: userId,
+      examName: item.examName,
+      testTitle: item.testTitle,
+      solution: toGradedSolution(item),
+      revisionTag: overrides.revisionTag ?? item.revisionTag,
+      examId: item.examId,
+      testId: item.testId,
+      isBookmarked: overrides.isBookmarked ?? item.isBookmarked,
+      mastered: overrides.mastered ?? item.mastered,
+      note: overrides.note ?? item.note,
+    }).catch(() => undefined);
+  };
+
   const handleToggleMastered = (item: UnifiedNotebookItem) => {
     const nextMastered = !item.mastered;
-    if (item.hasCloudRecord && userId) {
-      void setErrorNotebookMastered(userId, item.id, nextMastered).catch(() => undefined);
+    if (userId) {
+      if (item.hasCloudRecord) {
+        void setErrorNotebookMastered(userId, item.id, nextMastered).catch(() => undefined);
+      } else {
+        syncItemCloudState(item, { mastered: nextMastered });
+      }
     }
     setLocalItems(
       markVaultQuestionMastered(userId, item.id, nextMastered, buildFallbackOverlay(item))
@@ -522,8 +586,12 @@ export function RevisionVaultPage({
 
   const handleToggleBookmark = (item: UnifiedNotebookItem) => {
     const nextBookmarked = !item.isBookmarked;
-    if (item.hasCloudRecord && userId) {
-      void setErrorNotebookBookmarked(userId, item.id, nextBookmarked).catch(() => undefined);
+    if (userId) {
+      if (item.hasCloudRecord) {
+        void setErrorNotebookBookmarked(userId, item.id, nextBookmarked).catch(() => undefined);
+      } else {
+        syncItemCloudState(item, { isBookmarked: nextBookmarked });
+      }
     }
     setLocalItems(
       toggleVaultQuestionBookmark(userId, item.id, buildFallbackOverlay(item))
@@ -531,8 +599,12 @@ export function RevisionVaultPage({
   };
 
   const handleChangeRevisionTag = (item: UnifiedNotebookItem, nextTag: RevisionTag) => {
-    if (item.hasCloudRecord && userId) {
-      void updateErrorNotebookRevisionTag(userId, item.id, nextTag).catch(() => undefined);
+    if (userId) {
+      if (item.hasCloudRecord) {
+        void updateErrorNotebookRevisionTag(userId, item.id, nextTag).catch(() => undefined);
+      } else {
+        syncItemCloudState(item, { revisionTag: nextTag });
+      }
     }
     setLocalItems(
       updateVaultQuestionRevisionTag(userId, item.id, nextTag, buildFallbackOverlay(item))
@@ -540,8 +612,12 @@ export function RevisionVaultPage({
   };
 
   const handleSaveItemNote = (item: UnifiedNotebookItem) => {
-    if (item.hasCloudRecord && userId) {
-      void updateErrorNotebookNote(userId, item.id, noteDraft).catch(() => undefined);
+    if (userId) {
+      if (item.hasCloudRecord) {
+        void updateErrorNotebookNote(userId, item.id, noteDraft).catch(() => undefined);
+      } else {
+        syncItemCloudState(item, { note: noteDraft });
+      }
     }
     setLocalItems(
       updateVaultQuestionNote(

@@ -724,9 +724,20 @@ export default function App() {
         routeHistoryRef.current = [];
         setExplorerView('portal');
         setExplorerPathIds([]);
+        setExplorerMode('test_series');
+        setRecallExamId(undefined);
         setRoute({ view: 'home' });
         window.history.replaceState({}, '', '/home');
         return;
+      }
+      if (next.view === 'home') {
+        const recallState = getInitialActiveRecallState(window.location.pathname);
+        setExplorerView(recallState.explorerView);
+        setExplorerMode(recallState.mode);
+        setRecallExamId(recallState.examId);
+        if (recallState.explorerView === 'portal') {
+          setExplorerPathIds([]);
+        }
       }
       if (next.view === 'analysis' && next.attemptId) {
         const cached = loadSubmittedResultSnapshot(next.attemptId);
