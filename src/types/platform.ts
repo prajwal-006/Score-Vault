@@ -721,6 +721,14 @@ export interface ErrorNotebookEntry {
   lastOutcome: 'incorrect' | 'guess_correct' | 'skipped';
   mastered?: boolean;
   doubtNotes?: string;
+  examId?: string;
+  testId?: string;
+  testNumber?: number | null;
+  revisionTag?: RevisionTag;
+  isBookmarked?: boolean;
+  lastSelectedOption?: number | null;
+  timeSpentSeconds?: number;
+  note?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

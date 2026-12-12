@@ -26,9 +26,7 @@ import {
   Activity,
   Award,
   BarChart3,
-  Brain,
   CheckCircle2,
-  Clock,
   Compass,
   Edit3,
   PieChart as PieChartIcon,
@@ -382,25 +380,6 @@ export default function ProgressPage({
           <p className="text-sm text-slate-600 dark:text-slate-400">
             Switch between 5 interactive performance graphs, set weekly goals, and monitor Active Recall growth.
           </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onNavigate({ view: 'active_recall' })}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-xs font-bold cursor-pointer"
-          >
-            <Brain className="w-3.5 h-3.5" />
-            Play Active Recall
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate({ view: 'history' })}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-xs font-semibold cursor-pointer"
-          >
-            <Clock className="w-3.5 h-3.5" />
-            Attempt Logs
-          </button>
         </div>
       </div>
 
@@ -804,15 +783,13 @@ export default function ProgressPage({
                   Active Recall Games Completed
                 </p>
                 {recallMixData.length === 0 ? (
-                  <div className="text-center space-y-2 py-8">
-                    <p className="text-xs text-slate-400">No Active Recall games played yet.</p>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate({ view: 'active_recall' })}
-                      className="px-3 py-1.5 rounded-lg bg-[#FACC15] text-[#0F172A] text-xs font-bold cursor-pointer"
-                    >
-                      Try Crossword / Puzzle
-                    </button>
+                  <div className="text-center space-y-1 py-8">
+                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      No Active Recall games played yet.
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      Open Explore All Exams → Active Recall to play.
+                    </p>
                   </div>
                 ) : (
                   <ResponsiveContainer width="100%" height="90%">
@@ -890,13 +867,6 @@ export default function ProgressPage({
               Crosswords, Puzzles, Match Pairs, Flashcards, and Cloze sessions logged on this device.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate({ view: 'active_recall' })}
-            className="text-xs font-bold text-[#CA8A04] dark:text-[#FACC15] hover:underline cursor-pointer"
-          >
-            Open Active Recall Arena →
-          </button>
         </div>
 
         {recallHistory.length === 0 ? (

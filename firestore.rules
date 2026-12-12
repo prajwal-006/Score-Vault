@@ -841,6 +841,8 @@ service cloud.firestore {
           'id', 'questionId', 'examTag', 'topic', 'testTitle', 'prompt',
           'statements', 'options', 'correctIndex', 'explanation', 'shortcutTip',
           'confidenceTag', 'wrongCount', 'lastOutcome', 'mastered', 'doubtNotes',
+          'examId', 'testId', 'testNumber', 'revisionTag', 'isBookmarked',
+          'lastSelectedOption', 'timeSpentSeconds', 'note',
           'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id == questionId && isValidId(data.id) &&
@@ -859,6 +861,14 @@ service cloud.firestore {
         data.lastOutcome in ['incorrect', 'guess_correct', 'skipped'] &&
         data.mastered is bool &&
         (!('doubtNotes' in data) || (data.doubtNotes is string && data.doubtNotes.size() <= 2000)) &&
+        (!('examId' in data) || (data.examId is string && data.examId.size() <= 128)) &&
+        (!('testId' in data) || (data.testId is string && data.testId.size() <= 128)) &&
+        (!('testNumber' in data) || data.testNumber == null || (data.testNumber is int && data.testNumber >= 1 && data.testNumber <= 500)) &&
+        (!('revisionTag' in data) || data.revisionTag in ['wild_guess', 'lack_of_knowledge', 'silly_mistake', 'time_trap', 'important']) &&
+        (!('isBookmarked' in data) || data.isBookmarked is bool) &&
+        (!('lastSelectedOption' in data) || data.lastSelectedOption == null || (data.lastSelectedOption is int && data.lastSelectedOption >= 0 && data.lastSelectedOption <= 3)) &&
+        (!('timeSpentSeconds' in data) || (data.timeSpentSeconds is int && data.timeSpentSeconds >= 0 && data.timeSpentSeconds <= 7200)) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 1000)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -2053,7 +2063,7 @@ service cloud.firestore {
 
       allow delete: if isVerifiedSignedIn() &&
         isValidId(notifId) &&
-        (hasAdminPerm('manage_push') || hasAdminPerm('manage_banners'));
+        (hasAdminPerm('manage_push') || hasAdminPerm('manage_banners') || hasAdminPerm('manage_calendar'));
     }
 
     // =========================================================================

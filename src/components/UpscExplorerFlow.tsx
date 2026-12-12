@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft,
   ArrowRight,
   Brain,
   CheckCircle2,
@@ -24,6 +23,7 @@ import {
   hasActivePass,
   type ActiveRecallGame,
   type Exam,
+  type ExamCategory,
   type MockTest,
   type PassPurchase,
   type ScheduledTestEvent,
@@ -52,12 +52,16 @@ interface UpscExplorerFlowProps {
   todaySprintCompleted?: boolean;
   controlledView?: ExplorerScreenView;
   controlledPathIds?: string[];
+  controlledExploreMode?: 'test_series' | 'active_recall';
+  controlledRecallExamId?: string;
   onNavigationChange?: (view: ExplorerScreenView, pathIds: string[]) => void;
+  onExploreModeChange?: (mode: 'test_series' | 'active_recall') => void;
   onStartUpscTest: (testNode: UpscTreeNode) => void;
   onStartDailyQuiz?: () => void;
   onOpenTestCalendar?: () => void;
   onEditHomeSettings?: () => void;
-  onUnlockPass: () => void;
+  onSignIn?: () => void;
+  onUnlockPass: (category?: ExamCategory) => void;
   onSeedUpscTree: () => void;
   onNotify?: (message: string, tone?: 'success' | 'error') => void;
 }
@@ -79,23 +83,37 @@ export function UpscExplorerFlow({
   todaySprintCompleted = false,
   controlledView,
   controlledPathIds,
+  controlledExploreMode,
+  controlledRecallExamId,
   onNavigationChange,
+  onExploreModeChange,
   onStartUpscTest,
   onStartDailyQuiz,
   onOpenTestCalendar,
   onEditHomeSettings,
+  onSignIn,
   onUnlockPass,
   onSeedUpscTree,
   onNotify,
 }: UpscExplorerFlowProps) {
   const [internalView, setInternalView] = useState<ExplorerScreenView>('portal');
   const [internalPathIds, setInternalPathIds] = useState<string[]>([]);
-  const [exploreMode, setExploreMode] = useState<'test_series' | 'active_recall'>('test_series');
+  const [internalExploreMode, setInternalExploreMode] = useState<'test_series' | 'active_recall'>(
+    'test_series'
+  );
   const [activeCategoryId, setActiveCategoryId] = useState<string | null>(null);
   const [activeSubjectTag, setActiveSubjectTag] = useState<string>('all');
 
   const view = controlledView ?? internalView;
   const pathIds = controlledPathIds ?? internalPathIds;
+  const exploreMode = controlledExploreMode ?? internalExploreMode;
+  const setExploreMode = (mode: 'test_series' | 'active_recall') => {
+    if (onExploreModeChange) {
+      onExploreModeChange(mode);
+    } else {
+      setInternalExploreMode(mode);
+    }
+  };
   const pathKey = pathIds.join('/');
 
   useEffect(() => {
@@ -297,20 +315,6 @@ export function UpscExplorerFlow({
     updateNavigation('branch', pathIds.slice(0, index + 1));
     setActiveCategoryId(null);
     setActiveSubjectTag('all');
-  };
-
-  const handleBack = () => {
-    setActiveCategoryId(null);
-    setActiveSubjectTag('all');
-    if (view === 'branch') {
-      if (pathIds.length > 1) {
-        updateNavigation('branch', pathIds.slice(0, -1));
-      } else {
-        updateNavigation('exams', []);
-      }
-    } else if (view === 'exams') {
-      updateNavigation('portal', []);
-    }
   };
 
   // Resolve currently active horizontal section tab (defaults to first section left-to-right)
@@ -572,7 +576,7 @@ export function UpscExplorerFlow({
                 ) : (
                   <button
                     type="button"
-                    onClick={onUnlockPass}
+                    onClick={() => onUnlockPass()}
                     className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-[#FACC15] font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Lock className="w-4 h-4" />
@@ -644,15 +648,6 @@ export function UpscExplorerFlow({
               );
             })}
           </nav>
-
-          <button
-            type="button"
-            onClick={handleBack}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#0F172A] dark:text-slate-100 bg-white dark:bg-slate-900 hover:bg-[#FEF9C3] dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Back
-          </button>
         </div>
       )}
 
@@ -921,11 +916,9 @@ export function UpscExplorerFlow({
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-display text-lg font-extrabold">Active Recall</span>
-                      {exploreMode === 'active_recall' && (
-                        <span className="px-2 py-0.5 rounded-md bg-[#FACC15] text-[#0F172A] text-[10px] font-extrabold uppercase">
-                          Selected
-                        </span>
-                      )}
+                      <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-500/20 text-amber-900 dark:text-[#FACC15] text-[10px] font-extrabold uppercase">
+                        {exploreMode === 'active_recall' ? 'Selected' : 'Paid Course'}
+                      </span>
                     </div>
                     <p
                       className={`text-xs leading-relaxed ${
@@ -934,7 +927,7 @@ export function UpscExplorerFlow({
                           : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
-                      Interactive Crosswords, Logic Puzzles, Match Pairs, Flashcards, and Cloze drills by exam.
+                      Interactive Crosswords, Logic Puzzles, Match Pairs, Flashcards, and Cloze drills included with each exam pass.
                     </p>
                   </div>
                 </button>
@@ -945,7 +938,13 @@ export function UpscExplorerFlow({
                   games={activeRecallGames}
                   upscNodes={nodes}
                   userId={userId}
+                  profile={profile}
+                  userPasses={userPasses}
+                  isAdmin={isAdmin}
+                  initialExamId={controlledRecallExamId}
                   embedded
+                  onSignIn={onSignIn}
+                  onUnlockPass={(cat) => onUnlockPass(cat)}
                   onNotify={onNotify}
                 />
               ) : topExamNodes.length === 0 ? (

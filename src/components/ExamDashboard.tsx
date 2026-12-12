@@ -34,7 +34,6 @@ interface ExamDashboardProps {
   onUnlockPass: (testTitle: string, category?: ExamCategory) => void;
   onSignIn: () => void;
   onOpenLegal: (section: LegalSectionId) => void;
-  onOpenFormulaSheet?: () => void;
   initialTab?: TestType;
 }
 

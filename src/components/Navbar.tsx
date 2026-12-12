@@ -24,6 +24,7 @@ import {
 } from './OfficialHandleBadge';
 import {
   formatDateShort,
+  getActivePassScopes,
   getDaysRemaining,
   getGovernanceTierMeta,
   hasActivePass,
@@ -116,14 +117,14 @@ export function Navbar({
   const officialTheme = officialIdentity ? getOfficialTierTheme(officialIdentity) : null;
 
   const passesEnabled = siteSettings.passesEnabled !== false;
+  const hasCourseAccess =
+    isAdmin || (Boolean(user) && getActivePassScopes(profile, userPasses).hasAnyActive);
 
+  // Minimal Top Tabs: Exams, Passes (until course purchased), and Admin (admins only)
+  // Learner study tabs live cleanly inside the Left Slide-Bar
   const navItems: { id: AppRoute['view']; label: string; target: AppRoute; count?: number }[] = [
     { id: 'home', label: 'Exams', target: { view: 'home' } },
-    { id: 'active_recall', label: 'Active Recall', target: { view: 'active_recall' } },
-    { id: 'progress', label: 'Progress', target: { view: 'progress' } },
-    { id: 'history', label: 'History', target: { view: 'history' } },
-    { id: 'revision', label: 'Revision', target: { view: 'revision' } },
-    ...(passesEnabled
+    ...(!hasCourseAccess && passesEnabled
       ? [{ id: 'passes' as const, label: 'Passes', target: { view: 'passes' as const } }]
       : []),
   ];

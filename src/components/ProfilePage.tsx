@@ -488,33 +488,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {myOfficialIdentity ? (
-              <button
-                type="button"
-                onClick={() => onNavigate({ view: 'admin' })}
-                className="text-xs font-semibold text-[#CA8A04] dark:text-[#FACC15] hover:underline cursor-pointer"
-              >
-                Open Admin Control Panel →
-              </button>
-            ) : (
-              <div className="flex flex-wrap items-center gap-4">
-                <button
-                  type="button"
-                  onClick={() => onNavigate({ view: 'progress' })}
-                  className="text-xs font-semibold text-[#CA8A04] dark:text-[#FACC15] hover:underline cursor-pointer"
-                >
-                  Open Progress Graphs →
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate({ view: 'history' })}
-                  className="text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                >
-                  View Attempt History →
-                </button>
-              </div>
-            )}
+          <div className="flex flex-wrap items-center justify-end gap-3">
             <button
               type="button"
               onClick={() => setActiveSection('edit')}

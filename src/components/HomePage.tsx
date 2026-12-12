@@ -3,6 +3,7 @@ import type { ResolvedResumeTarget } from '../lib/sessionRestore';
 import type {
   ActiveRecallGame,
   Exam,
+  ExamCategory,
   ExamMode,
   MockTest,
   PassPurchase,
@@ -32,14 +33,18 @@ interface HomePageProps {
   todaySprintCompleted?: boolean;
   explorerView?: ExplorerScreenView;
   explorerPathIds?: string[];
+  exploreMode?: 'test_series' | 'active_recall';
+  recallExamId?: string;
   onExplorerChange?: (view: ExplorerScreenView, pathIds: string[]) => void;
+  onExploreModeChange?: (mode: 'test_series' | 'active_recall') => void;
   onStartUpscTest: (testNode: UpscTreeNode) => void;
   onStartDailySprint?: () => void;
   onOpenTestCalendar?: () => void;
   onEditHomeSettings?: () => void;
   onResumeDraft: (test: MockTest, mode: ExamMode) => void;
   onDismissResumeTarget?: () => void;
-  onNavigatePasses: () => void;
+  onSignIn?: () => void;
+  onNavigatePasses: (category?: ExamCategory) => void;
   onSeedUpscTree: () => void;
   onNotify?: (message: string, tone?: 'success' | 'error') => void;
 }
@@ -61,11 +66,15 @@ export function HomePage({
   todaySprintCompleted = false,
   explorerView,
   explorerPathIds,
+  exploreMode,
+  recallExamId,
   onExplorerChange,
+  onExploreModeChange,
   onStartUpscTest,
   onStartDailySprint,
   onOpenTestCalendar,
   onEditHomeSettings,
+  onSignIn,
   onNavigatePasses,
   onSeedUpscTree,
   onNotify,
@@ -89,12 +98,16 @@ export function HomePage({
         todaySprintCompleted={todaySprintCompleted}
         controlledView={explorerView}
         controlledPathIds={explorerPathIds}
+        controlledExploreMode={exploreMode}
+        controlledRecallExamId={recallExamId}
         onNavigationChange={onExplorerChange}
+        onExploreModeChange={onExploreModeChange}
         onStartUpscTest={onStartUpscTest}
         onStartDailyQuiz={onStartDailySprint}
         onOpenTestCalendar={onOpenTestCalendar}
         onEditHomeSettings={onEditHomeSettings}
-        onUnlockPass={onNavigatePasses}
+        onSignIn={onSignIn}
+        onUnlockPass={(category) => onNavigatePasses(category)}
         onSeedUpscTree={onSeedUpscTree}
         onNotify={onNotify}
       />

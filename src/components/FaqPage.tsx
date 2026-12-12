@@ -7,12 +7,11 @@ import {
   Phone,
   Search,
 } from 'lucide-react';
-import type { AppRoute, PassPlan, SiteSettings } from '../types/platform';
+import type { PassPlan, SiteSettings } from '../types/platform';
 
 interface FaqPageProps {
   siteSettings: SiteSettings;
   plans: PassPlan[];
-  onNavigate: (route: AppRoute) => void;
 }
 
 type FaqCategory = 'all' | 'exams' | 'passes' | 'account';
@@ -25,7 +24,7 @@ interface FaqEntry {
   answer: string;
 }
 
-export function FaqPage({ siteSettings, plans, onNavigate }: FaqPageProps) {
+export function FaqPage({ siteSettings, plans }: FaqPageProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [category, setCategory] = useState<FaqCategory>('all');
   const [openId, setOpenId] = useState<string | null>('faq-free-mocks');
@@ -277,23 +276,6 @@ export function FaqPage({ siteSettings, plans, onNavigate }: FaqPageProps) {
               {supportHours}
             </span>
           </div>
-        </div>
-
-        <div className="flex items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigate({ view: 'passes' })}
-            className="px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg cursor-pointer whitespace-nowrap"
-          >
-            View Passes
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate({ view: 'active_recall' })}
-            className="px-3.5 py-2 text-xs font-semibold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-lg cursor-pointer whitespace-nowrap"
-          >
-            Try Active Recall
-          </button>
         </div>
       </section>
     </div>

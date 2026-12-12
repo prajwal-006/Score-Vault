@@ -14,6 +14,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { deriveSmartRevisionTag, extractTestNumberAndLabel } from './studyVault';
 import type {
   ConfidenceTag,
   DoubtDrawerQuestionContext,
@@ -432,14 +433,27 @@ export async function saveMistakesToErrorNotebook(params: {
   examName: string;
   testTitle: string;
   solutions: GradedSolution[];
+  examId?: string;
+  testId?: string;
+  bookmarkedQuestionIds?: string[];
 }): Promise<number> {
+  const bookmarkedSet = new Set(params.bookmarkedQuestionIds ?? []);
   const candidates = params.solutions
-    .filter((s) => s.outcome === 'incorrect' || s.confidenceTag === 'guess')
-    .slice(0, 40);
+    .filter(
+      (s) =>
+        s.outcome === 'incorrect' ||
+        s.confidenceTag === 'guess' ||
+        (s.timeSpentSeconds >= 90 && s.outcome !== 'correct') ||
+        bookmarkedSet.has(s.id)
+    )
+    .slice(0, 60);
 
   if (candidates.length === 0) return 0;
 
   const examTag = deriveUpscExamTag(params.examName);
+  const { testNumber } = extractTestNumberAndLabel(params.testTitle || 'Mock Test');
+  const clampedTestNumber =
+    testNumber !== null && testNumber >= 1 && testNumber <= 500 ? testNumber : null;
   const batch = writeBatch(db);
 
   candidates.forEach((sol) => {
@@ -451,6 +465,18 @@ export async function saveMistakesToErrorNotebook(params: {
         : sol.outcome === 'skipped'
         ? 'skipped'
         : 'guess_correct';
+    const revisionTag = deriveSmartRevisionTag({
+      outcome: sol.outcome,
+      confidenceTag: sol.confidenceTag,
+      timeSpentSeconds: sol.timeSpentSeconds,
+    });
+    const opts = sol.options.slice(0, 4).map((o) => String(o || 'Option').slice(0, 450));
+    while (opts.length < 4) opts.push('N/A');
+    const selectedOpt =
+      typeof sol.selectedOption === 'number' && sol.selectedOption >= 0 && sol.selectedOption <= 3
+        ? Math.floor(sol.selectedOption)
+        : null;
+    const spentSec = Math.min(7200, Math.max(0, Math.round(sol.timeSpentSeconds || 0)));
 
     batch.set(
       ref,
@@ -458,17 +484,24 @@ export async function saveMistakesToErrorNotebook(params: {
         id: docId,
         questionId: sol.id.slice(0, 96),
         examTag,
+        ...(params.examId ? { examId: params.examId.slice(0, 128) } : {}),
+        ...(params.testId ? { testId: params.testId.slice(0, 128) } : {}),
+        testNumber: clampedTestNumber,
         topic: (sol.topic || 'General Studies').slice(0, 80),
-        testTitle: (params.testTitle || 'UPSC Mock Test').slice(0, 140),
-        prompt: sol.prompt.slice(0, 1800),
+        testTitle: (params.testTitle || 'Mock Test').slice(0, 140),
+        prompt: (sol.prompt || 'Question').slice(0, 1800),
         ...(Array.isArray(sol.statements) && sol.statements.length > 0
           ? { statements: sol.statements.slice(0, 5).map((st) => st.slice(0, 350)) }
           : {}),
-        options: sol.options.map((o) => String(o).slice(0, 450)),
-        correctIndex: sol.correctIndex,
-        explanation: (sol.explanation || 'Review standard UPSC reference notes.').slice(0, 1800),
+        options: opts,
+        correctIndex: Math.min(3, Math.max(0, Math.floor(sol.correctIndex || 0))),
+        explanation: (sol.explanation || 'Review standard reference notes.').slice(0, 1800),
         ...(sol.shortcutTip ? { shortcutTip: sol.shortcutTip.slice(0, 400) } : {}),
         confidenceTag: sol.confidenceTag ?? 'untagged',
+        revisionTag,
+        isBookmarked: bookmarkedSet.has(sol.id),
+        lastSelectedOption: selectedOpt,
+        timeSpentSeconds: spentSec,
         wrongCount: 1,
         lastOutcome,
         mastered: false,
@@ -489,6 +522,10 @@ export async function upsertPostTestQuestionToErrorNotebook(params: {
   testTitle: string;
   solution: GradedSolution;
   revisionTag: RevisionTag;
+  examId?: string;
+  testId?: string;
+  isBookmarked?: boolean;
+  note?: string;
 }): Promise<void> {
   const docId = sanitizeDocId(params.solution.id);
   const path = `users/${params.uid}/errorNotebook/${docId}`;
@@ -500,14 +537,32 @@ export async function upsertPostTestQuestionToErrorNotebook(params: {
       ? 'skipped'
       : 'guess_correct';
   const confidenceTag = revisionTagToConfidenceTag(params.revisionTag);
+  const { testNumber } = extractTestNumberAndLabel(params.testTitle || 'Mock Test');
+  const clampedTestNumber =
+    testNumber !== null && testNumber >= 1 && testNumber <= 500 ? testNumber : null;
+  const selectedOpt =
+    typeof params.solution.selectedOption === 'number' &&
+    params.solution.selectedOption >= 0 &&
+    params.solution.selectedOption <= 3
+      ? Math.floor(params.solution.selectedOption)
+      : null;
+  const spentSec = Math.min(7200, Math.max(0, Math.round(params.solution.timeSpentSeconds || 0)));
 
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
       await updateDoc(ref, {
         examTag: deriveUpscExamTag(params.examName),
+        ...(params.examId ? { examId: params.examId.slice(0, 128) } : {}),
+        ...(params.testId ? { testId: params.testId.slice(0, 128) } : {}),
+        testNumber: clampedTestNumber,
         testTitle: (params.testTitle || 'Mock Test').slice(0, 140),
         confidenceTag,
+        revisionTag: params.revisionTag,
+        ...(typeof params.isBookmarked === 'boolean' ? { isBookmarked: params.isBookmarked } : {}),
+        ...(params.note !== undefined ? { note: params.note.trim().slice(0, 1000) } : {}),
+        lastSelectedOption: selectedOpt,
+        timeSpentSeconds: spentSec,
         mastered: false,
         updatedAt: serverTimestamp(),
       });
@@ -523,14 +578,17 @@ export async function upsertPostTestQuestionToErrorNotebook(params: {
       id: docId,
       questionId: params.solution.id.slice(0, 96),
       examTag: deriveUpscExamTag(params.examName),
+      ...(params.examId ? { examId: params.examId.slice(0, 128) } : {}),
+      ...(params.testId ? { testId: params.testId.slice(0, 128) } : {}),
+      testNumber: clampedTestNumber,
       topic: (params.solution.topic || 'General Studies').slice(0, 80),
       testTitle: (params.testTitle || 'Mock Test').slice(0, 140),
-      prompt: params.solution.prompt.slice(0, 1800),
+      prompt: (params.solution.prompt || 'Question').slice(0, 1800),
       ...(Array.isArray(params.solution.statements) && params.solution.statements.length > 0
         ? { statements: params.solution.statements.slice(0, 5).map((st) => st.slice(0, 350)) }
         : {}),
       options: opts,
-      correctIndex: Math.min(3, Math.max(0, params.solution.correctIndex)),
+      correctIndex: Math.min(3, Math.max(0, Math.floor(params.solution.correctIndex || 0))),
       explanation: (
         params.solution.explanation || 'Review standard reference notes.'
       ).slice(0, 1800),
@@ -538,6 +596,11 @@ export async function upsertPostTestQuestionToErrorNotebook(params: {
         ? { shortcutTip: params.solution.shortcutTip.slice(0, 400) }
         : {}),
       confidenceTag,
+      revisionTag: params.revisionTag,
+      isBookmarked: params.isBookmarked ?? params.revisionTag === 'important',
+      lastSelectedOption: selectedOpt,
+      timeSpentSeconds: spentSec,
+      ...(params.note !== undefined ? { note: params.note.trim().slice(0, 1000) } : {}),
       wrongCount: 1,
       lastOutcome,
       mastered: false,
@@ -559,6 +622,41 @@ export async function updateErrorNotebookRevisionTag(
   try {
     await updateDoc(doc(db, 'users', uid, 'errorNotebook', cleanId), {
       confidenceTag: revisionTagToConfidenceTag(revisionTag),
+      revisionTag,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function setErrorNotebookBookmarked(
+  uid: string,
+  entryId: string,
+  isBookmarked: boolean
+): Promise<void> {
+  const cleanId = sanitizeDocId(entryId);
+  const path = `users/${uid}/errorNotebook/${cleanId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'errorNotebook', cleanId), {
+      isBookmarked,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateErrorNotebookNote(
+  uid: string,
+  entryId: string,
+  note: string
+): Promise<void> {
+  const cleanId = sanitizeDocId(entryId);
+  const path = `users/${uid}/errorNotebook/${cleanId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'errorNotebook', cleanId), {
+      note: note.trim().slice(0, 1000),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -574,7 +672,7 @@ export function subscribeToErrorNotebook(
   const q = query(
     collection(db, 'users', uid, 'errorNotebook'),
     orderBy('updatedAt', 'desc'),
-    limit(150)
+    limit(200)
   );
   return onSnapshot(
     q,
@@ -615,6 +713,30 @@ export async function deleteErrorNotebookEntry(uid: string, entryId: string): Pr
     await deleteDoc(doc(db, 'users', uid, 'errorNotebook', cleanId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteMultipleErrorNotebookEntries(
+  uid: string,
+  entryIds: string[]
+): Promise<number> {
+  const uniqueIds = Array.from(new Set(entryIds.map((id) => sanitizeDocId(id)).filter(Boolean)));
+  if (uniqueIds.length === 0) return 0;
+
+  let deleted = 0;
+  try {
+    for (let i = 0; i < uniqueIds.length; i += 400) {
+      const chunk = uniqueIds.slice(i, i + 400);
+      const batch = writeBatch(db);
+      chunk.forEach((docId) => {
+        batch.delete(doc(db, 'users', uid, 'errorNotebook', docId));
+      });
+      await batch.commit();
+      deleted += chunk.length;
+    }
+    return deleted;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${uid}/errorNotebook`);
   }
 }
 

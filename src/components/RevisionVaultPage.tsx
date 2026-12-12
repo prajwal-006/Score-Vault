@@ -19,10 +19,13 @@ import {
 } from 'lucide-react';
 import {
   deleteErrorNotebookEntry,
+  deleteMultipleErrorNotebookEntries,
   fetchMistakeTwins,
+  setErrorNotebookBookmarked,
   setErrorNotebookMastered,
-  updateErrorNotebookRevisionTag,
   subscribeToErrorNotebook,
+  updateErrorNotebookNote,
+  updateErrorNotebookRevisionTag,
 } from '../lib/errorNotebookService';
 import {
   deriveSmartRevisionTag,
@@ -123,6 +126,7 @@ function toFourOptions(opts: string[]): [string, string, string, string] {
 
 export function RevisionVaultPage({
   userId,
+  onSignIn,
   onBrowseExams,
   onReattemptErrorNotebook,
 }: RevisionVaultPageProps) {
@@ -132,6 +136,7 @@ export function RevisionVaultPage({
   const [examFilter, setExamFilter] = useState<string>('all');
   const [testFilter, setTestFilter] = useState<string>('all');
   const [topicFilter, setTopicFilter] = useState<string>('all');
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState<'mastered' | 'filtered' | null>(null);
 
   // Inline AI Mistake-Twin State
   const [twinsByItemId, setTwinsByItemId] = useState<Record<string, MistakeTwinQuestion[]>>({});
@@ -188,6 +193,11 @@ export function RevisionVaultPage({
 
     cloudItems.forEach((c) => {
       const parsedTest = extractTestNumberAndLabel(c.testTitle || 'Mock Test');
+      const resolvedNum = c.testNumber ?? parsedTest.testNumber;
+      const resolvedLabel =
+        resolvedNum !== null
+          ? `Test #${resolvedNum} · ${(c.testTitle || 'Mock Test').trim()}`
+          : (c.testTitle || 'Mock Test').trim();
       const updatedMs =
         c.updatedAt && typeof c.updatedAt.toMillis === 'function'
           ? c.updatedAt.toMillis()
@@ -196,12 +206,12 @@ export function RevisionVaultPage({
       map.set(c.id, {
         id: c.id,
         hasCloudRecord: true,
-        examId: 'cloud_exam',
+        examId: c.examId || 'cloud_exam',
         examName: (c.examTag || 'General Exam').trim(),
-        testId: c.testTitle || 'mock_test',
+        testId: c.testId || c.testTitle || 'mock_test',
         testTitle: c.testTitle || 'Mock Test',
-        testNumber: parsedTest.testNumber,
-        testLabel: parsedTest.testLabel,
+        testNumber: resolvedNum,
+        testLabel: resolvedLabel,
         topic: c.topic || 'General Studies',
         prompt: c.prompt,
         statements: c.statements,
@@ -209,13 +219,17 @@ export function RevisionVaultPage({
         correctIndex: c.correctIndex,
         explanation: c.explanation,
         shortcutTip: c.shortcutTip,
+        lastSelectedOption: c.lastSelectedOption ?? null,
         confidenceTag: c.confidenceTag,
-        revisionTag: inferTagFromCloud(c),
-        isMistake: true,
-        isBookmarked: c.confidenceTag === 'sure' && c.lastOutcome === 'guess_correct',
+        timeSpentSeconds: c.timeSpentSeconds,
+        revisionTag: c.revisionTag ?? inferTagFromCloud(c),
+        isMistake: c.lastOutcome !== 'guess_correct' || c.confidenceTag === 'guess',
+        isBookmarked:
+          c.isBookmarked ?? (c.confidenceTag === 'sure' && c.lastOutcome === 'guess_correct'),
         mastered: Boolean(c.mastered),
         reviewCount: 0,
         nextReviewAt: updatedMs,
+        note: c.note,
         doubtNotes: c.doubtNotes,
         savedAt: updatedMs,
       });
@@ -237,12 +251,12 @@ export function RevisionVaultPage({
         existing.testTitle = l.testTitle || existing.testTitle;
         existing.testNumber = resolvedNum ?? existing.testNumber;
         existing.testLabel = resolvedLabel;
-        existing.isBookmarked = existing.isBookmarked || l.isBookmarked;
-        existing.note = l.note || existing.note;
-        existing.lastSelectedOption = l.lastSelectedOption;
-        existing.timeSpentSeconds = l.timeSpentSeconds;
+        existing.isBookmarked = l.savedAt >= existing.savedAt ? l.isBookmarked : existing.isBookmarked;
+        existing.note = l.savedAt >= existing.savedAt ? l.note || existing.note : existing.note || l.note;
+        existing.lastSelectedOption = l.lastSelectedOption ?? existing.lastSelectedOption;
+        existing.timeSpentSeconds = l.timeSpentSeconds ?? existing.timeSpentSeconds;
         existing.revisionTag =
-          l.revisionTag ??
+          (l.savedAt >= existing.savedAt ? l.revisionTag : existing.revisionTag) ??
           deriveSmartRevisionTag({
             outcome: l.isMistake ? 'incorrect' : 'correct',
             confidenceTag: l.confidenceTag,
@@ -250,7 +264,7 @@ export function RevisionVaultPage({
           });
         existing.reviewCount = l.reviewCount ?? existing.reviewCount;
         existing.nextReviewAt = l.nextReviewAt ?? existing.nextReviewAt;
-        existing.mastered = l.mastered;
+        existing.mastered = l.savedAt >= existing.savedAt ? l.mastered : existing.mastered;
       } else {
         map.set(l.id, {
           id: l.id,
@@ -383,19 +397,31 @@ export function RevisionVaultPage({
   const intelligence = useMemo(() => {
     const now = Date.now();
     const active = testScopedItems.filter((i) => !i.mastered);
+    const masteredCount = testScopedItems.filter((i) => i.mastered).length;
+    const totalCount = testScopedItems.length;
+    const readinessPct = totalCount > 0 ? Math.round((masteredCount / totalCount) * 100) : 100;
     const dueToday = active.filter((i) => i.nextReviewAt <= now);
 
+    const wildGuessCount = active.filter((i) => i.revisionTag === 'wild_guess').length;
+    const knowledgeGapCount = active.filter((i) => i.revisionTag === 'lack_of_knowledge').length;
+    const sillyMistakeCount = active.filter((i) => i.revisionTag === 'silly_mistake').length;
+    const timeTrapCount = active.filter((i) => i.revisionTag === 'time_trap').length;
+
     const tagTotals: Array<{ tag: RevisionTag; count: number }> = [
-      { tag: 'wild_guess', count: active.filter((i) => i.revisionTag === 'wild_guess').length },
-      {
-        tag: 'lack_of_knowledge',
-        count: active.filter((i) => i.revisionTag === 'lack_of_knowledge').length,
-      },
-      { tag: 'silly_mistake', count: active.filter((i) => i.revisionTag === 'silly_mistake').length },
-      { tag: 'time_trap', count: active.filter((i) => i.revisionTag === 'time_trap').length },
+      { tag: 'wild_guess', count: wildGuessCount },
+      { tag: 'lack_of_knowledge', count: knowledgeGapCount },
+      { tag: 'silly_mistake', count: sillyMistakeCount },
+      { tag: 'time_trap', count: timeTrapCount },
     ];
     tagTotals.sort((a, b) => b.count - a.count);
     const topCause = tagTotals[0] && tagTotals[0].count > 0 ? tagTotals[0] : null;
+
+    // Conservative mark-recovery potential (avoiding negative penalties + converting silly/gap errors)
+    const recoverableMarks = Number(
+      (wildGuessCount * 0.66 + sillyMistakeCount * 2.66 + knowledgeGapCount * 2 + timeTrapCount * 1.5).toFixed(
+        1
+      )
+    );
 
     const topicMap = new Map<string, number>();
     active.forEach((i) => topicMap.set(i.topic, (topicMap.get(i.topic) ?? 0) + 1));
@@ -405,6 +431,9 @@ export function RevisionVaultPage({
 
     return {
       activeCount: active.length,
+      masteredCount,
+      readinessPct,
+      recoverableMarks,
       dueCount: dueToday.length,
       dueQueue: dueToday.length > 0 ? dueToday : active,
       topCause,
@@ -492,6 +521,10 @@ export function RevisionVaultPage({
   };
 
   const handleToggleBookmark = (item: UnifiedNotebookItem) => {
+    const nextBookmarked = !item.isBookmarked;
+    if (item.hasCloudRecord && userId) {
+      void setErrorNotebookBookmarked(userId, item.id, nextBookmarked).catch(() => undefined);
+    }
     setLocalItems(
       toggleVaultQuestionBookmark(userId, item.id, buildFallbackOverlay(item))
     );
@@ -506,6 +539,21 @@ export function RevisionVaultPage({
     );
   };
 
+  const handleSaveItemNote = (item: UnifiedNotebookItem) => {
+    if (item.hasCloudRecord && userId) {
+      void updateErrorNotebookNote(userId, item.id, noteDraft).catch(() => undefined);
+    }
+    setLocalItems(
+      updateVaultQuestionNote(
+        userId,
+        item.id,
+        noteDraft,
+        buildFallbackOverlay(item)
+      )
+    );
+    setEditingNoteId(null);
+  };
+
   const handleRemoveItem = (item: UnifiedNotebookItem) => {
     if (item.hasCloudRecord && userId) {
       void deleteErrorNotebookEntry(userId, item.id).catch(() => undefined);
@@ -513,7 +561,29 @@ export function RevisionVaultPage({
     setLocalItems(removeVaultQuestion(userId, item.id));
   };
 
+  const handleBulkDelete = (targets: UnifiedNotebookItem[]) => {
+    if (targets.length === 0) {
+      setConfirmBulkDelete(null);
+      return;
+    }
+    const cloudIds = targets.filter((t) => t.hasCloudRecord).map((t) => t.id);
+    if (userId && cloudIds.length > 0) {
+      void deleteMultipleErrorNotebookEntries(userId, cloudIds).catch(() => undefined);
+    }
+    const targetIds = new Set(targets.map((t) => t.id));
+    let nextLocal = localItems;
+    targetIds.forEach((id) => {
+      nextLocal = removeVaultQuestion(userId, id);
+    });
+    setLocalItems(nextLocal);
+    setConfirmBulkDelete(null);
+  };
+
   const handleGenerateTwins = async (item: UnifiedNotebookItem) => {
+    if (!userId) {
+      onSignIn?.();
+      return;
+    }
     setLoadingTwinId(item.id);
     setTwinErrorById((prev) => ({ ...prev, [item.id]: '' }));
     try {
@@ -865,18 +935,28 @@ export function RevisionVaultPage({
       {/* Intelligent Revision Insights & Spaced-Repetition Due Strip */}
       {items.length > 0 && (
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-[#FACC15]">
-              <Brain className="w-4 h-4" />
-              Revision Intelligence
-              {examFilter !== 'all' ? ` · ${examFilter}` : ''}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-[#FACC15]">
+                <Brain className="w-4 h-4" />
+                Revision Intelligence
+                {examFilter !== 'all' ? ` · ${examFilter}` : ''}
+              </div>
+              <span className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                Readiness {intelligence.readinessPct}%
+              </span>
+              {intelligence.recoverableMarks > 0 && (
+                <span className="text-xs font-mono font-bold text-amber-700 dark:text-[#FACC15]">
+                  +{intelligence.recoverableMarks} marks recoverable
+                </span>
+              )}
             </div>
             <p className="text-sm font-semibold text-[#0F172A] dark:text-white">
               {intelligence.topCause
                 ? `Primary score leak: ${REVISION_TAG_META[intelligence.topCause.tag].label} (${intelligence.topCause.count} pending)`
                 : 'All saved items in this exam filter are mastered.'}
             </p>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600 dark:text-slate-400">
               <span>
                 Due for review today:{' '}
                 <strong className="font-mono text-[#0F172A] dark:text-white">
@@ -884,26 +964,69 @@ export function RevisionVaultPage({
                 </strong>
               </span>
               {intelligence.topWeakTopics.length > 0 && (
-                <span>
-                  Focus topics:{' '}
-                  <strong className="text-[#0F172A] dark:text-slate-200">
-                    {intelligence.topWeakTopics.map(([t, c]) => `${t} (${c})`).join(' · ')}
-                  </strong>
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                  <span>Weak topics:</span>
+                  {intelligence.topWeakTopics.map(([topicName, count]) => (
+                    <button
+                      key={topicName}
+                      type="button"
+                      onClick={() => {
+                        setCategoryTab('all_active');
+                        setTopicFilter(topicName);
+                      }}
+                      className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-[#FEF9C3] dark:hover:bg-amber-500/20 font-semibold text-[#0F172A] dark:text-slate-200 cursor-pointer transition-colors"
+                    >
+                      {topicName} ({count})
+                    </button>
+                  ))}
                 </span>
               )}
             </div>
           </div>
 
-          {intelligence.activeCount > 0 && (
-            <button
-              type="button"
-              onClick={() => handleReattemptMistakes(intelligence.dueQueue)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start lg:self-center"
-            >
-              <Clock className="w-4 h-4" />
-              Start Due-Today Drill ({intelligence.dueCount || intelligence.activeCount})
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2 self-start lg:self-center">
+            {categoryCounts.mastered > 0 &&
+              (confirmBulkDelete === 'mastered' ? (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-red-300 bg-red-50 dark:bg-red-950/40 dark:border-red-500/40">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleBulkDelete(testScopedItems.filter((i) => i.mastered))
+                    }
+                    className="text-xs font-extrabold text-red-700 dark:text-red-300 cursor-pointer"
+                  >
+                    Confirm Clear {categoryCounts.mastered} Mastered
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBulkDelete(null)}
+                    className="text-xs font-semibold text-slate-500 dark:text-slate-400 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkDelete('mastered')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Clear Mastered ({categoryCounts.mastered})
+                </button>
+              ))}
+
+            {intelligence.activeCount > 0 && (
+              <button
+                type="button"
+                onClick={() => handleReattemptMistakes(intelligence.dueQueue)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Clock className="w-4 h-4" />
+                Start Due-Today Drill ({intelligence.dueCount || intelligence.activeCount})
+              </button>
+            )}
+          </div>
         </section>
       )}
 
@@ -1315,17 +1438,7 @@ export function RevisionVaultPage({
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                setLocalItems(
-                                  updateVaultQuestionNote(
-                                    userId,
-                                    item.id,
-                                    noteDraft,
-                                    buildFallbackOverlay(item)
-                                  )
-                                );
-                                setEditingNoteId(null);
-                              }}
+                              onClick={() => handleSaveItemNote(item)}
                               className="px-3.5 py-1.5 text-xs font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-lg cursor-pointer"
                             >
                               Save Note

@@ -4,7 +4,6 @@ import {
   Bell,
   BookMarked,
   BookOpen,
-  Brain,
   CalendarCheck,
   ChevronLeft,
   ChevronRight,
@@ -14,12 +13,12 @@ import {
   LogIn,
   Settings,
   ShieldCheck,
-  Ticket,
   TrendingUp,
   User as UserIcon,
   X,
 } from 'lucide-react';
 import {
+  getActivePassScopes,
   type AppRoute,
   type Exam,
   type PassPurchase,
@@ -47,7 +46,6 @@ interface EdTechSidebarProps {
   onNavigate: (route: AppRoute) => void;
   onSignIn?: () => void;
   onLaunchDailyQuiz: () => void;
-  onOpenFormulaSheet: () => void;
   onOpenSearch?: () => void;
   onOpenPermissions?: () => void;
 }
@@ -63,15 +61,16 @@ interface SidebarActionItem {
 }
 
 /**
- * Symmetrical Left Sidebar (Desktop) + Complete All-Features Slide-Over Drawer (Phone & Tablet).
- * - Desktop keeps zero duplication with the top header (Study & Tools + Account, Settings last).
- * - Phone & Tablet drawer includes ALL primary navigation links (Exams, AI Doubt Solver,
- *   Revision Notebook, Analytics, Passes, Admin) + Study & Tools + Account so zero features are skipped.
+ * Symmetrical Left Sidebar (Desktop) + Phone/Tablet Slide-Over Drawer.
+ * Enforces 3 user visibility tiers (Logged-Out, Free Logged-In, Course Pass Holder)
+ * with zero button duplication against Top Navbar and Mobile Bottom Nav.
  */
 export function EdTechSidebar({
   siteSettings,
   route,
   user = null,
+  profile,
+  userPasses,
   unreadNotificationsCount = 0,
   totalNotificationsCount = 0,
   isAdmin,
@@ -88,7 +87,8 @@ export function EdTechSidebar({
 }: EdTechSidebarProps) {
   const referralEnabled = siteSettings.referralEnabled !== false;
   const calendarEnabled = siteSettings.calendarEnabled !== false;
-  const passesEnabled = siteSettings.passesEnabled !== false;
+  const hasCourseAccess =
+    isAdmin || (Boolean(user) && getActivePassScopes(profile, userPasses).hasAnyActive);
 
   const go = (target: AppRoute) => {
     onNavigate(target);
@@ -104,116 +104,123 @@ export function EdTechSidebar({
       ? String(totalNotificationsCount)
       : undefined;
 
-  // Phone & Tablet ONLY: Primary pages that live in the desktop top navbar
-  const mobilePrimaryItems: SidebarActionItem[] = [
-    {
-      id: 'home',
-      label: 'Exams',
-      icon: BookOpen,
-      active: route.view === 'home' || route.view === 'exam' || route.view === 'analysis',
-      onClick: () => go({ view: 'home' }),
-    },
-    {
-      id: 'active_recall',
-      label: 'Active Recall',
-      icon: Brain,
-      active: route.view === 'active_recall',
-      onClick: () => go({ view: 'active_recall' }),
-    },
-    {
-      id: 'progress',
-      label: 'Progress Graphs',
-      icon: TrendingUp,
-      active: route.view === 'progress',
-      onClick: () => go({ view: 'progress' }),
-    },
-  ];
-  mobilePrimaryItems.push({
-    id: 'revision',
-    label: 'Revision Notebook',
-    icon: BookMarked,
-    active: route.view === 'revision',
-    onClick: () => go({ view: 'revision' }),
-  });
-  mobilePrimaryItems.push({
-    id: 'history',
-    label: 'Attempt History',
-    icon: BarChart3,
-    active: route.view === 'history',
-    onClick: () => go({ view: 'history' }),
-  });
-  if (passesEnabled) {
-    mobilePrimaryItems.push({
-      id: 'passes',
-      label: 'Passes',
-      icon: Ticket,
-      active: route.view === 'passes',
-      onClick: () => go({ view: 'passes' }),
-    });
-  }
-  if (isAdmin) {
-    mobilePrimaryItems.push({
-      id: 'admin',
-      label: 'Admin Panel',
-      icon: ShieldCheck,
-      active: route.view === 'admin',
-      onClick: () => go({ view: 'admin' }),
-    });
-  }
+  // Build study & account lists cleanly based on user tier and viewport (desktop vs mobile drawer)
+  const buildStudyItems = (isMobileDrawer: boolean): SidebarActionItem[] => {
+    if (!user) {
+      // Tier 1 (Logged-Out): minimal essentials only — FAQ only
+      return [
+        {
+          id: 'faq',
+          label: 'FAQ',
+          icon: HelpCircle,
+          active: route.view === 'faq',
+          onClick: () => go({ view: 'faq' }),
+        },
+      ];
+    }
 
-  // Top zone: Study & daily tools in neat symmetrical order
-  const studyItems: SidebarActionItem[] = [];
-  if (hasDailyQuiz) {
-    studyItems.push({
-      id: 'daily',
-      label: 'Daily Quiz',
-      icon: Flame,
-      onClick: () => {
-        onCloseMobile();
-        onLaunchDailyQuiz();
+    const list: SidebarActionItem[] = [];
+
+    // Desktop sidebar holds Progress Graphs (mobile bottom nav already shows Progress)
+    if (!isMobileDrawer) {
+      list.push({
+        id: 'progress',
+        label: 'Progress Graphs',
+        icon: TrendingUp,
+        active: route.view === 'progress',
+        onClick: () => go({ view: 'progress' }),
+      });
+    }
+
+    list.push(
+      {
+        id: 'history',
+        label: 'Attempt History',
+        icon: BarChart3,
+        active: route.view === 'history',
+        onClick: () => go({ view: 'history' }),
       },
-    });
-  }
-  if (calendarEnabled) {
-    studyItems.push({
-      id: 'planner',
-      label: 'Test Calendar',
-      icon: CalendarCheck,
-      active: route.view === 'planner',
-      onClick: () => go({ view: 'planner' }),
-    });
-  }
-  studyItems.push({
-    id: 'notifications',
-    label: 'Notifications',
-    icon: Bell,
-    active: route.view === 'notifications',
-    metaText: notifBadgeText,
-    metaTone: unreadNotificationsCount > 0 ? 'alert' : 'muted',
-    onClick: () => go({ view: 'notifications' }),
-  });
-  if (referralEnabled) {
-    studyItems.push({
-      id: 'refer',
-      label: 'Refer & Earn',
-      icon: Gift,
-      active: route.view === 'refer',
-      metaText: walletBalanceInr > 0 ? `₹${walletBalanceInr}` : undefined,
-      metaTone: 'emerald',
-      onClick: () => go({ view: 'refer' }),
-    });
-  }
-  studyItems.push({
-    id: 'faq',
-    label: 'FAQ',
-    icon: HelpCircle,
-    active: route.view === 'faq',
-    onClick: () => go({ view: 'faq' }),
-  });
+      {
+        id: 'revision',
+        label: 'Revision Notebook',
+        icon: BookMarked,
+        active: route.view === 'revision',
+        onClick: () => go({ view: 'revision' }),
+      }
+    );
 
-  // Bottom zone: Account & preferences — Settings is strictly last
-  const accountItems: SidebarActionItem[] = [
-    ...(!user && onSignIn
+    // Tier 3 (Paid Course Pass or Admin): unlock Test Calendar
+    if (hasCourseAccess && calendarEnabled) {
+      list.push({
+        id: 'planner',
+        label: 'Test Calendar',
+        icon: CalendarCheck,
+        active: route.view === 'planner',
+        onClick: () => go({ view: 'planner' }),
+      });
+    }
+
+    if (hasDailyQuiz) {
+      list.push({
+        id: 'daily',
+        label: 'Daily Quiz',
+        icon: Flame,
+        onClick: () => {
+          onCloseMobile();
+          onLaunchDailyQuiz();
+        },
+      });
+    }
+
+    // Mobile bottom nav already shows Alerts when hasCourseAccess, so only include in drawer for unpaid users or on desktop
+    if (!isMobileDrawer || !hasCourseAccess) {
+      list.push({
+        id: 'notifications',
+        label: 'Notifications',
+        icon: Bell,
+        active: route.view === 'notifications',
+        metaText: notifBadgeText,
+        metaTone: unreadNotificationsCount > 0 ? 'alert' : 'muted',
+        onClick: () => go({ view: 'notifications' }),
+      });
+    }
+
+    if (referralEnabled) {
+      list.push({
+        id: 'refer',
+        label: 'Refer & Earn',
+        icon: Gift,
+        active: route.view === 'refer',
+        metaText: walletBalanceInr > 0 ? `₹${walletBalanceInr}` : undefined,
+        metaTone: 'emerald',
+        onClick: () => go({ view: 'refer' }),
+      });
+    }
+
+    list.push({
+      id: 'faq',
+      label: 'FAQ',
+      icon: HelpCircle,
+      active: route.view === 'faq',
+      onClick: () => go({ view: 'faq' }),
+    });
+
+    // Admin link only inside mobile drawer (desktop top bar already has Admin tab)
+    if (isMobileDrawer && isAdmin) {
+      list.push({
+        id: 'admin',
+        label: 'Admin Panel',
+        icon: ShieldCheck,
+        active: route.view === 'admin',
+        onClick: () => go({ view: 'admin' }),
+      });
+    }
+
+    return list;
+  };
+
+  const accountItems: SidebarActionItem[] = !user
+    ? onSignIn
       ? [
           {
             id: 'signin',
@@ -226,22 +233,23 @@ export function EdTechSidebar({
             },
           },
         ]
-      : []),
-    {
-      id: 'profile',
-      label: 'My Profile',
-      icon: UserIcon,
-      active: route.view === 'profile',
-      onClick: () => go({ view: 'profile' }),
-    },
-    {
-      id: 'settings',
-      label: 'Settings',
-      icon: Settings,
-      active: route.view === 'settings',
-      onClick: () => go({ view: 'settings' }),
-    },
-  ];
+      : []
+    : [
+        {
+          id: 'profile',
+          label: 'My Profile',
+          icon: UserIcon,
+          active: route.view === 'profile',
+          onClick: () => go({ view: 'profile' }),
+        },
+        {
+          id: 'settings',
+          label: 'Settings',
+          icon: Settings,
+          active: route.view === 'settings',
+          onClick: () => go({ view: 'settings' }),
+        },
+      ];
 
   const renderActionButton = (
     item: SidebarActionItem,
@@ -302,49 +310,40 @@ export function EdTechSidebar({
     );
   };
 
-  const renderSidebarBody = (compact: boolean, isMobileDrawer: boolean) => (
-    <div
-      className={`flex-1 flex flex-col justify-between overflow-y-auto overscroll-contain px-3 py-4 gap-5 ${
-        isMobileDrawer ? 'pb-safe' : ''
-      }`}
-    >
-      <div className="space-y-4">
-        {/* Phone & Tablet Primary Navigation Group (replaces desktop top nav links cleanly) */}
-        {isMobileDrawer && (
+  const renderSidebarBody = (compact: boolean, isMobileDrawer: boolean) => {
+    const studyItems = buildStudyItems(isMobileDrawer);
+    return (
+      <div
+        className={`flex-1 flex flex-col justify-between overflow-y-auto overscroll-contain px-3 py-4 gap-5 ${
+          isMobileDrawer ? 'pb-safe' : ''
+        }`}
+      >
+        <div className="space-y-4">
+          {/* Study & Tools Group */}
           <div className="space-y-1">
-            <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-              Navigate
-            </p>
-            {mobilePrimaryItems.map((item) => renderActionButton(item, false, true))}
+            {!compact && studyItems.length > 0 && (
+              <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                {user ? 'Study & Tools' : 'Help & Info'}
+              </p>
+            )}
+            {studyItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
+          </div>
+        </div>
+
+        {/* Lower group: Account — Settings always last */}
+        {accountItems.length > 0 && (
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-1">
+            {!compact && (
+              <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                Account
+              </p>
+            )}
+            {accountItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
           </div>
         )}
-
-        {/* Study & Tools Group */}
-        <div
-          className={`space-y-1 ${
-            isMobileDrawer ? 'pt-3 border-t border-slate-100 dark:border-slate-800/80' : ''
-          }`}
-        >
-          {!compact && (
-            <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-              Study &amp; Tools
-            </p>
-          )}
-          {studyItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
-        </div>
       </div>
-
-      {/* Lower group: Account — Settings always last */}
-      <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-1">
-        {!compact && (
-          <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-            Account
-          </p>
-        )}
-        {accountItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
-      </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <>

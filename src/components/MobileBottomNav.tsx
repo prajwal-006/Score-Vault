@@ -1,14 +1,15 @@
+import type { User } from 'firebase/auth';
 import {
   Bell,
   BookOpen,
-  Brain,
   Menu,
   Ticket,
   TrendingUp,
 } from 'lucide-react';
 import {
-  hasActivePass,
+  getActivePassScopes,
   type AppRoute,
+  type PassPurchase,
   type SiteSettings,
   type UserProfile,
 } from '../types/platform';
@@ -16,7 +17,9 @@ import {
 interface MobileBottomNavProps {
   siteSettings: SiteSettings;
   route: AppRoute;
+  user?: User | null;
   profile: UserProfile | null;
+  userPasses?: PassPurchase[];
   isAdmin: boolean;
   unreadNotificationsCount: number;
   onNavigate: (route: AppRoute) => void;
@@ -25,25 +28,25 @@ interface MobileBottomNavProps {
 
 /**
  * Thumb-zone Bottom Navigation Bar for Phone & Tablet (< lg).
- * Keeps every primary section 1 tap away while leaving full access to
- * AI Doubt Solver, Revision Notebook, Refer & Earn, Admin,
- * Profile & Settings inside the slide-over drawer.
+ * Respects 3 user tiers (Guest, Signed-in Unpaid, Course Pass Holder) without duplicating drawer items.
  */
 export function MobileBottomNav({
   siteSettings,
   route,
+  user = null,
   profile,
+  userPasses = [],
   isAdmin,
   unreadNotificationsCount,
   onNavigate,
   onOpenDrawer,
 }: MobileBottomNavProps) {
-  const hasCourseAccess = isAdmin || hasActivePass(profile);
+  const hasCourseAccess =
+    isAdmin || (Boolean(user) && getActivePassScopes(profile, userPasses).hasAnyActive);
   const passesEnabled = siteSettings.passesEnabled !== false;
 
   const isExamsActive =
     route.view === 'home' || route.view === 'exam' || route.view === 'analysis';
-  const isRecallActive = route.view === 'active_recall';
   const isProgressActive = route.view === 'progress' || route.view === 'history';
   const isNotifActive = route.view === 'notifications';
 
@@ -62,21 +65,17 @@ export function MobileBottomNav({
       active: isExamsActive,
       onClick: () => onNavigate({ view: 'home' }),
     },
-    {
-      id: 'recall',
-      label: 'Recall',
-      icon: Brain,
-      active: isRecallActive,
-      onClick: () => onNavigate({ view: 'active_recall' }),
-    },
-    {
+  ];
+
+  if (user) {
+    items.push({
       id: 'progress',
       label: 'Progress',
       icon: TrendingUp,
       active: isProgressActive,
       onClick: () => onNavigate({ view: 'progress' }),
-    },
-  ];
+    });
+  }
 
   if (!hasCourseAccess && passesEnabled) {
     items.push({
@@ -86,7 +85,7 @@ export function MobileBottomNav({
       active: route.view === 'passes',
       onClick: () => onNavigate({ view: 'passes' }),
     });
-  } else {
+  } else if (user && hasCourseAccess) {
     items.push({
       id: 'notifications',
       label: 'Alerts',
@@ -104,18 +103,14 @@ export function MobileBottomNav({
 
   items.push({
     id: 'menu',
-    label: 'All Tools',
+    label: user ? 'Menu' : 'More',
     icon: Menu,
     active: false,
     onClick: onOpenDrawer,
   });
 
   const gridColsClass =
-    items.length === 5
-      ? 'grid-cols-5'
-      : items.length === 4
-      ? 'grid-cols-4'
-      : 'grid-cols-3';
+    items.length === 4 ? 'grid-cols-4' : items.length === 3 ? 'grid-cols-3' : 'grid-cols-2';
 
   return (
     <nav

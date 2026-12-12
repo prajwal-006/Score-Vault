@@ -16,7 +16,9 @@ import { auth } from './lib/firebase';
 import { subscribeToScheduledTests } from './lib/googleCalendarService';
 import { lazyWithRetry } from './lib/lazyWithRetry';
 import {
+  cleanupExpiredNotificationsViaApi,
   getNotificationsLastReadMs,
+  purgeExpiredPushNotifications,
   subscribeToPublicNotifications,
   syncExistingPushSubscriptionIdentity,
 } from './lib/pushNotificationService';
@@ -123,11 +125,6 @@ import {
 
 const SettingsPage = lazyWithRetry(() => import('./components/SettingsPage'));
 const ProgressPage = lazyWithRetry(() => import('./components/ProgressPage'));
-const ActiveRecallHub = lazyWithRetry(() =>
-  import('./components/active-recall/ActiveRecallHub').then((m) => ({
-    default: m.ActiveRecallHub,
-  }))
-);
 const AdminControlPanel = lazyWithRetry(() =>
   import('./components/AdminControlPanel').then((m) => ({ default: m.AdminControlPanel }))
 );
@@ -304,15 +301,27 @@ const VALID_LEGAL_SECTIONS: LegalSectionId[] = [
   'disclaimer',
 ];
 
+function getInitialActiveRecallState(pathname: string): {
+  explorerView: ExplorerScreenView;
+  mode: 'test_series' | 'active_recall';
+  examId?: string;
+} {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/active-recall') {
+    return { explorerView: 'exams', mode: 'active_recall' };
+  }
+  if (clean.startsWith('/active-recall/')) {
+    const examId = decodeURIComponent(clean.slice('/active-recall/'.length));
+    return { explorerView: 'exams', mode: 'active_recall', examId: examId || undefined };
+  }
+  return { explorerView: 'portal', mode: 'test_series' };
+}
+
 function parsePathToRoute(pathname: string): AppRoute {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/admin') return { view: 'admin' };
   if (clean === '/progress') return { view: 'progress' };
-  if (clean === '/active-recall') return { view: 'active_recall' };
-  if (clean.startsWith('/active-recall/')) {
-    const examId = decodeURIComponent(clean.slice('/active-recall/'.length));
-    if (examId) return { view: 'active_recall', examId };
-  }
+  if (clean === '/active-recall' || clean.startsWith('/active-recall/')) return { view: 'home' };
   if (clean === '/faq') return { view: 'faq' };
   if (clean === '/revision') return { view: 'revision' };
   if (clean === '/passes') return { view: 'passes' };
@@ -351,10 +360,6 @@ function routeToPath(route: AppRoute): string | null {
       return '/';
     case 'exam':
       return `/exam/${encodeURIComponent(route.examId)}`;
-    case 'active_recall':
-      return route.examId
-        ? `/active-recall/${encodeURIComponent(route.examId)}`
-        : '/active-recall';
     case 'progress':
       return '/progress';
     case 'faq':
@@ -498,8 +503,18 @@ export default function App() {
   // Sidebar, Explorer Page State & Modals
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [explorerView, setExplorerView] = useState<ExplorerScreenView>('portal');
+  const initialRecallState =
+    typeof window !== 'undefined'
+      ? getInitialActiveRecallState(window.location.pathname)
+      : { explorerView: 'portal' as ExplorerScreenView, mode: 'test_series' as const };
+  const [explorerView, setExplorerView] = useState<ExplorerScreenView>(
+    initialRecallState.explorerView
+  );
   const [explorerPathIds, setExplorerPathIds] = useState<string[]>([]);
+  const [explorerMode, setExplorerMode] = useState<'test_series' | 'active_recall'>(
+    initialRecallState.mode
+  );
+  const [recallExamId, setRecallExamId] = useState<string | undefined>(initialRecallState.examId);
   const [searchFocusSignal, setSearchFocusSignal] = useState(0);
   const [formulaSheetOpen, setFormulaSheetOpen] = useState(false);
   const [scheduledTests, setScheduledTests] = useState<ScheduledTestEvent[]>([]);
@@ -548,9 +563,33 @@ export default function App() {
   const routeHistoryRef = useRef<AppRoute[]>([]);
 
   const navigate = useCallback((next: AppRoute, options?: { preserveExplorer?: boolean }) => {
+    if (next.view === 'active_recall') {
+      setExplorerView('exams');
+      setExplorerMode('active_recall');
+      setRecallExamId(next.examId);
+      const targetHome: AppRoute = { view: 'home' };
+      setRoute((prev) => {
+        if (
+          serializeRoute(prev) !== serializeRoute(targetHome) &&
+          prev.view !== 'runner' &&
+          prev.view !== 'blitz'
+        ) {
+          routeHistoryRef.current = [...routeHistoryRef.current.slice(-24), prev];
+        }
+        return targetHome;
+      });
+      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+        window.history.pushState({}, '', '/');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
     if (next.view === 'home' && !options?.preserveExplorer) {
       setExplorerView('portal');
       setExplorerPathIds([]);
+      setExplorerMode('test_series');
+      setRecallExamId(undefined);
     }
     setRoute((prev) => {
       if (serializeRoute(prev) !== serializeRoute(next) && prev.view !== 'runner' && prev.view !== 'blitz') {
@@ -594,6 +633,8 @@ export default function App() {
         entry.ancestorPathIds.length > 0 ? entry.ancestorPathIds : [entry.id];
       setExplorerView('branch');
       setExplorerPathIds(targetPath);
+      setExplorerMode('test_series');
+      setRecallExamId(undefined);
       navigate({ view: 'home' }, { preserveExplorer: true });
     },
     [navigate]
@@ -607,10 +648,14 @@ export default function App() {
         } else {
           setExplorerPathIds([]);
           setExplorerView('exams');
+          setExplorerMode('test_series');
+          setRecallExamId(undefined);
         }
       } else {
         setExplorerView('portal');
         setExplorerPathIds([]);
+        setExplorerMode('test_series');
+        setRecallExamId(undefined);
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -632,6 +677,8 @@ export default function App() {
     }
     setExplorerView('portal');
     setExplorerPathIds([]);
+    setExplorerMode('test_series');
+    setRecallExamId(undefined);
     setRoute({ view: 'home' });
     if (typeof window !== 'undefined' && window.location.pathname !== '/home') {
       window.history.replaceState({}, '', '/home');
@@ -769,6 +816,8 @@ export default function App() {
           setMobileSidebarOpen(false);
           setExplorerView('portal');
           setExplorerPathIds([]);
+          setExplorerMode('test_series');
+          setRecallExamId(undefined);
           setRoute({ view: 'home' });
           if (typeof window !== 'undefined') {
             window.history.replaceState({}, '', '/home');
@@ -901,6 +950,16 @@ export default function App() {
       () => setPublicNotifications([])
     );
   }, []);
+
+  // Automatically purge notifications older than 3 months from Firestore once per admin session
+  const expiredNotifPurgeAttemptedRef = useRef(false);
+  useEffect(() => {
+    if (!isAdmin || expiredNotifPurgeAttemptedRef.current) return;
+    expiredNotifPurgeAttemptedRef.current = true;
+    void cleanupExpiredNotificationsViaApi().catch(() =>
+      purgeExpiredPushNotifications().catch(() => 0)
+    );
+  }, [isAdmin]);
 
   // Pass plans & banners — only attach when signed in or viewing passes/checkout/admin
   const needPassPlans =
@@ -1144,6 +1203,8 @@ export default function App() {
       routeHistoryRef.current = [];
       setExplorerView('portal');
       setExplorerPathIds([]);
+      setExplorerMode('test_series');
+      setRecallExamId(undefined);
       setRoute({ view: 'home' });
       if (typeof window !== 'undefined') {
         window.history.replaceState({}, '', '/home');
@@ -1527,12 +1588,15 @@ export default function App() {
             perQuestionSeconds: payload.questionTimes,
             paperHallMode: payload.paperHallMode,
           });
-          // Sync wrong & Guess-tagged questions to Firestore users/{uid}/errorNotebook
+          // Sync wrong, guess-tagged, time-trap & bookmarked questions to Firestore users/{uid}/errorNotebook
           void saveMistakesToErrorNotebook({
             uid: user.uid,
             examName,
             testTitle: test.title,
             solutions: result.solutions,
+            examId: test.examId,
+            testId: test.id,
+            bookmarkedQuestionIds: payload.bookmarkedIds,
           }).catch(() => {
             // Local studyVault still preserves mistakes offline
           });
@@ -1820,7 +1884,6 @@ export default function App() {
               onNavigate={navigate}
               onSignIn={() => void handleSignIn()}
               onLaunchDailyQuiz={handleLaunchDailySprint}
-              onOpenFormulaSheet={() => setFormulaSheetOpen(true)}
               onOpenPermissions={() => setPermissionsModalOpen(true)}
             />
           )}
@@ -1881,9 +1944,19 @@ export default function App() {
                   todaySprintCompleted={todaySprintCompleted}
                   explorerView={explorerView}
                   explorerPathIds={explorerPathIds}
+                  exploreMode={explorerMode}
+                  recallExamId={recallExamId}
                   onExplorerChange={(nextView, nextPathIds) => {
                     setExplorerView(nextView);
                     setExplorerPathIds(nextPathIds);
+                    if (nextView !== 'exams') {
+                      setExplorerMode('test_series');
+                      setRecallExamId(undefined);
+                    }
+                  }}
+                  onExploreModeChange={(nextMode) => {
+                    setExplorerMode(nextMode);
+                    if (nextMode !== 'active_recall') setRecallExamId(undefined);
                   }}
                   onStartUpscTest={handleStartUpscTest}
                   onStartDailySprint={handleLaunchDailySprint}
@@ -1896,20 +1969,13 @@ export default function App() {
                     clearInProgressResume(user?.uid);
                     setResumeDismissed(true);
                   }}
-                  onNavigatePasses={() => navigate({ view: 'passes' })}
+                  onSignIn={() => void handleSignIn()}
+                  onNavigatePasses={(category) =>
+                    category
+                      ? openCheckoutForPlan(undefined, undefined, category)
+                      : navigate({ view: 'passes' })
+                  }
                   onSeedUpscTree={() => void handleSeedUpscTree()}
-                  onNotify={showNotice}
-                />
-              )}
-
-              {route.view === 'active_recall' && (
-                <ActiveRecallHub
-                  games={activeRecallGames}
-                  upscNodes={upscNodes}
-                  userId={user?.uid ?? null}
-                  initialExamId={route.examId}
-                  initialGameId={route.gameId}
-                  onBack={() => navigate({ view: 'home' })}
                   onNotify={showNotice}
                 />
               )}
@@ -1946,7 +2012,6 @@ export default function App() {
                     onUnlockPass={(title, cat) => openCheckoutForPlan(undefined, title, cat)}
                     onSignIn={() => void handleSignIn()}
                     onOpenLegal={(section) => navigate({ view: 'legal', section })}
-                    onOpenFormulaSheet={() => setFormulaSheetOpen(true)}
                   />
                 ) : (
                   <div className="max-w-2xl mx-auto px-4 py-16 text-center space-y-4">
@@ -1965,7 +2030,7 @@ export default function App() {
                 ))}
 
               {route.view === 'faq' && (
-                <FaqPage siteSettings={siteSettings} plans={passPlans} onNavigate={navigate} />
+                <FaqPage siteSettings={siteSettings} plans={passPlans} />
               )}
 
               {route.view === 'revision' && (
@@ -1976,7 +2041,6 @@ export default function App() {
                   onSignIn={() => void handleSignIn()}
                   onUpgradePass={() => navigate({ view: 'passes' })}
                   onBrowseExams={() => navigate({ view: 'home' })}
-                  onOpenFormulaSheet={() => setFormulaSheetOpen(true)}
                   onReattemptErrorNotebook={handleReattemptErrorNotebook}
                 />
               )}
@@ -2179,11 +2243,9 @@ export default function App() {
                     }
                   }}
                   onNotify={(msg) => showNotice(msg)}
-                  onOpenRevision={() => navigate({ view: 'revision' })}
                   onOpenFormulaSheet={() => setFormulaSheetOpen(true)}
                   onNavigatePasses={() => navigate({ view: 'passes' })}
                   onSignIn={() => void handleSignIn()}
-                  onBrowseExams={() => navigate({ view: 'home' })}
                 />
               )}
 
@@ -2358,7 +2420,9 @@ export default function App() {
             <MobileBottomNav
               siteSettings={siteSettings}
               route={route}
+              user={user}
               profile={profile}
+              userPasses={userPasses}
               isAdmin={isAdmin}
               unreadNotificationsCount={unreadNotificationsCount}
               onNavigate={navigate}

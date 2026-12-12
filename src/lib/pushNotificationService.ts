@@ -471,16 +471,19 @@ export function subscribeToAdminNotifications(
   const q = query(
     collection(db, 'push_notifications'),
     orderBy('createdAt', 'desc'),
-    limit(60)
+    limit(100)
   );
   return onSnapshot(
     q,
     (snap) => {
+      const nowMs = Date.now();
       onData(
-        snap.docs.map((d) => ({
-          ...(d.data() as PushNotificationRecord),
-          id: d.id,
-        }))
+        snap.docs
+          .map((d) => ({
+            ...(d.data() as PushNotificationRecord),
+            id: d.id,
+          }))
+          .filter((item) => isNotificationWithinRetention(item.createdAt, nowMs))
       );
     },
     (err) => {
@@ -512,7 +515,7 @@ export function subscribeToAdminPushSubscriptions(
 
 export async function purgeExpiredPushNotifications(): Promise<number> {
   try {
-    const snap = await getDocs(query(collection(db, 'push_notifications'), limit(500)));
+    const snap = await getDocs(query(collection(db, 'push_notifications'), limit(1000)));
     const nowMs = Date.now();
     const expiredDocs = snap.docs.filter(
       (d) => !isNotificationWithinRetention((d.data() as { createdAt?: unknown }).createdAt, nowMs)

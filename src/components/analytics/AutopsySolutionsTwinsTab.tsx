@@ -5,6 +5,7 @@ import {
   Clock,
   Loader2,
   Sparkles,
+  StickyNote,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ import {
   loadStudyVault,
   removeVaultQuestion,
   REVISION_TAG_META,
+  saveSolutionNoteToVault,
   setSolutionRevisionTagInVault,
   toggleBookmarkSolutionInVault,
   type SavedVaultQuestion,
@@ -68,6 +70,8 @@ export default function AutopsySolutionsTwinsTab({
   const [loadingTwinId, setLoadingTwinId] = useState<string | null>(null);
   const [twinErrorById, setTwinErrorById] = useState<Record<string, string>>({});
   const [twinPicks, setTwinPicks] = useState<Record<string, number>>({});
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
 
   useEffect(() => {
     setVaultItems(loadStudyVault(userId));
@@ -83,16 +87,32 @@ export default function AutopsySolutionsTwinsTab({
       test ?? {
         id: result.attemptId || `test_${Date.now()}`,
         examId: 'exam_general',
+        subjectId: '',
         title: testTitle || 'Mock Test',
+        description: '',
+        testType: 'full',
+        sectionLabel: examName || 'Mock Test',
         durationMinutes: 60,
-        marksPerQuestion: 2,
+        positiveMarks: 2,
         negativeMarks: result.negativeMarks ?? 0.66,
+        questionCount: result.solutions.length,
         expectedCutoff: result.expectedCutoff ?? 90,
-        orderIndex: 0,
+        benchmarkAvgScore: result.averageScore ?? 0,
+        benchmarkTopperScore: result.topperScore ?? 0,
         isPublished: true,
         isFreeSample: true,
       },
-    [test, result.attemptId, result.negativeMarks, result.expectedCutoff, testTitle]
+    [
+      test,
+      result.attemptId,
+      result.negativeMarks,
+      result.expectedCutoff,
+      result.solutions.length,
+      result.averageScore,
+      result.topperScore,
+      testTitle,
+      examName,
+    ]
   );
 
   const filteredSolutions = useMemo(() => {
@@ -124,14 +144,18 @@ export default function AutopsySolutionsTwinsTab({
     setVaultItems(nextVault);
 
     if (userId) {
-      const stillInVault = nextVault.some((v) => v.id === sol.id);
-      if (stillInVault) {
+      const savedAfter = nextVault.find((v) => v.id === sol.id);
+      if (savedAfter) {
         void upsertPostTestQuestionToErrorNotebook({
           uid: userId,
           examName,
           testTitle: resolvedTest.title,
+          examId: resolvedTest.examId,
+          testId: resolvedTest.id,
           solution: sol,
-          revisionTag: activeTag,
+          revisionTag: savedAfter.revisionTag ?? activeTag,
+          isBookmarked: savedAfter.isBookmarked,
+          note: savedAfter.note,
         }).catch(() => undefined);
       } else {
         void deleteErrorNotebookEntry(userId, sol.id).catch(() => undefined);
@@ -153,13 +177,54 @@ export default function AutopsySolutionsTwinsTab({
     setVaultItems(nextVault);
 
     if (userId) {
+      const savedAfter = nextVault.find((v) => v.id === sol.id);
       void upsertPostTestQuestionToErrorNotebook({
         uid: userId,
         examName,
         testTitle: resolvedTest.title,
+        examId: resolvedTest.examId,
+        testId: resolvedTest.id,
         solution: sol,
         revisionTag,
+        isBookmarked: savedAfter?.isBookmarked,
+        note: savedAfter?.note,
       }).catch(() => undefined);
+    }
+  };
+
+  const handleSaveNote = (sol: GradedResult['solutions'][number]) => {
+    const nextVault = saveSolutionNoteToVault({
+      uid: userId,
+      test: resolvedTest,
+      examName,
+      solution: sol,
+      note: noteDraft,
+    });
+    setVaultItems(nextVault);
+    setEditingNoteId(null);
+
+    if (userId) {
+      const savedAfter = nextVault.find((v) => v.id === sol.id);
+      if (savedAfter) {
+        const tag =
+          savedAfter.revisionTag ??
+          deriveSmartRevisionTag({
+            outcome: sol.outcome,
+            confidenceTag: sol.confidenceTag,
+            timeSpentSeconds: sol.timeSpentSeconds,
+          });
+        void upsertPostTestQuestionToErrorNotebook({
+          uid: userId,
+          examName,
+          testTitle: resolvedTest.title,
+          examId: resolvedTest.examId,
+          testId: resolvedTest.id,
+          solution: sol,
+          revisionTag: tag,
+          isBookmarked: savedAfter.isBookmarked,
+          note: savedAfter.note ?? '',
+        }).catch(() => undefined);
+      }
     }
   };
 
@@ -380,30 +445,82 @@ export default function AutopsySolutionsTwinsTab({
                 {sol.explanation}
               </div>
 
-              {/* Post-Test Revision Classification Strip */}
-              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">
-                  Classify for Revision:
-                </span>
-                {TAG_ORDER.map((tagKey) => {
-                  const isSelected = activeTag === tagKey;
-                  const meta = REVISION_TAG_META[tagKey];
-                  return (
+              {/* Post-Test Revision Classification & Note Strip */}
+              <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">
+                      Classify for Revision:
+                    </span>
+                    {TAG_ORDER.map((tagKey) => {
+                      const isSelected = activeTag === tagKey;
+                      const meta = REVISION_TAG_META[tagKey];
+                      return (
+                        <button
+                          key={tagKey}
+                          type="button"
+                          onClick={() => handleSelectRevisionTag(sol, tagKey)}
+                          title={meta.description}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                            isSelected
+                              ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] border-[#0F172A] dark:border-[#FACC15]'
+                              : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-amber-400'
+                          }`}
+                        >
+                          {meta.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {editingNoteId !== sol.id && (
                     <button
-                      key={tagKey}
                       type="button"
-                      onClick={() => handleSelectRevisionTag(sol, tagKey)}
-                      title={meta.description}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                        isSelected
-                          ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] border-[#0F172A] dark:border-[#FACC15]'
-                          : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-amber-400'
-                      }`}
+                      onClick={() => {
+                        setEditingNoteId(sol.id);
+                        setNoteDraft(savedItem?.note || '');
+                      }}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-[#FACC15] cursor-pointer whitespace-nowrap"
                     >
-                      {meta.shortLabel}
+                      <StickyNote className="w-3.5 h-3.5" />
+                      {savedItem?.note ? 'Edit Note' : 'Add Note'}
                     </button>
-                  );
-                })}
+                  )}
+                </div>
+
+                {editingNoteId === sol.id ? (
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+                    <textarea
+                      rows={2}
+                      value={noteDraft}
+                      onChange={(e) => setNoteDraft(e.target.value)}
+                      placeholder="Write a personal shortcut, concept reminder, or trap note..."
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#EAB308] resize-none"
+                    />
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingNoteId(null)}
+                        className="px-3 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveNote(sol)}
+                        className="px-3.5 py-1 text-xs font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-lg cursor-pointer"
+                      >
+                        Save to Revision
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  savedItem?.note && (
+                    <div className="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-950 dark:text-amber-200">
+                      <strong>My Note:</strong> {savedItem.note}
+                    </div>
+                  )
+                )}
               </div>
 
               {twinErr && (
