@@ -107,7 +107,7 @@ export function HomePage({
   onNotify,
 }: HomePageProps) {
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-[#FFFDF7] dark:bg-[#0B1120] transition-colors">
+    <div className="min-h-[calc(100vh-4rem)] bg-[#FAF9F6] dark:bg-[#1E2022] transition-colors">
       <UpscExplorerFlow
         siteSettings={siteSettings}
         nodes={upscNodes}

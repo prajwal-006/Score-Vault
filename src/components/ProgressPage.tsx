@@ -30,6 +30,7 @@ import {
   CheckCircle2,
   Compass,
   Edit3,
+  Flame,
   PieChart as PieChartIcon,
   Save,
   Target,
@@ -37,6 +38,7 @@ import {
   X,
 } from 'lucide-react';
 import { loadActiveRecallHistory } from '../lib/activeRecallService';
+import { computeDailyCommitmentSnapshot } from '../lib/dailyCommitment';
 import { computeGamificationProfile } from '../lib/gamification';
 import {
   formatDateShort,
@@ -147,6 +149,11 @@ export default function ProgressPage({
   const gamification = useMemo(
     () => computeGamificationProfile(attempts, siteSettings),
     [attempts, siteSettings]
+  );
+
+  const commitment = useMemo(
+    () => computeDailyCommitmentSnapshot(attempts, recallHistory, user?.uid),
+    [attempts, recallHistory, user?.uid]
   );
 
   // Weekly progress vs Study Targets
@@ -414,8 +421,8 @@ export default function ProgressPage({
             <p className="mt-1.5 font-mono text-2xl font-extrabold text-[#0F172A] dark:text-white tabular-nums">
               <RollingNumber value={filteredAttempts.length} />
             </p>
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-              Streak: {gamification.currentStreakDays}d
+            <p className="mt-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              Streak: {commitment.streakDays}d · Best {commitment.longestStreakDays}d
             </p>
           </div>
 
@@ -565,6 +572,108 @@ export default function ProgressPage({
           )}
         </div>
       </div>
+
+      {/* 30-Day Daily Discipline Ledger (Test Series + Active Recall) */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <h2 className="font-display text-base sm:text-lg font-extrabold text-[#0F172A] dark:text-white inline-flex items-center gap-2">
+              <Flame className="w-4 h-4 text-[#CA8A04] dark:text-[#FACC15]" />
+              <span>30-Day Daily Discipline</span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Every day you show up for Mock Tests and Active Recall builds exam-day reliability.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
+            <span className="font-bold text-[#0F172A] dark:text-white">
+              {commitment.activeDaysLast30}/30 Active ({commitment.consistencyPct30}%)
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{commitment.bothDoneDaysLast30} Full-Routine Days</span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-10 sm:grid-cols-15 lg:grid-cols-30 gap-1 sm:gap-1.5">
+          {commitment.last30Days.map((day) => {
+            const tileStyle =
+              day.status === 'both'
+                ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] border-[#0F172A] dark:border-[#FACC15]'
+                : day.status === 'test_only'
+                ? 'bg-[#FEF08A] dark:bg-amber-500/30 text-[#0F172A] dark:text-[#FACC15] border-amber-300 dark:border-[#FACC15]/50'
+                : day.status === 'recall_only'
+                ? 'bg-emerald-100 dark:bg-emerald-500/25 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-500/40'
+                : day.isToday
+                ? 'bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white border-dashed border-[#0F172A] dark:border-[#FACC15]'
+                : 'bg-slate-50 dark:bg-slate-800/60 text-slate-400 border-slate-200 dark:border-slate-700/80';
+
+            const tip =
+              day.status === 'both'
+                ? `${day.dateKey}: ${day.testsCount} test + ${day.recallsCount} recall`
+                : day.status === 'test_only'
+                ? `${day.dateKey}: ${day.testsCount} test`
+                : day.status === 'recall_only'
+                ? `${day.dateKey}: ${day.recallsCount} active recall`
+                : day.isToday
+                ? `${day.dateKey} (Today): Pending`
+                : `${day.dateKey}: Missed`;
+
+            return (
+              <div
+                key={day.dateKey}
+                title={tip}
+                className={`h-8 rounded-lg border flex items-center justify-center font-mono text-[10px] font-bold tabular-nums ${tileStyle}`}
+              >
+                {day.dayNumber}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded-sm bg-[#0F172A] dark:bg-[#FACC15] inline-block" />
+              Test + Recall
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded-sm bg-[#FEF08A] dark:bg-amber-500/30 border border-amber-300 dark:border-[#FACC15]/50 inline-block" />
+              Test Only
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded-sm bg-emerald-100 dark:bg-emerald-500/25 border border-emerald-300 dark:border-emerald-500/40 inline-block" />
+              Recall Only
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 inline-block" />
+              Missed
+            </span>
+          </div>
+
+          {!commitment.allTodayDone && (
+            <div className="flex items-center gap-3">
+              {!commitment.testGoalDone && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ view: 'home' })}
+                  className="font-bold text-[#0F172A] dark:text-[#FACC15] hover:underline cursor-pointer"
+                >
+                  Take Today&apos;s Test →
+                </button>
+              )}
+              {!commitment.recallGoalDone && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ view: 'active_recall' })}
+                  className="font-bold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  Do Active Recall →
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
 
       {/* Interactive Graph Switcher + Filters */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5">
