@@ -16,6 +16,7 @@ import {
   Palette,
   Search,
   ShieldCheck,
+  Sliders,
   Sparkles,
   Tag,
   Ticket,
@@ -28,6 +29,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   getGovernanceTierMeta,
   type ActiveRecallGame,
+  type ActiveRecallTreeNode,
   type AdminAccessContext,
   AdminAuditLog,
   AdminHierarchyMember,
@@ -35,6 +37,7 @@ import {
   BroadcastBanner,
   CouponCode,
   Exam,
+  type HubButtonConfig,
   MockTest,
   PassPlan,
   PassPurchase,
@@ -55,6 +58,7 @@ import { AdminCouponsTab } from './admin/AdminCouponsTab';
 import { AdminCurriculumTab } from './admin/AdminCurriculumTab';
 import { AdminGamificationTab } from './admin/AdminGamificationTab';
 import { AdminHierarchyTab } from './admin/AdminHierarchyTab';
+import { AdminHubButtonsTab } from './admin/AdminHubButtonsTab';
 import { AdminOverviewTab } from './admin/AdminOverviewTab';
 import { AdminPassPlansTab } from './admin/AdminPassPlansTab';
 import { AdminPushNotificationsTab } from './admin/AdminPushNotificationsTab';
@@ -67,6 +71,7 @@ import { AdminUsersTab } from './admin/AdminUsersTab';
 
 export type AdminTabId =
   | 'overview'
+  | 'hub_buttons'
   | 'upsc_tree'
   | 'active_recall'
   | 'test_calendar'
@@ -113,6 +118,8 @@ interface AdminControlPanelProps {
   subjects: Subject[];
   tests: MockTest[];
   upscNodes: UpscTreeNode[];
+  hubButtons?: HubButtonConfig[];
+  activeRecallNodes?: ActiveRecallTreeNode[];
   activeRecallGames?: ActiveRecallGame[];
   users: UserProfile[];
   passes: PassPurchase[];
@@ -169,6 +176,16 @@ const ADMIN_WORKSPACES: WorkspaceDef[] = [
     icon: Layers,
     tabs: [
       {
+        id: 'hub_buttons',
+        label: 'Page 2 Buttons',
+        shortLabel: 'Page 2 Buttons',
+        plainSummary:
+          'Control Active Recall, Test Series, and add new buttons shown on Page 2. Every button takes students to its dedicated next page.',
+        icon: Sliders,
+        requiredPerms: ['manage_curriculum', 'manage_appearance'],
+        keywords: 'page 2 hub buttons active recall test series custom button order add edit',
+      },
+      {
         id: 'upsc_tree',
         label: 'Exam Tree & Order',
         shortLabel: 'Exam Tree & Order',
@@ -176,17 +193,17 @@ const ADMIN_WORKSPACES: WorkspaceDef[] = [
           'Add exams, sub-exams, horizontal section tabs, and tests — and use arrows to change their exact order on the website.',
         icon: Layers,
         requiredPerms: ['manage_curriculum', 'manage_questions'],
-        keywords: 'upsc exams sub exams sections tabs tests reorder position order questions tree',
+        keywords: 'upsc banking ssc exams sub exams sections tabs tests reorder position order questions tree',
       },
       {
         id: 'active_recall',
-        label: 'Active Recall & Bot',
-        shortLabel: 'Active Recall & Bot',
+        label: 'Active Recall & Gemini AI',
+        shortLabel: 'Active Recall AI',
         plainSummary:
-          'Generate and publish Crosswords, Puzzles, Match Pairs, Flashcards, and Cloze drills across exams using the Active Recall Bot.',
+          'Build Exam → Sub-Exam → Section trees and use Gemini 4 AI to turn topics or pasted study notes into Crosswords, Puzzles, Match Pairs, Flashcards, and Cloze drills.',
         icon: Brain,
         requiredPerms: ['manage_curriculum', 'manage_questions'],
-        keywords: 'active recall bot crossword puzzle flashcards match pairs cloze games upsc banking ssc',
+        keywords: 'active recall gemini ai crossword puzzle flashcards match pairs cloze notes games banking ssc upsc',
       },
       {
         id: 'ai_architect',
@@ -351,6 +368,8 @@ export function AdminControlPanel({
   subjects,
   tests,
   upscNodes,
+  hubButtons = [],
+  activeRecallNodes = [],
   activeRecallGames = [],
   users,
   passes,
@@ -476,6 +495,7 @@ export function AdminControlPanel({
   // Clean tabular badge counts per sub-tab and per workspace
   const tabCountMap: Partial<Record<AdminTabId, number>> = useMemo(
     () => ({
+      hub_buttons: hubButtons.length || 2,
       upsc_tree: upscTestsCount,
       active_recall: activeRecallGames.length,
       curriculum: tests.length,
@@ -488,6 +508,7 @@ export function AdminControlPanel({
       hierarchy: hierarchyMembers.length,
     }),
     [
+      hubButtons.length,
       upscTestsCount,
       activeRecallGames.length,
       tests.length,
@@ -949,9 +970,14 @@ export function AdminControlPanel({
                 />
               )}
 
+              {activeTab === 'hub_buttons' && (
+                <AdminHubButtonsTab hubButtons={hubButtons} onNotify={notify} />
+              )}
+
               {activeTab === 'upsc_tree' && (
                 <AdminUpscTreeTab
                   nodes={upscNodes}
+                  hubButtons={hubButtons}
                   seeding={seeding}
                   onSeedUpscTree={onSeedUpscTree}
                   onNotify={notify}
@@ -961,6 +987,8 @@ export function AdminControlPanel({
               {activeTab === 'active_recall' && (
                 <AdminActiveRecallTab
                   games={activeRecallGames}
+                  treeNodes={activeRecallNodes}
+                  hubButtons={hubButtons}
                   upscNodes={upscNodes}
                   onNotify={notify}
                 />

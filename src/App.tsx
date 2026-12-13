@@ -22,7 +22,11 @@ import {
   subscribeToPublicNotifications,
   syncExistingPushSubscriptionIdentity,
 } from './lib/pushNotificationService';
-import { subscribeToActiveRecallGames } from './lib/activeRecallService';
+import {
+  subscribeToActiveRecallGames,
+  subscribeToActiveRecallTree,
+} from './lib/activeRecallService';
+import { subscribeToHubButtons } from './lib/hubButtonsService';
 import type { SubExamSearchEntry } from './lib/subExamSearch';
 import {
   buildEmptyAdminContext,
@@ -94,6 +98,7 @@ import {
   hasPassAccessForExam,
   resolveExamCategory,
   type ActiveRecallGame,
+  type ActiveRecallTreeNode,
   type AdminAccessContext,
   type AdminAuditLog,
   type AdminHierarchyMember,
@@ -106,6 +111,7 @@ import {
   type ExamHallStyle,
   type ExamMode,
   type GradedResult,
+  type HubButtonConfig,
   type LegalSectionId,
   type MockTest,
   type PassPlan,
@@ -308,11 +314,11 @@ function getInitialActiveRecallState(pathname: string): {
 } {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/active-recall') {
-    return { explorerView: 'exams', mode: 'active_recall' };
+    return { explorerView: 'active_recall', mode: 'active_recall' };
   }
   if (clean.startsWith('/active-recall/')) {
     const examId = decodeURIComponent(clean.slice('/active-recall/'.length));
-    return { explorerView: 'exams', mode: 'active_recall', examId: examId || undefined };
+    return { explorerView: 'active_recall', mode: 'active_recall', examId: examId || undefined };
   }
   return { explorerView: 'portal', mode: 'test_series' };
 }
@@ -457,6 +463,8 @@ export default function App() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [tests, setTests] = useState<MockTest[]>([]);
   const [upscNodes, setUpscNodes] = useState<UpscTreeNode[]>([]);
+  const [hubButtons, setHubButtons] = useState<HubButtonConfig[]>([]);
+  const [activeRecallNodes, setActiveRecallNodes] = useState<ActiveRecallTreeNode[]>([]);
   const [activeRecallGames, setActiveRecallGames] = useState<ActiveRecallGame[]>([]);
   const [upscLoaded, setUpscLoaded] = useState(false);
   const [activeUpscBundle, setActiveUpscBundle] = useState<{
@@ -511,6 +519,8 @@ export default function App() {
     initialRecallState.explorerView
   );
   const [explorerPathIds, setExplorerPathIds] = useState<string[]>([]);
+  const [activeHubButtonId, setActiveHubButtonId] = useState<string | null>(null);
+  const [recallPathIds, setRecallPathIds] = useState<string[]>([]);
   const [explorerMode, setExplorerMode] = useState<'test_series' | 'active_recall'>(
     initialRecallState.mode
   );
@@ -564,8 +574,10 @@ export default function App() {
 
   const navigate = useCallback((next: AppRoute, options?: { preserveExplorer?: boolean }) => {
     if (next.view === 'active_recall') {
-      setExplorerView('exams');
+      setExplorerView('active_recall');
       setExplorerMode('active_recall');
+      setActiveHubButtonId('hub_btn_active_recall');
+      setRecallPathIds([]);
       setRecallExamId(next.examId);
       const targetHome: AppRoute = { view: 'home' };
       setRoute((prev) => {
@@ -588,6 +600,8 @@ export default function App() {
     if (next.view === 'home' && !options?.preserveExplorer) {
       setExplorerView('portal');
       setExplorerPathIds([]);
+      setActiveHubButtonId(null);
+      setRecallPathIds([]);
       setExplorerMode('test_series');
       setRecallExamId(undefined);
     }
@@ -642,7 +656,15 @@ export default function App() {
 
   const handleGoBack = useCallback(() => {
     if (route.view === 'home' && explorerView !== 'portal') {
-      if (explorerView === 'branch') {
+      if (explorerView === 'active_recall') {
+        if (recallPathIds.length > 0) {
+          setRecallPathIds((prev) => prev.slice(0, -1));
+        } else {
+          setActiveHubButtonId(null);
+          setRecallExamId(undefined);
+          setExplorerView('hub');
+        }
+      } else if (explorerView === 'branch') {
         if (explorerPathIds.length > 1) {
           setExplorerPathIds((prev) => prev.slice(0, -1));
         } else {
@@ -651,9 +673,15 @@ export default function App() {
           setExplorerMode('test_series');
           setRecallExamId(undefined);
         }
+      } else if (explorerView === 'exams') {
+        setActiveHubButtonId(null);
+        setExplorerPathIds([]);
+        setExplorerView('hub');
       } else {
         setExplorerView('portal');
+        setActiveHubButtonId(null);
         setExplorerPathIds([]);
+        setRecallPathIds([]);
         setExplorerMode('test_series');
         setRecallExamId(undefined);
       }
@@ -676,7 +704,9 @@ export default function App() {
       return;
     }
     setExplorerView('portal');
+    setActiveHubButtonId(null);
     setExplorerPathIds([]);
+    setRecallPathIds([]);
     setExplorerMode('test_series');
     setRecallExamId(undefined);
     setRoute({ view: 'home' });
@@ -684,7 +714,7 @@ export default function App() {
       window.history.replaceState({}, '', '/home');
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [latestResult, route.view, explorerView, explorerPathIds.length]);
+  }, [latestResult, route.view, explorerView, explorerPathIds.length, recallPathIds.length]);
 
   // Persist lightweight returning-user session snapshot on navigation
   useEffect(() => {
@@ -935,6 +965,11 @@ export default function App() {
       setUpscNodes(list);
       setUpscLoaded(true);
     });
+    const unsubHubButtons = subscribeToHubButtons(canSeeDraftCurriculum, setHubButtons);
+    const unsubActiveRecallTree = subscribeToActiveRecallTree(
+      canSeeDraftCurriculum,
+      setActiveRecallNodes
+    );
     const unsubActiveRecall = subscribeToActiveRecallGames(
       canSeeDraftCurriculum,
       setActiveRecallGames
@@ -942,6 +977,8 @@ export default function App() {
     return () => {
       unsubSettings();
       unsubUpscTree();
+      unsubHubButtons();
+      unsubActiveRecallTree();
       unsubActiveRecall();
     };
   }, [canSeeDraftCurriculum]);
@@ -1940,6 +1977,8 @@ export default function App() {
                 <HomePage
                   siteSettings={siteSettings}
                   upscNodes={upscNodes}
+                  hubButtons={hubButtons}
+                  activeRecallNodes={activeRecallNodes}
                   legacyTests={tests}
                   legacyExams={exams}
                   scheduledTests={scheduledTests}
@@ -1955,25 +1994,32 @@ export default function App() {
                   todaySprintCompleted={todaySprintCompleted}
                   explorerView={explorerView}
                   explorerPathIds={explorerPathIds}
+                  activeHubButtonId={activeHubButtonId}
+                  recallPathIds={recallPathIds}
                   exploreMode={explorerMode}
                   recallExamId={recallExamId}
                   onExplorerChange={(nextView, nextPathIds) => {
                     setExplorerView(nextView);
                     setExplorerPathIds(nextPathIds);
-                    if (nextView !== 'exams') {
-                      setExplorerMode('test_series');
+                    if (nextView !== 'active_recall') {
                       setRecallExamId(undefined);
                     }
                   }}
+                  onHubButtonSelect={(btn) => setActiveHubButtonId(btn?.id ?? null)}
+                  onRecallPathChange={setRecallPathIds}
                   onExploreModeChange={(nextMode) => {
                     setExplorerMode(nextMode);
                     if (nextMode !== 'active_recall') setRecallExamId(undefined);
                   }}
+                  onNavigateRoute={navigate}
                   onStartUpscTest={handleStartUpscTest}
                   onStartDailySprint={handleLaunchDailySprint}
                   onOpenTestCalendar={() => navigate({ view: 'planner' })}
                   onEditHomeSettings={
                     canEditAppearance ? () => openAdminAtTab('appearance') : undefined
+                  }
+                  onEditHubButtons={
+                    canSeeDraftCurriculum ? () => openAdminAtTab('hub_buttons') : undefined
                   }
                   onResumeDraft={(test, mode) => void handleBeginTest(test, mode)}
                   onDismissResumeTarget={() => {
@@ -2330,6 +2376,8 @@ export default function App() {
                   subjects={subjects}
                   tests={tests}
                   upscNodes={upscNodes}
+                  hubButtons={hubButtons}
+                  activeRecallNodes={activeRecallNodes}
                   activeRecallGames={activeRecallGames}
                   users={allUsers}
                   passes={allPasses}

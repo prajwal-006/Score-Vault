@@ -53,12 +53,11 @@ export const DEFAULT_CHATBOT_FAQS: ChatbotFaqItem[] = [
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteTitle: 'Score Vault',
   domain: 'scorevault.in',
-  heroKicker: 'One Vault · Every Competitive Exam',
-  heroHeadline: 'Every Exam. One Unstoppable Score.',
-  heroSubtitle:
-    'From UPSC, Banking, and SSC to State PSC, Railways, and Defence — crack every test with real exam-hall mocks, interactive Active Recall games, and visual progress graphs.',
-  heroCtaLabel: 'Explore All Exams',
-  heroCtaNote: 'Free sample mocks ready across every exam track',
+  heroKicker: 'Score Vault',
+  heroHeadline: 'Practice Smart. Rank First.',
+  heroSubtitle: 'Mocks. Active Recall. Every Exam.',
+  heroCtaLabel: 'Enter Vault',
+  heroCtaNote: '',
   footerDisclaimer:
     'Independent all-India competitive exam mock test & analytics platform. Not affiliated with any government body or recruitment board.',
   announcementText:

@@ -5888,7 +5888,7 @@ Requirements:
     const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions']);
     if (!admin) {
       res.status(403).json({
-        error: 'Only authorized curriculum or question administrators can use the Active Recall Bot.',
+        error: 'Only authorized curriculum or question administrators can use Gemini Active Recall AI.',
       });
       return;
     }
@@ -5904,11 +5904,15 @@ Requirements:
     const body = (req.body || {}) as {
       examId?: string;
       examTitle?: string;
+      nodeId?: string;
+      nodePathLabel?: string;
       subject?: string;
       gameType?: string;
       difficulty?: string;
       itemCount?: number;
       customRequirement?: string;
+      sourceNotes?: string;
+      deepReasoning?: boolean;
     };
 
     const allowedGameTypes = new Set(['crossword', 'puzzle', 'match_pairs', 'flashcards', 'cloze']);
@@ -5921,32 +5925,67 @@ Requirements:
       ? (String(body.difficulty) as 'foundation' | 'moderate' | 'advanced')
       : 'moderate';
 
-    const examId = String(body.examId || 'upsc')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '_')
-      .slice(0, 64) || 'upsc';
+    const examId =
+      String(body.examId || 'upsc')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '_')
+        .slice(0, 64) || 'upsc';
     const examTitle = String(body.examTitle || 'UPSC CSE').trim().slice(0, 100) || 'UPSC CSE';
+    const nodeId = body.nodeId
+      ? String(body.nodeId)
+          .replace(/[^a-zA-Z0-9_-]/g, '_')
+          .slice(0, 128)
+      : undefined;
+    const nodePathLabel = body.nodePathLabel
+      ? String(body.nodePathLabel).trim().slice(0, 180)
+      : undefined;
     const subject = String(body.subject || 'General Studies').trim().slice(0, 80) || 'General Studies';
     const itemCount = Math.max(4, Math.min(12, Math.round(Number(body.itemCount) || 8)));
-    const customRequirement = String(body.customRequirement || '').trim().slice(0, 500);
+    const customRequirement = String(body.customRequirement || '').trim().slice(0, 600);
+    const sourceNotes = String(body.sourceNotes || '').trim().slice(0, 8000);
+    const deepReasoning = Boolean(body.deepReasoning);
+    const modelName = 'gemini-4-hydrogen';
+    const thinkingLevel = deepReasoning ? ThinkingLevel.XHIGH : ThinkingLevel.HIGH;
 
-    const baseContext = `Exam: ${examTitle}\nSubject / Topic: ${subject}\nDifficulty: ${difficulty}\nTarget items: ${itemCount}\nAdmin Special Requirement: ${
-      customRequirement || 'Make it crisp, high-yield, exam-accurate, and engaging for active recall.'
-    }`;
+    const baseContext = [
+      `Exam: ${examTitle}`,
+      nodePathLabel ? `Hierarchy Path: ${nodePathLabel}` : null,
+      `Subject / Section: ${subject}`,
+      `Difficulty: ${difficulty}`,
+      `Target items: ${itemCount}`,
+      `Admin Special Requirement: ${
+        customRequirement || 'Make it crisp, high-yield, exam-accurate, and engaging for active recall.'
+      }`,
+      sourceNotes
+        ? `\nSOURCE STUDY NOTES (Convert these exact facts/notes into the Active Recall game & concise revision bullets):\n"""\n${sourceNotes}\n"""`
+        : null,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const sanitizeNotesSummary = (list: unknown): string[] =>
+      Array.isArray(list)
+        ? list
+            .map((item) => String(item || '').trim().slice(0, 220))
+            .filter((s) => s.length >= 4)
+            .slice(0, 8)
+        : [];
 
     try {
       let generatedTitle = `${subject} Active Recall`;
       let generatedDesc = `Interactive ${gameType.replace('_', ' ')} drill for ${examTitle}.`;
       let estimatedMinutes = 5;
+      let notesSummary: string[] = [];
       let payloadObj: Record<string, unknown>;
 
       if (gameType === 'crossword') {
         const resp = await generateWithRetry(() =>
           ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: `Design an exam-grade educational crossword dataset.\n${baseContext}\nRules:\n- Generate ${Math.max(8, itemCount)} distinct single-word answers (3 to 11 letters, A-Z only, NO spaces or hyphens).\n- Ensure answers share common vowels/letters (E, A, I, O, R, N, T, S, L) so they cross cleanly in a grid.\n- Write sharp exam-relevant clues (e.g., constitutional articles, committees, Acts, banking terms, treaties, formulas).`,
+            model: modelName,
+            contents: `Design an exam-grade educational crossword dataset AND concise Active Recall study notes.\n${baseContext}\nRules:\n- Generate ${Math.max(8, itemCount)} distinct single-word answers (3 to 11 letters, A-Z only, NO spaces or hyphens).\n- Ensure answers share common vowels/letters (E, A, I, O, R, N, T, S, L) so they cross cleanly in a 2D grid.\n- Write sharp exam-relevant clues plus short hints (e.g., constitutional articles, committees, Acts, RBI/banking norms, treaties, formulas).\n- Provide 4-6 crisp, high-yield bullet points in notesSummary that summarize the core concepts tested.`,
             config: {
+              thinkingConfig: { thinkingLevel },
               responseMimeType: 'application/json',
               responseSchema: {
                 type: Type.OBJECT,
@@ -5955,6 +5994,7 @@ Requirements:
                   description: { type: Type.STRING },
                   estimatedMinutes: { type: Type.INTEGER },
                   factNote: { type: Type.STRING },
+                  notesSummary: { type: Type.ARRAY, items: { type: Type.STRING } },
                   clues: {
                     type: Type.ARRAY,
                     items: {
@@ -5968,7 +6008,7 @@ Requirements:
                     },
                   },
                 },
-                required: ['title', 'description', 'estimatedMinutes', 'factNote', 'clues'],
+                required: ['title', 'description', 'estimatedMinutes', 'factNote', 'notesSummary', 'clues'],
               },
             },
           })
@@ -5978,11 +6018,13 @@ Requirements:
           description?: string;
           estimatedMinutes?: number;
           factNote?: string;
+          notesSummary?: string[];
           clues?: RawCrosswordClue[];
         };
         generatedTitle = String(raw.title || `${subject} Crossword`).trim().slice(0, 140);
         generatedDesc = String(raw.description || generatedDesc).trim().slice(0, 400);
         estimatedMinutes = Math.max(2, Math.min(20, Math.round(Number(raw.estimatedMinutes) || 6)));
+        notesSummary = sanitizeNotesSummary(raw.notesSummary);
         payloadObj = buildDeterministicCrossword(
           Array.isArray(raw.clues) ? raw.clues : [],
           String(raw.factNote || '')
@@ -5991,9 +6033,10 @@ Requirements:
         const puzzleCount = Math.max(4, Math.min(8, itemCount));
         const resp = await generateWithRetry(() =>
           ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: `Create an ordering/sequence Active Recall puzzle.\n${baseContext}\nRules:\n- Return exactly ${puzzleCount} items ALREADY sorted in the TRUE correct order from position 1 (earliest / smallest / top priority) to position ${puzzleCount}.\n- Every item has a concise label, an optional sublabel (no revealing years in label itself if chronology—put year in detail!), and a 1-sentence detail shown after verification.`,
+            model: modelName,
+            contents: `Create an ordering/sequence Active Recall puzzle AND concise study notes.\n${baseContext}\nRules:\n- Return exactly ${puzzleCount} items ALREADY sorted in the TRUE correct order from position 1 (earliest / smallest / top priority) to position ${puzzleCount}.\n- Every item has a concise label, an optional sublabel (do NOT reveal years/ranks in label if chronology—put year/proof in detail!), and a 1-sentence detail shown after verification.\n- Provide 4-6 crisp bullet points in notesSummary covering the key revision takeaways.`,
             config: {
+              thinkingConfig: { thinkingLevel },
               responseMimeType: 'application/json',
               responseSchema: {
                 type: Type.OBJECT,
@@ -6001,6 +6044,7 @@ Requirements:
                   title: { type: Type.STRING },
                   description: { type: Type.STRING },
                   estimatedMinutes: { type: Type.INTEGER },
+                  notesSummary: { type: Type.ARRAY, items: { type: Type.STRING } },
                   puzzleStyle: { type: Type.STRING, enum: ['chronology', 'ranking', 'deduction_grid'] },
                   instruction: { type: Type.STRING },
                   explanation: { type: Type.STRING },
@@ -6018,7 +6062,16 @@ Requirements:
                     },
                   },
                 },
-                required: ['title', 'description', 'estimatedMinutes', 'puzzleStyle', 'instruction', 'explanation', 'items'],
+                required: [
+                  'title',
+                  'description',
+                  'estimatedMinutes',
+                  'notesSummary',
+                  'puzzleStyle',
+                  'instruction',
+                  'explanation',
+                  'items',
+                ],
               },
             },
           })
@@ -6027,6 +6080,7 @@ Requirements:
           title?: string;
           description?: string;
           estimatedMinutes?: number;
+          notesSummary?: string[];
           puzzleStyle?: 'chronology' | 'ranking' | 'deduction_grid';
           instruction?: string;
           explanation?: string;
@@ -6035,6 +6089,7 @@ Requirements:
         generatedTitle = String(raw.title || `${subject} Sequence Puzzle`).trim().slice(0, 140);
         generatedDesc = String(raw.description || generatedDesc).trim().slice(0, 400);
         estimatedMinutes = Math.max(2, Math.min(20, Math.round(Number(raw.estimatedMinutes) || 4)));
+        notesSummary = sanitizeNotesSummary(raw.notesSummary);
         const validItems = (Array.isArray(raw.items) ? raw.items : [])
           .slice(0, 8)
           .map((item, idx) => ({
@@ -6046,7 +6101,9 @@ Requirements:
         payloadObj = {
           kind: 'puzzle',
           puzzleStyle: raw.puzzleStyle || 'chronology',
-          instruction: String(raw.instruction || 'Arrange the items in the correct sequence from top to bottom.').trim().slice(0, 300),
+          instruction: String(raw.instruction || 'Arrange the items in the correct sequence from top to bottom.')
+            .trim()
+            .slice(0, 300),
           items: validItems,
           explanation: String(raw.explanation || '').trim().slice(0, 600),
         };
@@ -6054,9 +6111,10 @@ Requirements:
         const pairCount = Math.max(4, Math.min(10, itemCount));
         const resp = await generateWithRetry(() =>
           ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: `Create a Match-the-Pairs active recall challenge.\n${baseContext}\nRules:\n- Return ${pairCount} unambiguous 1-to-1 pairs with concise Left (term/entity/article) and Right (definition/feature/outcome) strings plus a short explanation.`,
+            model: modelName,
+            contents: `Create a Match-the-Pairs active recall challenge AND concise study notes.\n${baseContext}\nRules:\n- Return ${pairCount} unambiguous 1-to-1 pairs with concise Left (term/entity/article) and Right (definition/feature/outcome) strings plus a short explanation.\n- Provide 4-6 crisp bullet points in notesSummary for quick exam revision.`,
             config: {
+              thinkingConfig: { thinkingLevel },
               responseMimeType: 'application/json',
               responseSchema: {
                 type: Type.OBJECT,
@@ -6064,6 +6122,7 @@ Requirements:
                   title: { type: Type.STRING },
                   description: { type: Type.STRING },
                   estimatedMinutes: { type: Type.INTEGER },
+                  notesSummary: { type: Type.ARRAY, items: { type: Type.STRING } },
                   leftColumnLabel: { type: Type.STRING },
                   rightColumnLabel: { type: Type.STRING },
                   pairs: {
@@ -6080,7 +6139,15 @@ Requirements:
                     },
                   },
                 },
-                required: ['title', 'description', 'estimatedMinutes', 'leftColumnLabel', 'rightColumnLabel', 'pairs'],
+                required: [
+                  'title',
+                  'description',
+                  'estimatedMinutes',
+                  'notesSummary',
+                  'leftColumnLabel',
+                  'rightColumnLabel',
+                  'pairs',
+                ],
               },
             },
           })
@@ -6089,6 +6156,7 @@ Requirements:
           title?: string;
           description?: string;
           estimatedMinutes?: number;
+          notesSummary?: string[];
           leftColumnLabel?: string;
           rightColumnLabel?: string;
           pairs?: Array<{ id?: string; left?: string; right?: string; explanation?: string }>;
@@ -6096,6 +6164,7 @@ Requirements:
         generatedTitle = String(raw.title || `${subject} Match Matrix`).trim().slice(0, 140);
         generatedDesc = String(raw.description || generatedDesc).trim().slice(0, 400);
         estimatedMinutes = Math.max(2, Math.min(20, Math.round(Number(raw.estimatedMinutes) || 4)));
+        notesSummary = sanitizeNotesSummary(raw.notesSummary);
         payloadObj = {
           kind: 'match_pairs',
           leftColumnLabel: String(raw.leftColumnLabel || 'Concept').trim().slice(0, 60),
@@ -6111,9 +6180,10 @@ Requirements:
         const cardCount = Math.max(5, Math.min(12, itemCount));
         const resp = await generateWithRetry(() =>
           ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: `Create a high-yield Active Recall Flashcard deck.\n${baseContext}\nRules:\n- Return ${cardCount} crisp front/back cards with memorable mnemonics or trap warnings.`,
+            model: modelName,
+            contents: `Create a high-yield Active Recall Flashcard deck AND concise study notes.\n${baseContext}\nRules:\n- Return ${cardCount} crisp front/back cards with memorable mnemonics or exam-trap warnings.\n- Provide 4-6 crisp bullet points in notesSummary for rapid last-minute revision.`,
             config: {
+              thinkingConfig: { thinkingLevel },
               responseMimeType: 'application/json',
               responseSchema: {
                 type: Type.OBJECT,
@@ -6121,6 +6191,7 @@ Requirements:
                   title: { type: Type.STRING },
                   description: { type: Type.STRING },
                   estimatedMinutes: { type: Type.INTEGER },
+                  notesSummary: { type: Type.ARRAY, items: { type: Type.STRING } },
                   cards: {
                     type: Type.ARRAY,
                     items: {
@@ -6136,7 +6207,7 @@ Requirements:
                     },
                   },
                 },
-                required: ['title', 'description', 'estimatedMinutes', 'cards'],
+                required: ['title', 'description', 'estimatedMinutes', 'notesSummary', 'cards'],
               },
             },
           })
@@ -6145,11 +6216,13 @@ Requirements:
           title?: string;
           description?: string;
           estimatedMinutes?: number;
+          notesSummary?: string[];
           cards?: Array<{ id?: string; front?: string; back?: string; mnemonic?: string; tag?: string }>;
         };
         generatedTitle = String(raw.title || `${subject} Flashcard Deck`).trim().slice(0, 140);
         generatedDesc = String(raw.description || generatedDesc).trim().slice(0, 400);
         estimatedMinutes = Math.max(2, Math.min(20, Math.round(Number(raw.estimatedMinutes) || 5)));
+        notesSummary = sanitizeNotesSummary(raw.notesSummary);
         payloadObj = {
           kind: 'flashcards',
           cards: (Array.isArray(raw.cards) ? raw.cards : []).slice(0, 12).map((c, idx) => ({
@@ -6164,9 +6237,10 @@ Requirements:
         const clozeCount = Math.max(4, Math.min(10, itemCount));
         const resp = await generateWithRetry(() =>
           ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: `Create a Fill-in-the-Blank Cloze Recall drill.\n${baseContext}\nRules:\n- Return ${clozeCount} crisp sentences split cleanly into promptBefore, blankAnswer (1-3 exact words), and promptAfter.\n- Provide 4 plausible multiple-choice options (including blankAnswer) and an explanation.`,
+            model: modelName,
+            contents: `Create a Fill-in-the-Blank Cloze Recall drill AND concise study notes.\n${baseContext}\nRules:\n- Return ${clozeCount} crisp sentences split cleanly into promptBefore, blankAnswer (1-3 exact words), and promptAfter.\n- Provide 4 plausible multiple-choice options (including blankAnswer) and a sharp exam explanation.\n- Provide 4-6 crisp bullet points in notesSummary for rapid revision.`,
             config: {
+              thinkingConfig: { thinkingLevel },
               responseMimeType: 'application/json',
               responseSchema: {
                 type: Type.OBJECT,
@@ -6174,6 +6248,7 @@ Requirements:
                   title: { type: Type.STRING },
                   description: { type: Type.STRING },
                   estimatedMinutes: { type: Type.INTEGER },
+                  notesSummary: { type: Type.ARRAY, items: { type: Type.STRING } },
                   items: {
                     type: Type.ARRAY,
                     items: {
@@ -6190,7 +6265,7 @@ Requirements:
                     },
                   },
                 },
-                required: ['title', 'description', 'estimatedMinutes', 'items'],
+                required: ['title', 'description', 'estimatedMinutes', 'notesSummary', 'items'],
               },
             },
           })
@@ -6199,6 +6274,7 @@ Requirements:
           title?: string;
           description?: string;
           estimatedMinutes?: number;
+          notesSummary?: string[];
           items?: Array<{
             id?: string;
             promptBefore?: string;
@@ -6211,11 +6287,14 @@ Requirements:
         generatedTitle = String(raw.title || `${subject} Cloze Recall`).trim().slice(0, 140);
         generatedDesc = String(raw.description || generatedDesc).trim().slice(0, 400);
         estimatedMinutes = Math.max(2, Math.min(20, Math.round(Number(raw.estimatedMinutes) || 4)));
+        notesSummary = sanitizeNotesSummary(raw.notesSummary);
         payloadObj = {
           kind: 'cloze',
           items: (Array.isArray(raw.items) ? raw.items : []).slice(0, 10).map((it, idx) => {
             const ans = String(it.blankAnswer || '').trim().slice(0, 80);
-            const opts = Array.isArray(it.options) ? it.options.map((o) => String(o).trim().slice(0, 80)).filter(Boolean) : [];
+            const opts = Array.isArray(it.options)
+              ? it.options.map((o) => String(o).trim().slice(0, 80)).filter(Boolean)
+              : [];
             if (ans && !opts.some((o) => o.toLowerCase() === ans.toLowerCase())) {
               opts.unshift(ans);
             }
@@ -6244,21 +6323,566 @@ Requirements:
         draft: {
           examId,
           examTitle,
+          nodeId,
+          nodePathLabel,
           subject,
           title: generatedTitle,
           description: generatedDesc,
+          notesSummary,
           gameType,
           difficulty,
           estimatedMinutes,
           createdByBot: true,
-          botPrompt: customRequirement || `${examTitle} · ${subject} · ${gameType}`,
+          botPrompt:
+            customRequirement ||
+            (sourceNotes ? `Notes-to-Game · ${subject} · ${gameType}` : `${examTitle} · ${subject} · ${gameType}`),
           payloadJson,
+          modelUsed: deepReasoning ? `${modelName} (XHigh)` : `${modelName} (High)`,
         },
       });
     } catch (err) {
-      console.error('Active Recall Bot generation failed:', err);
+      console.error('Active Recall Gemini AI generation failed:', err);
       res.status(500).json({
-        error: err instanceof Error ? err.message : 'Active Recall Bot generation failed.',
+        error: err instanceof Error ? err.message : 'Active Recall Gemini AI generation failed.',
+      });
+    }
+  });
+
+  app.post('/api/admin/active-recall/assist', async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions']);
+    if (!admin) {
+      res.status(403).json({
+        error: 'Only authorized curriculum or question administrators can use the Gemini AI Co-Pilot.',
+      });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini AI is not configured on the server (GEMINI_API_KEY missing).',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      mode?: 'add_items' | 'enhance_all';
+      examTitle?: string;
+      subject?: string;
+      gameType?: 'crossword' | 'puzzle' | 'match_pairs' | 'flashcards' | 'cloze';
+      difficulty?: string;
+      currentPayloadJson?: string;
+      currentNotesSummary?: string[];
+      instruction?: string;
+      addCount?: number;
+    };
+
+    const mode = body.mode === 'enhance_all' ? 'enhance_all' : 'add_items';
+    const allowedGameTypes = new Set(['crossword', 'puzzle', 'match_pairs', 'flashcards', 'cloze']);
+    const gameType = allowedGameTypes.has(String(body.gameType || ''))
+      ? (String(body.gameType) as 'crossword' | 'puzzle' | 'match_pairs' | 'flashcards' | 'cloze')
+      : 'crossword';
+    const examTitle = String(body.examTitle || 'Competitive Exam').trim().slice(0, 100);
+    const subject = String(body.subject || 'General Studies').trim().slice(0, 80);
+    const difficulty = String(body.difficulty || 'moderate').trim().slice(0, 30);
+    const instruction = String(body.instruction || '').trim().slice(0, 400);
+    const addCount = Math.max(2, Math.min(6, Math.round(Number(body.addCount) || 3)));
+
+    let currentPayload: Record<string, unknown>;
+    try {
+      currentPayload = JSON.parse(String(body.currentPayloadJson || '{}')) as Record<string, unknown>;
+    } catch {
+      res.status(400).json({ error: 'Current game payload JSON is invalid.' });
+      return;
+    }
+
+    const existingNotes = Array.isArray(body.currentNotesSummary)
+      ? body.currentNotesSummary.map((s) => String(s || '').trim()).filter(Boolean)
+      : [];
+
+    const sanitizeNotes = (list: unknown): string[] =>
+      Array.isArray(list)
+        ? list
+            .map((item) => String(item || '').trim().slice(0, 220))
+            .filter((s) => s.length >= 4)
+            .slice(0, 8)
+        : existingNotes;
+
+    try {
+      let nextPayloadObj: Record<string, unknown> = currentPayload;
+      let nextNotesSummary = existingNotes;
+      let message = 'Updated with Gemini 4 AI.';
+
+      if (gameType === 'crossword') {
+        const existingEntries = Array.isArray(currentPayload.entries)
+          ? (currentPayload.entries as Array<{ answer?: string; clue?: string; hint?: string }>)
+          : [];
+        const existingClues: RawCrosswordClue[] = existingEntries.map((e) => ({
+          answer: String(e.answer || ''),
+          clue: String(e.clue || ''),
+          hint: e.hint ? String(e.hint) : undefined,
+        }));
+
+        const resp = await generateWithRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents:
+              mode === 'add_items'
+                ? `You are an expert competitive exam Active Recall designer.\nExam: ${examTitle} | Subject: ${subject} | Difficulty: ${difficulty}\nExisting Crossword words (DO NOT repeat these): ${existingClues.map((c) => c.answer).join(', ') || 'None'}\nAdmin direction: ${instruction || 'Add high-yield words that share common vowels so they intersect cleanly.'}\nTask: Generate ${addCount} brand-new distinct single-word crossword entries (3-11 A-Z letters, NO spaces) with sharp exam clues and hints, plus 4-6 updated revision bullets in notesSummary.`
+                : `You are an expert competitive exam Active Recall editor.\nExam: ${examTitle} | Subject: ${subject} | Difficulty: ${difficulty}\nCurrent Crossword Clues JSON:\n${JSON.stringify(existingClues)}\nAdmin direction: ${instruction || 'Make every clue crisper, exam-accurate, add a helpful hint for every word, polish factNote, and produce 4-6 crisp study notes bullets.'}\nKeep the exact answers unless an answer is invalid; return the full polished clues array, polished factNote, and notesSummary.`,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  factNote: { type: Type.STRING },
+                  notesSummary: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  clues: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        answer: { type: Type.STRING },
+                        clue: { type: Type.STRING },
+                        hint: { type: Type.STRING },
+                      },
+                      required: ['answer', 'clue'],
+                    },
+                  },
+                },
+                required: ['clues', 'notesSummary'],
+              },
+            },
+          })
+        );
+
+        const raw = JSON.parse(resp.text || '{}') as {
+          factNote?: string;
+          notesSummary?: string[];
+          clues?: RawCrosswordClue[];
+        };
+        const aiClues = Array.isArray(raw.clues) ? raw.clues : [];
+        const combined = mode === 'add_items' ? [...existingClues, ...aiClues] : aiClues.length > 0 ? aiClues : existingClues;
+        const factNote = String(raw.factNote || currentPayload.factNote || '').trim();
+        nextPayloadObj = buildDeterministicCrossword(combined, factNote);
+        nextNotesSummary = sanitizeNotes(raw.notesSummary);
+        message =
+          mode === 'add_items'
+            ? `Added ${aiClues.length} new crossword words and rebuilt the intersecting grid.`
+            : 'Polished crossword clues, hints, and revision notes with Gemini 4.';
+      } else if (gameType === 'puzzle') {
+        const existingItems = Array.isArray(currentPayload.items)
+          ? (currentPayload.items as Array<{ id?: string; label?: string; sublabel?: string; detail?: string }>)
+          : [];
+        const resp = await generateWithRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents:
+              mode === 'add_items'
+                ? `Exam: ${examTitle} | Subject: ${subject} | Difficulty: ${difficulty}\nCurrent sequence puzzle JSON:\n${JSON.stringify(currentPayload)}\nAdmin direction: ${instruction || `Expand the sequence by ${Math.min(3, addCount)} additional logically fitting items (max 8 total), sorted in exact TRUE order from 1 to N.`}\nReturn the complete sorted items array (max 8 items), updated instruction/explanation, and 4-6 revision bullets in notesSummary.`
+                : `Exam: ${examTitle} | Subject: ${subject} | Difficulty: ${difficulty}\nCurrent sequence puzzle JSON:\n${JSON.stringify(currentPayload)}\nAdmin direction: ${instruction || 'Verify true sequence order, remove year spoilers from labels, sharpen details & explanation, and generate 4-6 study notes bullets.'}\nReturn the complete polished items array, instruction, explanation, and notesSummary.`,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  instruction: { type: Type.STRING },
+                  explanation: { type: Type.STRING },
+                  notesSummary: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  items: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        id: { type: Type.STRING },
+                        label: { type: Type.STRING },
+                        sublabel: { type: Type.STRING },
+                        detail: { type: Type.STRING },
+                      },
+                      required: ['id', 'label', 'detail'],
+                    },
+                  },
+                },
+                required: ['items', 'notesSummary'],
+              },
+            },
+          })
+        );
+        const raw = JSON.parse(resp.text || '{}') as {
+          instruction?: string;
+          explanation?: string;
+          notesSummary?: string[];
+          items?: Array<{ id?: string; label?: string; sublabel?: string; detail?: string }>;
+        };
+        const nextItems = (Array.isArray(raw.items) && raw.items.length >= 2 ? raw.items : existingItems)
+          .slice(0, 8)
+          .map((item, idx) => ({
+            id: String(item.id || `p_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_'),
+            label: String(item.label || `Step ${idx + 1}`).trim().slice(0, 140),
+            sublabel: item.sublabel ? String(item.sublabel).trim().slice(0, 100) : undefined,
+            detail: String(item.detail || '').trim().slice(0, 240),
+          }));
+        nextPayloadObj = {
+          kind: 'puzzle',
+          puzzleStyle: currentPayload.puzzleStyle || 'chronology',
+          instruction: String(raw.instruction || currentPayload.instruction || 'Arrange in the correct order.').trim().slice(0, 300),
+          items: nextItems,
+          explanation: String(raw.explanation || currentPayload.explanation || '').trim().slice(0, 600),
+        };
+        nextNotesSummary = sanitizeNotes(raw.notesSummary);
+        message =
+          mode === 'add_items'
+            ? `Expanded sequence puzzle to ${nextItems.length} ordered steps.`
+            : 'Verified order, sharpened details, and polished study notes with Gemini 4.';
+      } else if (gameType === 'match_pairs') {
+        const existingPairs = Array.isArray(currentPayload.pairs)
+          ? (currentPayload.pairs as Array<{ id?: string; left?: string; right?: string; explanation?: string }>)
+          : [];
+        const resp = await generateWithRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents:
+              mode === 'add_items'
+                ? `Exam: ${examTitle} | Subject: ${subject} | Difficulty: ${difficulty}\nExisting pairs (DO NOT repeat): ${JSON.stringify(existingPairs)}\nAdmin direction: ${instruction || 'Add distinct, exam-relevant 1-to-1 pairs.'}\nReturn ${addCount} NEW pairs only plus 4-6 study notes bullets in notesSummary.`
+                : `Exam: ${examTitle} | Subject: ${subject} | Difficulty: ${difficulty}\nCurrent pairs: ${JSON.stringify(existingPairs)}\nAdmin direction: ${instruction || 'Polish wording, ensure unambiguous 1-to-1 mapping, add concise explanations for every pair, and synthesize 4-6 study notes bullets.'}\nReturn the full polished pairs array and notesSummary.`,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  notesSummary: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  pairs: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        id: { type: Type.STRING },
+                        left: { type: Type.STRING },
+                        right: { type: Type.STRING },
+                        explanation: { type: Type.STRING },
+                      },
+                      required: ['id', 'left', 'right'],
+                    },
+                  },
+                },
+                required: ['pairs', 'notesSummary'],
+              },
+            },
+          })
+        );
+        const raw = JSON.parse(resp.text || '{}') as {
+          notesSummary?: string[];
+          pairs?: Array<{ id?: string; left?: string; right?: string; explanation?: string }>;
+        };
+        const aiPairs = Array.isArray(raw.pairs) ? raw.pairs : [];
+        const merged = (mode === 'add_items' ? [...existingPairs, ...aiPairs] : aiPairs.length > 0 ? aiPairs : existingPairs)
+          .slice(0, 12)
+          .map((p, idx) => ({
+            id: String(p.id || `m_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_'),
+            left: String(p.left || '').trim().slice(0, 140),
+            right: String(p.right || '').trim().slice(0, 180),
+            explanation: p.explanation ? String(p.explanation).trim().slice(0, 220) : undefined,
+          }));
+        nextPayloadObj = {
+          kind: 'match_pairs',
+          leftColumnLabel: String(currentPayload.leftColumnLabel || 'Concept').trim().slice(0, 60),
+          rightColumnLabel: String(currentPayload.rightColumnLabel || 'Key Fact').trim().slice(0, 60),
+          pairs: merged,
+        };
+        nextNotesSummary = sanitizeNotes(raw.notesSummary);
+        message =
+          mode === 'add_items'
+            ? `Added ${aiPairs.length} new match pairs.`
+            : 'Polished match pairs, explanations, and study notes with Gemini 4.';
+      } else if (gameType === 'flashcards') {
+        const existingCards = Array.isArray(currentPayload.cards)
+          ? (currentPayload.cards as Array<{ id?: string; front?: string; back?: string; mnemonic?: string; tag?: string }>)
+          : [];
+        const resp = await generateWithRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents:
+              mode === 'add_items'
+                ? `Exam: ${examTitle} | Subject: ${subject} | Difficulty: ${difficulty}\nExisting flashcards (DO NOT repeat): ${JSON.stringify(existingCards)}\nAdmin direction: ${instruction || 'Add high-yield exam trap flashcards with memorable mnemonics.'}\nReturn ${addCount} NEW flashcards only plus 4-6 revision bullets in notesSummary.`
+                : `Exam: ${examTitle} | Subject: ${subject} | Difficulty: ${difficulty}\nCurrent flashcards: ${JSON.stringify(existingCards)}\nAdmin direction: ${instruction || 'Sharpen prompts & answers, add catchy mnemonics & tags to every card, and build 4-6 concise study notes bullets.'}\nReturn the full polished cards array and notesSummary.`,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  notesSummary: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  cards: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        id: { type: Type.STRING },
+                        front: { type: Type.STRING },
+                        back: { type: Type.STRING },
+                        mnemonic: { type: Type.STRING },
+                        tag: { type: Type.STRING },
+                      },
+                      required: ['id', 'front', 'back'],
+                    },
+                  },
+                },
+                required: ['cards', 'notesSummary'],
+              },
+            },
+          })
+        );
+        const raw = JSON.parse(resp.text || '{}') as {
+          notesSummary?: string[];
+          cards?: Array<{ id?: string; front?: string; back?: string; mnemonic?: string; tag?: string }>;
+        };
+        const aiCards = Array.isArray(raw.cards) ? raw.cards : [];
+        const merged = (mode === 'add_items' ? [...existingCards, ...aiCards] : aiCards.length > 0 ? aiCards : existingCards)
+          .slice(0, 14)
+          .map((c, idx) => ({
+            id: String(c.id || `fc_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_'),
+            front: String(c.front || '').trim().slice(0, 260),
+            back: String(c.back || '').trim().slice(0, 420),
+            mnemonic: c.mnemonic ? String(c.mnemonic).trim().slice(0, 180) : undefined,
+            tag: c.tag ? String(c.tag).trim().slice(0, 50) : undefined,
+          }));
+        nextPayloadObj = { kind: 'flashcards', cards: merged };
+        nextNotesSummary = sanitizeNotes(raw.notesSummary);
+        message =
+          mode === 'add_items'
+            ? `Added ${aiCards.length} new flashcards.`
+            : 'Enhanced flashcards with mnemonics and study notes via Gemini 4.';
+      } else {
+        const existingItems = Array.isArray(currentPayload.items)
+          ? (currentPayload.items as Array<{
+              id?: string;
+              promptBefore?: string;
+              blankAnswer?: string;
+              promptAfter?: string;
+              options?: string[];
+              explanation?: string;
+            }>)
+          : [];
+        const resp = await generateWithRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents:
+              mode === 'add_items'
+                ? `Exam: ${examTitle} | Subject: ${subject} | Difficulty: ${difficulty}\nExisting cloze items (DO NOT repeat): ${JSON.stringify(existingItems)}\nAdmin direction: ${instruction || 'Add high-yield fill-in-the-blank items with 4 plausible options and sharp explanations.'}\nReturn ${addCount} NEW cloze items only plus 4-6 study notes bullets in notesSummary.`
+                : `Exam: ${examTitle} | Subject: ${subject} | Difficulty: ${difficulty}\nCurrent cloze items: ${JSON.stringify(existingItems)}\nAdmin direction: ${instruction || 'Refine distractors, sharpen explanations, verify factual accuracy, and produce 4-6 study notes bullets.'}\nReturn the full polished cloze items array and notesSummary.`,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  notesSummary: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  items: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        id: { type: Type.STRING },
+                        promptBefore: { type: Type.STRING },
+                        blankAnswer: { type: Type.STRING },
+                        promptAfter: { type: Type.STRING },
+                        options: { type: Type.ARRAY, items: { type: Type.STRING } },
+                        explanation: { type: Type.STRING },
+                      },
+                      required: ['id', 'promptBefore', 'blankAnswer', 'promptAfter', 'options', 'explanation'],
+                    },
+                  },
+                },
+                required: ['items', 'notesSummary'],
+              },
+            },
+          })
+        );
+        const raw = JSON.parse(resp.text || '{}') as {
+          notesSummary?: string[];
+          items?: Array<{
+            id?: string;
+            promptBefore?: string;
+            blankAnswer?: string;
+            promptAfter?: string;
+            options?: string[];
+            explanation?: string;
+          }>;
+        };
+        const aiItems = Array.isArray(raw.items) ? raw.items : [];
+        const merged = (mode === 'add_items' ? [...existingItems, ...aiItems] : aiItems.length > 0 ? aiItems : existingItems)
+          .slice(0, 12)
+          .map((it, idx) => {
+            const ans = String(it.blankAnswer || '').trim().slice(0, 80);
+            const opts = Array.isArray(it.options)
+              ? it.options.map((o) => String(o).trim().slice(0, 80)).filter(Boolean)
+              : [];
+            if (ans && !opts.some((o) => o.toLowerCase() === ans.toLowerCase())) {
+              opts.unshift(ans);
+            }
+            return {
+              id: String(it.id || `cl_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_'),
+              promptBefore: String(it.promptBefore || '').trim().slice(0, 240),
+              blankAnswer: ans,
+              promptAfter: String(it.promptAfter || '').trim().slice(0, 240),
+              options: opts.slice(0, 4),
+              explanation: String(it.explanation || '').trim().slice(0, 260),
+            };
+          });
+        nextPayloadObj = { kind: 'cloze', items: merged };
+        nextNotesSummary = sanitizeNotes(raw.notesSummary);
+        message =
+          mode === 'add_items'
+            ? `Added ${aiItems.length} new cloze drills.`
+            : 'Polished cloze prompts, distractors, and study notes with Gemini 4.';
+      }
+
+      const payloadJson = JSON.stringify(nextPayloadObj);
+      if (payloadJson.length > 23500) {
+        res.status(422).json({ error: 'Updated game payload exceeded size limit. Remove 1-2 items and retry.' });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        payloadJson,
+        notesSummary: nextNotesSummary,
+        message,
+      });
+    } catch (err) {
+      console.error('Active Recall Gemini AI Co-Pilot failed:', err);
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Gemini AI Co-Pilot failed.',
+      });
+    }
+  });
+
+  app.post('/api/admin/active-recall/suggest-structure', async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions']);
+    if (!admin) {
+      res.status(403).json({
+        error: 'Only authorized curriculum or question administrators can architect Active Recall trees.',
+      });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini AI is not configured on the server (GEMINI_API_KEY missing).',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      examName?: string;
+      extraInstructions?: string;
+    };
+    const examName = String(body.examName || '').trim().slice(0, 100);
+    if (examName.length < 2) {
+      res.status(400).json({ error: 'Please enter an exam name (e.g., Railways, Banking, SSC, Defence).' });
+      return;
+    }
+    const extraInstructions = String(body.extraInstructions || '').trim().slice(0, 500);
+
+    try {
+      const resp = await generateWithRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: `Architect a crisp, authentic Active Recall study-sheet hierarchy for the competitive exam family "${examName}".\nExtra admin direction: ${
+            extraInstructions || 'Include the 2-3 most important Sub-Exams and 3-4 high-yield Sections under each Sub-Exam.'
+          }\nRules:\n- Keep titles short and scannable (2-40 chars).\n- Keep shortCodes crisp uppercase (2-10 chars, e.g. BANK, SBI, IBPS, RRB).\n- Keep descriptions 1 crisp sentence (under 100 chars).`,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                exam: {
+                  type: Type.OBJECT,
+                  properties: {
+                    title: { type: Type.STRING },
+                    shortCode: { type: Type.STRING },
+                    description: { type: Type.STRING },
+                  },
+                  required: ['title', 'shortCode', 'description'],
+                },
+                subExams: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      title: { type: Type.STRING },
+                      shortCode: { type: Type.STRING },
+                      description: { type: Type.STRING },
+                      sections: {
+                        type: Type.ARRAY,
+                        items: {
+                          type: Type.OBJECT,
+                          properties: {
+                            title: { type: Type.STRING },
+                            shortCode: { type: Type.STRING },
+                            description: { type: Type.STRING },
+                          },
+                          required: ['title', 'shortCode', 'description'],
+                        },
+                      },
+                    },
+                    required: ['title', 'shortCode', 'description', 'sections'],
+                  },
+                },
+              },
+              required: ['exam', 'subExams'],
+            },
+          },
+        })
+      );
+
+      const raw = JSON.parse(resp.text || '{}') as {
+        exam?: { title?: string; shortCode?: string; description?: string };
+        subExams?: Array<{
+          title?: string;
+          shortCode?: string;
+          description?: string;
+          sections?: Array<{ title?: string; shortCode?: string; description?: string }>;
+        }>;
+      };
+
+      const structure = {
+        exam: {
+          title: String(raw.exam?.title || examName).trim().slice(0, 80),
+          shortCode: String(raw.exam?.shortCode || examName.slice(0, 6))
+            .replace(/[^a-zA-Z0-9_-]/g, '')
+            .toUpperCase()
+            .slice(0, 16),
+          description: String(raw.exam?.description || `Active recall sheets for ${examName}.`).trim().slice(0, 200),
+        },
+        subExams: (Array.isArray(raw.subExams) ? raw.subExams : []).slice(0, 5).map((sub, sIdx) => ({
+          title: String(sub.title || `Sub-Exam ${sIdx + 1}`).trim().slice(0, 80),
+          shortCode: String(sub.shortCode || `SUB${sIdx + 1}`)
+            .replace(/[^a-zA-Z0-9_-]/g, '')
+            .toUpperCase()
+            .slice(0, 16),
+          description: String(sub.description || '').trim().slice(0, 200),
+          sections: (Array.isArray(sub.sections) ? sub.sections : []).slice(0, 6).map((sec, kIdx) => ({
+            title: String(sec.title || `Section ${kIdx + 1}`).trim().slice(0, 80),
+            shortCode: String(sec.shortCode || `SEC${kIdx + 1}`)
+              .replace(/[^a-zA-Z0-9_-]/g, '')
+              .toUpperCase()
+              .slice(0, 16),
+            description: String(sec.description || '').trim().slice(0, 200),
+          })),
+        })),
+      };
+
+      res.json({ ok: true, structure });
+    } catch (err) {
+      console.error('Active Recall structure architect failed:', err);
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Could not architect Active Recall hierarchy.',
       });
     }
   });

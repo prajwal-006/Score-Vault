@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Award,
+  BookOpen,
   Brain,
+  Calendar,
   CheckCircle2,
   ChevronRight,
+  Compass,
   FileText,
   GitBranch,
   Landmark,
@@ -12,18 +16,27 @@ import {
   Lock,
   Pencil,
   Play,
+  Sliders,
   Sparkles,
   Target,
   Timer,
+  Trophy,
+  Zap,
 } from 'lucide-react';
 import { ActiveRecallHub } from './active-recall/ActiveRecallHub';
+import { ACTIVE_RECALL_ROOT_ID } from '../data/seedActiveRecall';
+import { DEFAULT_HUB_BUTTONS } from '../lib/hubButtonsService';
 import { UPSC_BOARD_ID } from '../lib/upscTreeService';
 import { listActiveExamDrafts, type ExamSessionDraft } from '../lib/studyVault';
 import {
   hasActivePass,
   type ActiveRecallGame,
+  type ActiveRecallTreeNode,
+  type AppRoute,
   type Exam,
   type ExamCategory,
+  type HubButtonConfig,
+  type HubButtonIconKey,
   type MockTest,
   type PassPurchase,
   type ScheduledTestEvent,
@@ -33,11 +46,13 @@ import {
   type UserProfile,
 } from '../types/platform';
 
-export type ExplorerScreenView = 'portal' | 'exams' | 'branch';
+export type ExplorerScreenView = 'portal' | 'hub' | 'exams' | 'branch' | 'active_recall';
 
 interface UpscExplorerFlowProps {
   siteSettings?: SiteSettings;
   nodes: UpscTreeNode[];
+  hubButtons?: HubButtonConfig[];
+  activeRecallNodes?: ActiveRecallTreeNode[];
   legacyTests?: MockTest[];
   legacyExams?: Exam[];
   scheduledTests?: ScheduledTestEvent[];
@@ -52,23 +67,44 @@ interface UpscExplorerFlowProps {
   todaySprintCompleted?: boolean;
   controlledView?: ExplorerScreenView;
   controlledPathIds?: string[];
+  controlledHubButtonId?: string | null;
+  controlledRecallPathIds?: string[];
   controlledExploreMode?: 'test_series' | 'active_recall';
   controlledRecallExamId?: string;
   onNavigationChange?: (view: ExplorerScreenView, pathIds: string[]) => void;
+  onHubButtonSelect?: (button: HubButtonConfig | null) => void;
+  onRecallPathChange?: (pathIds: string[]) => void;
   onExploreModeChange?: (mode: 'test_series' | 'active_recall') => void;
+  onNavigateRoute?: (route: AppRoute) => void;
   onStartUpscTest: (testNode: UpscTreeNode) => void;
   onStartDailyQuiz?: () => void;
   onOpenTestCalendar?: () => void;
   onEditHomeSettings?: () => void;
+  onEditHubButtons?: () => void;
   onSignIn?: () => void;
   onUnlockPass: (category?: ExamCategory) => void;
   onSeedUpscTree: () => void;
   onNotify?: (message: string, tone?: 'success' | 'error') => void;
 }
 
+const HUB_ICON_MAP: Record<HubButtonIconKey, typeof Brain> = {
+  brain: Brain,
+  target: Target,
+  book: BookOpen,
+  sparkles: Sparkles,
+  trophy: Trophy,
+  layers: Layers,
+  calendar: Calendar,
+  award: Award,
+  compass: Compass,
+  zap: Zap,
+};
+
 export function UpscExplorerFlow({
   siteSettings,
   nodes,
+  hubButtons = [],
+  activeRecallNodes = [],
   legacyTests = [],
   legacyExams = [],
   scheduledTests = [],
@@ -83,14 +119,19 @@ export function UpscExplorerFlow({
   todaySprintCompleted = false,
   controlledView,
   controlledPathIds,
-  controlledExploreMode,
+  controlledHubButtonId,
+  controlledRecallPathIds,
   controlledRecallExamId,
   onNavigationChange,
+  onHubButtonSelect,
+  onRecallPathChange,
   onExploreModeChange,
+  onNavigateRoute,
   onStartUpscTest,
   onStartDailyQuiz,
   onOpenTestCalendar,
   onEditHomeSettings,
+  onEditHubButtons,
   onSignIn,
   onUnlockPass,
   onSeedUpscTree,
@@ -98,22 +139,17 @@ export function UpscExplorerFlow({
 }: UpscExplorerFlowProps) {
   const [internalView, setInternalView] = useState<ExplorerScreenView>('portal');
   const [internalPathIds, setInternalPathIds] = useState<string[]>([]);
-  const [internalExploreMode, setInternalExploreMode] = useState<'test_series' | 'active_recall'>(
-    'test_series'
-  );
+  const [internalHubButtonId, setInternalHubButtonId] = useState<string | null>(null);
+  const [internalRecallPathIds, setInternalRecallPathIds] = useState<string[]>([]);
   const [activeCategoryId, setActiveCategoryId] = useState<string | null>(null);
   const [activeSubjectTag, setActiveSubjectTag] = useState<string>('all');
 
   const view = controlledView ?? internalView;
   const pathIds = controlledPathIds ?? internalPathIds;
-  const exploreMode = controlledExploreMode ?? internalExploreMode;
-  const setExploreMode = (mode: 'test_series' | 'active_recall') => {
-    if (onExploreModeChange) {
-      onExploreModeChange(mode);
-    } else {
-      setInternalExploreMode(mode);
-    }
-  };
+  const activeHubButtonId =
+    controlledHubButtonId !== undefined ? controlledHubButtonId : internalHubButtonId;
+  const recallPathIds = controlledRecallPathIds ?? internalRecallPathIds;
+
   const pathKey = pathIds.join('/');
 
   useEffect(() => {
@@ -130,12 +166,63 @@ export function UpscExplorerFlow({
     }
   };
 
+  const updateHubButton = (btn: HubButtonConfig | null) => {
+    if (onHubButtonSelect) {
+      onHubButtonSelect(btn);
+    } else {
+      setInternalHubButtonId(btn?.id ?? null);
+    }
+  };
+
+  const updateRecallPath = (next: string[]) => {
+    if (onRecallPathChange) {
+      onRecallPathChange(next);
+    } else {
+      setInternalRecallPathIds(next);
+    }
+  };
+
   void legacyTests;
   void legacyExams;
   void scheduledTests;
   void todaySprintCompleted;
   void onStartDailyQuiz;
   void onOpenTestCalendar;
+  void onExploreModeChange;
+
+  // Visible Page 2 Hub Buttons (Admin-controlled, defaults to Active Recall & Test Series)
+  const visibleHubButtons = useMemo<HubButtonConfig[]>(() => {
+    const source = hubButtons.length > 0 ? hubButtons : DEFAULT_HUB_BUTTONS;
+    return source
+      .filter((b) => b.isPublished !== false)
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title));
+  }, [hubButtons]);
+
+  const activeHubButton = useMemo<HubButtonConfig | null>(
+    () =>
+      activeHubButtonId
+        ? visibleHubButtons.find((b) => b.id === activeHubButtonId) ||
+          hubButtons.find((b) => b.id === activeHubButtonId) ||
+          null
+        : null,
+    [activeHubButtonId, visibleHubButtons, hubButtons]
+  );
+
+  // Root board ID for Test Series view (either Main UPSC/All-Exam Board or a Custom Page 2 Button's dedicated tree)
+  const activeRootBoardId =
+    activeHubButton?.targetType === 'custom_tree' &&
+    activeHubButton.treeMode !== 'active_recall' &&
+    activeHubButton.rootNodeId
+      ? activeHubButton.rootNodeId
+      : UPSC_BOARD_ID;
+
+  // Root node ID for Active Recall view (either Main Active Recall root or a Custom Page 2 Button's recall tree)
+  const activeRecallRootId =
+    activeHubButton?.targetType === 'custom_tree' &&
+    activeHubButton.treeMode === 'active_recall' &&
+    activeHubButton.rootNodeId
+      ? activeHubButton.rootNodeId
+      : ACTIVE_RECALL_ROOT_ID;
 
   const hasPass = useMemo(() => {
     if (isAdmin || hasActivePass(profile)) return true;
@@ -147,7 +234,6 @@ export function UpscExplorerFlow({
 
   const nodesById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
-  // Live paused/in-progress exam drafts for "Resume Test" badges on dashboard & test cards
   const activeDrafts = useMemo<ExamSessionDraft[]>(
     () => listActiveExamDrafts(profile?.uid),
     [profile?.uid, userAttempts.length, view]
@@ -179,16 +265,23 @@ export function UpscExplorerFlow({
       (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title)
     );
 
-  // Top-level Exam cards displayed on Page 2
+  // Top-level Exam cards displayed on Page 3 (strictly scoped to activeRootBoardId)
   const topExamNodes = useMemo(() => {
+    if (activeRootBoardId === UPSC_BOARD_ID) {
+      return sortNodes(
+        nodes.filter(
+          (n) =>
+            n.nodeType === 'exam' &&
+            (n.parentId === UPSC_BOARD_ID ||
+              !n.parentId ||
+              (!n.parentId.startsWith('custom_root_') && !nodesById.has(n.parentId)))
+        )
+      );
+    }
     return sortNodes(
-      nodes.filter(
-        (n) =>
-          n.nodeType === 'exam' &&
-          (n.parentId === UPSC_BOARD_ID || !n.parentId || !nodesById.has(n.parentId))
-      )
+      nodes.filter((n) => n.nodeType === 'exam' && n.parentId === activeRootBoardId)
     );
-  }, [nodes, nodesById]);
+  }, [nodes, nodesById, activeRootBoardId]);
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string, UpscTreeNode[]>();
@@ -201,7 +294,6 @@ export function UpscExplorerFlow({
     return map;
   }, [nodes]);
 
-  // Count all playable tests nested at any depth beneath a node
   const countDescendantTests = (nodeId: string): number => {
     const seen = new Set<string>();
     const queue = [nodeId];
@@ -222,7 +314,6 @@ export function UpscExplorerFlow({
     return total;
   };
 
-  // Count direct child tracks (sub-exams + test series tabs)
   const countDirectTracks = (nodeId: string): number =>
     (childrenByParent.get(nodeId) || []).filter(
       (c) => c.nodeType === 'sub_exam' || c.nodeType === 'exam' || c.nodeType === 'category'
@@ -273,7 +364,6 @@ export function UpscExplorerFlow({
     [currentNode, childrenByParent]
   );
 
-  // Nearest exam/sub_exam ancestor for marking fallback on tests
   const nearestExamWithMarking = useMemo(() => {
     for (let i = pathNodes.length - 1; i >= 0; i -= 1) {
       const n = pathNodes[i];
@@ -293,8 +383,19 @@ export function UpscExplorerFlow({
     return map;
   }, [userAttempts]);
 
+  // Navigation Handlers
   const goToPortal = () => {
+    updateHubButton(null);
+    updateRecallPath([]);
     updateNavigation('portal', []);
+    setActiveCategoryId(null);
+    setActiveSubjectTag('all');
+  };
+
+  const goToHub = () => {
+    updateHubButton(null);
+    updateRecallPath([]);
+    updateNavigation('hub', []);
     setActiveCategoryId(null);
     setActiveSubjectTag('all');
   };
@@ -303,6 +404,25 @@ export function UpscExplorerFlow({
     updateNavigation('exams', []);
     setActiveCategoryId(null);
     setActiveSubjectTag('all');
+  };
+
+  const handleOpenHubButton = (btn: HubButtonConfig) => {
+    setActiveCategoryId(null);
+    setActiveSubjectTag('all');
+    if (btn.targetType === 'route' && btn.targetRoute && onNavigateRoute) {
+      onNavigateRoute({ view: btn.targetRoute });
+      return;
+    }
+    updateHubButton(btn);
+    if (
+      btn.targetType === 'active_recall' ||
+      (btn.targetType === 'custom_tree' && btn.treeMode === 'active_recall')
+    ) {
+      updateRecallPath([]);
+      updateNavigation('active_recall', []);
+      return;
+    }
+    updateNavigation('exams', []);
   };
 
   const enterNode = (nodeId: string) => {
@@ -317,7 +437,7 @@ export function UpscExplorerFlow({
     setActiveSubjectTag('all');
   };
 
-  // Resolve currently active horizontal section tab (defaults to first section left-to-right)
+  // Horizontal Section Tab resolution inside Test Series Branch
   const resolvedCategoryId = useMemo(() => {
     if (directCategories.length === 0) return null;
     if (activeCategoryId === '__all__') return '__all__';
@@ -335,7 +455,6 @@ export function UpscExplorerFlow({
     [directCategories, resolvedCategoryId]
   );
 
-  // All tests belonging to the currently selected horizontal section tab (strictly following Admin order)
   const testsForSelectedSection = useMemo(() => {
     if (directCategories.length === 0) return [];
     if (resolvedCategoryId === '__all__') {
@@ -355,7 +474,6 @@ export function UpscExplorerFlow({
     );
   }, [directCategories, resolvedCategoryId, nodes, childrenByParent]);
 
-  // Distinct subject/section tags inside the active section tab (for secondary horizontal filter)
   const subjectSectionTags = useMemo(() => {
     const tags = new Set<string>();
     testsForSelectedSection.forEach((t) => {
@@ -379,21 +497,35 @@ export function UpscExplorerFlow({
     [directCategories, childrenByParent]
   );
 
-  const todayFormatted = useMemo(
-    () =>
-      new Date().toLocaleDateString('en-IN', {
-        weekday: 'long',
-        day: 'numeric',
-        month: 'long',
-      }),
-    []
-  );
-
   const categoryIcon = (type?: string) => {
     if (type === 'full') return Target;
     if (type === 'pyp') return FileText;
     return Layers;
   };
+
+  // Resolve concise, catchy Page 1 copy (automatically replacing legacy verbose defaults while honoring custom Admin copy)
+  const heroCopy = useMemo(() => {
+    const rawKicker = siteSettings?.heroKicker?.trim() || '';
+    const kicker =
+      !rawKicker || rawKicker === 'One Vault · Every Competitive Exam' ? 'Score Vault' : rawKicker;
+
+    const rawHeadline = siteSettings?.heroHeadline?.trim() || '';
+    const headline =
+      !rawHeadline || rawHeadline === 'Every Exam. One Unstoppable Score.'
+        ? 'Practice Smart. Rank First.'
+        : rawHeadline;
+
+    const rawSub = siteSettings?.heroSubtitle?.trim() || '';
+    const subtitle =
+      !rawSub || rawSub.startsWith('From UPSC, Banking')
+        ? 'Mocks. Active Recall. Every Exam.'
+        : rawSub;
+
+    const rawCta = siteSettings?.heroCtaLabel?.trim() || '';
+    const ctaLabel = !rawCta || rawCta === 'Explore All Exams' ? 'Enter Vault' : rawCta;
+
+    return { kicker, headline, subtitle, ctaLabel };
+  }, [siteSettings]);
 
   const renderTestRows = (tests: UpscTreeNode[], emptyLabel: string) => {
     if (tests.length === 0) {
@@ -500,9 +632,9 @@ export function UpscExplorerFlow({
                         <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
                           ·
                         </span>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FEF9C3] dark:bg-amber-500/20 border border-[#FACC15]/70 text-[#0F172A] dark:text-[#FACC15] font-mono tabular-nums font-bold text-[11px]">
+                        <span className="inline-flex items-center gap-1 font-mono tabular-nums font-bold text-amber-700 dark:text-[#FACC15]">
                           <Timer className="w-3 h-3" />
-                          Resume · {draftAnswered}/{draftTotal} Answered
+                          Resume {draftAnswered}/{draftTotal}
                           {activeDraft.mode === 'timed' ? ` · ${draftMinsLeft}m left` : ''}
                         </span>
                       </>
@@ -591,13 +723,16 @@ export function UpscExplorerFlow({
     );
   };
 
+  const activeSectionLabel =
+    activeHubButton?.title || (view === 'active_recall' ? 'Active Recall' : 'Test Series');
+
   return (
     <section
       className={`max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 ${
         view === 'portal' ? 'py-10 sm:py-14' : 'py-8 sm:py-10'
       }`}
     >
-      {/* Dynamic Clickable Breadcrumb Trail */}
+      {/* Dynamic Clickable Breadcrumb Trail (Page 2+) */}
       {view !== 'portal' && (
         <div className="mb-8 flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200/80 dark:border-slate-800">
           <nav
@@ -609,45 +744,91 @@ export function UpscExplorerFlow({
               onClick={goToPortal}
               className="text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
             >
-              Explore Exams
+              Home
             </button>
 
             <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
 
             <button
               type="button"
-              onClick={goToExams}
+              onClick={goToHub}
               className={`transition-colors cursor-pointer whitespace-nowrap ${
-                view === 'exams'
+                view === 'hub'
                   ? 'text-[#0F172A] dark:text-white font-bold'
                   : 'text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
               }`}
             >
-              Exams
+              Choose Mode
             </button>
 
-            {pathNodes.map((node, idx) => {
-              const isCurrent = idx === pathNodes.length - 1;
-              return (
-                <span key={node.id} className="inline-flex items-center gap-1.5">
-                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                  {isCurrent ? (
-                    <span className="text-[#0F172A] dark:text-white font-bold whitespace-nowrap">
-                      {node.title}
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => jumpToPathIndex(idx)}
-                      className="text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      {node.title}
-                    </button>
-                  )}
-                </span>
-              );
-            })}
+            {view === 'active_recall' && (
+              <>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <button
+                  type="button"
+                  onClick={() => updateRecallPath([])}
+                  className={`transition-colors cursor-pointer whitespace-nowrap ${
+                    recallPathIds.length === 0
+                      ? 'text-[#0F172A] dark:text-white font-bold'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
+                  }`}
+                >
+                  {activeSectionLabel}
+                </button>
+              </>
+            )}
+
+            {(view === 'exams' || view === 'branch') && (
+              <>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <button
+                  type="button"
+                  onClick={goToExams}
+                  className={`transition-colors cursor-pointer whitespace-nowrap ${
+                    view === 'exams'
+                      ? 'text-[#0F172A] dark:text-white font-bold'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
+                  }`}
+                >
+                  {activeSectionLabel}
+                </button>
+              </>
+            )}
+
+            {view === 'branch' &&
+              pathNodes.map((node, idx) => {
+                const isCurrent = idx === pathNodes.length - 1;
+                return (
+                  <span key={node.id} className="inline-flex items-center gap-1.5">
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    {isCurrent ? (
+                      <span className="text-[#0F172A] dark:text-white font-bold whitespace-nowrap">
+                        {node.title}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => jumpToPathIndex(idx)}
+                        className="text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {node.title}
+                      </button>
+                    )}
+                  </span>
+                );
+              })}
           </nav>
+
+          {view === 'hub' && isAdmin && onEditHubButtons && (
+            <button
+              type="button"
+              onClick={onEditHubButtons}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Sliders className="w-3.5 h-3.5 text-[#CA8A04] dark:text-[#FACC15]" />
+              Manage Buttons
+            </button>
+          )}
         </div>
       )}
 
@@ -655,20 +836,19 @@ export function UpscExplorerFlow({
       {loading ? (
         <div className="max-w-xl mx-auto w-full rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center space-y-3">
           <Loader2 className="w-6 h-6 animate-spin text-[#EAB308] mx-auto" />
-          <p className="text-sm font-medium text-slate-600 dark:text-slate-300">Loading exams...</p>
+          <p className="text-sm font-medium text-slate-600 dark:text-slate-300">Loading...</p>
         </div>
       ) : (
         <>
           {/* ============================================================== */}
-          {/* PAGE 1 — SIMPLE, UNIQUE & SYMMETRICAL CENTERPIECE              */}
+          {/* PAGE 1 — ULTRA-SIMPLE, CATCHY FIRST PAGE                       */}
           {/* ============================================================== */}
           {view === 'portal' && (
             <div
               key="screen-portal"
-              className="w-full max-w-4xl mx-auto min-h-[calc(100vh-16rem)] flex flex-col items-center justify-center gap-6"
+              className="w-full max-w-3xl mx-auto min-h-[calc(100vh-16rem)] flex flex-col items-center justify-center gap-6"
             >
               <div className="relative w-full rounded-[2rem] bg-[#0F172A] text-white border border-slate-800/90 overflow-hidden shadow-xl">
-                {/* Symmetrical Top & Bottom Hairline Gold Accents */}
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-[#FACC15] to-transparent"
@@ -693,111 +873,49 @@ export function UpscExplorerFlow({
                   </button>
                 )}
 
-                <div className="relative px-6 sm:px-12 py-12 sm:py-16 text-center flex flex-col items-center space-y-7">
-                  {/* Unique Centered Meridian Compass Emblem */}
-                  <div
-                    aria-hidden="true"
-                    className="w-14 h-14 rounded-2xl bg-white/[0.04] border border-[#FACC15]/30 flex items-center justify-center"
-                  >
-                    <svg viewBox="0 0 64 64" className="w-8 h-8">
-                      <circle cx="32" cy="32" r="24" fill="none" stroke="#FACC15" strokeWidth="1.2" opacity="0.55" />
-                      <circle cx="32" cy="32" r="14" fill="none" stroke="#FACC15" strokeWidth="1" strokeDasharray="2 3" opacity="0.7" />
-                      <polygon
-                        points="32,8 36,28 56,32 36,36 32,56 28,36 8,32 28,28"
-                        fill="none"
-                        stroke="#FACC15"
-                        strokeWidth="1.4"
-                      />
-                      <circle cx="32" cy="32" r="3" fill="#FACC15" />
-                    </svg>
-                  </div>
+                <div className="relative px-6 sm:px-14 py-16 sm:py-24 text-center flex flex-col items-center space-y-6">
+                  <p className="text-xs sm:text-sm font-bold tracking-[0.22em] uppercase text-[#FACC15]">
+                    {heroCopy.kicker}
+                  </p>
 
-                  {/* Quiet Centered Metadata Line */}
-                  <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-300">
-                    <span className="text-[#FACC15] font-semibold tracking-wide">
-                      {siteSettings?.heroKicker?.trim() || 'One Vault · Every Competitive Exam'}
-                    </span>
-                    <span aria-hidden="true" className="text-slate-600">
-                      ·
-                    </span>
-                    <span className="font-mono tabular-nums text-slate-400">{todayFormatted}</span>
-                  </div>
-
-                  {/* Balanced Centered Display Headline & All-Exam Tagline */}
                   {(() => {
-                    const rawHeadline =
-                      siteSettings?.heroHeadline?.trim() ||
-                      'Every Exam. One Unstoppable Score.';
-                    const dotIdx = rawHeadline.indexOf('. ');
-                    const hasSplit = dotIdx > 0 && dotIdx < rawHeadline.length - 3;
-                    const primaryPart = hasSplit ? rawHeadline.slice(0, dotIdx + 1) : rawHeadline;
-                    const accentPart = hasSplit ? rawHeadline.slice(dotIdx + 2) : '';
+                    const dotIdx = heroCopy.headline.indexOf('. ');
+                    const hasSplit = dotIdx > 0 && dotIdx < heroCopy.headline.length - 3;
+                    const primaryPart = hasSplit
+                      ? heroCopy.headline.slice(0, dotIdx + 1)
+                      : heroCopy.headline;
+                    const accentPart = hasSplit ? heroCopy.headline.slice(dotIdx + 2) : '';
                     return (
-                      <div className="max-w-2xl mx-auto space-y-4">
-                        <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.08] text-balance">
-                          {primaryPart}
-                          {accentPart ? (
-                            <>
-                              {' '}
-                              <span className="text-[#FACC15]">{accentPart}</span>
-                            </>
-                          ) : null}
-                        </h1>
-                        <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-xl mx-auto">
-                          {siteSettings?.heroSubtitle?.trim() ||
-                            'From UPSC, Banking, and SSC to State PSC, Railways, and Defence — master every exam with real mocks, Active Recall games, and visual progress graphs.'}
-                        </p>
-                        <p className="pt-1 font-mono text-[11px] sm:text-xs tracking-wide text-slate-400">
-                          UPSC · Banking · SSC · State PSC · Railways · Defence · More
-                        </p>
-                      </div>
+                      <h1 className="font-display text-4xl sm:text-6xl font-extrabold tracking-tight text-white leading-[1.06] text-balance max-w-2xl">
+                        {primaryPart}
+                        {accentPart ? (
+                          <>
+                            {' '}
+                            <span className="text-[#FACC15]">{accentPart}</span>
+                          </>
+                        ) : null}
+                      </h1>
                     );
                   })()}
 
-                  {/* Single Centered Primary Action */}
-                  <div className="pt-1 flex flex-col items-center justify-center gap-2.5 w-full sm:w-auto">
+                  <p className="text-base sm:text-lg font-medium text-slate-300 tracking-wide">
+                    {heroCopy.subtitle}
+                  </p>
+
+                  <div className="pt-3">
                     <button
                       type="button"
-                      onClick={goToExams}
-                      className="group w-full sm:w-auto min-w-[230px] inline-flex items-center justify-center gap-2.5 px-8 py-3.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] hover:-translate-y-0.5 active:scale-[0.99] text-[#0F172A] font-extrabold text-sm sm:text-base shadow-lg shadow-[#FACC15]/15 transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0F172A]"
+                      onClick={goToHub}
+                      className="group min-w-[210px] inline-flex items-center justify-center gap-2.5 px-9 py-4 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] hover:-translate-y-0.5 active:scale-[0.99] text-[#0F172A] font-extrabold text-base shadow-lg shadow-[#FACC15]/15 transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0F172A]"
                     >
-                      <Landmark className="w-4 h-4 shrink-0" />
-                      <span>{siteSettings?.heroCtaLabel?.trim() || 'Explore All Exams'}</span>
+                      <span>{heroCopy.ctaLabel}</span>
                       <ArrowRight className="w-4 h-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5" />
                     </button>
-                    <p className="text-[11px] sm:text-xs text-slate-400">
-                      {siteSettings?.heroCtaNote?.trim() ||
-                        'Free sample mocks ready across every exam track'}
-                    </p>
-                  </div>
-
-                  {/* Symmetrical 3-Column All-Exam Hairline Pillar Strip */}
-                  <div className="w-full max-w-xl pt-7 mt-1 border-t border-white/10 grid grid-cols-3 divide-x divide-white/10">
-                    <div className="px-2 sm:px-4 space-y-0.5">
-                      <p className="font-mono text-sm sm:text-base font-bold text-white tabular-nums">
-                        All Exams
-                      </p>
-                      <p className="text-[11px] sm:text-xs text-slate-400">
-                        Full, Sectional &amp; PYQs
-                      </p>
-                    </div>
-                    <div className="px-2 sm:px-4 space-y-0.5">
-                      <p className="font-mono text-sm sm:text-base font-bold text-white">
-                        CBT &amp; OMR
-                      </p>
-                      <p className="text-[11px] sm:text-xs text-slate-400">Real Exam-Hall Modes</p>
-                    </div>
-                    <div className="px-2 sm:px-4 space-y-0.5">
-                      <p className="font-mono text-sm sm:text-base font-bold text-[#FACC15]">
-                        Active Recall
-                      </p>
-                      <p className="text-[11px] sm:text-xs text-slate-400">Games &amp; Progress Graphs</p>
-                    </div>
                   </div>
                 </div>
               </div>
 
-              {/* Single Slim Paused-Test Resume Strip (only shown if a test is actively paused) */}
+              {/* Conditional Slim Paused-Test Resume Strip (only shown if a test is actively paused) */}
               {topResumableEntry && (
                 <div className="w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -829,136 +947,142 @@ export function UpscExplorerFlow({
           )}
 
           {/* ============================================================== */}
-          {/* PAGE 2 — TOP-LEVEL EXAMS GRID                                  */}
+          {/* PAGE 2 — ADMIN-CONTROLLED HUB BUTTONS ONLY (GOES TO NEXT PAGE) */}
           {/* ============================================================== */}
-          {(view === 'exams' || (view === 'branch' && !currentNode)) && (
+          {view === 'hub' && (
             <div
-              key="screen-exams"
-              className="space-y-8"
+              key="screen-hub"
+              className="min-h-[calc(100vh-20rem)] flex flex-col justify-center space-y-8 py-4"
             >
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-                <div className="space-y-1">
-                  <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#0F172A] dark:text-white">
-                    {exploreMode === 'active_recall' ? 'Active Recall Arena' : 'Select Your Exam'}
-                  </h2>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">
-                    {exploreMode === 'active_recall'
-                      ? 'Pick an exam below to play Crosswords, Logic Puzzles, Match Pairs, Flashcards, and Cloze drills.'
-                      : 'Choose an exam below to explore sub-exams, test series, and practice papers.'}
-                  </p>
-                </div>
-                <p className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                  {exploreMode === 'test_series'
-                    ? `${topExamNodes.length} ${topExamNodes.length === 1 ? 'exam' : 'exams'} available`
-                    : 'Crosswords · Puzzles · Flashcards'}
+              <div className="text-center max-w-xl mx-auto space-y-2">
+                <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-white text-balance">
+                  Pick Your Arena
+                </h2>
+                <p className="text-sm text-slate-600 dark:text-slate-400">
+                  Choose a mode to continue.
                 </p>
               </div>
 
-              {/* Dual Mode Selector: Test Series vs Active Recall */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <button
-                  type="button"
-                  onClick={() => setExploreMode('test_series')}
-                  className={`text-left rounded-2xl border p-5 transition-all cursor-pointer flex items-start gap-4 ${
-                    exploreMode === 'test_series'
-                      ? 'bg-[#0F172A] text-white border-[#0F172A] dark:border-[#FACC15] shadow-md'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15]'
-                  }`}
-                >
-                  <div
-                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
-                      exploreMode === 'test_series'
-                        ? 'bg-[#FACC15] text-[#0F172A]'
-                        : 'bg-[#FEF9C3] text-[#0F172A] dark:bg-slate-800 dark:text-[#FACC15]'
-                    }`}
-                  >
-                    <Target className="w-5 h-5" />
-                  </div>
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-display text-lg font-extrabold">Test Series</span>
-                      {exploreMode === 'test_series' && (
-                        <span className="px-2 py-0.5 rounded-md bg-[#FACC15] text-[#0F172A] text-[10px] font-extrabold uppercase">
-                          Selected
-                        </span>
-                      )}
-                    </div>
-                    <p
-                      className={`text-xs leading-relaxed ${
-                        exploreMode === 'test_series'
-                          ? 'text-slate-300'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
+              <div
+                className={`grid grid-cols-1 gap-5 max-w-4xl mx-auto w-full ${
+                  visibleHubButtons.length === 1
+                    ? 'sm:grid-cols-1 max-w-md'
+                    : visibleHubButtons.length === 2
+                    ? 'sm:grid-cols-2'
+                    : 'sm:grid-cols-2 lg:grid-cols-3'
+                }`}
+              >
+                {visibleHubButtons.map((btn, idx) => {
+                  const Icon = HUB_ICON_MAP[btn.iconKey] || Target;
+                  const indexLabel = String(idx + 1).padStart(2, '0');
+                  return (
+                    <button
+                      key={btn.id}
+                      type="button"
+                      onClick={() => handleOpenHubButton(btn)}
+                      className="group text-left rounded-3xl border border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15] bg-white dark:bg-slate-900 p-7 sm:p-8 transition-all duration-150 hover:-translate-y-1 active:scale-[0.99] hover:shadow-lg flex flex-col justify-between gap-8 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
                     >
-                      Exam-hall CBT &amp; OMR mocks, sectional drills, and previous year papers across exams.
-                    </p>
-                  </div>
-                </button>
+                      <div className="space-y-5">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="w-13 h-13 rounded-2xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0">
+                            <Icon className="w-6 h-6" />
+                          </div>
+                          <span className="text-xs font-mono tabular-nums font-semibold text-slate-400">
+                            {btn.badgeText ? `${btn.badgeText} · ${indexLabel}` : indexLabel}
+                          </span>
+                        </div>
 
-                <button
-                  type="button"
-                  onClick={() => setExploreMode('active_recall')}
-                  className={`text-left rounded-2xl border p-5 transition-all cursor-pointer flex items-start gap-4 ${
-                    exploreMode === 'active_recall'
-                      ? 'bg-[#0F172A] text-white border-[#0F172A] dark:border-[#FACC15] shadow-md'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15]'
-                  }`}
-                >
-                  <div
-                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
-                      exploreMode === 'active_recall'
-                        ? 'bg-[#FACC15] text-[#0F172A]'
-                        : 'bg-[#FEF9C3] text-[#0F172A] dark:bg-slate-800 dark:text-[#FACC15]'
-                    }`}
-                  >
-                    <Brain className="w-5 h-5" />
-                  </div>
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-display text-lg font-extrabold">Active Recall</span>
-                      <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-500/20 text-amber-900 dark:text-[#FACC15] text-[10px] font-extrabold uppercase">
-                        {exploreMode === 'active_recall' ? 'Selected' : 'Paid Course'}
-                      </span>
-                    </div>
-                    <p
-                      className={`text-xs leading-relaxed ${
-                        exploreMode === 'active_recall'
-                          ? 'text-slate-300'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      Interactive Crosswords, Logic Puzzles, Match Pairs, Flashcards, and Cloze drills included with each exam pass.
-                    </p>
-                  </div>
-                </button>
+                        <div className="space-y-1.5">
+                          <h3 className="font-display text-2xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors">
+                            {btn.title}
+                          </h3>
+                          {btn.subtitle && (
+                            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                              {btn.subtitle}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="pt-5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#0F172A] dark:text-slate-200 group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors">
+                          Open {btn.title}
+                        </span>
+                        <span className="w-9 h-9 rounded-xl bg-[#FEF9C3] group-hover:bg-[#FACC15] text-[#0F172A] flex items-center justify-center shrink-0 transition-colors">
+                          <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* PAGE 3+ — ACTIVE RECALL MULTI-LEVEL EXPLORER                   */}
+          {/* ============================================================== */}
+          {view === 'active_recall' && (
+            <div key={`screen-active-recall-${activeRecallRootId}`}>
+              <ActiveRecallHub
+                games={activeRecallGames}
+                treeNodes={activeRecallNodes}
+                rootNodeId={activeRecallRootId}
+                hubTitle={activeHubButton?.title || 'Active Recall'}
+                hubSubtitle={
+                  activeHubButton?.subtitle ||
+                  'Select an exam to open sub-exams, topic sheets, and playable games.'
+                }
+                upscNodes={nodes}
+                userId={userId}
+                profile={profile}
+                userPasses={userPasses}
+                isAdmin={isAdmin}
+                initialExamId={controlledRecallExamId}
+                controlledPathIds={recallPathIds}
+                onPathChange={updateRecallPath}
+                embedded
+                onBack={goToHub}
+                onSignIn={onSignIn}
+                onUnlockPass={(cat) => onUnlockPass(cat)}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* PAGE 3 — TEST SERIES EXAMS GRID (DEDICATED NEXT PAGE)          */}
+          {/* ============================================================== */}
+          {(view === 'exams' || (view === 'branch' && !currentNode)) && (
+            <div key={`screen-exams-${activeRootBoardId}`} className="space-y-8">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+                <div className="space-y-1">
+                  <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#0F172A] dark:text-white">
+                    {activeHubButton?.title || 'Select Your Exam'}
+                  </h2>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
+                    Choose an exam to open its sub-exams and test series.
+                  </p>
+                </div>
+                <p className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                  {topExamNodes.length} {topExamNodes.length === 1 ? 'Exam' : 'Exams'}
+                </p>
               </div>
 
-              {exploreMode === 'active_recall' ? (
-                <ActiveRecallHub
-                  games={activeRecallGames}
-                  upscNodes={nodes}
-                  userId={userId}
-                  profile={profile}
-                  userPasses={userPasses}
-                  isAdmin={isAdmin}
-                  initialExamId={controlledRecallExamId}
-                  embedded
-                  onSignIn={onSignIn}
-                  onUnlockPass={(cat) => onUnlockPass(cat)}
-                  onNotify={onNotify}
-                />
-              ) : topExamNodes.length === 0 ? (
+              {topExamNodes.length === 0 ? (
                 <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center space-y-4">
                   <div className="w-12 h-12 rounded-2xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center mx-auto">
                     <Landmark className="w-6 h-6" />
                   </div>
                   <div className="space-y-1">
-                    <h3 className="text-lg font-bold text-[#0F172A] dark:text-white">UPSC</h3>
+                    <h3 className="text-lg font-bold text-[#0F172A] dark:text-white">
+                      {activeHubButton?.title || 'Test Series'}
+                    </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      No exams published yet.
+                      No exams published in this track yet.
                     </p>
                   </div>
-                  {isAdmin && (
+                  {isAdmin && activeRootBoardId === UPSC_BOARD_ID && (
                     <button
                       type="button"
                       disabled={seeding}
@@ -970,7 +1094,7 @@ export function UpscExplorerFlow({
                       ) : (
                         <Sparkles className="w-4 h-4" />
                       )}
-                      <span>{seeding ? 'Setting up UPSC...' : 'Publish Default UPSC Exam'}</span>
+                      <span>{seeding ? 'Setting up exams...' : 'Publish Default Exam Tree'}</span>
                     </button>
                   )}
                 </div>
@@ -1039,13 +1163,10 @@ export function UpscExplorerFlow({
           )}
 
           {/* ============================================================== */}
-          {/* DYNAMIC RECURSIVE BRANCH VIEW (Sub-Exams, Series Tabs & Tests) */}
+          {/* PAGE 4+ — DYNAMIC RECURSIVE BRANCH VIEW (Sub-Exams & Tests)    */}
           {/* ============================================================== */}
           {view === 'branch' && currentNode && (
-            <div
-              key={`screen-branch-${currentNode.id}`}
-              className="space-y-8"
-            >
+            <div key={`screen-branch-${currentNode.id}`} className="space-y-8">
               <div className="space-y-1">
                 <p className="text-xs font-semibold text-amber-700 dark:text-[#FACC15]">
                   {pathNodes.map((n) => n.title).join(' · ')}
@@ -1059,7 +1180,7 @@ export function UpscExplorerFlow({
                 </h2>
               </div>
 
-              {/* 1. Nested Sub-Exams (if present under current Exam / Sub-Exam) */}
+              {/* 1. Nested Sub-Exams */}
               {directSubExams.length > 0 && (
                 <div className="space-y-3">
                   {directCategories.length > 0 && (
@@ -1128,10 +1249,9 @@ export function UpscExplorerFlow({
                 </div>
               )}
 
-              {/* 2. Horizontal Left-to-Right Section Tabs + Instant Tests Display */}
+              {/* 2. Horizontal Section Tabs + Instant Tests Display */}
               {directCategories.length > 0 && (
                 <div className="space-y-5">
-                  {/* Horizontal Left-to-Right Section Tab Bar */}
                   <div className="border-b border-slate-200 dark:border-slate-800">
                     <div
                       role="tablist"
@@ -1204,7 +1324,6 @@ export function UpscExplorerFlow({
                     </div>
                   </div>
 
-                  {/* Active Section Description & Optional Horizontal Subject Strip */}
                   <div className="space-y-3">
                     {activeCategoryNode?.description && (
                       <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
@@ -1258,7 +1377,6 @@ export function UpscExplorerFlow({
                     )}
                   </div>
 
-                  {/* All Tests inside Selected Horizontal Section */}
                   <div key={`${resolvedCategoryId}-${activeSubjectTag}`}>
                     {renderTestRows(
                       displayedSectionTests,
@@ -1268,14 +1386,10 @@ export function UpscExplorerFlow({
                 </div>
               )}
 
-              {/* 3. Direct Category View Fallback (if navigated directly into a category node) */}
+              {/* 3. Direct Category View Fallback */}
               {currentNode.nodeType === 'category' &&
-                renderTestRows(
-                  directTests,
-                  `No tests published in ${currentNode.title} yet.`
-                )}
+                renderTestRows(directTests, `No tests published in ${currentNode.title} yet.`)}
 
-              {/* Empty state for an Exam/Sub-Exam that has neither Sub-Exams nor Test Series Tabs */}
               {currentNode.nodeType !== 'category' &&
                 directSubExams.length === 0 &&
                 directCategories.length === 0 && (

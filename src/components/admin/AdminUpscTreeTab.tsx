@@ -29,6 +29,7 @@ import {
   saveUpscTestNode,
 } from '../../lib/upscTreeService';
 import type {
+  HubButtonConfig,
   QuestionType,
   UpscCategoryType,
   UpscTreeNode,
@@ -44,6 +45,7 @@ const AdminUpscAiGeneratorModal = lazy(() => import('./AdminUpscAiGeneratorModal
 
 interface AdminUpscTreeTabProps {
   nodes: UpscTreeNode[];
+  hubButtons?: HubButtonConfig[];
   seeding: boolean;
   onSeedUpscTree: () => void;
   onNotify: (message: string, tone?: 'success' | 'error') => void;
@@ -57,10 +59,30 @@ type ModalScreen =
 
 export function AdminUpscTreeTab({
   nodes,
+  hubButtons = [],
   seeding,
   onSeedUpscTree,
   onNotify,
 }: AdminUpscTreeTabProps) {
+  const customTreeRoots = useMemo(
+    () =>
+      hubButtons
+        .filter(
+          (b) =>
+            b.targetType === 'custom_tree' &&
+            b.treeMode !== 'active_recall' &&
+            Boolean(b.rootNodeId)
+        )
+        .map((b) => ({ id: b.rootNodeId!, label: `${b.title} (Page 2 Button)` })),
+    [hubButtons]
+  );
+
+  const [activeRootBoardId, setActiveRootBoardId] = useState<string>(UPSC_BOARD_ID);
+  const activeRootLabel =
+    activeRootBoardId === UPSC_BOARD_ID
+      ? 'Test Series'
+      : customTreeRoots.find((r) => r.id === activeRootBoardId)?.label || 'Custom Tree';
+
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [reordering, setReordering] = useState(false);
@@ -128,17 +150,22 @@ export function AdminUpscTreeTab({
       (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title)
     );
 
-  const topExamNodes = useMemo(
-    () =>
-      sortNodes(
+  const topExamNodes = useMemo(() => {
+    if (activeRootBoardId === UPSC_BOARD_ID) {
+      return sortNodes(
         nodes.filter(
           (n) =>
             n.nodeType === 'exam' &&
-            (n.parentId === UPSC_BOARD_ID || !n.parentId || !nodesById.has(n.parentId))
+            (n.parentId === UPSC_BOARD_ID ||
+              !n.parentId ||
+              (!n.parentId.startsWith('custom_root_') && !nodesById.has(n.parentId)))
         )
-      ),
-    [nodes, nodesById]
-  );
+      );
+    }
+    return sortNodes(
+      nodes.filter((n) => n.nodeType === 'exam' && n.parentId === activeRootBoardId)
+    );
+  }, [nodes, nodesById, activeRootBoardId]);
 
   const subExamNodes = useMemo(
     () =>
@@ -146,10 +173,13 @@ export function AdminUpscTreeTab({
         nodes.filter(
           (n) =>
             n.nodeType === 'sub_exam' ||
-            (n.nodeType === 'exam' && n.parentId !== UPSC_BOARD_ID && nodesById.has(n.parentId))
+            (n.nodeType === 'exam' &&
+              n.parentId !== activeRootBoardId &&
+              !n.parentId.startsWith('custom_root_') &&
+              nodesById.has(n.parentId))
         )
       ),
-    [nodes, nodesById]
+    [nodes, nodesById, activeRootBoardId]
   );
 
   const allExamBranchNodes = useMemo(
@@ -211,16 +241,18 @@ export function AdminUpscTreeTab({
   };
 
   // Open Screen 1: Exam or Sub-Exam Node
-  const openExamScreen = (parentId = UPSC_BOARD_ID, editing?: UpscTreeNode) => {
-    const resolvedParent = editing?.parentId || parentId || UPSC_BOARD_ID;
+  const openExamScreen = (parentId = activeRootBoardId, editing?: UpscTreeNode) => {
+    const resolvedParent = editing?.parentId || parentId || activeRootBoardId;
     const isSubExam =
-      editing ? editing.nodeType === 'sub_exam' || resolvedParent !== UPSC_BOARD_ID : resolvedParent !== UPSC_BOARD_ID;
+      editing
+        ? editing.nodeType === 'sub_exam' || resolvedParent !== activeRootBoardId
+        : resolvedParent !== activeRootBoardId;
     const parentNode = nodesById.get(resolvedParent);
     const siblings = sortNodes(
       nodes.filter(
         (n) =>
           (n.nodeType === 'exam' || n.nodeType === 'sub_exam') &&
-          (n.parentId || UPSC_BOARD_ID) === resolvedParent
+          (n.parentId || activeRootBoardId) === resolvedParent
       )
     );
     const currentPos = editing
@@ -328,14 +360,14 @@ export function AdminUpscTreeTab({
     setSaving(true);
     try {
       const editing = modal?.type === 'exam' ? modal.editing : undefined;
-      const targetParent = examParentId || UPSC_BOARD_ID;
+      const targetParent = examParentId || activeRootBoardId;
       const targetNodeType: 'exam' | 'sub_exam' =
-        targetParent === UPSC_BOARD_ID ? 'exam' : 'sub_exam';
+        targetParent === activeRootBoardId ? 'exam' : 'sub_exam';
       const siblings = sortNodes(
         nodes.filter(
           (n) =>
             (n.nodeType === 'exam' || n.nodeType === 'sub_exam') &&
-            (n.parentId || UPSC_BOARD_ID) === targetParent
+            (n.parentId || activeRootBoardId) === targetParent
         )
       );
       const desiredPosition = Math.max(1, Math.floor(Number(examPosition) || siblings.length + 1));
@@ -564,7 +596,10 @@ export function AdminUpscTreeTab({
     const childrenByParent = new Map<string, UpscTreeNode[]>();
     for (const n of nodes) {
       if (n.nodeType === 'board') continue;
-      const pKey = n.parentId && nodesById.has(n.parentId) ? n.parentId : UPSC_BOARD_ID;
+      const pKey =
+        n.parentId && (nodesById.has(n.parentId) || n.parentId.startsWith('custom_root_'))
+          ? n.parentId
+          : UPSC_BOARD_ID;
       const arr = childrenByParent.get(pKey) || [];
       arr.push(n);
       childrenByParent.set(pKey, arr);
@@ -637,7 +672,7 @@ export function AdminUpscTreeTab({
       const visualChildren = rawChildren.map((c) => buildNode(c, rawChildren));
 
       if (node.nodeType === 'exam' || node.nodeType === 'sub_exam') {
-        const isSub = node.nodeType === 'sub_exam' || node.parentId !== UPSC_BOARD_ID;
+        const isSub = node.nodeType === 'sub_exam' || node.parentId !== activeRootBoardId;
         const examSiblings = siblingPool.filter(
           (s) => s.nodeType === 'exam' || s.nodeType === 'sub_exam'
         );
@@ -687,7 +722,7 @@ export function AdminUpscTreeTab({
               id: `edit-${node.id}`,
               label: 'Edit',
               icon: <Edit3 className="w-3.5 h-3.5" />,
-              onClick: () => openExamScreen(node.parentId || UPSC_BOARD_ID, node),
+              onClick: () => openExamScreen(node.parentId || activeRootBoardId, node),
               title: `Edit ${node.title} or change its position`,
             },
             {
@@ -809,17 +844,17 @@ export function AdminUpscTreeTab({
       };
     };
 
-    const topLevelRaw = getSortedChildren(UPSC_BOARD_ID);
+    const topLevelRaw = getSortedChildren(activeRootBoardId);
     const topLevelVisualChildren = topLevelRaw
       .filter((c) => !visited.has(c.id))
       .map((c) => buildNode(c, topLevelRaw));
 
     return [
       {
-        id: UPSC_BOARD_ID,
+        id: activeRootBoardId,
         parentId: null,
-        kindLabel: 'Website Home',
-        title: 'Explore Exams',
+        kindLabel: 'Page 2 Button Root',
+        title: activeRootLabel,
         subtitle: 'Everything below shows on your website in exact #1, #2, #3 order',
         meta: [
           `${topExamNodes.length} ${topExamNodes.length === 1 ? 'exam' : 'exams'}`,
@@ -834,8 +869,8 @@ export function AdminUpscTreeTab({
             label: 'Add Exam',
             tone: 'primary',
             icon: <Plus className="w-3 h-3" />,
-            onClick: () => openExamScreen(UPSC_BOARD_ID),
-            title: 'Add a new main exam to your website',
+            onClick: () => openExamScreen(activeRootBoardId),
+            title: 'Add a new main exam to this track',
           },
         ],
         children: topLevelVisualChildren,
@@ -844,6 +879,8 @@ export function AdminUpscTreeTab({
   }, [
     nodes,
     nodesById,
+    activeRootBoardId,
+    activeRootLabel,
     confirmDeleteId,
     deletingId,
     reordering,
@@ -881,6 +918,23 @@ export function AdminUpscTreeTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {customTreeRoots.length > 0 && (
+            <select
+              value={activeRootBoardId}
+              onChange={(e) => setActiveRootBoardId(e.target.value)}
+              aria-label="Switch Exam Tree Root"
+              className="px-3 py-2 rounded-xl bg-white/10 border border-white/15 text-xs font-bold text-white"
+            >
+              <option value={UPSC_BOARD_ID} className="bg-[#0F172A] text-white">
+                Main Test Series
+              </option>
+              {customTreeRoots.map((root) => (
+                <option key={root.id} value={root.id} className="bg-[#0F172A] text-white">
+                  {root.label}
+                </option>
+              ))}
+            </select>
+          )}
           <button
             type="button"
             disabled={seeding}
@@ -897,7 +951,7 @@ export function AdminUpscTreeTab({
 
           <button
             type="button"
-            onClick={() => openExamScreen(UPSC_BOARD_ID)}
+            onClick={() => openExamScreen(activeRootBoardId)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
@@ -1008,7 +1062,7 @@ export function AdminUpscTreeTab({
                   <div>
                     <p className="text-[11px] font-bold text-[#FACC15]">
                       {modal.type === 'exam'
-                        ? examParentId === UPSC_BOARD_ID
+                        ? examParentId === activeRootBoardId
                           ? 'Main Exam on Website'
                           : 'Sub-Exam Inside an Exam'
                         : modal.type === 'category'
@@ -1018,7 +1072,7 @@ export function AdminUpscTreeTab({
                     <h3 className="text-base font-extrabold">
                       {modal.editing ? 'Edit' : 'Add'}{' '}
                       {modal.type === 'exam'
-                        ? examParentId === UPSC_BOARD_ID
+                        ? examParentId === activeRootBoardId
                           ? 'Exam'
                           : 'Sub-Exam'
                         : modal.type === 'category'
@@ -1048,7 +1102,9 @@ export function AdminUpscTreeTab({
                       onChange={(e) => setExamParentId(e.target.value)}
                       className="w-full px-3 py-2.5 text-sm border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white"
                     >
-                      <option value={UPSC_BOARD_ID}>Root · Explore Exams (Top-Level Exam)</option>
+                      <option value={activeRootBoardId}>
+                        Root · {activeRootLabel} (Top-Level Exam)
+                      </option>
                       {allExamBranchNodes
                         .filter((n) => !disallowedParentsForEditingExam.has(n.id))
                         .map((n) => (
@@ -1062,7 +1118,7 @@ export function AdminUpscTreeTab({
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-bold text-[#0F172A] dark:text-slate-200 mb-1">
-                        {examParentId === UPSC_BOARD_ID ? 'Exam Name *' : 'Sub-Exam Name *'}
+                        {examParentId === activeRootBoardId ? 'Exam Name *' : 'Sub-Exam Name *'}
                       </label>
                       <input
                         type="text"
@@ -1070,9 +1126,9 @@ export function AdminUpscTreeTab({
                         value={examTitle}
                         onChange={(e) => setExamTitle(e.target.value)}
                         placeholder={
-                          examParentId === UPSC_BOARD_ID
-                            ? 'e.g. UPSC, Banking, SSC'
-                            : 'e.g. CSE Prelims, CAPF (AC), GS Paper I'
+                          examParentId === activeRootBoardId
+                            ? 'e.g. Banking, SSC, UPSC'
+                            : 'e.g. SBI, IBPS, CSE Prelims'
                         }
                         className="w-full px-3 py-2.5 text-sm border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white rounded-xl focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
                       />
@@ -1176,7 +1232,7 @@ export function AdminUpscTreeTab({
                       className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-60"
                     >
                       {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      Save {examParentId === UPSC_BOARD_ID ? 'Exam' : 'Sub-Exam'}
+                      Save {examParentId === activeRootBoardId ? 'Exam' : 'Sub-Exam'}
                     </button>
                   </div>
                 </form>

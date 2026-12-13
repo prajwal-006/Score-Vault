@@ -2,15 +2,225 @@ import type {
   ActiveRecallGame,
   ActiveRecallGameType,
   ActiveRecallPayload,
+  ActiveRecallTreeNode,
 } from '../types/platform';
+
+export const ACTIVE_RECALL_ROOT_ID = 'active_recall_root';
+
+export const DEFAULT_ACTIVE_RECALL_TREE: ActiveRecallTreeNode[] = [
+  // Level 1: Exams
+  {
+    id: 'ar_node_banking',
+    parentId: ACTIVE_RECALL_ROOT_ID,
+    nodeType: 'exam',
+    title: 'Banking',
+    shortCode: 'BANK',
+    description: 'SBI, IBPS, RBI & RRB — Banking Awareness, Reasoning Puzzles & Speed Quant',
+    isPublished: true,
+    sortOrder: 1,
+  },
+  {
+    id: 'ar_node_ssc',
+    parentId: ACTIVE_RECALL_ROOT_ID,
+    nodeType: 'exam',
+    title: 'SSC',
+    shortCode: 'SSC',
+    description: 'CGL, CHSL, CPO & MTS — Static GK, Science, Idioms & Reasoning',
+    isPublished: true,
+    sortOrder: 2,
+  },
+  {
+    id: 'ar_node_upsc',
+    parentId: ACTIVE_RECALL_ROOT_ID,
+    nodeType: 'exam',
+    title: 'UPSC',
+    shortCode: 'UPSC',
+    description: 'Civil Services & CAPF — Polity, History, Economy & Environment',
+    isPublished: true,
+    sortOrder: 3,
+  },
+  {
+    id: 'ar_node_state_psc',
+    parentId: ACTIVE_RECALL_ROOT_ID,
+    nodeType: 'exam',
+    title: 'State PSC & CAPF',
+    shortCode: 'PSC',
+    description: 'Governance, Commissions & State PCS Chronology Recall',
+    isPublished: true,
+    sortOrder: 4,
+  },
+
+  // Level 2: Sub-Exams under Banking
+  {
+    id: 'ar_node_banking_sbi',
+    parentId: 'ar_node_banking',
+    nodeType: 'sub_exam',
+    title: 'SBI (PO & Clerk)',
+    shortCode: 'SBI',
+    description: 'State Bank of India Prelims & Mains Active Recall',
+    isPublished: true,
+    sortOrder: 1,
+  },
+  {
+    id: 'ar_node_banking_ibps',
+    parentId: 'ar_node_banking',
+    nodeType: 'sub_exam',
+    title: 'IBPS (PO & Clerk)',
+    shortCode: 'IBPS',
+    description: 'IBPS Probationary Officer & Clerical Cadre Recall',
+    isPublished: true,
+    sortOrder: 2,
+  },
+
+  // Level 3: Sections under SBI & IBPS
+  {
+    id: 'ar_sec_sbi_awareness',
+    parentId: 'ar_node_banking_sbi',
+    nodeType: 'section',
+    title: 'Banking Awareness & RBI',
+    shortCode: 'RBI',
+    description: 'Monetary policy tools, ratios, and payment rails',
+    isPublished: true,
+    sortOrder: 1,
+  },
+  {
+    id: 'ar_sec_sbi_reasoning',
+    parentId: 'ar_node_banking_sbi',
+    nodeType: 'section',
+    title: 'Reasoning Puzzles',
+    shortCode: 'REAS',
+    description: 'Floor, seating, and deduction drills',
+    isPublished: true,
+    sortOrder: 2,
+  },
+  {
+    id: 'ar_sec_ibps_quant',
+    parentId: 'ar_node_banking_ibps',
+    nodeType: 'section',
+    title: 'Quantitative Aptitude',
+    shortCode: 'QUANT',
+    description: 'Speed formulas, CI/SI & arithmetic shortcuts',
+    isPublished: true,
+    sortOrder: 1,
+  },
+
+  // Level 2 & 3: SSC -> CGL / CHSL -> Sections
+  {
+    id: 'ar_node_ssc_cgl',
+    parentId: 'ar_node_ssc',
+    nodeType: 'sub_exam',
+    title: 'SSC CGL',
+    shortCode: 'CGL',
+    description: 'Combined Graduate Level Tier-1 & Tier-2 Recall',
+    isPublished: true,
+    sortOrder: 1,
+  },
+  {
+    id: 'ar_node_ssc_chsl',
+    parentId: 'ar_node_ssc',
+    nodeType: 'sub_exam',
+    title: 'SSC CHSL',
+    shortCode: 'CHSL',
+    description: 'Combined Higher Secondary Level Static GK & Science',
+    isPublished: true,
+    sortOrder: 2,
+  },
+  {
+    id: 'ar_sec_ssc_science',
+    parentId: 'ar_node_ssc_cgl',
+    nodeType: 'section',
+    title: 'General Science & Geography',
+    shortCode: 'SCI',
+    description: 'Physics SI units, chemistry elements & Indian rivers',
+    isPublished: true,
+    sortOrder: 1,
+  },
+  {
+    id: 'ar_sec_ssc_static',
+    parentId: 'ar_node_ssc_chsl',
+    nodeType: 'section',
+    title: 'Static GK & Culture',
+    shortCode: 'GK',
+    description: 'Classical dances, awards, and heritage facts',
+    isPublished: true,
+    sortOrder: 1,
+  },
+
+  // Level 2 & 3: UPSC -> CSE -> Sections
+  {
+    id: 'ar_node_upsc_cse',
+    parentId: 'ar_node_upsc',
+    nodeType: 'sub_exam',
+    title: 'UPSC CSE Prelims',
+    shortCode: 'CSE',
+    description: 'GS Paper I high-yield conceptual active recall',
+    isPublished: true,
+    sortOrder: 1,
+  },
+  {
+    id: 'ar_sec_upsc_polity',
+    parentId: 'ar_node_upsc_cse',
+    nodeType: 'section',
+    title: 'Indian Polity & Constitution',
+    shortCode: 'POL',
+    description: 'Preamble, Articles, Schedules & Writs',
+    isPublished: true,
+    sortOrder: 1,
+  },
+  {
+    id: 'ar_sec_upsc_history',
+    parentId: 'ar_node_upsc_cse',
+    nodeType: 'section',
+    title: 'Modern History',
+    shortCode: 'HIST',
+    description: 'National movement milestones & Acts chronology',
+    isPublished: true,
+    sortOrder: 2,
+  },
+  {
+    id: 'ar_sec_upsc_econ_env',
+    parentId: 'ar_node_upsc_cse',
+    nodeType: 'section',
+    title: 'Economy & Environment',
+    shortCode: 'ECON',
+    description: 'RBI instruments, fiscal terms & Ramsar conventions',
+    isPublished: true,
+    sortOrder: 3,
+  },
+
+  // Level 2 & 3: State PSC -> CAPF & State PCS
+  {
+    id: 'ar_node_state_pcs_main',
+    parentId: 'ar_node_state_psc',
+    nodeType: 'sub_exam',
+    title: 'CAPF AC & State PCS',
+    shortCode: 'CAPF',
+    description: 'Constitutional bodies, committees & governance notes',
+    isPublished: true,
+    sortOrder: 1,
+  },
+  {
+    id: 'ar_sec_state_gov',
+    parentId: 'ar_node_state_pcs_main',
+    nodeType: 'section',
+    title: 'Governance & Commissions',
+    shortCode: 'GOV',
+    description: 'Finance Commission, Panchayati Raj & statutory bodies',
+    isPublished: true,
+    sortOrder: 1,
+  },
+];
 
 export interface ActiveRecallSeedItem {
   id: string;
   examId: string;
   examTitle: string;
+  nodeId?: string;
+  nodePathLabel?: string;
   subject: string;
   title: string;
   description: string;
+  notesSummary?: string[];
   gameType: ActiveRecallGameType;
   difficulty: 'foundation' | 'moderate' | 'advanced';
   estimatedMinutes: number;
@@ -28,22 +238,22 @@ export interface ActiveRecallExamMeta {
 
 export const ACTIVE_RECALL_EXAMS: ActiveRecallExamMeta[] = [
   {
-    examId: 'upsc',
-    examTitle: 'UPSC CSE & Services',
-    tagline: 'Polity, Modern History, Economy, Environment & Constitutional Crosswords',
-    accentLabel: 'GS + CSAT Recall',
-  },
-  {
     examId: 'banking',
-    examTitle: 'Banking & RBI (IBPS / SBI)',
-    tagline: 'Monetary Policy, Banking Ratios, Seating Puzzles & Financial Terms',
-    accentLabel: 'Quant + Banking Awareness',
+    examTitle: 'Banking',
+    tagline: 'SBI, IBPS & RBI — Banking Awareness, Reasoning Puzzles & Speed Quant',
+    accentLabel: 'SBI · IBPS · RBI',
   },
   {
     examId: 'ssc',
-    examTitle: 'SSC CGL & CHSL',
-    tagline: 'Static GK, Science Units, Geography Rivers, Idioms & Reasoning Puzzles',
-    accentLabel: 'Speed & Static GK',
+    examTitle: 'SSC',
+    tagline: 'CGL & CHSL — Static GK, Science Units, Geography & Reasoning',
+    accentLabel: 'CGL · CHSL · CPO',
+  },
+  {
+    examId: 'upsc',
+    examTitle: 'UPSC',
+    tagline: 'CSE Prelims — Polity, History, Economy & Environment',
+    accentLabel: 'GS + CSAT Recall',
   },
   {
     examId: 'state_psc',
@@ -712,9 +922,12 @@ export const SEED_ACTIVE_RECALL_GAMES: ActiveRecallGame[] = RAW_SEED_GAMES.map((
   id: item.id,
   examId: item.examId,
   examTitle: item.examTitle,
+  nodeId: item.nodeId,
+  nodePathLabel: item.nodePathLabel,
   subject: item.subject,
   title: item.title,
   description: item.description,
+  notesSummary: item.notesSummary,
   gameType: item.gameType,
   difficulty: item.difficulty,
   estimatedMinutes: item.estimatedMinutes,

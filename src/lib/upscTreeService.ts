@@ -45,7 +45,10 @@ export function subscribeToUpscTree(
         .filter(
           (node) =>
             node.parentId !== 'active_recall_vault' &&
+            node.parentId !== 'hub_buttons_root' &&
             node.sectionTag !== 'ACTIVE_RECALL' &&
+            node.sectionTag !== 'ACTIVE_RECALL_NODE' &&
+            node.sectionTag !== 'HUB_BUTTON' &&
             (includeUnpublished || node.isPublished !== false)
         )
         .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title));

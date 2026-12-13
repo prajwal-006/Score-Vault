@@ -1,10 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Brain,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
   Clock,
+  FolderTree,
+  GitBranch,
   Grid3X3,
   Layers,
   Lock,
@@ -13,7 +19,11 @@ import {
   Sparkles,
   TextCursorInput,
 } from 'lucide-react';
-import { ACTIVE_RECALL_EXAMS, SEED_ACTIVE_RECALL_GAMES } from '../../data/seedActiveRecall';
+import {
+  ACTIVE_RECALL_ROOT_ID,
+  DEFAULT_ACTIVE_RECALL_TREE,
+  SEED_ACTIVE_RECALL_GAMES,
+} from '../../data/seedActiveRecall';
 import {
   loadActiveRecallHistory,
   parseActiveRecallPayload,
@@ -25,6 +35,7 @@ import {
   inferExamCategoryFromText,
   type ActiveRecallGame,
   type ActiveRecallGameType,
+  type ActiveRecallTreeNode,
   type ExamCategory,
   type PassPurchase,
   type UpscTreeNode,
@@ -38,6 +49,10 @@ import { PuzzleGamePlayer } from './PuzzleGamePlayer';
 
 interface ActiveRecallHubProps {
   games: ActiveRecallGame[];
+  treeNodes?: ActiveRecallTreeNode[];
+  rootNodeId?: string;
+  hubTitle?: string;
+  hubSubtitle?: string;
   upscNodes?: UpscTreeNode[];
   userId?: string | null;
   profile?: UserProfile | null;
@@ -45,6 +60,8 @@ interface ActiveRecallHubProps {
   isAdmin?: boolean;
   initialExamId?: string;
   initialGameId?: string;
+  controlledPathIds?: string[];
+  onPathChange?: (pathIds: string[]) => void;
   embedded?: boolean;
   onBack?: () => void;
   onSelectExam?: (examId?: string) => void;
@@ -61,113 +78,204 @@ export const GAME_TYPE_META: Record<
     label: 'Crosswords',
     short: 'Crossword',
     icon: Grid3X3,
-    accent: 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-[#FACC15]',
+    accent: 'text-amber-700 dark:text-[#FACC15]',
   },
   puzzle: {
     label: 'Puzzles',
     short: 'Puzzle',
     icon: Puzzle,
-    accent: 'bg-indigo-100 text-indigo-900 dark:bg-indigo-500/20 dark:text-indigo-300',
+    accent: 'text-indigo-700 dark:text-indigo-300',
   },
   match_pairs: {
     label: 'Match Pairs',
     short: 'Match Pairs',
     icon: Shuffle,
-    accent: 'bg-sky-100 text-sky-900 dark:bg-sky-500/20 dark:text-sky-300',
+    accent: 'text-sky-700 dark:text-sky-300',
   },
   flashcards: {
     label: 'Flashcards',
     short: 'Flashcards',
     icon: Layers,
-    accent: 'bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300',
+    accent: 'text-emerald-700 dark:text-emerald-300',
   },
   cloze: {
     label: 'Cloze Recall',
     short: 'Cloze',
     icon: TextCursorInput,
-    accent: 'bg-violet-100 text-violet-900 dark:bg-violet-500/20 dark:text-violet-300',
+    accent: 'text-violet-700 dark:text-violet-300',
   },
 };
 
+function inferFallbackNodeId(game: ActiveRecallGame): string {
+  if (game.nodeId) return game.nodeId;
+  const exam = (game.examId || '').toLowerCase();
+  const subject = (game.subject || '').toLowerCase();
+  if (exam === 'banking') {
+    if (subject.includes('quant') || subject.includes('math')) return 'ar_sec_ibps_quant';
+    return 'ar_sec_sbi_banking_awareness';
+  }
+  if (exam === 'ssc') {
+    if (subject.includes('art') || subject.includes('culture') || subject.includes('static')) {
+      return 'ar_sec_chsl_static_gk';
+    }
+    return 'ar_sec_cgl_gs_gk';
+  }
+  if (exam === 'state_psc' || exam === 'capf') return 'ar_sec_capf_governance';
+  if (subject.includes('history') || subject.includes('freedom')) return 'ar_sec_upsc_history';
+  if (subject.includes('econ')) return 'ar_sec_upsc_economy';
+  if (subject.includes('env') || subject.includes('ecol')) return 'ar_sec_upsc_environment';
+  return 'ar_sec_upsc_polity';
+}
+
 export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
   games,
-  upscNodes = [],
+  treeNodes = [],
+  rootNodeId = ACTIVE_RECALL_ROOT_ID,
+  hubTitle = 'Active Recall',
+  hubSubtitle = 'Choose an exam to open sub-exams, topic sheets, and playable recall games.',
   userId = null,
   profile = null,
   userPasses = [],
   isAdmin = false,
   initialExamId,
   initialGameId,
+  controlledPathIds,
+  onPathChange,
   embedded = false,
   onBack,
   onSignIn,
   onUnlockPass,
   onNotify,
 }) => {
-  // Use live Firestore games when present; fall back seamlessly to starter catalog so Active Recall always works out of the box
-  const effectiveGames = useMemo(() => {
-    const published = games.filter((g) => g.isPublished);
-    return published.length > 0 ? published : SEED_ACTIVE_RECALL_GAMES;
-  }, [games]);
+  // Live Firestore Active Recall tree nodes, with built-in starter tree fallback for main root
+  const effectiveNodes = useMemo<ActiveRecallTreeNode[]>(() => {
+    const visible = treeNodes.filter((n) => isAdmin || n.isPublished !== false);
+    if (visible.length > 0) return visible;
+    if (rootNodeId === ACTIVE_RECALL_ROOT_ID) return DEFAULT_ACTIVE_RECALL_TREE;
+    return [];
+  }, [treeNodes, isAdmin, rootNodeId]);
 
-  const [selectedExamId, setSelectedExamId] = useState<string | null>(initialExamId || null);
+  const effectiveGames = useMemo<ActiveRecallGame[]>(() => {
+    const published = games.filter((g) => isAdmin || g.isPublished);
+    const source = published.length > 0 ? published : SEED_ACTIVE_RECALL_GAMES;
+    return source.map((g) => ({
+      ...g,
+      nodeId: inferFallbackNodeId(g),
+    }));
+  }, [games, isAdmin]);
+
+  const [internalPathIds, setInternalPathIds] = useState<string[]>([]);
   const [selectedGameId, setSelectedGameId] = useState<string | null>(initialGameId || null);
   const [typeFilter, setTypeFilter] = useState<ActiveRecallGameType | 'all'>('all');
+  const [notesOpen, setNotesOpen] = useState<boolean>(true);
   const [playHistory, setPlayHistory] = useState(() => loadActiveRecallHistory(userId));
 
-  const getExamAccess = (examId: string, examTitle: string) => {
-    const category = inferExamCategoryFromText(`${examId} ${examTitle}`);
+  const pathIds = controlledPathIds ?? internalPathIds;
+  const setPathIds = (next: string[]) => {
+    if (onPathChange) {
+      onPathChange(next);
+    } else {
+      setInternalPathIds(next);
+    }
+  };
+
+  // Resolve initialExamId into a top-level exam node if passed (e.g. from Progress/Deep link)
+  useEffect(() => {
+    if (!initialExamId || pathIds.length > 0) return;
+    const match = effectiveNodes.find(
+      (n) =>
+        n.parentId === rootNodeId &&
+        (n.id.toLowerCase() === initialExamId.toLowerCase() ||
+          n.id.toLowerCase() === `ar_node_${initialExamId.toLowerCase()}` ||
+          n.title.toLowerCase().includes(initialExamId.toLowerCase()))
+    );
+    if (match) {
+      setPathIds([match.id]);
+    }
+  }, [initialExamId, effectiveNodes, rootNodeId]);
+
+  // Reset selected game when root or path changes externally
+  const pathKey = pathIds.join('/');
+  useEffect(() => {
+    setTypeFilter('all');
+    setSelectedGameId(null);
+  }, [rootNodeId, pathKey]);
+
+  const nodesById = useMemo(
+    () => new Map(effectiveNodes.map((n) => [n.id, n])),
+    [effectiveNodes]
+  );
+
+  const childrenByParent = useMemo(() => {
+    const map = new Map<string, ActiveRecallTreeNode[]>();
+    effectiveNodes.forEach((n) => {
+      const list = map.get(n.parentId) || [];
+      list.push(n);
+      map.set(n.parentId, list);
+    });
+    map.forEach((list) =>
+      list.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title))
+    );
+    return map;
+  }, [effectiveNodes]);
+
+  const gamesByNodeId = useMemo(() => {
+    const map = new Map<string, ActiveRecallGame[]>();
+    effectiveGames.forEach((g) => {
+      const targetId = g.nodeId || rootNodeId;
+      const list = map.get(targetId) || [];
+      list.push(g);
+      map.set(targetId, list);
+    });
+    map.forEach((list) =>
+      list.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title))
+    );
+    return map;
+  }, [effectiveGames, rootNodeId]);
+
+  // Count all playable games nested at any depth beneath a node
+  const collectDescendantGames = (nodeId: string): ActiveRecallGame[] => {
+    const seen = new Set<string>();
+    const queue = [nodeId];
+    const collected: ActiveRecallGame[] = [];
+    while (queue.length > 0) {
+      const id = queue.shift()!;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const attached = gamesByNodeId.get(id) || [];
+      collected.push(...attached);
+      const kids = childrenByParent.get(id) || [];
+      kids.forEach((k) => queue.push(k.id));
+    }
+    return collected;
+  };
+
+  const pathNodes = useMemo(
+    () =>
+      pathIds
+        .map((id) => nodesById.get(id))
+        .filter((n): n is ActiveRecallTreeNode => Boolean(n)),
+    [pathIds, nodesById]
+  );
+
+  const currentNode = pathNodes.length > 0 ? pathNodes[pathNodes.length - 1] : null;
+  const currentParentId = currentNode ? currentNode.id : rootNodeId;
+  const childNodes = childrenByParent.get(currentParentId) || [];
+  const directGames = currentNode
+    ? gamesByNodeId.get(currentNode.id) || []
+    : gamesByNodeId.get(rootNodeId) || [];
+
+  const filteredDirectGames = useMemo(() => {
+    if (typeFilter === 'all') return directGames;
+    return directGames.filter((g) => g.gameType === typeFilter);
+  }, [directGames, typeFilter]);
+
+  const getExamAccess = (examHint: string) => {
+    const category = inferExamCategoryFromText(examHint);
     const unlocked =
       isAdmin || (Boolean(userId) && hasPassAccessForCategory(profile, userPasses, category));
     return { unlocked, category };
   };
-
-  // Build unified Exam list combining top-level curriculum exams + Active Recall exams
-  const examCatalog = useMemo(() => {
-    const byId = new Map<
-      string,
-      { examId: string; examTitle: string; tagline: string; gamesCount: number }
-    >();
-
-    ACTIVE_RECALL_EXAMS.forEach((meta) => {
-      byId.set(meta.examId, {
-        examId: meta.examId,
-        examTitle: meta.examTitle,
-        tagline: meta.tagline,
-        gamesCount: 0,
-      });
-    });
-
-    upscNodes
-      .filter((n) => n.nodeType === 'exam' && n.isPublished)
-      .forEach((node) => {
-        const key = node.id.toLowerCase();
-        if (!byId.has(key)) {
-          byId.set(key, {
-            examId: node.id,
-            examTitle: node.title,
-            tagline: node.description || `Crosswords, puzzles & recall drills for ${node.title}`,
-            gamesCount: 0,
-          });
-        }
-      });
-
-    effectiveGames.forEach((g) => {
-      const existing = byId.get(g.examId);
-      if (existing) {
-        existing.gamesCount += 1;
-      } else {
-        byId.set(g.examId, {
-          examId: g.examId,
-          examTitle: g.examTitle || g.examId.toUpperCase(),
-          tagline: `Interactive Active Recall games for ${g.examTitle || g.examId}`,
-          gamesCount: 1,
-        });
-      }
-    });
-
-    return Array.from(byId.values());
-  }, [effectiveGames, upscNodes]);
 
   const activeGame = useMemo(
     () => (selectedGameId ? effectiveGames.find((g) => g.id === selectedGameId) || null : null),
@@ -188,16 +296,6 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     return map;
   }, [playHistory]);
 
-  const gamesForSelectedExam = useMemo(() => {
-    const list = selectedExamId
-      ? effectiveGames.filter(
-          (g) => g.examId.toLowerCase() === selectedExamId.toLowerCase()
-        )
-      : effectiveGames;
-    if (typeFilter === 'all') return list;
-    return list.filter((g) => g.gameType === typeFilter);
-  }, [effectiveGames, selectedExamId, typeFilter]);
-
   const handleCompleteGame = (
     game: ActiveRecallGame,
     stats: { scorePct: number; correctCount: number; totalCount: number; durationSeconds: number }
@@ -217,46 +315,157 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     onNotify?.(`Saved ${game.title}: ${stats.scorePct}% recall accuracy!`, 'success');
   };
 
-  // SCREEN C: Playing a specific Active Recall Game (strictly requires paid access for the exam)
-  if (
-    activeGame &&
-    activePayload &&
-    getExamAccess(activeGame.examId, activeGame.examTitle).unlocked
-  ) {
+  const enterChildNode = (nodeId: string) => {
+    setSelectedGameId(null);
+    setPathIds([...pathIds, nodeId]);
+  };
+
+  const jumpToPathIndex = (index: number) => {
+    setSelectedGameId(null);
+    if (index < 0) {
+      setPathIds([]);
+    } else {
+      setPathIds(pathIds.slice(0, index + 1));
+    }
+  };
+
+  // ============================================================================
+  // SCREEN: GAME PLAYER (Active Recall Sheet Notes + Interactive Game)
+  // ============================================================================
+  if (activeGame && activePayload) {
+    const rootExamTitle = pathNodes[0]?.title || activeGame.examTitle || activeGame.examId;
+    const { unlocked, category } = getExamAccess(`${activeGame.examId} ${rootExamTitle}`);
+
+    if (!unlocked) {
+      return (
+        <div className={`${embedded ? '' : 'max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8'} space-y-6`}>
+          <button
+            type="button"
+            onClick={() => setSelectedGameId(null)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] cursor-pointer whitespace-nowrap"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Back to {currentNode?.title || rootExamTitle}
+          </button>
+
+          <div className="rounded-3xl border border-amber-300 dark:border-[#FACC15]/40 bg-white dark:bg-slate-900 p-8 sm:p-10 text-center space-y-5 shadow-sm">
+            <div className="w-14 h-14 rounded-2xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center mx-auto">
+              <Lock className="w-6 h-6" />
+            </div>
+            <div className="space-y-2 max-w-lg mx-auto">
+              <p className="text-xs font-bold text-amber-700 dark:text-[#FACC15]">
+                Paid Course Feature · {EXAM_CATEGORY_LABELS[category]}
+              </p>
+              <h2 className="font-display text-2xl font-extrabold text-[#0F172A] dark:text-white">
+                Unlock {activeGame.title}
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                Play interactive Crosswords, Logic Puzzles, Match Pairs, Flashcards, and Cloze notes
+                with your{' '}
+                <strong className="text-[#0F172A] dark:text-white">
+                  {EXAM_CATEGORY_LABELS[category]} Pass
+                </strong>
+                .
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+              {!userId ? (
+                <button
+                  type="button"
+                  onClick={() => onSignIn?.()}
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-sm font-extrabold cursor-pointer whitespace-nowrap"
+                >
+                  Sign In to Enroll
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onUnlockPass?.(category)}
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-sm font-extrabold cursor-pointer whitespace-nowrap"
+                >
+                  <Lock className="w-4 h-4" />
+                  Unlock {EXAM_CATEGORY_LABELS[category]} Pass
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     const meta = GAME_TYPE_META[activeGame.gameType];
     const Icon = meta.icon;
+    const notesList = Array.isArray(activeGame.notesSummary) ? activeGame.notesSummary.filter(Boolean) : [];
+
     return (
       <div className={`${embedded ? '' : 'max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8'} space-y-6`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => setSelectedGameId(null)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] cursor-pointer whitespace-nowrap"
           >
             <ArrowLeft className="w-4 h-4" />
-            Back to {activeGame.examTitle} Games
+            Back to {currentNode?.title || activeGame.examTitle}
           </button>
 
-          <div className="flex items-center gap-2">
-            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold ${meta.accent}`}>
+          <div className="flex items-center gap-2 text-xs font-mono text-slate-500 dark:text-slate-400">
+            <span className={`inline-flex items-center gap-1.5 font-bold ${meta.accent}`}>
               <Icon className="w-3.5 h-3.5" />
               {meta.short}
             </span>
-            <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 capitalize">
-              {activeGame.difficulty}
-            </span>
+            <span aria-hidden="true">·</span>
+            <span className="capitalize">{activeGame.difficulty}</span>
+            <span aria-hidden="true">·</span>
+            <span>{activeGame.estimatedMinutes}m</span>
           </div>
         </div>
 
         <div className="space-y-1">
-          <p className="text-xs font-bold text-[#CA8A04] dark:text-[#FACC15]">
-            {activeGame.examTitle} · {activeGame.subject}
+          <p className="text-xs font-semibold text-[#CA8A04] dark:text-[#FACC15]">
+            {pathNodes.length > 0
+              ? pathNodes.map((n) => n.title).join(' · ')
+              : `${activeGame.examTitle} · ${activeGame.subject}`}
           </p>
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0F172A] dark:text-white">
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0F172A] dark:text-white text-balance">
             {activeGame.title}
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400">{activeGame.description}</p>
         </div>
+
+        {/* Collapsible Study Notes / Active Recall Sheet above Game */}
+        {notesList.length > 0 && (
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setNotesOpen((v) => !v)}
+              className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2 text-xs font-bold text-[#0F172A] dark:text-white">
+                <BookOpen className="w-4 h-4 text-[#CA8A04] dark:text-[#FACC15]" />
+                Quick Revision Notes ({notesList.length} Key Points)
+              </span>
+              {notesOpen ? (
+                <ChevronUp className="w-4 h-4 text-slate-400" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-400" />
+              )}
+            </button>
+            {notesOpen && (
+              <ul className="px-5 pb-4 pt-1 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                {notesList.map((note, idx) => (
+                  <li key={idx} className="flex items-start gap-2.5 leading-relaxed">
+                    <span className="font-mono text-[11px] font-bold text-[#CA8A04] dark:text-[#FACC15] pt-0.5 shrink-0">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <span>{note}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {activePayload.kind === 'crossword' && (
           <CrosswordGamePlayer
@@ -293,162 +502,265 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     );
   }
 
-  const currentExamMeta = selectedExamId
-    ? examCatalog.find((e) => e.examId.toLowerCase() === selectedExamId.toLowerCase())
-    : null;
+  // ============================================================================
+  // SCREEN: MULTI-LEVEL HIERARCHY BROWSER (Exam -> Sub-Exam -> Sections -> Games)
+  // ============================================================================
+  const rootDescendantCount = collectDescendantGames(currentParentId).length;
+  const levelLabel = !currentNode
+    ? 'Select Exam'
+    : currentNode.nodeType === 'exam'
+    ? 'Select Sub-Exam'
+    : childNodes.length > 0 && directGames.length === 0
+    ? 'Select Section'
+    : currentNode.title;
 
-  // SCREEN B: Games inside a specific Exam (or Paid Course Gate if user has not purchased this exam's pass)
-  if (selectedExamId) {
-    const resolvedTitle = currentExamMeta?.examTitle || selectedExamId.toUpperCase();
-    const { unlocked: selectedExamUnlocked, category: selectedCategory } = getExamAccess(
-      selectedExamId,
-      resolvedTitle
-    );
+  const nodeIcon = (nodeType: ActiveRecallTreeNode['nodeType']) => {
+    if (nodeType === 'exam') return Brain;
+    if (nodeType === 'sub_exam') return GitBranch;
+    return FolderTree;
+  };
 
-    if (!selectedExamUnlocked) {
-      return (
-        <div className={`${embedded ? '' : 'max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8'} space-y-6`}>
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedGameId(null);
-              setSelectedExamId(null);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            All Active Recall Exams
-          </button>
-
-          <div className="rounded-3xl border border-amber-300 dark:border-[#FACC15]/40 bg-white dark:bg-slate-900 p-8 sm:p-10 text-center space-y-5 shadow-sm">
-            <div className="w-14 h-14 rounded-2xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center mx-auto">
-              <Lock className="w-6 h-6" />
-            </div>
-            <div className="space-y-2 max-w-lg mx-auto">
-              <p className="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-[#FACC15]">
-                Paid Course Feature · {EXAM_CATEGORY_LABELS[selectedCategory]}
-              </p>
-              <h2 className="font-display text-2xl font-extrabold text-[#0F172A] dark:text-white">
-                Unlock {resolvedTitle} Active Recall
-              </h2>
-              <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                {gamesForSelectedExam.length} interactive Crosswords, Logic Puzzles, Match Pairs,
-                Flashcards &amp; Cloze drills are included with the{' '}
-                <strong className="text-[#0F172A] dark:text-white">
-                  {EXAM_CATEGORY_LABELS[selectedCategory]} Pass
-                </strong>
-                .
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-              {!userId ? (
+  return (
+    <div className={`${embedded ? '' : 'max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8'} space-y-7`}>
+      {/* Internal Breadcrumb (shown when standalone OR when drilled inside Active Recall) */}
+      {(!embedded || pathNodes.length > 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200/80 dark:border-slate-800">
+          <nav aria-label="Active Recall hierarchy" className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm font-medium">
+            {!embedded && onBack && (
+              <>
                 <button
                   type="button"
-                  onClick={() => onSignIn?.()}
-                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-sm font-extrabold cursor-pointer"
+                  onClick={onBack}
+                  className="text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  Sign In to Enroll
-                  <ArrowRight className="w-4 h-4" />
+                  Back
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onUnlockPass?.(selectedCategory)}
-                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-sm font-extrabold cursor-pointer"
-                >
-                  <Lock className="w-4 h-4" />
-                  Unlock {EXAM_CATEGORY_LABELS[selectedCategory]} Pass
-                </button>
-              )}
-            </div>
-          </div>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => jumpToPathIndex(-1)}
+              className={`transition-colors cursor-pointer whitespace-nowrap ${
+                pathNodes.length === 0
+                  ? 'text-[#0F172A] dark:text-white font-bold'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
+              }`}
+            >
+              {hubTitle}
+            </button>
+            {pathNodes.map((node, idx) => {
+              const isCurrent = idx === pathNodes.length - 1;
+              return (
+                <span key={node.id} className="inline-flex items-center gap-1.5">
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  {isCurrent ? (
+                    <span className="text-[#0F172A] dark:text-white font-bold whitespace-nowrap">
+                      {node.title}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => jumpToPathIndex(idx)}
+                      className="text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      {node.title}
+                    </button>
+                  )}
+                </span>
+              );
+            })}
+          </nav>
+
+          {pathNodes.length > 0 && (
+            <button
+              type="button"
+              onClick={() => jumpToPathIndex(pathNodes.length - 2)}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Previous Level
+            </button>
+          )}
         </div>
-      );
-    }
+      )}
 
-    return (
-      <div className={`${embedded ? '' : 'max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8'} space-y-6`}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedExamId(null);
-              setTypeFilter('all');
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            All Active Recall Exams
-          </button>
-
-          <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
-            {gamesForSelectedExam.length} {gamesForSelectedExam.length === 1 ? 'game' : 'games'}
-          </span>
-        </div>
-
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
         <div className="space-y-1">
-          <p className="text-xs font-bold uppercase tracking-wider text-[#CA8A04] dark:text-[#FACC15]">
-            Active Recall Arena
-          </p>
-          <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0F172A] dark:text-white">
-            {resolvedTitle}
+          {currentNode && (
+            <p className="text-xs font-semibold text-amber-700 dark:text-[#FACC15]">
+              {pathNodes.map((n) => n.title).join(' · ')}
+            </p>
+          )}
+          <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#0F172A] dark:text-white text-balance">
+            {currentNode ? levelLabel : hubTitle}
           </h2>
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            {currentExamMeta?.tagline || 'Play interactive crosswords, puzzles, flashcards, and recall games.'}
+            {currentNode?.description || hubSubtitle}
           </p>
         </div>
+        <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+          {childNodes.length > 0
+            ? `${childNodes.length} ${
+                !currentNode
+                  ? childNodes.length === 1
+                    ? 'Exam'
+                    : 'Exams'
+                  : childNodes.length === 1
+                  ? 'Folder'
+                  : 'Folders'
+              } · `
+            : ''}
+          {rootDescendantCount} {rootDescendantCount === 1 ? 'Game' : 'Games'}
+        </span>
+      </div>
 
-        {/* Game Type Filter Pills */}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setTypeFilter('all')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
-              typeFilter === 'all'
-                ? 'bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A]'
-                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'
-            }`}
-          >
-            All Formats
-          </button>
-          {(Object.keys(GAME_TYPE_META) as ActiveRecallGameType[]).map((type) => {
-            const meta = GAME_TYPE_META[type];
-            const Icon = meta.icon;
-            const active = typeFilter === type;
+      {/* 1. Child Level Cards (Exams -> Sub-Exams -> Sections -> Nested Topics) */}
+      {childNodes.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          {childNodes.map((node, idx) => {
+            const kids = childrenByParent.get(node.id) || [];
+            const nestedGames = collectDescendantGames(node.id);
+            const Icon = nodeIcon(node.nodeType);
+            const rootExamHint = pathNodes[0]?.title || node.title;
+            const { unlocked } = getExamAccess(`${node.id} ${rootExamHint}`);
+            const indexLabel = String(idx + 1).padStart(2, '0');
+            const formatsPresent = Array.from(new Set(nestedGames.map((g) => g.gameType)))
+              .slice(0, 3)
+              .map((t) => GAME_TYPE_META[t].short)
+              .join(' · ');
+
             return (
               <button
-                key={type}
+                key={node.id}
                 type="button"
-                onClick={() => setTypeFilter(type)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
-                  active
-                    ? 'bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A]'
-                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-[#EAB308]'
-                }`}
+                onClick={() => enterChildNode(node.id)}
+                className="group text-left rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15] bg-white dark:bg-slate-900 p-6 transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.99] hover:shadow-md flex flex-col justify-between gap-5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
               >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{meta.label}</span>
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="w-11 h-11 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0">
+                      <Icon className="w-5 h-5" />
+                    </div>
+                    <span className="text-xs font-mono tabular-nums font-semibold text-slate-400">
+                      {node.shortCode ? `${node.shortCode} · ${indexLabel}` : indexLabel}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1">
+                    <h3 className="font-display text-xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors">
+                      {node.title}
+                    </h3>
+                    {node.description && (
+                      <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
+                        {node.description}
+                      </p>
+                    )}
+                  </div>
+
+                  {formatsPresent && (
+                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                      {formatsPresent}
+                    </p>
+                  )}
+                </div>
+
+                <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    {kids.length > 0 && (
+                      <>
+                        <span>
+                          {kids.length}{' '}
+                          {node.nodeType === 'exam'
+                            ? kids.length === 1
+                              ? 'Sub-Exam'
+                              : 'Sub-Exams'
+                            : kids.length === 1
+                            ? 'Section'
+                            : 'Sections'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                      </>
+                    )}
+                    <span>
+                      {nestedGames.length} {nestedGames.length === 1 ? 'Game' : 'Games'}
+                    </span>
+                    {!unlocked && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-amber-700 dark:text-[#FACC15] font-semibold">Pass</span>
+                      </>
+                    )}
+                  </div>
+
+                  <span className="w-8 h-8 rounded-lg bg-[#FEF9C3] group-hover:bg-[#FACC15] text-[#0F172A] flex items-center justify-center shrink-0 transition-colors">
+                    <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+                  </span>
+                </div>
               </button>
             );
           })}
         </div>
+      )}
 
-        {gamesForSelectedExam.length === 0 ? (
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
-            <Brain className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
-            <p className="text-sm font-bold text-[#0F172A] dark:text-white">
-              No games in this format yet for {currentExamMeta?.examTitle || selectedExamId}
-            </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Try switching to &ldquo;All Formats&rdquo; or ask an admin to generate one with the Active Recall Bot.
-            </p>
+      {/* 2. Playable Active Recall Notes / Games attached at this Level */}
+      {directGames.length > 0 && (
+        <div className="space-y-4">
+          {childNodes.length > 0 && (
+            <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 pt-2">
+              Recall Games in {currentNode?.title || hubTitle}
+            </h3>
+          )}
+
+          {/* Clean Game Format Filter Bar */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            <button
+              type="button"
+              onClick={() => setTypeFilter('all')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                typeFilter === 'all'
+                  ? 'bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A]'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15]'
+              }`}
+            >
+              All ({directGames.length})
+            </button>
+            {(Object.keys(GAME_TYPE_META) as ActiveRecallGameType[]).map((type) => {
+              const count = directGames.filter((g) => g.gameType === type).length;
+              if (count === 0) return null;
+              const meta = GAME_TYPE_META[type];
+              const Icon = meta.icon;
+              const active = typeFilter === type;
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => setTypeFilter(type)}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A]'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-[#EAB308]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{meta.label}</span>
+                  <span className="font-mono opacity-75">{count}</span>
+                </button>
+              );
+            })}
           </div>
-        ) : (
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {gamesForSelectedExam.map((game) => {
+            {filteredDirectGames.map((game) => {
               const meta = GAME_TYPE_META[game.gameType];
               const Icon = meta.icon;
               const bestScore = bestScoreByGameId.get(game.id);
+              const hasNotes = Array.isArray(game.notesSummary) && game.notesSummary.length > 0;
+              const { unlocked } = getExamAccess(
+                `${game.examId} ${pathNodes[0]?.title || game.examTitle}`
+              );
+
               return (
                 <button
                   key={game.id}
@@ -457,27 +769,28 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
                   className="group text-left rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15] bg-white dark:bg-slate-900 p-5 transition-all hover:-translate-y-0.5 hover:shadow-md flex flex-col justify-between gap-4 cursor-pointer"
                 >
                   <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold ${meta.accent}`}>
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className={`inline-flex items-center gap-1.5 font-bold ${meta.accent}`}>
                         <Icon className="w-3.5 h-3.5" />
                         {meta.short}
                       </span>
                       {bestScore !== undefined ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                        <span className="inline-flex items-center gap-1 font-mono font-bold text-emerald-600 dark:text-emerald-400">
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          Best {bestScore}%
+                          {bestScore}%
                         </span>
                       ) : game.createdByBot ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-[#FACC15]">
+                        <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-[#FACC15]">
                           <Sparkles className="w-3 h-3" />
-                          AI Crafted
+                          Gemini AI
                         </span>
                       ) : null}
                     </div>
 
                     <div className="space-y-1">
-                      <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wide">
+                      <p className="text-[11px] font-semibold text-slate-400">
                         {game.subject}
+                        {hasNotes ? ` · ${game.notesSummary!.length} Notes` : ''}
                       </p>
                       <h3 className="font-display text-lg font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors">
                         {game.title}
@@ -489,125 +802,41 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
                   </div>
 
                   <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
-                    <span className="inline-flex items-center gap-1 font-mono">
+                    <span className="inline-flex items-center gap-1 font-mono capitalize">
                       <Clock className="w-3.5 h-3.5" />
                       {game.estimatedMinutes}m · {game.difficulty}
                     </span>
                     <span className="inline-flex items-center gap-1 font-bold text-[#0F172A] dark:text-[#FACC15]">
-                      Play <ArrowRight className="w-3.5 h-3.5" />
+                      {unlocked ? (
+                        <>
+                          Play <ArrowRight className="w-3.5 h-3.5" />
+                        </>
+                      ) : (
+                        <>
+                          Unlock <Lock className="w-3.5 h-3.5" />
+                        </>
+                      )}
                     </span>
                   </div>
                 </button>
               );
             })}
           </div>
-        )}
-      </div>
-    );
-  }
-
-  // SCREEN A: Multi-Exam Active Recall Selection Grid
-  return (
-    <div className={`${embedded ? '' : 'max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8'} space-y-6`}>
-      {!embedded && (
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-          <div className="space-y-1">
-            {onBack && (
-              <button
-                type="button"
-                onClick={onBack}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-[#0F172A] dark:hover:text-[#FACC15] mb-1 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Back
-              </button>
-            )}
-            <p className="text-xs font-bold uppercase tracking-wider text-[#CA8A04] dark:text-[#FACC15]">
-              Interactive Active Recall Arena
-            </p>
-            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0F172A] dark:text-white">
-              Choose an Exam for Active Recall
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              Crosswords, Chronology &amp; Logic Puzzles, Match Pairs, Flashcards, and Cloze drills across exams.
-            </p>
-          </div>
-          <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
-            {effectiveGames.length} playable games ready
-          </span>
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-        {examCatalog.map((exam, idx) => {
-          const examGames = effectiveGames.filter(
-            (g) => g.examId.toLowerCase() === exam.examId.toLowerCase()
-          );
-          const gameTypesPresent = Array.from(new Set(examGames.map((g) => g.gameType)));
-          const { unlocked } = getExamAccess(exam.examId, exam.examTitle);
-          return (
-            <button
-              key={exam.examId}
-              type="button"
-              onClick={() => setSelectedExamId(exam.examId)}
-              className="group text-left rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15] bg-white dark:bg-slate-900 p-6 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md flex flex-col justify-between gap-5 cursor-pointer"
-            >
-              <div className="space-y-3.5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="w-11 h-11 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0">
-                    {unlocked ? <Brain className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
-                  </div>
-                  <span
-                    className={`text-xs font-mono font-bold ${
-                      unlocked
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-amber-700 dark:text-[#FACC15]'
-                    }`}
-                  >
-                    {unlocked ? `Unlocked · ${String(idx + 1).padStart(2, '0')}` : 'Paid Course'}
-                  </span>
-                </div>
-
-                <div className="space-y-1">
-                  <h3 className="font-display text-xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors">
-                    {exam.examTitle}
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
-                    {exam.tagline}
-                  </p>
-                </div>
-
-                {gameTypesPresent.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {gameTypesPresent.slice(0, 4).map((t) => (
-                      <span
-                        key={t}
-                        className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300"
-                      >
-                        {GAME_TYPE_META[t].short}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-                <span className="text-xs font-mono text-slate-500">
-                  {examGames.length} {examGames.length === 1 ? 'Game' : 'Games'} ·{' '}
-                  {unlocked ? 'Ready' : 'Course Pass'}
-                </span>
-                <span className="w-8 h-8 rounded-lg bg-[#FEF9C3] group-hover:bg-[#FACC15] text-[#0F172A] flex items-center justify-center shrink-0 transition-colors">
-                  {unlocked ? (
-                    <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
-                  ) : (
-                    <Lock className="w-4 h-4" />
-                  )}
-                </span>
-              </div>
-            </button>
-          );
-        })}
-      </div>
+      {/* Empty State */}
+      {childNodes.length === 0 && directGames.length === 0 && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
+          <Brain className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
+          <p className="text-sm font-bold text-[#0F172A] dark:text-white">
+            No recall sheets added under {currentNode?.title || hubTitle} yet
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Admins can create sub-exams, sections, and Gemini AI game sheets inside the Active Recall Studio.
+          </p>
+        </div>
+      )}
     </div>
   );
 };

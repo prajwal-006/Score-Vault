@@ -1027,13 +1027,60 @@ export type ActiveRecallPayload =
   | FlashcardsPayload
   | ClozePayload;
 
+export type HubButtonTargetType = 'active_recall' | 'test_series' | 'custom_tree' | 'route';
+export type HubButtonIconKey =
+  | 'brain'
+  | 'target'
+  | 'layers'
+  | 'book'
+  | 'sparkles'
+  | 'trophy'
+  | 'award'
+  | 'compass'
+  | 'calendar'
+  | 'zap';
+
+export interface HubButtonConfig {
+  id: string;
+  title: string;
+  subtitle: string;
+  badgeText?: string;
+  iconKey: HubButtonIconKey;
+  targetType: HubButtonTargetType;
+  targetRoute?: 'passes' | 'planner' | 'progress' | 'revision' | 'refer' | 'faq';
+  treeMode?: 'test_series' | 'active_recall';
+  rootNodeId?: string;
+  isPublished: boolean;
+  sortOrder: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type ActiveRecallNodeType = 'exam' | 'sub_exam' | 'section';
+
+export interface ActiveRecallTreeNode {
+  id: string;
+  parentId: string;
+  nodeType: ActiveRecallNodeType;
+  title: string;
+  shortCode?: string;
+  description?: string;
+  isPublished: boolean;
+  sortOrder: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
 export interface ActiveRecallGame {
   id: string;
   examId: string;
   examTitle: string;
+  nodeId?: string;
+  nodePathLabel?: string;
   subject: string;
   title: string;
   description: string;
+  notesSummary?: string[];
   gameType: ActiveRecallGameType;
   difficulty: ActiveRecallDifficulty;
   estimatedMinutes: number;
