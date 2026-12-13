@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
+import { motion } from 'motion/react';
 import {
   ArrowLeft,
   ChevronDown,
@@ -14,6 +15,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { TAB_SPRING, TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
 import { NotificationBellMenu } from './NotificationBellMenu';
 import { getEffectiveUsername } from '../lib/officialIdentity';
 import {
@@ -120,12 +122,18 @@ export function Navbar({
   const hasCourseAccess =
     isAdmin || (Boolean(user) && getActivePassScopes(profile, userPasses).hasAnyActive);
 
-  // Minimal Top Tabs: Exams, Passes (until course purchased), and Admin (admins only)
+  // Minimal Top Tabs: Exams, Pricing/Passes, and Admin (admins only)
   // Learner study tabs live cleanly inside the Left Slide-Bar
   const navItems: { id: AppRoute['view']; label: string; target: AppRoute; count?: number }[] = [
     { id: 'home', label: 'Exams', target: { view: 'home' } },
-    ...(!hasCourseAccess && passesEnabled
-      ? [{ id: 'passes' as const, label: 'Passes', target: { view: 'passes' as const } }]
+    ...(passesEnabled
+      ? [
+          {
+            id: 'passes' as const,
+            label: 'Store',
+            target: { view: 'passes' as const },
+          },
+        ]
       : []),
   ];
 
@@ -201,44 +209,54 @@ export function Navbar({
             </button>
           </div>
 
-          {/* Zone 2: Dead-Center Desktop Primary Navigation Links */}
-          <nav
-            aria-label="Primary navigation"
-            className="hidden lg:flex items-center justify-center justify-self-center gap-6 xl:gap-7 text-sm font-medium text-slate-600 dark:text-slate-400"
-          >
-            {navItems.map((item) => {
-              const isActive =
-                route.view === item.id ||
-                (item.id === 'home' &&
-                  (route.view === 'exam' || route.view === 'analysis' || route.view === 'blitz'));
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onNavigate(item.target)}
-                  className={`relative h-16 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    isActive
-                      ? 'text-slate-950 dark:text-white font-bold'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  {item.count !== undefined && (
-                    <span className="font-mono text-[11px] font-bold text-[#B45309] dark:text-[#FACC15] tabular-nums">
-                      ({item.count > 9 ? '9+' : item.count})
-                    </span>
-                  )}
-                  {isActive && (
-                    <span className="absolute inset-x-0 bottom-0 h-[3px] rounded-t-full bg-[#EAB308] transition-opacity duration-150" />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+          {/* Zone 2: Dead-Center Desktop Navigation Pill — Shown ONLY for Admin & Owner (for switching to/from Admin Panel) */}
+          {isAdmin ? (
+            <nav
+              aria-label="Admin & Owner quick navigation"
+              className="hidden lg:flex items-center justify-center justify-self-center gap-1.5 p-1 rounded-full bg-slate-100/90 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-sm font-medium"
+            >
+              {navItems.map((item) => {
+                const isActive =
+                  route.view === item.id ||
+                  (item.id === 'home' &&
+                    (route.view === 'exam' || route.view === 'analysis' || route.view === 'blitz'));
+                return (
+                  <motion.button
+                    key={item.id}
+                    type="button"
+                    whileHover={TACTILE_HOVER}
+                    whileTap={TACTILE_TAP}
+                    onClick={() => onNavigate(item.target)}
+                    className={`relative h-9 px-4 rounded-full inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      isActive
+                        ? 'text-[#0F172A] dark:text-[#0F172A] font-extrabold'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white font-semibold'
+                    }`}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="navbar-active-tab"
+                        transition={TAB_SPRING}
+                        className="absolute inset-0 rounded-full bg-[#FACC15] shadow-xs"
+                      />
+                    )}
+                    <span className="relative z-10">{item.label}</span>
+                    {item.count !== undefined && (
+                      <span className="relative z-10 font-mono text-[11px] font-bold text-[#B45309] dark:text-[#0F172A] tabular-nums">
+                        ({item.count > 9 ? '9+' : item.count})
+                      </span>
+                    )}
+                  </motion.button>
+                );
+              })}
+            </nav>
+          ) : (
+            <div className="hidden lg:block" aria-hidden="true" />
+          )}
 
           {/* Zone 3: Symmetrical Utility Buttons + Always-Visible @username Account Menu */}
           <div className="flex items-center justify-end justify-self-end gap-2 shrink-0" ref={menuRef}>
-            {route.view === 'admin' && (
+            {Boolean(user) && (
               <NotificationBellMenu
                 userId={user?.uid}
                 userEmail={user?.email}
@@ -246,6 +264,7 @@ export function Navbar({
                 userPasses={userPasses}
                 notifications={notifications}
                 isAdmin={isAdmin}
+                onNavigateRoute={onNavigate}
                 onNavigatePath={(path) => {
                   if (onNavigatePath) {
                     onNavigatePath(path);

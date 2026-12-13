@@ -4,7 +4,8 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
+  const isProd = mode === 'production';
   return {
     plugins: [
       react(),
@@ -19,8 +20,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -31,7 +32,7 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     optimizeDeps: {
@@ -51,9 +52,21 @@ export default defineConfig(() => {
       ],
     },
     build: {
+      sourcemap: false,
+      minify: 'oxc',
       chunkSizeWarningLimit: 700,
-      rollupOptions: {
+      rolldownOptions: {
         output: {
+          ...(isProd
+            ? {
+                minify: {
+                  compress: {
+                    dropConsole: true,
+                    dropDebugger: true,
+                  },
+                },
+              }
+            : {}),
           manualChunks(id) {
             if (!id.includes('node_modules')) return undefined;
             if (id.includes('/firebase/') || id.includes('/@firebase/')) return 'vendor-firebase';

@@ -1,26 +1,25 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   BellRing,
   Brain,
   Calendar,
   CheckCircle2,
   ChevronRight,
   Crown,
-  Gift,
   GitBranch,
   Layers,
   LayoutDashboard,
+  MapPin,
   Megaphone,
   MessageCircle,
   Palette,
   Search,
   ShieldCheck,
-  Sliders,
   Sparkles,
   Tag,
   Ticket,
-  Trophy,
   Users,
   X,
   XCircle,
@@ -41,6 +40,7 @@ import {
   MockTest,
   PassPlan,
   PassPurchase,
+  PricingPlan,
   ReferralRecord,
   SiteSettings,
   Subject,
@@ -53,19 +53,15 @@ import { AdminActiveRecallTab } from './admin/AdminActiveRecallTab';
 import { AdminAiArchitectTab } from './admin/AdminAiArchitectTab';
 import { AdminAppearanceTab } from './admin/AdminAppearanceTab';
 import { AdminBannersTab } from './admin/AdminBannersTab';
+import { AdminCalendarScheduleTab } from './admin/AdminCalendarScheduleTab';
 import { AdminCommentsTab } from './admin/AdminCommentsTab';
 import { AdminCouponsTab } from './admin/AdminCouponsTab';
-import { AdminCurriculumTab } from './admin/AdminCurriculumTab';
-import { AdminGamificationTab } from './admin/AdminGamificationTab';
 import { AdminHierarchyTab } from './admin/AdminHierarchyTab';
-import { AdminHubButtonsTab } from './admin/AdminHubButtonsTab';
+import { AdminLocationsTab } from './admin/AdminLocationsTab';
 import { AdminOverviewTab } from './admin/AdminOverviewTab';
 import { AdminPassPlansTab } from './admin/AdminPassPlansTab';
 import { AdminPushNotificationsTab } from './admin/AdminPushNotificationsTab';
 import { AdminQuestionBankTab } from './admin/AdminQuestionBankTab';
-import { AdminCalendarScheduleTab } from './admin/AdminCalendarScheduleTab';
-import { AdminQuestionFactoryTab } from './admin/AdminQuestionFactoryTab';
-import { AdminReferralsTab } from './admin/AdminReferralsTab';
 import { AdminUpscTreeTab } from './admin/AdminUpscTreeTab';
 import { AdminUsersTab } from './admin/AdminUsersTab';
 
@@ -74,6 +70,8 @@ export type AdminTabId =
   | 'hub_buttons'
   | 'upsc_tree'
   | 'active_recall'
+  | 'active_recall_create'
+  | 'active_recall_tree'
   | 'test_calendar'
   | 'ai_architect'
   | 'curriculum'
@@ -86,16 +84,16 @@ export type AdminTabId =
   | 'banners'
   | 'comments'
   | 'users'
+  | 'locations'
   | 'hierarchy'
-  | 'gamification'
   | 'appearance';
 
 type AdminWorkspaceId =
   | 'overview'
-  | 'catalog'
-  | 'monetization'
-  | 'people'
-  | 'settings';
+  | 'test_series'
+  | 'active_recall_panel'
+  | 'passes_store'
+  | 'students_site';
 
 interface ToastMessage {
   id: number;
@@ -108,6 +106,7 @@ interface AdminControlPanelProps {
   initialTab?: AdminTabId;
   siteSettings: SiteSettings;
   passPlans: PassPlan[];
+  pricingPlans?: PricingPlan[];
   coupons: CouponCode[];
   referrals: ReferralRecord[];
   banners: BroadcastBanner[];
@@ -135,6 +134,7 @@ interface SubTabDef {
   id: AdminTabId;
   label: string;
   shortLabel: string;
+  whereItShows: string;
   plainSummary: string;
   icon: typeof LayoutDashboard;
   requiredPerms: AdminPermission[];
@@ -150,204 +150,223 @@ interface WorkspaceDef {
   tabs: SubTabDef[];
 }
 
+function normalizeInitialTab(tab?: AdminTabId): AdminTabId | undefined {
+  if (!tab) return undefined;
+  if (tab === 'active_recall_create' || tab === 'active_recall_tree' || tab === 'hub_buttons') {
+    return 'active_recall';
+  }
+  if (tab === 'curriculum' || tab === 'ai_factory') {
+    return 'upsc_tree';
+  }
+  if (tab === 'referrals') {
+    return 'plans';
+  }
+  return tab;
+}
+
 const ADMIN_WORKSPACES: WorkspaceDef[] = [
   {
     id: 'overview',
-    title: 'Home & Stats',
-    subtitle: 'Students, tests & earnings',
+    title: 'Home Tree',
+    subtitle: 'Pick a branch to manage',
     icon: LayoutDashboard,
     tabs: [
       {
         id: 'overview',
-        label: 'Website Summary',
-        shortLabel: 'Summary',
+        label: 'Control Tree & Summary',
+        shortLabel: 'Home Tree',
+        whereItShows: 'Overview of your entire ScoreVault site',
         plainSummary:
-          'See how many students joined, how many tests were completed, and your total pass earnings.',
+          'Pick a branch below to open the exact control you need — no hunting through menus.',
         icon: LayoutDashboard,
         requiredPerms: ['view_overview'],
-        keywords: 'dashboard metrics stats revenue summary home',
+        keywords: 'home tree overview stats revenue students quick actions',
       },
     ],
   },
   {
-    id: 'catalog',
-    title: 'Exams & Tests',
-    subtitle: 'Add, edit & change order',
+    id: 'test_series',
+    title: 'Test Series',
+    subtitle: 'Exam tree, AI builder & calendar',
     icon: Layers,
     tabs: [
       {
-        id: 'hub_buttons',
-        label: 'Page 2 Buttons',
-        shortLabel: 'Page 2 Buttons',
-        plainSummary:
-          'Control Active Recall, Test Series, and add new buttons shown on Page 2. Every button takes students to its dedicated next page.',
-        icon: Sliders,
-        requiredPerms: ['manage_curriculum', 'manage_appearance'],
-        keywords: 'page 2 hub buttons active recall test series custom button order add edit',
-      },
-      {
         id: 'upsc_tree',
-        label: 'Exam Tree & Order',
-        shortLabel: 'Exam Tree & Order',
+        label: 'Exam Tree',
+        shortLabel: 'Exam Tree',
+        whereItShows: 'Student Test Series & Page 2 Hub',
         plainSummary:
-          'Add exams, sub-exams, horizontal section tabs, and tests — and use arrows to change their exact order on the website.',
+          'Add exams, sub-exams, section tabs, and mock tests in one visual tree.',
         icon: Layers,
         requiredPerms: ['manage_curriculum', 'manage_questions'],
-        keywords: 'upsc banking ssc exams sub exams sections tabs tests reorder position order questions tree',
-      },
-      {
-        id: 'active_recall',
-        label: 'Active Recall & Gemini AI',
-        shortLabel: 'Active Recall AI',
-        plainSummary:
-          'Build Exam → Sub-Exam → Section trees and use Gemini 4 AI to turn topics or pasted study notes into Crosswords, Puzzles, Match Pairs, Flashcards, and Cloze drills.',
-        icon: Brain,
-        requiredPerms: ['manage_curriculum', 'manage_questions'],
-        keywords: 'active recall gemini ai crossword puzzle flashcards match pairs cloze notes games banking ssc upsc',
+        keywords: 'test series upsc banking ssc exams sub exams sections tabs tests tree order',
       },
       {
         id: 'ai_architect',
         label: 'AI Test Builder',
-        shortLabel: 'AI Test Builder',
+        shortLabel: 'AI Builder',
+        whereItShows: 'Adds new mock tests directly into Exam Tree',
         plainSummary:
-          'Describe the test you want in plain words and let AI draft questions you can review and publish.',
+          'Describe the test you want and let AI draft exam-ready MCQ questions.',
         icon: Sparkles,
         requiredPerms: ['manage_curriculum', 'manage_questions'],
-        keywords: 'ai builder draft create generate questions gemini',
+        keywords: 'ai test builder draft generate questions gemini mock',
+      },
+      {
+        id: 'questions',
+        label: 'Question Bank',
+        shortLabel: 'Questions',
+        whereItShows: 'Inside each mock test paper',
+        plainSummary:
+          'Edit individual MCQ questions, answers, solutions, and marking rules.',
+        icon: Search,
+        requiredPerms: ['manage_questions'],
+        keywords: 'question bank mcq options answers solutions edit delete',
       },
       {
         id: 'test_calendar',
-        label: 'Test Calendar & Push Alerts',
-        shortLabel: 'Test Calendar',
+        label: 'Calendar & Push',
+        shortLabel: 'Calendar & Push',
+        whereItShows: 'Student Test Calendar, Google Calendar & Push Alerts',
         plainSummary:
-          'Owners and permitted admins can add, edit, or delete official test dates. Every date or note posted automatically notifies all users via push notification.',
+          'Schedule official test dates, sync Google Calendar, and pick exact push alert timing.',
         icon: Calendar,
         requiredPerms: ['manage_calendar'],
-        keywords: 'google calendar schedule mark test date invite reminder push notification',
+        keywords: 'google calendar schedule test date push notification reminder 1 min 1 hour 1 day 1 week 1 month',
       },
     ],
   },
   {
-    id: 'monetization',
-    title: 'Pricing & Offers',
-    subtitle: 'Passes, discounts & invites',
+    id: 'active_recall_panel',
+    title: 'Active Recall',
+    subtitle: 'Page 2 tree & AI puzzles',
+    icon: Brain,
+    tabs: [
+      {
+        id: 'active_recall',
+        label: 'Active Recall Tree & AI',
+        shortLabel: 'Recall Tree',
+        whereItShows: 'Page 2 Active Recall Hub & Practice Games',
+        plainSummary:
+          'Manage Page 2 buttons, exam folders, and generate Crosswords, Puzzles, Match Pairs, Flashcards & Cloze with AI.',
+        icon: Brain,
+        requiredPerms: ['manage_curriculum', 'manage_questions'],
+        keywords: 'active recall tree buttons page 2 games crossword puzzle flashcards match pairs cloze ai gemini',
+      },
+    ],
+  },
+  {
+    id: 'passes_store',
+    title: 'Passes & Store',
+    subtitle: 'Plans, student grants & codes',
     icon: Ticket,
     tabs: [
       {
         id: 'plans',
-        label: 'Pass Plans & Prices',
-        shortLabel: 'Pass Plans',
+        label: 'Pass Controls',
+        shortLabel: 'Passes',
+        whereItShows: 'Student Store / Pricing & Exam Locks',
         plainSummary:
-          'Control Pro Pass pricing, validity days, and benefits shown on the checkout page.',
+          'Create or edit passes step-by-step, preview the Store card, and grant or revoke student passes directly.',
         icon: Ticket,
         requiredPerms: ['manage_plans'],
-        keywords: 'pricing subscription pass checkout plans price',
+        keywords: 'pricing subscription pass checkout plans price grant revoke student unlock',
       },
       {
         id: 'coupons',
         label: 'Discount Codes',
         shortLabel: 'Discount Codes',
+        whereItShows: 'Checkout promo code box',
         plainSummary:
-          'Create promo codes students can enter to get a discount on Pro Pass purchases.',
+          'Create or pause promo codes students enter during checkout.',
         icon: Tag,
         requiredPerms: ['manage_coupons'],
         keywords: 'promo discount voucher coupon code offer',
       },
-      {
-        id: 'referrals',
-        label: 'Invite Rewards',
-        shortLabel: 'Invite Rewards',
-        plainSummary:
-          'Choose how much wallet bonus students earn when they invite friends to join.',
-        icon: Gift,
-        requiredPerms: ['manage_referrals'],
-        keywords: 'referral invite reward wallet bonus friend',
-      },
     ],
   },
   {
-    id: 'people',
-    title: 'Students & Team',
-    subtitle: 'Accounts, passes & admins',
+    id: 'students_site',
+    title: 'Students & Site',
+    subtitle: 'Users, map, team & alerts',
     icon: Users,
     tabs: [
       {
         id: 'users',
-        label: 'Students & Passes',
-        shortLabel: 'Students & Passes',
+        label: 'Students',
+        shortLabel: 'Students',
+        whereItShows: 'Registered learner accounts',
         plainSummary:
-          'Search any student account, check their test history, or manually grant or remove a Pro Pass.',
+          'Search learners, inspect test history, or manage individual accounts.',
         icon: Users,
         requiredPerms: ['manage_users'],
-        keywords: 'students learners accounts grant pass revoke phone email',
+        keywords: 'students learners accounts pass phone email',
+      },
+      {
+        id: 'locations',
+        label: 'Live Map',
+        shortLabel: 'Live Map',
+        whereItShows: 'Global live student locations (Admin view)',
+        plainSummary:
+          'See where students are learning live worldwide on Google Maps.',
+        icon: MapPin,
+        requiredPerms: ['view_user_locations'],
+        keywords: 'map live location country city global gps world google maps',
       },
       {
         id: 'hierarchy',
-        label: 'Admin Team Tree',
-        shortLabel: 'Admin Team Tree',
+        label: 'Team Tree',
+        shortLabel: 'Team Tree',
+        whereItShows: 'Admin access & permissions',
         plainSummary:
-          'Add sub-admins in an organization tree and choose exactly which parts of this panel each person can access.',
+          'Add sub-admins in a tree and choose which sections each person can control.',
         icon: GitBranch,
         requiredPerms: ['manage_team'],
         keywords: 'sub admin permissions tree roles audit logs team hierarchy',
       },
-    ],
-  },
-  {
-    id: 'settings',
-    title: 'Website Controls',
-    subtitle: 'Look, notices, chat & points',
-    icon: Palette,
-    tabs: [
       {
         id: 'appearance',
-        label: 'Site Look & Features',
-        shortLabel: 'Site & Features',
+        label: 'Site & Daily Quiz',
+        shortLabel: 'Site & Quiz',
+        whereItShows: 'Home page Daily Quiz, branding & switches',
         plainSummary:
-          'Control the First Page Daily Quiz, website name, top notice bar, and student permission switches.',
+          'Update the Home Daily Quiz, site title, and feature switches.',
         icon: Palette,
         requiredPerms: ['manage_appearance'],
-        keywords: 'hero tagline branding daily quiz daily dose first page appearance permissions settings',
+        keywords: 'hero tagline branding daily quiz daily dose first page appearance settings',
       },
       {
         id: 'push_alerts',
-        label: 'Push & Phone Alerts',
-        shortLabel: 'Push Alerts',
+        label: 'Instant Push',
+        shortLabel: 'Instant Push',
+        whereItShows: 'Student notification bell & mobile push',
         plainSummary:
-          'Send instant notifications directly to users’ website bell and phones — even when they are logged out or offline.',
+          'Send a direct broadcast notification to phones and website bells.',
         icon: BellRing,
         requiredPerms: ['manage_push', 'manage_banners'],
-        keywords: 'push notification phone mobile offline alert bell message broadcast',
+        keywords: 'push notification phone mobile alert bell message broadcast',
       },
       {
         id: 'banners',
-        label: 'Notices & Banners',
-        shortLabel: 'Notices & Banners',
+        label: 'Notices',
+        shortLabel: 'Notices',
+        whereItShows: 'Top announcement strip on student pages',
         plainSummary:
-          'Show announcements, sale alerts, or important updates on the student website.',
+          'Publish or pause announcement bars and urgent notices.',
         icon: Megaphone,
         requiredPerms: ['manage_banners'],
-        keywords: 'announcement urgent ticker popup ad broadcast banner notice',
+        keywords: 'announcement urgent ticker banner notice',
       },
       {
         id: 'comments',
-        label: 'Student Doubts',
-        shortLabel: 'Student Doubts',
+        label: 'Doubts',
+        shortLabel: 'Doubts',
+        whereItShows: 'Student discussion replies under tests',
         plainSummary:
-          'Read student comments posted on tests and send clear answers directly from here.',
+          'Read student questions posted on tests and post official answers.',
         icon: MessageCircle,
         requiredPerms: ['manage_curriculum', 'manage_questions', 'manage_users'],
         keywords: 'student discussions replies moderation doubts comments',
-      },
-      {
-        id: 'gamification',
-        label: 'Points & Rewards',
-        shortLabel: 'Points & Rewards',
-        plainSummary:
-          'Set how many points students earn per test and control points-to-cash reward rules.',
-        icon: Trophy,
-        requiredPerms: ['manage_gamification'],
-        keywords: 'gamification track level points rewards cash',
       },
     ],
   },
@@ -358,8 +377,8 @@ export function AdminControlPanel({
   initialTab,
   siteSettings,
   passPlans,
+  pricingPlans = [],
   coupons,
-  referrals,
   banners,
   comments,
   hierarchyMembers,
@@ -378,15 +397,15 @@ export function AdminControlPanel({
   onExitAdmin,
   onSeedDemoData,
   onSeedUpscTree,
-  onResetToBankHierarchy,
 }: AdminControlPanelProps) {
   const permSet = useMemo(() => new Set(adminAccess.permissions), [adminAccess.permissions]);
   const [navSearch, setNavSearch] = useState('');
+  const [selectedTreeBranch, setSelectedTreeBranch] = useState<AdminWorkspaceId>('test_series');
+  const [showFullAnalytics, setShowFullAnalytics] = useState(false);
 
   const isOwnerLevel = adminAccess.isRootOwner || adminAccess.level === 0;
   const canEditCalendar = isOwnerLevel || permSet.has('manage_calendar');
 
-  // Strictly filter workspaces & sub-tabs to what this admin / sub-admin is authorized to access
   const allowedWorkspaces = useMemo(() => {
     return ADMIN_WORKSPACES.map((ws) => ({
       ...ws,
@@ -394,35 +413,53 @@ export function AdminControlPanel({
         if (tab.rootOwnerOnly) {
           return adminAccess.isRootOwner;
         }
+        if (tab.id === 'locations') {
+          return (
+            isOwnerLevel ||
+            (siteSettings.allowAdminsViewUserLocations === true &&
+              permSet.has('view_user_locations'))
+          );
+        }
         return isOwnerLevel || tab.requiredPerms.some((p) => permSet.has(p));
       }),
     })).filter((ws) => ws.tabs.length > 0);
-  }, [adminAccess.isRootOwner, isOwnerLevel, permSet]);
+  }, [
+    adminAccess.isRootOwner,
+    isOwnerLevel,
+    permSet,
+    siteSettings.allowAdminsViewUserLocations,
+  ]);
 
   const flatAllowedTabs = useMemo(
-    () => allowedWorkspaces.flatMap((ws) => ws.tabs.map((tab) => ({ ...tab, workspaceId: ws.id, workspaceTitle: ws.title }))),
+    () =>
+      allowedWorkspaces.flatMap((ws) =>
+        ws.tabs.map((tab) => ({ ...tab, workspaceId: ws.id, workspaceTitle: ws.title }))
+      ),
     [allowedWorkspaces]
   );
 
   const [activeTab, setActiveTab] = useState<AdminTabId>(() => {
-    if (initialTab && flatAllowedTabs.some((t) => t.id === initialTab)) {
-      return initialTab;
+    const normalized = normalizeInitialTab(initialTab);
+    if (normalized && flatAllowedTabs.some((t) => t.id === normalized)) {
+      return normalized;
     }
     return flatAllowedTabs[0]?.id || 'overview';
   });
-  const [lastTabByWorkspace, setLastTabByWorkspace] = useState<Partial<Record<AdminWorkspaceId, AdminTabId>>>({});
+
+  const [lastTabByWorkspace, setLastTabByWorkspace] = useState<
+    Partial<Record<AdminWorkspaceId, AdminTabId>>
+  >({});
   const [focusedTestId, setFocusedTestId] = useState<string | undefined>(undefined);
   const [architectCommandSeed, setArchitectCommandSeed] = useState<string>('');
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  // Jump to requested initialTab when opened via a quick-edit button on the site
   useEffect(() => {
-    if (initialTab && flatAllowedTabs.some((t) => t.id === initialTab)) {
-      setActiveTab(initialTab);
+    const normalized = normalizeInitialTab(initialTab);
+    if (normalized && flatAllowedTabs.some((t) => t.id === normalized)) {
+      setActiveTab(normalized);
     }
   }, [initialTab, flatAllowedTabs]);
 
-  // Ensure activeTab is always within this admin's allowed set
   useEffect(() => {
     if (flatAllowedTabs.length === 0) return;
     if (!flatAllowedTabs.some((t) => t.id === activeTab)) {
@@ -443,10 +480,11 @@ export function AdminControlPanel({
 
   const selectTab = useCallback(
     (tabId: AdminTabId) => {
-      const targetWs = allowedWorkspaces.find((ws) => ws.tabs.some((t) => t.id === tabId));
+      const normalized = normalizeInitialTab(tabId) || tabId;
+      const targetWs = allowedWorkspaces.find((ws) => ws.tabs.some((t) => t.id === normalized));
       if (!targetWs) return;
-      setActiveTab(tabId);
-      setLastTabByWorkspace((prev) => ({ ...prev, [targetWs.id]: tabId }));
+      setActiveTab(normalized);
+      setLastTabByWorkspace((prev) => ({ ...prev, [targetWs.id]: normalized }));
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
     [allowedWorkspaces]
@@ -473,6 +511,7 @@ export function AdminControlPanel({
       (t) =>
         t.label.toLowerCase().includes(q) ||
         t.workspaceTitle.toLowerCase().includes(q) ||
+        t.whereItShows.toLowerCase().includes(q) ||
         t.keywords.toLowerCase().includes(q)
     );
   }, [flatAllowedTabs, navSearch]);
@@ -492,32 +531,42 @@ export function AdminControlPanel({
     [upscTestsCount, tests]
   );
 
-  // Clean tabular badge counts per sub-tab and per workspace
+  const activePlansCount = useMemo(() => {
+    if (pricingPlans.length > 0) return pricingPlans.filter((p) => p.isActive).length;
+    return passPlans.filter((p) => p.isActive).length;
+  }, [pricingPlans, passPlans]);
+
+  const activePassHoldersCount = useMemo(() => {
+    const now = Date.now();
+    return users.filter((u) => u.validUntil && u.validUntil.toMillis() > now).length;
+  }, [users]);
+
+  const totalRevenueInr = useMemo(
+    () => passes.reduce((sum, p) => sum + (Number(p.amountInr) || 0), 0),
+    [passes]
+  );
+
   const tabCountMap: Partial<Record<AdminTabId, number>> = useMemo(
     () => ({
-      hub_buttons: hubButtons.length || 2,
       upsc_tree: upscTestsCount,
+      questions: tests.length,
       active_recall: activeRecallGames.length,
-      curriculum: tests.length,
       comments: unrepliedCommentsCount || comments.length,
       banners: banners.filter((b) => b.isActive).length,
-      plans: passPlans.filter((p) => p.isActive).length,
+      plans: activePlansCount,
       coupons: coupons.filter((c) => c.isActive).length,
-      referrals: referrals.length,
       users: users.length,
       hierarchy: hierarchyMembers.length,
     }),
     [
-      hubButtons.length,
       upscTestsCount,
       activeRecallGames.length,
       tests.length,
       unrepliedCommentsCount,
       comments.length,
       banners,
-      passPlans,
+      activePlansCount,
       coupons,
-      referrals.length,
       users.length,
       hierarchyMembers.length,
     ]
@@ -526,17 +575,15 @@ export function AdminControlPanel({
   const workspaceCountMap: Partial<Record<AdminWorkspaceId, { value: number; alert?: boolean }>> =
     useMemo(
       () => ({
-        catalog: { value: upscTestsCount },
-        monetization: {
-          value: passPlans.filter((p) => p.isActive).length + coupons.filter((c) => c.isActive).length,
-        },
-        people: { value: users.length },
-        settings:
+        test_series: { value: upscTestsCount },
+        active_recall_panel: { value: activeRecallGames.length },
+        passes_store: { value: activePlansCount },
+        students_site:
           unrepliedCommentsCount > 0
             ? { value: unrepliedCommentsCount, alert: true }
-            : { value: banners.filter((b) => b.isActive).length },
+            : { value: users.length },
       }),
-      [upscTestsCount, passPlans, coupons, unrepliedCommentsCount, banners, users.length]
+      [upscTestsCount, activeRecallGames.length, activePlansCount, unrepliedCommentsCount, users.length]
     );
 
   const notify = useCallback((message: string, tone: 'success' | 'error' = 'success') => {
@@ -557,14 +604,24 @@ export function AdminControlPanel({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // Branches shown in the Home Decision Tree (all workspaces except 'overview' itself)
+  const treeBranches = useMemo(
+    () => allowedWorkspaces.filter((ws) => ws.id !== 'overview'),
+    [allowedWorkspaces]
+  );
+
+  const activeTreeBranch = useMemo(
+    () => treeBranches.find((b) => b.id === selectedTreeBranch) || treeBranches[0],
+    [treeBranches, selectedTreeBranch]
+  );
+
   return (
     <div className="w-full min-h-[calc(100vh-4rem)] flex flex-col lg:flex-row items-stretch bg-[#FFFDF7] dark:bg-slate-950">
-      {/* FIXED / VIEWPORT-LOCKED DESKTOP ADMIN RAIL — 5 PLAIN-ENGLISH WORKSPACES */}
+      {/* FIXED DESKTOP ADMIN RAIL — 5 PLAIN-ENGLISH WORKSPACES */}
       <aside
         className="hidden lg:flex lg:flex-col w-68 shrink-0 bg-[#0F172A] text-slate-200 border-r border-slate-800 sticky top-16 h-[calc(100vh-4rem)] z-20"
         aria-label="Admin navigation"
       >
-        {/* Role & Authority Identity Block */}
         {(() => {
           const tierMeta = getGovernanceTierMeta(
             adminAccess.isRootOwner ? 0 : adminAccess.level,
@@ -593,14 +650,13 @@ export function AdminControlPanel({
                 <p className="text-[11px] font-mono text-slate-400 truncate">{adminAccess.email}</p>
               </div>
 
-              {/* Instant Tool Finder */}
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={navSearch}
                   onChange={(e) => setNavSearch(e.target.value)}
-                  placeholder="Find any admin control..."
+                  placeholder="Jump to any control..."
                   className="w-full pl-8 pr-8 py-1.5 text-xs bg-white/8 text-white placeholder:text-slate-400 border border-white/10 rounded-lg focus:outline-none focus:border-[#FACC15]"
                 />
                 {navSearch && (
@@ -618,7 +674,6 @@ export function AdminControlPanel({
           );
         })()}
 
-        {/* Clean 5-Workspace Navigation (or Instant Search Results) */}
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1.5">
           {navSearch.trim() ? (
             searchMatches.length === 0 ? (
@@ -659,7 +714,7 @@ export function AdminControlPanel({
                             active ? 'text-[#0F172A]/75' : 'text-slate-400'
                           }`}
                         >
-                          {item.workspaceTitle}
+                          {item.whereItShows}
                         </p>
                       </div>
                     </button>
@@ -724,7 +779,6 @@ export function AdminControlPanel({
           )}
         </nav>
 
-        {/* Bottom Sticky Return to Student Website Button */}
         <div className="p-3 border-t border-white/10 shrink-0">
           <button
             type="button"
@@ -747,8 +801,10 @@ export function AdminControlPanel({
                 ? ` · ${activeSubTab.shortLabel}`
                 : ''}
             </p>
-            {activeSubTab?.plainSummary && (
-              <p className="text-[11px] text-slate-300 truncate">{activeSubTab.plainSummary}</p>
+            {activeSubTab?.whereItShows && (
+              <p className="text-[11px] text-slate-300 truncate">
+                Shows in: {activeSubTab.whereItShows}
+              </p>
             )}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -767,7 +823,6 @@ export function AdminControlPanel({
             <button
               type="button"
               onClick={onExitAdmin}
-              title="Back to Student Website"
               aria-label="Back to Student Website"
               className="min-h-[38px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:text-white bg-white/10 hover:bg-white/15 rounded-lg cursor-pointer"
             >
@@ -777,39 +832,6 @@ export function AdminControlPanel({
           </div>
         </div>
 
-        {/* Live Admin Metrics & Unanswered Doubts Quick-Jump on Phone & Tablet */}
-        <div className="px-3.5 pb-2 flex items-center flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-300 font-mono tabular-nums">
-          <span>
-            Live Tests: <strong className="text-white">{publishedTestsCount}</strong>
-          </span>
-          <span aria-hidden="true" className="text-slate-600">
-            ·
-          </span>
-          <span>
-            Students: <strong className="text-white">{users.length}</strong>
-          </span>
-          {unrepliedCommentsCount > 0 &&
-            (isOwnerLevel ||
-              permSet.has('manage_curriculum') ||
-              permSet.has('manage_questions') ||
-              permSet.has('manage_users')) && (
-              <>
-                <span aria-hidden="true" className="text-slate-600">
-                  ·
-                </span>
-                <button
-                  type="button"
-                  onClick={() => selectTab('comments')}
-                  className="text-[#FACC15] hover:underline font-sans font-bold cursor-pointer"
-                >
-                  {unrepliedCommentsCount} Unanswered Doubt
-                  {unrepliedCommentsCount === 1 ? '' : 's'}
-                </button>
-              </>
-            )}
-        </div>
-
-        {/* Mobile Segmented Sub-Tab Strip */}
         {activeWorkspace && activeWorkspace.tabs.length > 1 && (
           <div className="px-3.5 pb-2.5 flex items-center gap-1.5 overflow-x-auto">
             {activeWorkspace.tabs.map((tab) => {
@@ -835,14 +857,19 @@ export function AdminControlPanel({
         )}
       </div>
 
-      {/* MAIN ADMIN CONTENT CANVAS WITH PLAIN-ENGLISH GUIDE & SUB-TABS */}
+      {/* MAIN ADMIN CONTENT CANVAS */}
       <main className="flex-1 min-w-0 flex flex-col">
         <div className="hidden lg:block bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200/80 dark:border-slate-800 sticky top-16 z-10">
-          {/* Top Breadcrumb, Plain-English Summary & Live Counts */}
           <div className="flex items-start justify-between gap-6 px-8 py-3.5">
             <div className="min-w-0 space-y-0.5">
               <div className="flex items-center gap-1.5 text-xs">
-                <span className="font-semibold text-slate-400">Admin Panel</span>
+                <button
+                  type="button"
+                  onClick={() => selectTab('overview')}
+                  className="font-semibold text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  Admin Tree
+                </button>
                 <ChevronRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 shrink-0" />
                 <span className="font-bold text-[#0F172A] dark:text-white">
                   {activeWorkspace?.title}
@@ -856,54 +883,45 @@ export function AdminControlPanel({
                   </>
                 )}
               </div>
-              {activeSubTab?.plainSummary && (
+              {activeSubTab && (
                 <p className="text-xs text-slate-600 dark:text-slate-400">
-                  {activeSubTab.plainSummary}
+                  <strong className="text-slate-800 dark:text-slate-200">
+                    Where students see this:
+                  </strong>{' '}
+                  {activeSubTab.whereItShows} · {activeSubTab.plainSummary}
                 </p>
               )}
             </div>
 
-            <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums shrink-0 pt-0.5">
+            <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums shrink-0 pt-0.5">
               <span>
-                Live Tests:{' '}
-                <strong className="text-[#0F172A] dark:text-white">{publishedTestsCount}</strong>
+                Tests: <strong className="text-[#0F172A] dark:text-white">{publishedTestsCount}</strong>
               </span>
-              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-                ·
-              </span>
+              <span aria-hidden="true">·</span>
               <span>
-                Students:{' '}
-                <strong className="text-[#0F172A] dark:text-white">{users.length}</strong>
+                Students: <strong className="text-[#0F172A] dark:text-white">{users.length}</strong>
               </span>
-              {unrepliedCommentsCount > 0 &&
-                (isOwnerLevel ||
-                  permSet.has('manage_curriculum') ||
-                  permSet.has('manage_questions') ||
-                  permSet.has('manage_users')) && (
-                  <>
-                    <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-                      ·
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => selectTab('comments')}
-                      className="text-amber-700 dark:text-[#FACC15] hover:underline font-sans font-bold cursor-pointer"
-                    >
-                      {unrepliedCommentsCount} Unanswered Doubt
-                      {unrepliedCommentsCount === 1 ? '' : 's'}
-                    </button>
-                  </>
-                )}
+              {unrepliedCommentsCount > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={() => selectTab('comments')}
+                    className="text-amber-700 dark:text-[#FACC15] hover:underline font-sans font-bold cursor-pointer"
+                  >
+                    {unrepliedCommentsCount} Doubt{unrepliedCommentsCount === 1 ? '' : 's'}
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
-          {/* Sticky Segmented Sub-Tab Bar (only for multi-tool workspaces) */}
+          {/* Sub-Tab Strip (only when workspace has 2+ tools) */}
           {activeWorkspace && activeWorkspace.tabs.length > 1 && (
             <div className="px-8 pb-3 flex items-center gap-2 overflow-x-auto">
               <div
                 className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"
                 role="tablist"
-                aria-label={`${activeWorkspace.title} controls`}
               >
                 {activeWorkspace.tabs.map((tab) => {
                   const Icon = tab.icon;
@@ -916,9 +934,9 @@ export function AdminControlPanel({
                       role="tab"
                       aria-selected={active}
                       onClick={() => selectTab(tab.id)}
-                      className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                         active
-                          ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] shadow-xs'
+                          ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
                           : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
                       }`}
                     >
@@ -926,12 +944,8 @@ export function AdminControlPanel({
                       <span>{tab.shortLabel}</span>
                       {typeof count === 'number' && count > 0 && (
                         <span
-                          className={`font-mono text-[11px] tabular-nums px-1.5 py-0.2 rounded ${
-                            active
-                              ? 'bg-white/15 dark:bg-[#0F172A]/15 text-[#FACC15] dark:text-[#0F172A]'
-                              : tab.id === 'comments' && unrepliedCommentsCount > 0
-                              ? 'bg-amber-50 dark:bg-amber-500/20 text-amber-700 dark:text-[#FACC15] font-bold'
-                              : 'bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                          className={`font-mono text-[11px] tabular-nums ${
+                            active ? 'opacity-80' : 'text-slate-400'
                           }`}
                         >
                           {count}
@@ -946,7 +960,7 @@ export function AdminControlPanel({
         </div>
 
         {/* Active Module Viewport */}
-        <div className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-7">
+        <div className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
           <AnimatePresence mode="wait">
             <motion.div
               key={activeTab}
@@ -955,23 +969,168 @@ export function AdminControlPanel({
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
             >
+              {/* INTERACTIVE HOME DECISION TREE (Click Branch -> See Exact Actions -> Open) */}
               {activeTab === 'overview' && (
-                <AdminOverviewTab
-                  users={users}
-                  passes={passes}
-                  exams={exams}
-                  subjects={subjects}
-                  tests={tests}
-                  attempts={attempts}
-                  siteSettings={siteSettings}
-                  seeding={seeding}
-                  onSeedDemoData={onSeedUpscTree}
-                  onResetToBankHierarchy={onSeedDemoData}
-                />
-              )}
+                <div className="space-y-6">
+                  {/* 4 Crisp Headline KPIs */}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
+                      <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        Total Students
+                      </p>
+                      <p className="font-mono text-2xl font-extrabold text-slate-950 dark:text-white tabular-nums mt-1">
+                        {users.length}
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
+                      <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        Live Mock Tests
+                      </p>
+                      <p className="font-mono text-2xl font-extrabold text-slate-950 dark:text-white tabular-nums mt-1">
+                        {publishedTestsCount}
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
+                      <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        Active Pass Holders
+                      </p>
+                      <p className="font-mono text-2xl font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums mt-1">
+                        {activePassHoldersCount}
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
+                      <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        Pass Earnings
+                      </p>
+                      <p className="font-mono text-2xl font-extrabold text-slate-950 dark:text-white tabular-nums mt-1">
+                        ₹{totalRevenueInr.toLocaleString('en-IN')}
+                      </p>
+                    </div>
+                  </div>
 
-              {activeTab === 'hub_buttons' && (
-                <AdminHubButtonsTab hubButtons={hubButtons} onNotify={notify} />
+                  {/* Two-Column Click-to-Expand Admin Decision Tree */}
+                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
+                    <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+                      <div>
+                        <h2 className="font-display text-base font-extrabold text-slate-950 dark:text-white">
+                          What do you want to manage?
+                        </h2>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Step 1: Pick a branch on the left · Step 2: Click the exact control on the
+                          right.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowFullAnalytics((v) => !v)}
+                        className="text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-[#FACC15] cursor-pointer whitespace-nowrap"
+                      >
+                        {showFullAnalytics ? 'Hide Detailed Stats' : 'Show Detailed Stats'}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-slate-100 dark:divide-slate-800">
+                      {/* Step 1: Branches */}
+                      <div className="md:col-span-5 p-4 space-y-2 bg-slate-50/40 dark:bg-slate-950/30">
+                        <p className="text-[11px] font-mono font-bold text-slate-400 px-2 pb-1">
+                          1. CHOOSE AREA
+                        </p>
+                        {treeBranches.map((branch) => {
+                          const Icon = branch.icon;
+                          const selected = activeTreeBranch?.id === branch.id;
+                          return (
+                            <button
+                              key={branch.id}
+                              type="button"
+                              onClick={() => setSelectedTreeBranch(branch.id)}
+                              className={`w-full flex items-center justify-between gap-3 p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                                selected
+                                  ? 'border-[#0F172A] dark:border-[#FACC15] bg-[#0F172A] dark:bg-[#FACC15] text-white dark:text-[#0F172A]'
+                                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:border-amber-400'
+                              }`}
+                            >
+                              <span className="flex items-center gap-3 min-w-0">
+                                <Icon className="w-4 h-4 shrink-0" />
+                                <span className="min-w-0">
+                                  <span className="block text-sm font-extrabold truncate">
+                                    {branch.title}
+                                  </span>
+                                  <span
+                                    className={`block text-[11px] truncate ${
+                                      selected
+                                        ? 'text-white/75 dark:text-[#0F172A]/75'
+                                        : 'text-slate-500 dark:text-slate-400'
+                                    }`}
+                                  >
+                                    {branch.subtitle}
+                                  </span>
+                                </span>
+                              </span>
+                              <ChevronRight className="w-4 h-4 shrink-0" />
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Step 2: Leaf Actions with Where-It-Shows */}
+                      <div className="md:col-span-7 p-4 space-y-2.5">
+                        <p className="text-[11px] font-mono font-bold text-slate-400 px-1 pb-1">
+                          2. OPEN ACTION IN {activeTreeBranch?.title.toUpperCase()}
+                        </p>
+                        {activeTreeBranch?.tabs.map((tab) => {
+                          const Icon = tab.icon;
+                          const count = tabCountMap[tab.id];
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => selectTab(tab.id)}
+                              className="group w-full p-4 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15] bg-white dark:bg-slate-950/60 text-left flex items-center justify-between gap-4 transition-all cursor-pointer"
+                            >
+                              <div className="space-y-1 min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <Icon className="w-4 h-4 text-amber-600 dark:text-[#FACC15] shrink-0" />
+                                  <span className="text-sm font-extrabold text-slate-950 dark:text-white">
+                                    {tab.label}
+                                  </span>
+                                  {typeof count === 'number' && count > 0 && (
+                                    <span className="text-xs font-mono tabular-nums text-slate-400">
+                                      · {count}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-slate-600 dark:text-slate-400">
+                                  {tab.plainSummary}
+                                </p>
+                                <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                  Shows on site: {tab.whereItShows}
+                                </p>
+                              </div>
+                              <span className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 group-hover:bg-[#FACC15] text-slate-700 dark:text-slate-200 group-hover:text-[#0F172A] flex items-center justify-center shrink-0 transition-colors">
+                                <ArrowRight className="w-4 h-4" />
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {showFullAnalytics && (
+                    <AdminOverviewTab
+                      users={users}
+                      passes={passes}
+                      exams={exams}
+                      subjects={subjects}
+                      tests={tests}
+                      attempts={attempts}
+                      siteSettings={siteSettings}
+                      seeding={seeding}
+                      onSeedDemoData={onSeedUpscTree}
+                      onResetToBankHierarchy={onSeedDemoData}
+                    />
+                  )}
+                </div>
               )}
 
               {activeTab === 'upsc_tree' && (
@@ -1014,33 +1173,6 @@ export function AdminControlPanel({
                 />
               )}
 
-              {activeTab === 'curriculum' && (
-                <AdminCurriculumTab
-                  exams={exams}
-                  subjects={subjects}
-                  tests={tests}
-                  onOpenQuestionBankForTest={handleOpenQuestionBankForTest}
-                  onCloneAndRegenerateWithAi={(test) => {
-                    const parentExam = exams.find((e) => e.id === test.examId);
-                    setArchitectCommandSeed(
-                      `Create a fresh variant of "${test.title}" for ${parentExam?.name || 'Competitive Exam'} with ${Math.max(10, Math.min(50, test.questionCount || 20))} brand-new questions, ${test.durationMinutes} minutes, +${test.positiveMarks}/-${test.negativeMarks} marking, ${test.allowSectionSwitching === false ? 'strict sectional locks' : 'free section switching'}, and exam-hall shortcuts.`
-                    );
-                    selectTab('ai_architect');
-                  }}
-                  onNotify={notify}
-                />
-              )}
-
-              {activeTab === 'ai_factory' && (
-                <AdminQuestionFactoryTab
-                  exams={exams}
-                  subjects={subjects}
-                  tests={tests}
-                  onOpenQuestionBankForTest={handleOpenQuestionBankForTest}
-                  onNotify={notify}
-                />
-              )}
-
               {activeTab === 'questions' && (
                 <AdminQuestionBankTab
                   exams={exams}
@@ -1064,7 +1196,14 @@ export function AdminControlPanel({
               )}
 
               {activeTab === 'plans' && (
-                <AdminPassPlansTab plans={passPlans} onNotify={notify} />
+                <AdminPassPlansTab
+                  plans={passPlans}
+                  pricingPlans={pricingPlans}
+                  exams={exams}
+                  upscNodes={upscNodes}
+                  users={users}
+                  onNotify={notify}
+                />
               )}
 
               {activeTab === 'coupons' && (
@@ -1076,21 +1215,24 @@ export function AdminControlPanel({
                 />
               )}
 
-              {activeTab === 'referrals' && (
-                <AdminReferralsTab
-                  siteSettings={siteSettings}
-                  referrals={referrals}
-                  onNotify={notify}
-                />
-              )}
-
               {activeTab === 'users' && (
                 <AdminUsersTab
                   adminAccess={adminAccess}
+                  siteSettings={siteSettings}
                   users={users}
                   plans={passPlans}
                   passes={passes}
                   attempts={attempts}
+                  hierarchyMembers={hierarchyMembers}
+                  onNotify={notify}
+                />
+              )}
+
+              {activeTab === 'locations' && (
+                <AdminLocationsTab
+                  adminAccess={adminAccess}
+                  siteSettings={siteSettings}
+                  users={users}
                   hierarchyMembers={hierarchyMembers}
                   onNotify={notify}
                 />
@@ -1101,14 +1243,6 @@ export function AdminControlPanel({
                   adminAccess={adminAccess}
                   members={hierarchyMembers}
                   auditLogs={auditLogs}
-                  onNotify={notify}
-                />
-              )}
-
-              {activeTab === 'gamification' && (
-                <AdminGamificationTab
-                  siteSettings={siteSettings}
-                  isOwner={adminAccess.isRootOwner || adminAccess.level === 0}
                   onNotify={notify}
                 />
               )}

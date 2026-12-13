@@ -1,531 +1,1267 @@
-import { useState } from 'react';
-import { Check, Edit3, Layers, Plus, Star, Trash2, X } from 'lucide-react';
-import { deletePassPlan, upsertPassPlan } from '../../lib/platformService';
+import { useMemo, useState } from 'react';
 import {
-  ALL_EXAM_CATEGORIES,
-  EXAM_CATEGORY_LABELS,
-  getPassPlanScopeLabel,
-  type ExamCategory,
-  type PassPlan,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Check,
+  CheckCircle2,
+  Copy,
+  Crown,
+  Edit3,
+  Layers,
+  Loader2,
+  Plus,
+  Search,
+  Sparkles,
+  Tag,
+  Trash2,
+  UserCheck,
+  UserX,
+  X,
+} from 'lucide-react';
+import {
+  buildSelectableExamOptions,
+  CANONICAL_CATEGORIES,
+  classifyPlanType,
+  describeAccessScope,
+  passPlanToPricingPlan,
+} from '../../lib/accessControl';
+import { adminRevokeUserPass } from '../../lib/platformService';
+import {
+  adminGrantPricingPlanToUser,
+  deletePricingPlan,
+  savePricingPlan,
+  seedStarterPricingPlans,
+} from '../../lib/pricingService';
+import type {
+  Exam,
+  PassPlan,
+  PricingPlan,
+  PricingPlanType,
+  UpscTreeNode,
+  UserProfile,
 } from '../../types/platform';
-import { DoubleConfirmModal, type DoubleConfirmSpec } from './DoubleConfirmModal';
 
 interface AdminPassPlansTabProps {
   plans: PassPlan[];
+  pricingPlans?: PricingPlan[];
+  exams?: Exam[];
+  upscNodes?: UpscTreeNode[];
+  users?: UserProfile[];
   onNotify: (message: string, tone?: 'success' | 'error') => void;
 }
 
-interface PlanDraft {
-  id?: string;
-  name: string;
-  description: string;
-  priceInr: number;
-  durationDays: number;
-  allowedCategories: ExamCategory[]; // [] = All Exams
-  sortOrder: number;
-  isActive: boolean;
-  isPopular: boolean;
-  highlightsText: string;
-}
+const PASS_TYPE_OPTIONS: {
+  id: PricingPlanType;
+  label: string;
+  desc: string;
+}[] = [
+  { id: 'single_exam', label: 'Single Exam', desc: 'Unlocks specific exam(s) only' },
+  { id: 'full_category', label: 'Full Category', desc: 'All exams inside 1 category (e.g. UPSC)' },
+  { id: 'combo', label: 'Multi-Category Combo', desc: 'Bundles 2+ categories or exams together' },
+  { id: 'all_access', label: 'All-Access Pass', desc: 'Unlocks every exam & Active Recall game' },
+];
 
-const EMPTY_DRAFT: PlanDraft = {
-  name: '',
-  description: '',
-  priceInr: 149,
-  durationDays: 30,
-  allowedCategories: ['banking'],
-  sortOrder: 3,
-  isActive: true,
-  isPopular: false,
-  highlightsText:
-    'Unlocks all mock tests in the selected course category\nFull-length, sectional, and topic-wise mock tests\nIncludes Formulas, Short Tricks & detailed analytics',
-};
+const PRICE_PRESETS = [99, 199, 299, 499, 999];
+const DAY_PRESETS = [
+  { label: '30d', days: 30 },
+  { label: '90d', days: 90 },
+  { label: '180d', days: 180 },
+  { label: '1 Year', days: 365 },
+];
 
-export function AdminPassPlansTab({ plans, onNotify }: AdminPassPlansTabProps) {
-  const [editing, setEditing] = useState<PlanDraft | null>(null);
-  const [confirmSpec, setConfirmSpec] = useState<DoubleConfirmSpec | null>(null);
+type PassWizardStep = 1 | 2 | 3 | 4;
 
-  const openCreate = () => {
-    setEditing({ ...EMPTY_DRAFT, sortOrder: plans.length + 1 });
-  };
+export function AdminPassPlansTab({
+  plans,
+  pricingPlans = [],
+  exams = [],
+  upscNodes = [],
+  users = [],
+  onNotify,
+}: AdminPassPlansTabProps) {
+  const effectivePlans = useMemo<PricingPlan[]>(() => {
+    const base =
+      pricingPlans.length > 0 ? pricingPlans : plans.map((p) => passPlanToPricingPlan(p));
+    return [...base].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+  }, [pricingPlans, plans]);
 
-  const openEdit = (plan: PassPlan) => {
-    setEditing({
-      id: plan.id,
-      name: plan.name,
-      description: plan.description,
-      priceInr: plan.priceInr,
-      durationDays: plan.durationDays,
-      allowedCategories: Array.isArray(plan.allowedCategories) ? [...plan.allowedCategories] : [],
-      sortOrder: plan.sortOrder,
-      isActive: plan.isActive,
-      isPopular: plan.isPopular,
-      highlightsText: plan.highlights.join('\n'),
+  const examOptions = useMemo(
+    () => buildSelectableExamOptions(exams, upscNodes),
+    [exams, upscNodes]
+  );
+
+  // List filters
+  const [statusFilter, setStatusFilter] = useState<'all' | 'live' | 'paused'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [seeding, setSeeding] = useState(false);
+
+  // 4-Step Pass Builder Wizard Modal
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [step, setStep] = useState<PassWizardStep>(1);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [passType, setPassType] = useState<PricingPlanType>('full_category');
+  const [selectedCategories, setSelectedCategories] = useState<string[]>(['UPSC']);
+  const [selectedExams, setSelectedExams] = useState<string[]>([]);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [priceINR, setPriceINR] = useState(299);
+  const [validityDays, setValidityDays] = useState(180);
+  const [badgeText, setBadgeText] = useState('');
+  const [sortOrder, setSortOrder] = useState(1);
+  const [isActive, setIsActive] = useState(true);
+  const [highlightsText, setHighlightsText] = useState(
+    'All full-length & sectional mock tests\nDetailed solutions with analytics\nActive Recall games & bookmark vault'
+  );
+  const [saving, setSaving] = useState(false);
+  const [wizardError, setWizardError] = useState<string | null>(null);
+
+  // Quick Grant / Revoke Student Pass Modal
+  const [grantModalOpen, setGrantModalOpen] = useState(false);
+  const [studentSearch, setStudentSearch] = useState('');
+  const [selectedStudentUid, setSelectedStudentUid] = useState<string>('');
+  const [grantPlanId, setGrantPlanId] = useState<string>('');
+  const [grantDays, setGrantDays] = useState<number>(180);
+  const [grantBusy, setGrantBusy] = useState(false);
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
+
+  const filteredPlans = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return effectivePlans.filter((plan) => {
+      if (statusFilter === 'live' && !plan.isActive) return false;
+      if (statusFilter === 'paused' && plan.isActive) return false;
+      if (q && !plan.title.toLowerCase().includes(q) && !plan.description.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
     });
+  }, [effectivePlans, statusFilter, searchQuery]);
+
+  const filteredStudents = useMemo(() => {
+    const q = studentSearch.trim().toLowerCase();
+    return users
+      .filter((u) => {
+        if (!q) return true;
+        return (
+          (u.displayName || '').toLowerCase().includes(q) ||
+          (u.email || '').toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 25);
+  }, [users, studentSearch]);
+
+  const selectedStudent = useMemo(
+    () => users.find((u) => u.uid === selectedStudentUid) || null,
+    [users, selectedStudentUid]
+  );
+
+  const openCreateWizard = () => {
+    setEditingId(null);
+    setPassType('full_category');
+    setSelectedCategories(['UPSC']);
+    setSelectedExams([]);
+    setTitle('');
+    setDescription('');
+    setPriceINR(299);
+    setValidityDays(180);
+    setBadgeText('');
+    setSortOrder(effectivePlans.length + 1);
+    setIsActive(true);
+    setHighlightsText(
+      'All full-length & sectional mock tests\nDetailed solutions with analytics\nActive Recall games & bookmark vault'
+    );
+    setWizardError(null);
+    setStep(1);
+    setWizardOpen(true);
   };
 
-  const handleSaveRequest = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editing) return;
-    if (editing.name.trim().length < 2) {
-      onNotify('Plan name must be at least 2 characters.', 'error');
+  const openEditWizard = (plan: PricingPlan) => {
+    setEditingId(plan.id);
+    setPassType(classifyPlanType(plan));
+    setSelectedCategories(plan.accessScope.allowedCategories || []);
+    setSelectedExams(plan.accessScope.allowedExams || []);
+    setTitle(plan.title);
+    setDescription(plan.description);
+    setPriceINR(plan.priceINR);
+    setValidityDays(plan.validityDays);
+    setBadgeText(plan.badgeText || '');
+    setSortOrder(plan.sortOrder);
+    setIsActive(plan.isActive);
+    setHighlightsText((plan.highlights || []).join('\n'));
+    setWizardError(null);
+    setStep(1);
+    setWizardOpen(true);
+  };
+
+  const openDuplicateWizard = (plan: PricingPlan) => {
+    setEditingId(null);
+    setPassType(classifyPlanType(plan));
+    setSelectedCategories(plan.accessScope.allowedCategories || []);
+    setSelectedExams(plan.accessScope.allowedExams || []);
+    setTitle(`${plan.title} (Copy)`);
+    setDescription(plan.description);
+    setPriceINR(plan.priceINR);
+    setValidityDays(plan.validityDays);
+    setBadgeText(plan.badgeText || '');
+    setSortOrder(effectivePlans.length + 1);
+    setIsActive(false);
+    setHighlightsText((plan.highlights || []).join('\n'));
+    setWizardError(null);
+    setStep(3);
+    setWizardOpen(true);
+  };
+
+  const handlePassTypeChange = (next: PricingPlanType) => {
+    setPassType(next);
+    if (next === 'all_access') {
+      setSelectedCategories([]);
+      setSelectedExams([]);
+    } else if (next === 'single_exam') {
+      setSelectedCategories([]);
+    } else if (next === 'full_category') {
+      setSelectedExams([]);
+      if (selectedCategories.length === 0) setSelectedCategories(['UPSC']);
+      else if (selectedCategories.length > 1) setSelectedCategories([selectedCategories[0]]);
+    }
+  };
+
+  const toggleCategory = (cat: string) => {
+    if (passType === 'full_category') {
+      setSelectedCategories([cat]);
       return;
     }
-    if (editing.description.trim().length < 5) {
-      onNotify('Plan description must be at least 5 characters.', 'error');
+    setSelectedCategories((prev) =>
+      prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
+    );
+  };
+
+  const toggleExam = (examId: string) => {
+    setSelectedExams((prev) =>
+      prev.includes(examId) ? prev.filter((id) => id !== examId) : [...prev, examId]
+    );
+  };
+
+  const handleWizardNext = () => {
+    setWizardError(null);
+    if (step === 1) {
+      setStep(passType === 'all_access' ? 3 : 2);
       return;
     }
+    if (step === 2) {
+      if (passType === 'single_exam' && selectedExams.length === 0) {
+        setWizardError('Pick at least one exam for a Single Exam pass.');
+        return;
+      }
+      if (passType === 'full_category' && selectedCategories.length === 0) {
+        setWizardError('Pick a category for a Full Category pass.');
+        return;
+      }
+      if (passType === 'combo' && selectedCategories.length === 0 && selectedExams.length === 0) {
+        setWizardError('Pick at least one category or exam for this Combo pass.');
+        return;
+      }
+      setStep(3);
+      return;
+    }
+    if (step === 3) {
+      if (title.trim().length < 2) {
+        setWizardError('Enter a pass title (e.g. UPSC Pro Pass).');
+        return;
+      }
+      setStep(4);
+    }
+  };
 
-    const isUpdate = Boolean(editing.id);
-    const existing = editing.id ? plans.find((p) => p.id === editing.id) : null;
-    const nextPrice = Number(editing.priceInr) || 1;
-    const nextDays = Number(editing.durationDays) || 1;
+  const handleSavePlan = async () => {
+    const trimmedTitle = title.trim();
+    setSaving(true);
+    setWizardError(null);
+    try {
+      const slugBase = trimmedTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 48);
+      const id = editingId || `plan_${slugBase || 'pass'}_${Date.now().toString(36)}`;
+      const isAllAccess = passType === 'all_access';
+      const highlights = highlightsText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .slice(0, 8);
 
-    const computedScopeLabel = getPassPlanScopeLabel({
-      allowedCategories: editing.allowedCategories,
-    });
-
-    setConfirmSpec({
-      tone: isUpdate ? 'warning' : 'primary',
-      step1Title: isUpdate ? 'Confirm Pass Plan Changes' : 'Confirm New Pass Plan',
-      step1Question: isUpdate
-        ? `Are you sure you want to update "${existing?.name || editing.name}" pricing and course access scope?`
-        : `Are you sure you want to publish the new pass tier "${editing.name.trim()}"?`,
-      step1Details: [
-        { label: 'Plan Name', value: editing.name.trim() },
-        { label: 'Course Scope', value: computedScopeLabel },
-        {
-          label: 'Price (INR)',
-          value: existing ? `₹${existing.priceInr} → ₹${nextPrice}` : `₹${nextPrice}`,
+      await savePricingPlan({
+        id,
+        title: trimmedTitle,
+        description:
+          description.trim().length >= 5
+            ? description.trim()
+            : `${trimmedTitle} exam access pass`,
+        priceINR: Math.max(1, Math.floor(Number(priceINR) || 99)),
+        validityDays: Math.max(1, Math.floor(Number(validityDays) || 90)),
+        isActive,
+        sortOrder: Math.max(0, Math.floor(Number(sortOrder) || 1)),
+        passType,
+        highlights,
+        badgeText: badgeText.trim() || undefined,
+        accessScope: {
+          isAllAccess,
+          allowedCategories: isAllAccess || passType === 'single_exam' ? [] : selectedCategories,
+          allowedExams: isAllAccess || passType === 'full_category' ? [] : selectedExams,
         },
-        {
-          label: 'Validity Duration',
-          value: existing ? `${existing.durationDays} days → ${nextDays} days` : `${nextDays} days`,
-        },
-        { label: 'Live Checkout Status', value: editing.isActive ? 'Visible & Purchasable' : 'Hidden' },
-      ],
-      step1NextLabel: 'Continue to Final Pricing Check',
-      step2Title: 'Final Safety Check — Live Checkout Pricing',
-      step2Warning:
-        'Plan prices, course access scope, and validity days sync immediately to the Home Page, Passes Page, and Razorpay checkout orders.',
-      step2Impacts: [
-        `Customers purchasing "${editing.name.trim()}" will be billed ₹${nextPrice} for ${nextDays} days (${computedScopeLabel}).`,
-        editing.allowedCategories.length > 0
-          ? `Students buying this pass can ONLY unlock ${computedScopeLabel} — other course categories remain strictly locked.`
-          : 'Students buying this pass unlock all competitive exam categories on the platform.',
-        'Existing active passes already bought by customers keep their original expiry dates.',
-      ],
-      step2AcknowledgeLabel: `I have verified the ₹${nextPrice} / ${nextDays}-day (${computedScopeLabel}) settings and want to publish them live.`,
-      step2ConfirmLabel: isUpdate ? 'Confirm & Update Plan' : 'Confirm & Create Plan',
-      onConfirm: async () => {
-        try {
-          await upsertPassPlan({
-            id: editing.id,
-            name: editing.name,
-            description: editing.description,
-            priceInr: nextPrice,
-            durationDays: nextDays,
-            allowedCategories: editing.allowedCategories,
-            scopeLabel: computedScopeLabel,
-            sortOrder: Number(editing.sortOrder) || 0,
-            isActive: editing.isActive,
-            isPopular: editing.isPopular,
-            highlights: editing.highlightsText
-              .split('\n')
-              .map((line) => line.trim())
-              .filter(Boolean),
-          });
-          onNotify(isUpdate ? 'Pass plan updated live.' : 'New pass tier created.');
-          setEditing(null);
-        } catch (err) {
-          onNotify(err instanceof Error ? err.message : 'Failed to save pass plan.', 'error');
-        }
-      },
-    });
+      });
+
+      onNotify(editingId ? `Updated "${trimmedTitle}".` : `Created "${trimmedTitle}".`, 'success');
+      setWizardOpen(false);
+    } catch (err) {
+      setWizardError(err instanceof Error ? err.message : 'Unable to save pass plan.');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const requestToggleActive = (plan: PassPlan) => {
-    const nextActive = !plan.isActive;
-    setConfirmSpec({
-      tone: nextActive ? 'primary' : 'warning',
-      step1Title: nextActive ? 'Activate Pass Plan' : 'Hide Pass Plan from Customers',
-      step1Question: nextActive
-        ? `Are you sure you want to make "${plan.name}" visible for customer checkout?`
-        : `Are you sure you want to pause and hide "${plan.name}" from the website?`,
-      step1Details: [
-        { label: 'Plan Name', value: plan.name },
-        { label: 'Price & Validity', value: `₹${plan.priceInr} / ${plan.durationDays} days` },
-        { label: 'Status Change', value: `${plan.isActive ? 'Active' : 'Hidden'} → ${nextActive ? 'Active' : 'Hidden'}` },
-      ],
-      step1NextLabel: 'Continue to Final Check',
-      step2Title: 'Final Safety Check — Storefront Visibility',
-      step2Warning: nextActive
-        ? 'Customers will immediately see and be able to purchase this plan.'
-        : 'New customers will no longer see or be able to buy this plan until you re-enable it.',
-      step2Impacts: [
-        nextActive
-          ? `Displays "${plan.name}" (₹${plan.priceInr}) on Home Page and Passes Page.`
-          : `Removes "${plan.name}" from storefront pricing cards and checkout modal.`,
-        'Existing customers who already purchased this plan retain full validity.',
-      ],
-      step2AcknowledgeLabel: `I confirm changing "${plan.name}" to ${nextActive ? 'Active' : 'Hidden'}.`,
-      step2ConfirmLabel: nextActive ? 'Confirm & Activate Plan' : 'Confirm & Hide Plan',
-      onConfirm: async () => {
-        try {
-          await upsertPassPlan({ ...plan, isActive: nextActive });
-          onNotify(`${plan.name} is now ${nextActive ? 'active' : 'hidden'}.`);
-        } catch (err) {
-          onNotify(err instanceof Error ? err.message : 'Could not update plan.', 'error');
-        }
-      },
-    });
+  const handleToggleActive = async (plan: PricingPlan) => {
+    try {
+      await savePricingPlan({ ...plan, isActive: !plan.isActive });
+      onNotify(
+        `${plan.title} is now ${!plan.isActive ? 'live in Store' : 'paused'}.`,
+        'success'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to update pass status.', 'error');
+    }
   };
 
-  const requestDelete = (plan: PassPlan) => {
-    setConfirmSpec({
-      tone: 'danger',
-      step1Title: 'Delete Pass Plan Tier',
-      step1Question: `Are you sure you want to cancel and permanently delete "${plan.name}"?`,
-      step1Details: [
-        { label: 'Plan Name', value: plan.name },
-        { label: 'Plan ID', value: plan.id },
-        { label: 'Price & Duration', value: `₹${plan.priceInr} / ${plan.durationDays} days` },
-      ],
-      step1NextLabel: 'Continue to Final Deletion Check',
-      step2Title: 'Final Safety Warning — Permanent Plan Deletion',
-      step2Warning:
-        'Deleting a pass tier removes it permanently from Firestore. If you only want to change the price or pause sales, use "Edit Plan" or toggle it off instead.',
-      step2Impacts: [
-        `Permanently removes "${plan.name}" from pricing cards and checkout.`,
-        'Existing users who already purchased this plan keep their validUntil date until expiry.',
-        'This action cannot be undone automatically.',
-      ],
-      step2AcknowledgeLabel: `I confirm I want to permanently delete pass plan "${plan.name}".`,
-      step2ConfirmLabel: 'Permanently Delete Plan',
-      onConfirm: async () => {
-        try {
-          await deletePassPlan(plan.id);
-          if (editing?.id === plan.id) setEditing(null);
-          onNotify(`Deleted "${plan.name}".`);
-        } catch (err) {
-          onNotify(err instanceof Error ? err.message : 'Could not delete plan.', 'error');
-        }
-      },
-    });
+  const handleReorder = async (index: number, direction: -1 | 1) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= effectivePlans.length) return;
+    const current = effectivePlans[index];
+    const swapWith = effectivePlans[targetIdx];
+    const orderA = current.sortOrder || index + 1;
+    const orderB = swapWith.sortOrder || targetIdx + 1;
+    try {
+      await Promise.all([
+        savePricingPlan({ ...current, sortOrder: orderB === orderA ? targetIdx + 1 : orderB }),
+        savePricingPlan({ ...swapWith, sortOrder: orderB === orderA ? index + 1 : orderA }),
+      ]);
+      onNotify('Updated pass display order.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not reorder pass.', 'error');
+    }
   };
+
+  const handleDelete = async (plan: PricingPlan) => {
+    setDeletingId(plan.id);
+    try {
+      await deletePricingPlan(plan.id);
+      setConfirmDeleteId(null);
+      onNotify(`Deleted "${plan.title}".`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to delete pass.', 'error');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleSeedStarters = async () => {
+    setSeeding(true);
+    try {
+      const count = await seedStarterPricingPlans();
+      onNotify(`Loaded ${count} starter passes into Store.`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not seed starter plans.', 'error');
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  const handleGrantStudentPass = async () => {
+    if (!selectedStudent) return;
+    const plan = effectivePlans.find((p) => p.id === grantPlanId);
+    if (!plan) {
+      onNotify('Choose a pass plan to grant.', 'error');
+      return;
+    }
+    setGrantBusy(true);
+    try {
+      await adminGrantPricingPlanToUser({
+        targetUser: selectedStudent,
+        plan,
+        customDays: grantDays || plan.validityDays,
+      });
+      onNotify(
+        `Granted "${plan.title}" (${grantDays || plan.validityDays}d) to ${
+          selectedStudent.displayName || selectedStudent.email
+        }.`,
+        'success'
+      );
+      setGrantModalOpen(false);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not grant student pass.', 'error');
+    } finally {
+      setGrantBusy(false);
+    }
+  };
+
+  const handleRevokeStudentPass = async () => {
+    if (!selectedStudent) return;
+    setGrantBusy(true);
+    try {
+      await adminRevokeUserPass(selectedStudent);
+      onNotify(
+        `Revoked active pass for ${selectedStudent.displayName || selectedStudent.email}.`,
+        'success'
+      );
+      setConfirmRevoke(false);
+      setGrantModalOpen(false);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not revoke pass.', 'error');
+    } finally {
+      setGrantBusy(false);
+    }
+  };
+
+  const previewScopeSummary = useMemo(() => {
+    const isAllAccess = passType === 'all_access';
+    return describeAccessScope(
+      {
+        isAllAccess,
+        allowedCategories: isAllAccess || passType === 'single_exam' ? [] : selectedCategories,
+        allowedExams: isAllAccess || passType === 'full_category' ? [] : selectedExams,
+      },
+      examOptions
+    ).summary;
+  }, [passType, selectedCategories, selectedExams, examOptions]);
+
+  const liveCount = effectivePlans.filter((p) => p.isActive).length;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold text-slate-900">Pass Plans &amp; Pricing</h2>
-          <p className="text-sm text-slate-600 mt-0.5">
-            Edit plan prices, durations, or features anytime—all plan changes are protected by
-            2-step confirmation.
+      {/* Compact Control Header */}
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h2 className="font-display text-lg font-extrabold text-slate-950 dark:text-white">
+            Pass Controls &amp; Student Access
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Shows in <strong className="text-slate-700 dark:text-slate-200">Store / Pricing</strong>{' '}
+            &amp; <strong className="text-slate-700 dark:text-slate-200">Exam Locks</strong> ·{' '}
+            <span className="font-mono tabular-nums">
+              {liveCount} live / {effectivePlans.length} total
+            </span>
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openCreate}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          Add Pass Tier
-        </button>
-      </div>
 
-      {/* Inline Editor Card */}
-      {editing && (
-        <form
-          onSubmit={handleSaveRequest}
-          className="bg-white border border-[#1D4ED8]/40 rounded-xl p-6 space-y-5"
-        >
-          <div className="flex items-center justify-between gap-4 pb-3 border-b border-slate-100">
-            <h3 className="text-base font-bold text-slate-900">
-              {editing.id ? 'Edit Pass Plan' : 'Create New Pass Plan'}
-            </h3>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {users.length > 0 && (
             <button
               type="button"
-              onClick={() => setEditing(null)}
-              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-md cursor-pointer"
+              onClick={() => {
+                setStudentSearch('');
+                setSelectedStudentUid('');
+                const firstPlan = effectivePlans[0];
+                setGrantPlanId(firstPlan?.id || '');
+                setGrantDays(firstPlan?.validityDays || 180);
+                setConfirmRevoke(false);
+                setGrantModalOpen(true);
+              }}
+              className="h-9 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              <UserCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>Grant / Revoke Student Pass</span>
             </button>
-          </div>
+          )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Plan Title
-              </label>
-              <input
-                type="text"
-                required
-                value={editing.name}
-                onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                placeholder="e.g., 90-Day Pro Pass"
-                className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
-              />
-            </div>
+          <button
+            type="button"
+            onClick={handleSeedStarters}
+            disabled={seeding}
+            className="h-9 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            {seeding ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
+            )}
+            <span>Seed Starters</span>
+          </button>
 
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Price (₹ INR)
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={100000}
-                  required
-                  value={editing.priceInr}
-                  onChange={(e) => setEditing({ ...editing, priceInr: Number(e.target.value) })}
-                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Duration (Days)
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={3650}
-                  required
-                  value={editing.durationDays}
-                  onChange={(e) => setEditing({ ...editing, durationDays: Number(e.target.value) })}
-                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Sort Order
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={1000}
-                  value={editing.sortOrder}
-                  onChange={(e) => setEditing({ ...editing, sortOrder: Number(e.target.value) })}
-                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
-                />
-              </div>
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={openCreateWizard}
+            className="h-9 px-4 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Create Pass</span>
+          </button>
+        </div>
+      </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Short Description
-            </label>
-            <input
-              type="text"
-              required
-              value={editing.description}
-              onChange={(e) => setEditing({ ...editing, description: e.target.value })}
-              placeholder="Ideal for structured Banking or multi-exam preparation..."
-              className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
-            />
-          </div>
+      {/* Filter & Search Row */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 self-start">
+          {(
+            [
+              { id: 'all', label: `All (${effectivePlans.length})` },
+              { id: 'live', label: `Live (${liveCount})` },
+              { id: 'paused', label: `Paused (${effectivePlans.length - liveCount})` },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setStatusFilter(item.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                statusFilter === item.id
+                  ? 'bg-[#0F172A] dark:bg-[#FACC15] text-white dark:text-[#0F172A]'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
 
-          {/* Course Access Isolation Scope Selector */}
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                <Layers className="w-3.5 h-3.5 text-[#1D4ED8]" />
-                Course Access Scope (Course Isolation)
-              </span>
-              <span className="text-xs font-semibold text-[#1D4ED8]">
-                {getPassPlanScopeLabel({ allowedCategories: editing.allowedCategories })}
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setEditing({ ...editing, allowedCategories: [] })}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                  editing.allowedCategories.length === 0
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+        <div className="relative w-full sm:w-64">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter passes..."
+            className="w-full h-9 pl-8 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+          />
+        </div>
+      </div>
+
+      {/* Configured Passes Grid */}
+      {filteredPlans.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-2">
+          <Layers className="w-7 h-7 text-slate-400 mx-auto" />
+          <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
+            No passes match this view
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Click <strong>Create Pass</strong> to launch the step-by-step pass builder or load
+            starter passes.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {filteredPlans.map((plan) => {
+            const fullIdx = effectivePlans.findIndex((p) => p.id === plan.id);
+            const scopeLabel = describeAccessScope(plan.accessScope, examOptions).summary;
+            const type = classifyPlanType(plan);
+            const typeLabel =
+              PASS_TYPE_OPTIONS.find((o) => o.id === type)?.label || 'Custom Pass';
+            const confirmingDelete = confirmDeleteId === plan.id;
+
+            return (
+              <div
+                key={plan.id}
+                className={`rounded-2xl border p-5 space-y-3 transition-colors ${
+                  plan.isActive
+                    ? 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                    : 'border-slate-200/70 dark:border-slate-800/60 bg-slate-50/70 dark:bg-slate-950/50 opacity-80'
                 }`}
               >
-                All Competitive Exams
-              </button>
-              {ALL_EXAM_CATEGORIES.map((cat) => {
-                const active = editing.allowedCategories.includes(cat);
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => {
-                      const next = active
-                        ? editing.allowedCategories.filter((c) => c !== cat)
-                        : [...editing.allowedCategories, cat];
-                      setEditing({ ...editing, allowedCategories: next });
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
-                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                    }`}
-                  >
-                    {EXAM_CATEGORY_LABELS[cat]}
-                  </button>
-                );
-              })}
-            </div>
-            <p className="text-[11px] text-slate-500">
-              Select specific course categories (e.g., Banking Exams) to restrict this pass strictly
-              to those exams. Leave all unselected for an All-Access pass.
-            </p>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Feature Highlights (one per line)
-            </label>
-            <textarea
-              rows={4}
-              value={editing.highlightsText}
-              onChange={(e) => setEditing({ ...editing, highlightsText: e.target.value })}
-              className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-6 pt-1">
-            <label className="inline-flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={editing.isActive}
-                onChange={(e) => setEditing({ ...editing, isActive: e.target.checked })}
-                className="w-4 h-4 accent-[#1D4ED8]"
-              />
-              Visible &amp; purchasable on live site
-            </label>
-            <label className="inline-flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={editing.isPopular}
-                onChange={(e) => setEditing({ ...editing, isPopular: e.target.checked })}
-                className="w-4 h-4 accent-[#1D4ED8]"
-              />
-              Highlight as Most Popular
-            </label>
-          </div>
-
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => setEditing(null)}
-              className="px-4 py-2 text-xs font-semibold text-slate-700 hover:text-slate-900 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
-            >
-              Review &amp; Save Pass Plan
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Live Plans List */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        {plans.map((plan) => (
-          <div
-            key={plan.id}
-            className={`bg-white border rounded-xl p-6 flex flex-col justify-between gap-4 ${
-              plan.isActive ? 'border-slate-200' : 'border-slate-200 opacity-70'
-            }`}
-          >
-            <div>
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-bold text-slate-900">{plan.name}</h3>
-                    {plan.isPopular && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D4ED8]">
-                        <Star className="w-3 h-3 fill-current" />
-                        Popular
-                      </span>
-                    )}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      {type === 'all_access' ? (
+                        <Crown className="w-4 h-4 text-amber-600 dark:text-[#FACC15] shrink-0" />
+                      ) : (
+                        <Tag className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      )}
+                      <h4 className="font-display text-sm font-bold text-slate-950 dark:text-white truncate">
+                        {plan.title}
+                      </h4>
+                    </div>
+                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      {typeLabel}
+                      {plan.badgeText ? ` · ${plan.badgeText}` : ''} · #{plan.sortOrder}
+                    </p>
                   </div>
-                  <p className="text-xs font-mono text-slate-500 mt-1 tabular-nums">
-                    ID: {plan.id} · Order #{plan.sortOrder}
-                  </p>
-                  <p className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#1D4ED8]">
-                    <Layers className="w-3 h-3" />
-                    {getPassPlanScopeLabel(plan)}
-                  </p>
+
+                  <div className="text-right shrink-0">
+                    <p className="font-mono text-lg font-extrabold text-slate-950 dark:text-white tabular-nums">
+                      ₹{plan.priceINR}
+                    </p>
+                    <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {plan.validityDays}d
+                    </p>
+                  </div>
                 </div>
 
-                {/* Live Active Toggle Switch (with 2-step warning) */}
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={plan.isActive}
-                  onClick={() => requestToggleActive(plan)}
-                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                    plan.isActive ? 'bg-[#059669]' : 'bg-slate-300'
-                  }`}
-                  title={plan.isActive ? 'Active on site' : 'Hidden from site'}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                      plan.isActive ? 'translate-x-6' : 'translate-x-1'
+                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  Unlocks: {scopeLabel}
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2">
+                  {plan.description}
+                </p>
+
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleActive(plan)}
+                    className={`text-xs font-bold cursor-pointer ${
+                      plan.isActive
+                        ? 'text-emerald-700 dark:text-emerald-400 hover:underline'
+                        : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
                     }`}
-                  />
-                </button>
+                  >
+                    {plan.isActive ? 'Live · Pause' : 'Paused · Go Live'}
+                  </button>
+
+                  {confirmingDelete ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingId === plan.id}
+                        onClick={() => void handleDelete(plan)}
+                        className="h-7 px-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                      >
+                        {deletingId === plan.id && <Loader2 className="w-3 h-3 animate-spin" />}
+                        Confirm Delete
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={fullIdx <= 0}
+                        onClick={() => void handleReorder(fullIdx, -1)}
+                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                        title="Move up"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={fullIdx < 0 || fullIdx >= effectivePlans.length - 1}
+                        onClick={() => void handleReorder(fullIdx, 1)}
+                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                        title="Move down"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openDuplicateWizard(plan)}
+                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                        title="Duplicate pass"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditWizard(plan)}
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(plan.id)}
+                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-red-300 text-slate-500 hover:text-red-600 cursor-pointer"
+                        title="Delete pass"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
+            );
+          })}
+        </div>
+      )}
 
-              <div className="mt-4 flex items-baseline gap-2">
-                <span className="font-mono text-3xl font-bold text-slate-900 tabular-nums">
-                  ₹{plan.priceInr}
-                </span>
-                <span className="text-xs font-mono text-slate-500 tabular-nums">
-                  / {plan.durationDays} days (₹
-                  {(plan.priceInr / Math.max(1, plan.durationDays)).toFixed(2)}/day)
-                </span>
+      {/* ==================================================================== */}
+      {/* 4-STEP PASS BUILDER TREE WIZARD MODAL                                 */}
+      {/* ==================================================================== */}
+      {wizardOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-mono font-bold text-amber-700 dark:text-[#FACC15]">
+                  Step {step} of 4 ·{' '}
+                  {step === 1
+                    ? 'Pass Type'
+                    : step === 2
+                    ? 'Unlocked Exams'
+                    : step === 3
+                    ? 'Price & Details'
+                    : 'Live Store Preview & Confirm'}
+                </p>
+                <h3 className="text-base font-extrabold text-slate-950 dark:text-white">
+                  {editingId ? `Edit Pass: ${title}` : 'Create New Pass'}
+                </h3>
               </div>
-
-              <p className="mt-2.5 text-sm text-slate-600">{plan.description}</p>
-
-              <ul className="mt-4 pt-4 border-t border-slate-100 space-y-1.5">
-                {plan.highlights.map((h) => (
-                  <li key={h} className="flex items-start gap-2 text-xs text-slate-700">
-                    <Check className="w-3.5 h-3.5 text-[#059669] shrink-0 mt-0.5" />
-                    <span>{h}</span>
-                  </li>
-                ))}
-              </ul>
+              <button
+                type="button"
+                onClick={() => setWizardOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => openEdit(plan)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-                Edit Plan
-              </button>
+            <div className="h-1 bg-slate-100 dark:bg-slate-800">
+              <div
+                className="h-full bg-[#FACC15] transition-all duration-200"
+                style={{ width: `${(step / 4) * 100}%` }}
+              />
+            </div>
 
+            <div className="p-5 overflow-y-auto space-y-4">
+              {wizardError && (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 font-medium">
+                  {wizardError}
+                </div>
+              )}
+
+              {/* STEP 1: CHOOSE PASS TYPE */}
+              {step === 1 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {PASS_TYPE_OPTIONS.map((opt) => {
+                    const active = passType === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handlePassTypeChange(opt.id)}
+                        className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[#0F172A] dark:border-[#FACC15] bg-amber-50/70 dark:bg-amber-500/10'
+                            : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-extrabold text-slate-950 dark:text-white">
+                            {opt.label}
+                          </p>
+                          {active && <Check className="w-4 h-4 text-amber-700 dark:text-[#FACC15]" />}
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                          {opt.desc}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* STEP 2: PICK SCOPE */}
+              {step === 2 && (
+                <div className="space-y-4">
+                  {(passType === 'full_category' || passType === 'combo') && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                        {passType === 'full_category'
+                          ? 'Pick 1 Exam Category'
+                          : 'Pick Exam Categories Included'}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {CANONICAL_CATEGORIES.map((cat) => {
+                          const selected = selectedCategories.includes(cat.tag);
+                          return (
+                            <button
+                              key={cat.tag}
+                              type="button"
+                              onClick={() => toggleCategory(cat.tag)}
+                              className={`h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border cursor-pointer ${
+                                selected
+                                  ? 'bg-[#0F172A] dark:bg-[#FACC15] text-white dark:text-[#0F172A] border-transparent'
+                                  : 'bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-amber-400'
+                              }`}
+                            >
+                              {selected && <Check className="w-3 h-3" />}
+                              {cat.tag}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {(passType === 'single_exam' || passType === 'combo') && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                        {passType === 'single_exam'
+                          ? 'Select Exact Exam(s) to Unlock'
+                          : 'Optional: Also Add Individual Exams'}
+                      </p>
+                      <div className="flex flex-wrap gap-2 max-h-52 overflow-y-auto p-1">
+                        {examOptions.map((exam) => {
+                          const selected = selectedExams.includes(exam.id);
+                          return (
+                            <button
+                              key={exam.id}
+                              type="button"
+                              onClick={() => toggleExam(exam.id)}
+                              className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border cursor-pointer ${
+                                selected
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-400'
+                              }`}
+                            >
+                              {selected && <Check className="w-3 h-3" />}
+                              <span>{exam.name}</span>
+                              <span className="text-[10px] opacity-70 font-mono">
+                                ({exam.category})
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* STEP 3: PRICE, VALIDITY & TITLE */}
+              {step === 3 && (
+                <div className="space-y-4">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                      Pass Title *
+                    </label>
+                    <input
+                      type="text"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="e.g. UPSC Complete Pass or All-Access Pro"
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                        Price (₹ INR) *
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100000}
+                        value={priceINR}
+                        onChange={(e) => setPriceINR(Number(e.target.value))}
+                        className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono font-bold text-slate-900 dark:text-white"
+                      />
+                      <div className="flex flex-wrap gap-1">
+                        {PRICE_PRESETS.map((p) => (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => setPriceINR(p)}
+                            className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-amber-100 dark:hover:bg-amber-500/20 text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+                          >
+                            ₹{p}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                        Validity (Days) *
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={3650}
+                        value={validityDays}
+                        onChange={(e) => setValidityDays(Number(e.target.value))}
+                        className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono font-bold text-slate-900 dark:text-white"
+                      />
+                      <div className="flex flex-wrap gap-1">
+                        {DAY_PRESETS.map((d) => (
+                          <button
+                            key={d.days}
+                            type="button"
+                            onClick={() => setValidityDays(d.days)}
+                            className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-amber-100 dark:hover:bg-amber-500/20 text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+                          >
+                            {d.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                        Short Tag (optional)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={40}
+                        value={badgeText}
+                        onChange={(e) => setBadgeText(e.target.value)}
+                        placeholder="e.g. Best Value"
+                        className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                        Short Summary
+                      </label>
+                      <input
+                        type="text"
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        placeholder="Shown under the pass title"
+                        className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                      Benefits (one per line)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={highlightsText}
+                      onChange={(e) => setHighlightsText(e.target.value)}
+                      className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isActive}
+                      onChange={(e) => setIsActive(e.target.checked)}
+                      className="h-4 w-4 accent-[#0F172A] rounded"
+                    />
+                    <span>Show immediately in Student Store</span>
+                  </label>
+                </div>
+              )}
+
+              {/* STEP 4: LIVE STORE CARD PREVIEW & CONFIRM */}
+              {step === 4 && (
+                <div className="space-y-3">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Exact preview of how students will see this pass in the Store:
+                  </p>
+                  <div className="rounded-2xl border-2 border-[#0F172A] dark:border-[#FACC15] bg-white dark:bg-slate-950 p-5 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        {badgeText.trim() && (
+                          <p className="text-[11px] font-bold text-amber-700 dark:text-[#FACC15]">
+                            {badgeText.trim()}
+                          </p>
+                        )}
+                        <h4 className="font-display text-lg font-extrabold text-slate-950 dark:text-white">
+                          {title}
+                        </h4>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          {description.trim() || `${title} exam access pass`}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="font-mono text-2xl font-extrabold text-slate-950 dark:text-white tabular-nums">
+                          ₹{priceINR}
+                        </p>
+                        <p className="font-mono text-xs text-slate-500">
+                          {validityDays} days
+                        </p>
+                      </div>
+                    </div>
+
+                    <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400 pt-1">
+                      Unlocks: {previewScopeSummary}
+                    </p>
+
+                    <ul className="space-y-1.5 text-xs text-slate-700 dark:text-slate-300 pt-1">
+                      {highlightsText
+                        .split('\n')
+                        .map((l) => l.trim())
+                        .filter(Boolean)
+                        .slice(0, 5)
+                        .map((item, idx) => (
+                          <li key={idx} className="flex items-start gap-2">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                    </ul>
+
+                    <p className="text-[11px] text-slate-400 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      Status on publish: <strong>{isActive ? 'Live in Store' : 'Paused (Hidden)'}</strong>
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/50 dark:bg-slate-950/40">
+              {step > 1 ? (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    setWizardError(null);
+                    setStep((s) => {
+                      if (s === 3 && passType === 'all_access') return 1;
+                      return (s - 1) as PassWizardStep;
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Back
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setWizardOpen(false)}
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              )}
+
+              {step < 4 ? (
+                <button
+                  type="button"
+                  onClick={handleWizardNext}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold cursor-pointer"
+                >
+                  Next
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleSavePlan()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                >
+                  {saving ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Saving...
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {editingId ? 'Confirm & Save' : 'Confirm & Publish'}
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* QUICK 2-STEP GRANT / REVOKE STUDENT PASS MODAL                        */}
+      {/* ==================================================================== */}
+      {grantModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
+            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                  Direct Pass Control
+                </p>
+                <h3 className="text-base font-extrabold text-slate-950 dark:text-white">
+                  Grant or Revoke Student Pass
+                </h3>
+              </div>
               <button
                 type="button"
-                onClick={() => requestDelete(plan)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-[#DC2626] cursor-pointer"
+                onClick={() => setGrantModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                Delete
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              {/* Step 1: Pick Student */}
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                  1. Find Student
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={studentSearch}
+                    onChange={(e) => setStudentSearch(e.target.value)}
+                    placeholder="Search by name or email..."
+                    className="w-full h-9 pl-8 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div className="max-h-36 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800">
+                  {filteredStudents.map((u) => {
+                    const selected = selectedStudentUid === u.uid;
+                    const hasActive = Boolean(
+                      u.validUntil && u.validUntil.toMillis() > Date.now()
+                    );
+                    return (
+                      <button
+                        key={u.uid}
+                        type="button"
+                        onClick={() => {
+                          setSelectedStudentUid(u.uid);
+                          setConfirmRevoke(false);
+                        }}
+                        className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs cursor-pointer ${
+                          selected
+                            ? 'bg-amber-50 dark:bg-amber-500/15 font-bold text-slate-950 dark:text-white'
+                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/50 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <span className="truncate">
+                          {u.displayName || u.email}
+                          <span className="block text-[10px] font-mono text-slate-400 truncate">
+                            {u.email}
+                          </span>
+                        </span>
+                        <span
+                          className={`text-[10px] font-mono shrink-0 ${
+                            hasActive ? 'text-emerald-600 font-bold' : 'text-slate-400'
+                          }`}
+                        >
+                          {hasActive ? u.activePassName || 'Active' : 'Free'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Step 2: Grant or Revoke */}
+              {selectedStudent && (
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                    2. Choose Pass Plan for {selectedStudent.displayName || selectedStudent.email}
+                  </label>
+                  <select
+                    value={grantPlanId}
+                    onChange={(e) => {
+                      setGrantPlanId(e.target.value);
+                      const found = effectivePlans.find((p) => p.id === e.target.value);
+                      if (found) setGrantDays(found.validityDays);
+                    }}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold text-slate-900 dark:text-white"
+                  >
+                    {effectivePlans.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title} (₹{p.priceINR} · {p.validityDays}d)
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                      Duration (Days)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      value={grantDays}
+                      onChange={(e) => setGrantDays(Number(e.target.value) || 30)}
+                      className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono font-bold text-slate-900 dark:text-white"
+                    />
+                  </div>
+
+                  {selectedStudent.validUntil &&
+                    selectedStudent.validUntil.toMillis() > Date.now() && (
+                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+                        {confirmRevoke ? (
+                          <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs">
+                            <span className="font-semibold text-red-700 dark:text-red-300">
+                              Revoke current pass now?
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRevoke(false)}
+                                className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={grantBusy}
+                                onClick={() => void handleRevokeStudentPass()}
+                                className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[11px] font-bold cursor-pointer"
+                              >
+                                Confirm Revoke
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRevoke(true)}
+                            className="inline-flex items-center gap-1.5 text-xs font-bold text-red-600 hover:underline cursor-pointer"
+                          >
+                            <UserX className="w-3.5 h-3.5" />
+                            Revoke student&apos;s current active pass
+                          </button>
+                        )}
+                      </div>
+                    )}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2 bg-slate-50/50 dark:bg-slate-950/40">
+              <button
+                type="button"
+                onClick={() => setGrantModalOpen(false)}
+                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!selectedStudent || !grantPlanId || grantBusy}
+                onClick={() => void handleGrantStudentPass()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                {grantBusy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <UserCheck className="w-3.5 h-3.5" />
+                )}
+                Grant Pass Now
               </button>
             </div>
           </div>
-        ))}
-      </div>
-
-      {/* 2-Step Double Confirmation Safety Modal */}
-      <DoubleConfirmModal spec={confirmSpec} onClose={() => setConfirmSpec(null)} />
+        </div>
+      )}
     </div>
   );
 }

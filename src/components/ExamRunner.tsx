@@ -6,6 +6,7 @@ import {
   Bookmark,
   Calculator,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Eraser,
   Expand,
@@ -13,6 +14,7 @@ import {
   FileDown,
   FileText,
   Flag,
+  Globe,
   HelpCircle,
   Info,
   LayoutGrid,
@@ -26,15 +28,30 @@ import {
   Play,
   Send,
   ShieldAlert,
-  Shrink,
   SlidersHorizontal,
+  Sparkles,
+  Star,
   Strikethrough,
   Sun,
   Timer,
   Unlock,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { SOFT_EASE, TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
+import {
+  getAllowedExamLanguages,
+  translateExamQuestion,
+  type TranslatedQuestionBundle,
+} from '../lib/examLanguages';
+import {
+  isQuizAudioMuted,
+  playCorrectFeedback,
+  playIncorrectFeedback,
+  setQuizAudioMuted,
+} from '../lib/quizAudio';
 import {
   clearExamDraft,
   loadExamDraft,
@@ -44,6 +61,7 @@ import {
 import type { UserPreferences } from '../lib/userPreferences';
 import type {
   ConfidenceTag,
+  ExamCategory,
   ExamHallStyle,
   ExamMode,
   MockTest,
@@ -71,10 +89,19 @@ interface ExamRunnerProps {
   userId?: string | null;
   test: MockTest;
   examName: string;
+  examCategory?: ExamCategory | string;
   mode: ExamMode;
   initialHallStyle?: ExamHallStyle;
+  initialExamLanguage?: string;
   userPrefs?: UserPreferences;
   questions: SanitizedQuestion[];
+  /** Answer key map (questionId -> correctIndex) supplied only in Practice Mode for subtle instant audio feedback */
+  practiceAnswerKey?: Record<string, number>;
+  /** Optional explanation map (questionId -> { correctIndex, explanation, shortcutTip }) shown only in Practice Mode */
+  practiceExplanations?: Record<
+    string,
+    { correctIndex: number; explanation: string; shortcutTip?: string }
+  >;
   totalTestQuestions?: number;
   isPreviewLocked?: boolean;
   loading: boolean;
@@ -104,10 +131,14 @@ export function ExamRunner({
   userId,
   test,
   examName,
+  examCategory,
   mode,
   initialHallStyle,
+  initialExamLanguage = 'en',
   userPrefs,
   questions,
+  practiceAnswerKey,
+  practiceExplanations,
   totalTestQuestions,
   isPreviewLocked = false,
   loading,
@@ -120,11 +151,17 @@ export function ExamRunner({
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [confidenceTags, setConfidenceTags] = useState<Record<string, ConfidenceTag>>({});
+  const [audioMuted, setAudioMuted] = useState<boolean>(() => isQuizAudioMuted());
   const [visitedIds, setVisitedIds] = useState<Set<string>>(new Set());
   const [markedIds, setMarkedIds] = useState<Set<string>>(new Set());
   const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(new Set());
   const [eliminated, setEliminated] = useState<Record<string, number[]>>({});
   const [questionTimes, setQuestionTimes] = useState<Record<string, number>>({});
+  const [explanationOpen, setExplanationOpen] = useState(false);
+
+  useEffect(() => {
+    setExplanationOpen(false);
+  }, [currentIndex]);
 
   // UPSC Paper Hall Mode & Authentic Prelims/Mains Controls
   const resolvedInitialHall: ExamHallStyle =
@@ -145,11 +182,20 @@ export function ExamRunner({
     userPrefs?.paperSurface === 'charcoal' || userPrefs?.theme === 'dark'
   );
   const [fontScale, setFontScale] = useState<FontScale>(userPrefs?.fontScale ?? 'md');
+  useEffect(() => {
+    if (userPrefs?.fontScale) {
+      setFontScale(userPrefs.fontScale);
+    }
+  }, [userPrefs?.fontScale]);
   const [calculatorOpen, setCalculatorOpen] = useState(false);
   const [scratchpadOpen, setScratchpadOpen] = useState(false);
   const [paperViewOpen, setPaperViewOpen] = useState(false);
   const [autoAdvance, setAutoAdvance] = useState(Boolean(userPrefs?.autoAdvance));
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(
+    () => typeof document !== 'undefined' && Boolean(document.fullscreenElement)
+  );
+  const [fullscreenLockBroken, setFullscreenLockBroken] = useState(false);
+  const [fullscreenUnsupported, setFullscreenUnsupported] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [reportReason, setReportReason] = useState('Wrong Answer Key / Option');
   const [reportDetails, setReportDetails] = useState('');
@@ -163,6 +209,23 @@ export function ExamRunner({
   const [restoredDraftBanner, setRestoredDraftBanner] = useState(false);
   const [lockedPaywallOpen, setLockedPaywallOpen] = useState(false);
   const [lockedSectionIndex, setLockedSectionIndex] = useState(0);
+
+  // Real-world official exam languages for this specific exam
+  const languagePolicy = useMemo(
+    () => getAllowedExamLanguages(examName, test.title, examCategory || test.category),
+    [examName, test.title, examCategory, test.category]
+  );
+  const [examLanguage, setExamLanguage] = useState<string>(() => {
+    const allowed = getAllowedExamLanguages(examName, test.title, examCategory || test.category)
+      .languages.map((l) => l.code);
+    return allowed.includes(initialExamLanguage) ? initialExamLanguage : allowed[0] || 'en';
+  });
+  const [translatedBundles, setTranslatedBundles] = useState<Record<string, TranslatedQuestionBundle>>({});
+  const [translatingQuestion, setTranslatingQuestion] = useState(false);
+
+  // Wall-clock deadlines so timer continues even after force-close / device shutdown
+  const startedAtMsRef = useRef<number>(Date.now());
+  const examEndsAtMsRef = useRef<number>(Date.now() + totalLimitSeconds * 1000);
 
   const effectiveTotalQuestions = Math.max(
     questions.length,
@@ -261,6 +324,7 @@ export function ExamRunner({
     tabSwitches,
     confidenceTags,
     hallStyle,
+    examLanguage,
   });
   latestRef.current = {
     answers,
@@ -275,17 +339,24 @@ export function ExamRunner({
     tabSwitches,
     confidenceTags,
     hallStyle,
+    examLanguage,
   };
 
   const persistCurrentDraft = useCallback(() => {
     if (questions.length === 0 || submitting || autoSubmittedRef.current) return;
     const snap = latestRef.current;
+    const now = Date.now();
+    const liveSecondsLeft =
+      mode === 'timed'
+        ? Math.max(0, Math.floor((examEndsAtMsRef.current - now) / 1000))
+        : snap.secondsLeft;
     saveExamDraft(userId, {
       testId: test.id,
       testTitle: test.title,
       totalQuestions: questions.length,
       mode,
       hallStyle: snap.hallStyle,
+      examLanguage: snap.examLanguage,
       currentIndex: snap.currentIndex,
       answers: snap.answers,
       confidenceTags: snap.confidenceTags,
@@ -295,17 +366,13 @@ export function ExamRunner({
       eliminated: snap.eliminated,
       questionTimes: snap.questionTimes,
       elapsedSeconds: snap.elapsedSeconds,
-      secondsLeft: snap.secondsLeft,
+      secondsLeft: liveSecondsLeft,
+      startedAtMs: startedAtMsRef.current,
+      examEndsAtMs: examEndsAtMsRef.current,
       tabSwitches: snap.tabSwitches,
-      updatedAt: Date.now(),
+      updatedAt: now,
     });
   }, [questions.length, submitting, userId, test.id, test.title, mode]);
-
-  const handlePauseAndExit = useCallback(() => {
-    if (test.isLiveWindow) return;
-    persistCurrentDraft();
-    onExit();
-  }, [test.isLiveWindow, persistCurrentDraft, onExit]);
 
   // Optional 15-second Booklet Seal cover countdown
   useEffect(() => {
@@ -324,14 +391,130 @@ export function ExamRunner({
 
   const currentQuestion = questions[currentIndex];
 
-  // Auto-recover saved session draft if user paused or reloaded mid-test
+  // Translate current question + prefetch next question when non-English allowed exam language is active
+  useEffect(() => {
+    if (loading || !currentQuestion || examLanguage === 'en') {
+      setTranslatingQuestion(false);
+      return;
+    }
+    const cacheId = `${examLanguage}::${currentQuestion.id}`;
+    const practiceExtra = practiceExplanations?.[currentQuestion.id];
+    let cancelled = false;
+    if (!translatedBundles[cacheId]) {
+      setTranslatingQuestion(true);
+    }
+    void translateExamQuestion(currentQuestion, examLanguage, practiceExtra).then((bundle) => {
+      if (cancelled) return;
+      setTranslatedBundles((prev) => ({ ...prev, [cacheId]: bundle }));
+      setTranslatingQuestion(false);
+    });
+
+    // Background prefetch next question for instant turn-the-page speed
+    const nextQ = questions[currentIndex + 1];
+    if (nextQ) {
+      const nextCacheId = `${examLanguage}::${nextQ.id}`;
+      if (!translatedBundles[nextCacheId]) {
+        void translateExamQuestion(nextQ, examLanguage, practiceExplanations?.[nextQ.id]).then(
+          (nextBundle) => {
+            if (cancelled) return;
+            setTranslatedBundles((prev) => ({ ...prev, [nextCacheId]: nextBundle }));
+          }
+        );
+      }
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, currentQuestion, currentIndex, questions, examLanguage, practiceExplanations]);
+
+  const releaseFullscreenAndKeyboard = useCallback(() => {
+    try {
+      const navKb = (
+        navigator as Navigator & { keyboard?: { unlock?: () => void } }
+      ).keyboard;
+      navKb?.unlock?.();
+      if (document.fullscreenElement && document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => {});
+      }
+    } catch {
+      // Ignore release errors
+    }
+  }, []);
+
+  const enterLockedFullscreen = useCallback(async () => {
+    try {
+      if (typeof document !== 'undefined' && document.documentElement.requestFullscreen) {
+        if (!document.fullscreenElement) {
+          await document.documentElement.requestFullscreen();
+        }
+        setIsFullscreen(true);
+        setFullscreenLockBroken(false);
+        setFullscreenUnsupported(false);
+        const navKb = (
+          navigator as Navigator & { keyboard?: { lock?: (keys?: string[]) => Promise<void> } }
+        ).keyboard;
+        if (navKb?.lock) {
+          void navKb.lock(['Escape']).catch(() => {});
+        }
+      } else {
+        setFullscreenUnsupported(true);
+        setFullscreenLockBroken(false);
+      }
+    } catch {
+      // Browser/iframe blocked programmatic fullscreen — keep viewport strictly locked (no minimize/exit)
+      setFullscreenUnsupported(true);
+      setFullscreenLockBroken(false);
+    }
+  }, []);
+
+  const triggerSubmit = useCallback(() => {
+    if (submitting || autoSubmittedRef.current) return;
+    autoSubmittedRef.current = true;
+    setConfirmOpen(false);
+    setFullscreenLockBroken(false);
+    clearExamDraft(userId, test.id, mode);
+    releaseFullscreenAndKeyboard();
+    void onSubmit({
+      answers: latestRef.current.answers,
+      durationSeconds: Math.max(1, latestRef.current.elapsedSeconds),
+      questionTimes: latestRef.current.questionTimes,
+      bookmarkedIds: Array.from(latestRef.current.bookmarkedIds),
+      tabSwitches: latestRef.current.tabSwitches,
+      confidenceTags: latestRef.current.confidenceTags,
+      paperHallMode: latestRef.current.hallStyle,
+    });
+  }, [onSubmit, submitting, userId, test.id, mode, releaseFullscreenAndKeyboard]);
+
+  // Auto-recover saved session draft after force-close, tab kill, or device shutdown
+  // Wall-clock deadline keeps running even while the browser/computer is closed!
   useEffect(() => {
     if (loading || questions.length === 0 || draftLoadedRef.current) return;
     draftLoadedRef.current = true;
     const saved = loadExamDraft(userId, test.id, mode);
-    if (saved && (saved.elapsedSeconds >= 2 || Object.keys(saved.answers || {}).length > 0)) {
+    const now = Date.now();
+    if (saved && (saved.elapsedSeconds >= 1 || Object.keys(saved.answers || {}).length > 0 || saved.examEndsAtMs)) {
+      const restoredAnswers = saved.answers || {};
+      const restoredEndsAt =
+        typeof saved.examEndsAtMs === 'number' && saved.examEndsAtMs > 0
+          ? saved.examEndsAtMs
+          : (saved.updatedAt || now) + Math.max(0, saved.secondsLeft) * 1000;
+      const restoredStartedAt =
+        typeof saved.startedAtMs === 'number' && saved.startedAtMs > 0
+          ? saved.startedAtMs
+          : restoredEndsAt - totalLimitSeconds * 1000;
+
+      startedAtMsRef.current = restoredStartedAt;
+      examEndsAtMsRef.current = restoredEndsAt;
+
+      const wallRemaining = Math.max(0, Math.floor((restoredEndsAt - now) / 1000));
+      const wallElapsed = Math.max(
+        saved.elapsedSeconds || 0,
+        Math.min(totalLimitSeconds, Math.floor((now - restoredStartedAt) / 1000))
+      );
+
       setCurrentIndex(Math.min(saved.currentIndex, Math.max(0, questions.length - 1)));
-      setAnswers(saved.answers || {});
+      setAnswers(restoredAnswers);
       if (saved.confidenceTags) setConfidenceTags(saved.confidenceTags);
       if (Array.isArray(saved.visitedIds) && saved.visitedIds.length > 0) {
         setVisitedIds(new Set(saved.visitedIds));
@@ -340,31 +523,99 @@ export function ExamRunner({
       setBookmarkedIds(new Set(saved.bookmarkedIds || []));
       setEliminated(saved.eliminated || {});
       setQuestionTimes(saved.questionTimes || {});
-      setElapsedSeconds(saved.elapsedSeconds || 0);
-      if (mode === 'timed' && saved.secondsLeft > 5) {
-        setSecondsLeft(Math.min(totalLimitSeconds, saved.secondsLeft));
-      }
+      setElapsedSeconds(wallElapsed);
       if (saved.hallStyle) {
         setHallStyle(saved.hallStyle);
         setSealOpen(false);
       }
+      if (saved.examLanguage) {
+        const allowedCodes = languagePolicy.languages.map((l) => l.code);
+        if (allowedCodes.includes(saved.examLanguage)) {
+          setExamLanguage(saved.examLanguage);
+        }
+      }
       setTabSwitches(saved.tabSwitches || 0);
-      setRestoredDraftBanner(true);
-      window.setTimeout(() => setRestoredDraftBanner(false), 5000);
-    }
-  }, [loading, questions.length, userId, test.id, mode, totalLimitSeconds]);
 
-  // Periodically auto-save draft every 10 seconds + on page hide/unload
+      if (mode === 'timed') {
+        setSecondsLeft(Math.min(totalLimitSeconds, wallRemaining));
+        if (wallRemaining <= 0) {
+          latestRef.current = {
+            ...latestRef.current,
+            answers: restoredAnswers,
+            elapsedSeconds: totalLimitSeconds,
+            secondsLeft: 0,
+            questionTimes: saved.questionTimes || {},
+            bookmarkedIds: new Set(saved.bookmarkedIds || []),
+            tabSwitches: saved.tabSwitches || 0,
+            confidenceTags: saved.confidenceTags || {},
+            hallStyle: saved.hallStyle || latestRef.current.hallStyle,
+          };
+          window.setTimeout(() => triggerSubmit(), 120);
+          return;
+        }
+      }
+
+      setRestoredDraftBanner(true);
+      window.setTimeout(() => setRestoredDraftBanner(false), 6000);
+    } else {
+      startedAtMsRef.current = now;
+      examEndsAtMsRef.current = now + totalLimitSeconds * 1000;
+      persistCurrentDraft();
+    }
+  }, [
+    loading,
+    questions.length,
+    userId,
+    test.id,
+    mode,
+    totalLimitSeconds,
+    languagePolicy.languages,
+    triggerSubmit,
+    persistCurrentDraft,
+  ]);
+
+  // Instant auto-save on every answer / mark / navigation / language change
+  useEffect(() => {
+    if (loading || questions.length === 0 || submitting || !draftLoadedRef.current) return;
+    persistCurrentDraft();
+  }, [
+    loading,
+    questions.length,
+    submitting,
+    answers,
+    markedIds,
+    bookmarkedIds,
+    confidenceTags,
+    currentIndex,
+    examLanguage,
+    persistCurrentDraft,
+  ]);
+
+  // Continuous 5-second auto-save + synchronous save on force-close / shutdown / tab hide
   useEffect(() => {
     if (loading || questions.length === 0 || submitting) return;
     const id = window.setInterval(() => {
       persistCurrentDraft();
-    }, 10000);
-    const onBeforeUnload = () => persistCurrentDraft();
+    }, 5000);
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      persistCurrentDraft();
+      if (!autoSubmittedRef.current) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    const onPageHide = () => persistCurrentDraft();
+    const onVisSave = () => {
+      if (document.hidden) persistCurrentDraft();
+    };
     window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onPageHide);
+    document.addEventListener('visibilitychange', onVisSave);
     return () => {
       window.clearInterval(id);
       window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVisSave);
     };
   }, [loading, questions.length, submitting, persistCurrentDraft]);
 
@@ -391,22 +642,6 @@ export function ExamRunner({
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);
   }, [loading, mode, submitting]);
 
-  const triggerSubmit = useCallback(() => {
-    if (submitting || autoSubmittedRef.current) return;
-    autoSubmittedRef.current = true;
-    setConfirmOpen(false);
-    clearExamDraft(userId, test.id, mode);
-    void onSubmit({
-      answers: latestRef.current.answers,
-      durationSeconds: Math.max(1, latestRef.current.elapsedSeconds),
-      questionTimes: latestRef.current.questionTimes,
-      bookmarkedIds: Array.from(latestRef.current.bookmarkedIds),
-      tabSwitches: latestRef.current.tabSwitches,
-      confidenceTags: latestRef.current.confidenceTags,
-      paperHallMode: latestRef.current.hallStyle,
-    });
-  }, [onSubmit, submitting, userId, test.id, mode]);
-
   const advanceToNextLockedSection = useCallback(() => {
     if (!strictSectionLock) return;
     if (lockedSectionIndex + 1 < sectionGroups.length) {
@@ -418,7 +653,7 @@ export function ExamRunner({
     }
   }, [strictSectionLock, lockedSectionIndex, sectionGroups, triggerSubmit]);
 
-  // Master 1-second clock + per-question stopwatch + per-section countdown with strict auto-advance
+  // Master 1-second wall-clock timer + per-question stopwatch + per-section countdown
   useEffect(() => {
     if (loading || questions.length === 0 || submitting || paused || sealOpen || hallStyle === 'paper_mains') return;
     const currentQ = questions[currentIndex];
@@ -434,7 +669,19 @@ export function ExamRunner({
         : undefined;
 
     const interval = window.setInterval(() => {
-      setElapsedSeconds((prev) => prev + 1);
+      if (mode === 'timed') {
+        const wallRem = Math.max(0, Math.floor((examEndsAtMsRef.current - Date.now()) / 1000));
+        const wallElap = Math.max(0, totalLimitSeconds - wallRem);
+        setElapsedSeconds(wallElap);
+        setSecondsLeft(wallRem);
+        if (wallRem <= 0) {
+          window.clearInterval(interval);
+          triggerSubmit();
+          return;
+        }
+      } else {
+        setElapsedSeconds((prev) => prev + 1);
+      }
       if (currentQId) {
         setQuestionTimes((prev) => ({
           ...prev,
@@ -453,16 +700,6 @@ export function ExamRunner({
           return { ...prev, [matchedTimerKey]: cur - 1 };
         });
       }
-      if (mode === 'timed') {
-        setSecondsLeft((prev) => {
-          if (prev <= 1) {
-            window.clearInterval(interval);
-            triggerSubmit();
-            return 0;
-          }
-          return prev - 1;
-        });
-      }
     }, 1000);
     return () => window.clearInterval(interval);
   }, [
@@ -471,7 +708,10 @@ export function ExamRunner({
     currentIndex,
     submitting,
     paused,
+    sealOpen,
+    hallStyle,
     mode,
+    totalLimitSeconds,
     triggerSubmit,
     test.sectionalTimers,
     strictSectionLock,
@@ -511,26 +751,49 @@ export function ExamRunner({
     return { answered, notAnswered, marked, answeredMarked, notVisited };
   }, [questions, getQuestionStatus]);
 
-  // Sync fullscreen status when user presses Esc
+  // Strict Full-Screen Lock enforcement: enter on start, block Escape, lock curtain if exited
+  useEffect(() => {
+    if (loading || questions.length === 0 || submitting || autoSubmittedRef.current) return;
+    if (typeof document !== 'undefined' && !document.fullscreenElement) {
+      void enterLockedFullscreen();
+    } else if (typeof document !== 'undefined' && document.fullscreenElement) {
+      setIsFullscreen(true);
+      setFullscreenLockBroken(false);
+    }
+  }, [loading, questions.length, submitting, enterLockedFullscreen]);
+
   useEffect(() => {
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const activeFs = Boolean(document.fullscreenElement);
+      setIsFullscreen(activeFs);
+      if (!activeFs && !submitting && !autoSubmittedRef.current && questions.length > 0) {
+        setFullscreenLockBroken(true);
+      } else if (activeFs) {
+        setFullscreenLockBroken(false);
+      }
+    };
+    const onCaptureEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'F11') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!submitting && !autoSubmittedRef.current && !fullscreenUnsupported && !document.fullscreenElement) {
+          setFullscreenLockBroken(true);
+        }
+      }
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, []);
+    window.addEventListener('keydown', onCaptureEscape, true);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('keydown', onCaptureEscape, true);
+    };
+  }, [submitting, questions.length, fullscreenUnsupported]);
 
-  const toggleFullscreen = useCallback(async () => {
-    try {
-      if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
-      } else {
-        await document.exitFullscreen();
-      }
-    } catch {
-      // Browser/iframe may disallow fullscreen; fail silently
-    }
-  }, []);
+  useEffect(() => {
+    return () => {
+      releaseFullscreenAndKeyboard();
+    };
+  }, [releaseFullscreenAndKeyboard]);
 
   const isIndexInActiveSection = useCallback(
     (idx: number) => {
@@ -576,6 +839,13 @@ export function ExamRunner({
         return { ...prev, [qId]: list.filter((i) => i !== optIndex) };
       });
       setAnswers((prev) => ({ ...prev, [qId]: optIndex }));
+      if (mode === 'practice' && practiceAnswerKey && typeof practiceAnswerKey[qId] === 'number') {
+        if (optIndex === practiceAnswerKey[qId]) {
+          playCorrectFeedback(audioMuted);
+        } else {
+          playIncorrectFeedback(audioMuted);
+        }
+      }
       if (autoAdvance && (!targetQuestionId || targetQuestionId === currentQuestion?.id)) {
         const nextIdx = getAdjacentIndex(currentIndex, 1);
         if (nextIdx !== null) {
@@ -591,6 +861,9 @@ export function ExamRunner({
       answers,
       hallStyle,
       userPrefs?.omrDisciplineWarning,
+      mode,
+      practiceAnswerKey,
+      audioMuted,
       autoAdvance,
       currentIndex,
       getAdjacentIndex,
@@ -958,7 +1231,19 @@ export function ExamRunner({
   const currentQSeconds = questionTimes[currentQuestion.id] ?? 0;
   const prevQuestionIdx = getAdjacentIndex(currentIndex, -1);
   const nextQuestionIdx = getAdjacentIndex(currentIndex, 1);
-  const hasPassagePane = Boolean(currentQuestion.passageOrSetData?.trim());
+  const activeTranslatedBundle =
+    examLanguage !== 'en'
+      ? translatedBundles[`${examLanguage}::${currentQuestion.id}`]
+      : undefined;
+  const displayPassage = activeTranslatedBundle?.passageOrSetData ?? currentQuestion.passageOrSetData;
+  const displayPrompt = activeTranslatedBundle?.prompt ?? currentQuestion.prompt;
+  const displayStatements = activeTranslatedBundle?.statements ?? currentQuestion.statements;
+  const displayOptions = activeTranslatedBundle?.options ?? currentQuestion.options;
+  const displayExplanation =
+    activeTranslatedBundle?.explanation ?? practiceExplanations?.[currentQuestion.id]?.explanation;
+  const displayShortcutTip =
+    activeTranslatedBundle?.shortcutTip ?? practiceExplanations?.[currentQuestion.id]?.shortcutTip;
+  const hasPassagePane = Boolean(displayPassage?.trim());
 
   // Theme tokens for Night Exam Mode vs Paper Hall Off-White (#FAF8F5) vs Standard CBT
   const dark = nightExamMode;
@@ -1067,10 +1352,20 @@ export function ExamRunner({
             }
 
             return (
-              <button
-                key={q.id}
+              <motion.button
+                key={`${q.id}_${st}`}
                 type="button"
                 disabled={!inActiveSec}
+                initial={false}
+                animate={
+                  st !== 'not_visited'
+                    ? { rotateY: [0, 18, 0], scale: [1, 1.09, 1] }
+                    : { rotateY: 0, scale: 1 }
+                }
+                whileHover={inActiveSec ? TACTILE_HOVER : undefined}
+                whileTap={inActiveSec ? TACTILE_TAP : undefined}
+                transition={{ duration: 0.34, ease: SOFT_EASE }}
+                style={{ perspective: 400 }}
                 onClick={() => {
                   if (!inActiveSec) return;
                   setLockedPaywallOpen(false);
@@ -1078,7 +1373,7 @@ export function ExamRunner({
                   setMobilePaletteOpen(false);
                 }}
                 title={!inActiveSec ? 'Locked until current section timer finishes' : `Question ${idx + 1}`}
-                className={`relative h-10 rounded-lg border font-mono text-xs font-semibold tabular-nums transition-all ${
+                className={`relative h-10 rounded-lg border font-mono text-xs font-semibold tabular-nums transition-colors will-change-transform ${
                   inActiveSec ? 'cursor-pointer' : 'opacity-35 cursor-not-allowed'
                 } ${bgClass} ${
                   isCurrent && !lockedPaywallOpen
@@ -1099,7 +1394,7 @@ export function ExamRunner({
                     className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[#FACC15] border border-[#0F172A]"
                   />
                 )}
-              </button>
+              </motion.button>
             );
           })}
           {lockedQuestionsCount > 0 &&
@@ -1169,25 +1464,21 @@ export function ExamRunner({
           privacyVeilActive ? 'blur-xl pointer-events-none select-none' : ''
         }`}
       >
-      {/* Top Distraction-Free Exam Bar */}
+      {/* Top Distraction-Free Locked Exam Bar (No Minimize / No Exit Until Submit) */}
       <header className={`sticky top-0 z-30 border-b ${surfaceBg}`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={handlePauseAndExit}
-              disabled={Boolean(test.isLiveWindow)}
-              title={
-                test.isLiveWindow
-                  ? 'Pause is disabled during Sunday Live Mock Window'
-                  : 'Save progress, pause timer, and exit to resume later'
-              }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0 ${toolBtnCls}`}
-              aria-label="Pause and exit test"
+            <span
+              title="Full-screen locked exam session — answers auto-save continuously until you submit"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold shrink-0 ${
+                dark
+                  ? 'border-amber-500/40 bg-amber-500/10 text-[#FACC15]'
+                  : 'border-amber-300 bg-amber-50 text-[#92400E]'
+              }`}
             >
-              <Pause className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Pause &amp; Exit</span>
-            </button>
+              <Lock className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Exam Locked</span>
+            </span>
             <div className="min-w-0">
               <p className={`text-xs truncate ${mutedText}`}>{examName}</p>
               <h1 className={`text-sm sm:text-base font-bold truncate ${headingText}`}>
@@ -1197,33 +1488,109 @@ export function ExamRunner({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Master Timer */}
+            {/* Official Real-World Exam Language Switcher (Strictly Exam-Permitted Languages Only) */}
+            {languagePolicy.languages.length > 1 ? (
+              <div
+                className={`notranslate inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold ${
+                  dark
+                    ? 'bg-slate-800 border-slate-700 text-slate-100'
+                    : 'bg-slate-50 border-slate-200 text-slate-900'
+                }`}
+                translate="no"
+                title={languagePolicy.policyLabel}
+              >
+                <Globe className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15] shrink-0" />
+                <select
+                  aria-label="Exam paper language"
+                  value={examLanguage}
+                  onChange={(e) => setExamLanguage(e.target.value)}
+                  className="bg-transparent text-xs font-bold focus:outline-none cursor-pointer max-w-[115px]"
+                >
+                  {languagePolicy.languages.map((lang) => (
+                    <option
+                      key={lang.code}
+                      value={lang.code}
+                      className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                    >
+                      {lang.code === 'en' ? 'English' : `${lang.name} (${lang.nativeName})`}
+                    </option>
+                  ))}
+                </select>
+                {translatingQuestion && (
+                  <Loader2 className="w-3 h-3 animate-spin text-amber-600 shrink-0" />
+                )}
+              </div>
+            ) : (
+              <span
+                title={languagePolicy.policyLabel}
+                className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold ${
+                  dark
+                    ? 'bg-slate-800/80 border-slate-700 text-slate-300'
+                    : 'bg-slate-50 border-slate-200 text-slate-600'
+                }`}
+              >
+                <Globe className="w-3 h-3 shrink-0" />
+                <span>EN Only</span>
+              </span>
+            )}
+            {/* Master Timer — visual pulsing urgency animation when < 2 minutes remain */}
             <div
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-mono text-sm font-semibold tabular-nums ${
-                mode === 'timed' && secondsLeft <= 60
-                  ? 'bg-red-50 border-red-200 text-[#DC2626]'
+              role="timer"
+              aria-live={mode === 'timed' && secondsLeft > 0 && secondsLeft < 120 ? 'polite' : 'off'}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-mono text-sm font-semibold tabular-nums transition-colors ${
+                mode === 'timed' && secondsLeft > 0 && secondsLeft < 120
+                  ? 'bg-red-50 dark:bg-red-950/70 border-red-400 dark:border-red-500 text-[#DC2626] dark:text-red-300 font-bold sv-timer-urgent'
                   : dark
                   ? 'bg-slate-800 border-slate-700 text-slate-100'
                   : 'bg-slate-50 border-slate-200 text-slate-900'
               }`}
             >
-              <Clock className="w-4 h-4" />
+              <Clock
+                className={`w-4 h-4 ${
+                  mode === 'timed' && secondsLeft > 0 && secondsLeft < 120
+                    ? 'text-[#DC2626] dark:text-red-400 animate-pulse'
+                    : ''
+                }`}
+              />
               {mode === 'timed' ? formatClock(secondsLeft) : formatClock(elapsedSeconds)}
-              <span className={`text-[11px] font-sans font-normal hidden xl:inline ${mutedText}`}>
+              <span
+                className={`text-[11px] font-sans font-normal hidden xl:inline ${
+                  mode === 'timed' && secondsLeft > 0 && secondsLeft < 120
+                    ? 'text-[#DC2626] dark:text-red-300 font-semibold'
+                    : mutedText
+                }`}
+              >
                 {mode === 'timed' ? 'left' : paused ? 'paused' : 'elapsed'}
               </span>
             </div>
 
-            {/* Pause/Resume in Practice Mode */}
+            {/* Pause/Resume & Subtle Answer Audio Feedback Toggle in Practice Mode */}
             {mode === 'practice' && (
-              <button
-                type="button"
-                onClick={() => setPaused((p) => !p)}
-                title={paused ? 'Resume Practice Timer' : 'Pause Practice Timer'}
-                className={`p-2 rounded-lg border transition-colors cursor-pointer ${toolBtnCls}`}
-              >
-                {paused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAudioMuted((prev) => {
+                      const next = !prev;
+                      setQuizAudioMuted(next);
+                      return next;
+                    });
+                  }}
+                  title={audioMuted ? 'Unmute answer audio feedback' : 'Mute answer audio feedback'}
+                  aria-label={audioMuted ? 'Unmute answer audio feedback' : 'Mute answer audio feedback'}
+                  className={`p-2 rounded-lg border transition-colors cursor-pointer ${toolBtnCls}`}
+                >
+                  {audioMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPaused((p) => !p)}
+                  title={paused ? 'Resume Practice Timer' : 'Pause Practice Timer'}
+                  className={`p-2 rounded-lg border transition-colors cursor-pointer ${toolBtnCls}`}
+                >
+                  {paused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                </button>
+              </>
             )}
 
             {/* Calculator Toggle */}
@@ -1407,20 +1774,18 @@ export function ExamRunner({
               {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
-            {/* Browser Fullscreen Exam Lock Toggle */}
-            <button
-              type="button"
-              onClick={() => void toggleFullscreen()}
-              title={isFullscreen ? 'Exit Full-Screen Exam Lock' : 'Enable Full-Screen Exam Lock'}
-              className={`hidden md:inline-flex p-2 rounded-lg border transition-colors cursor-pointer ${
-                isFullscreen
-                  ? 'bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A]'
-                  : toolBtnCls
-              }`}
-              aria-label="Toggle full-screen exam lock"
-            >
-              {isFullscreen ? <Shrink className="w-4 h-4" /> : <Expand className="w-4 h-4" />}
-            </button>
+            {/* Browser Fullscreen Re-Lock Button (only enters fullscreen, never exits/minimizes) */}
+            {!isFullscreen && !fullscreenUnsupported && (
+              <button
+                type="button"
+                onClick={() => void enterLockedFullscreen()}
+                title="Enter Full-Screen Exam Lock"
+                className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A] text-xs font-bold transition-colors cursor-pointer"
+                aria-label="Enter full-screen exam lock"
+              >
+                <Expand className="w-3.5 h-3.5" />
+              </button>
+            )}
 
             {/* Shortcuts Guide */}
             <button
@@ -1622,7 +1987,9 @@ export function ExamRunner({
                   {mode === 'timed' && secRem !== null && (
                     <span
                       className={`font-mono text-[11px] tabular-nums ${
-                        secRem <= 30 && isCurrentSection ? 'text-[#DC2626] font-bold' : ''
+                        secRem > 0 && secRem < 120 && isCurrentSection
+                          ? 'text-[#DC2626] dark:text-red-400 font-bold animate-pulse'
+                          : ''
                       }`}
                     >
                       · {formatClock(secRem)}
@@ -1654,7 +2021,10 @@ export function ExamRunner({
         <div className={`grid grid-cols-1 gap-6 items-start ${focusMode ? '' : 'lg:grid-cols-12'}`}>
           {/* Question Stage */}
           <div className={focusMode ? '' : 'lg:col-span-8'}>
-            <div className={`relative border rounded-xl p-6 sm:p-8 space-y-6 ${surfaceBg}`}>
+            <div
+              data-protected-question="true"
+              className={`relative border rounded-xl p-6 sm:p-8 space-y-6 sv-protected-question ${surfaceBg}`}
+            >
               {/* Paused Veil in Practice Mode */}
               {paused && (
                 <div className="absolute inset-0 z-20 rounded-xl bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center text-white space-y-4">
@@ -1795,8 +2165,10 @@ export function ExamRunner({
                     )}
                   </button>
 
-                  <button
+                  <motion.button
                     type="button"
+                    whileHover={TACTILE_HOVER}
+                    whileTap={TACTILE_TAP}
                     onClick={toggleBookmark}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
                       isCurrentBookmarked
@@ -1804,11 +2176,25 @@ export function ExamRunner({
                         : toolBtnCls
                     }`}
                   >
-                    <Bookmark
-                      className={`w-3.5 h-3.5 ${isCurrentBookmarked ? 'fill-current' : ''}`}
-                    />
-                    {isCurrentBookmarked ? 'Bookmarked' : 'Bookmark'}
-                  </button>
+                    <motion.span
+                      key={`star_${currentQuestion.id}_${isCurrentBookmarked}`}
+                      initial={false}
+                      animate={
+                        isCurrentBookmarked
+                          ? { scale: [1, 1.35, 0.92, 1], rotate: [0, 14, -8, 0] }
+                          : { scale: 1, rotate: 0 }
+                      }
+                      transition={{ duration: 0.42, ease: SOFT_EASE }}
+                      className="inline-flex will-change-transform"
+                    >
+                      <Star
+                        className={`w-3.5 h-3.5 ${
+                          isCurrentBookmarked ? 'fill-[#EAB308] text-[#B45309]' : ''
+                        }`}
+                      />
+                    </motion.span>
+                    {isCurrentBookmarked ? 'Saved' : 'Save'}
+                  </motion.button>
                 </div>
               </div>
 
@@ -1820,11 +2206,12 @@ export function ExamRunner({
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
                   transition={{ duration: 0.14 }}
-                  className={
+                  className={`notranslate ${
                     hasPassagePane
                       ? 'grid grid-cols-1 xl:grid-cols-12 gap-5 items-start'
                       : 'space-y-6'
-                  }
+                  }`}
+                  translate="no"
                 >
                   {hasPassagePane && (
                     <div
@@ -1838,7 +2225,7 @@ export function ExamRunner({
                         Directions / Passage / Data Set
                       </p>
                       <div className={`${passageTextSize} leading-relaxed whitespace-pre-line font-sans`}>
-                        {currentQuestion.passageOrSetData}
+                        {displayPassage}
                       </div>
                     </div>
                   )}
@@ -1847,10 +2234,10 @@ export function ExamRunner({
                     <h2
                       className={`${promptTextSize} font-semibold leading-relaxed whitespace-pre-line ${headingText}`}
                     >
-                      {currentQuestion.prompt}
+                      {displayPrompt}
                     </h2>
 
-                    {currentQuestion.statements && currentQuestion.statements.length > 0 && (
+                    {displayStatements && displayStatements.length > 0 && (
                       <div
                         className={`rounded-xl border p-4 space-y-2 ${
                           dark
@@ -1858,7 +2245,7 @@ export function ExamRunner({
                             : 'bg-slate-50/80 border-slate-200 text-slate-800'
                         }`}
                       >
-                        {currentQuestion.statements.map((stmt, sIdx) => (
+                        {displayStatements.map((stmt, sIdx) => (
                           <p key={sIdx} className={`${optionTextSize} leading-relaxed`}>
                             <span className="font-mono font-bold text-[#B45309] mr-2">
                               {sIdx + 1}.
@@ -1870,7 +2257,7 @@ export function ExamRunner({
                     )}
 
                     <div className="space-y-3" role="radiogroup" aria-label="Answer options">
-                      {currentQuestion.options.map((opt, idx) => {
+                      {displayOptions.map((opt, idx) => {
                         const isSelected = selectedForCurrent === idx;
                         const isEliminated = eliminatedForCurrent.includes(idx);
 
@@ -1883,13 +2270,20 @@ export function ExamRunner({
                           : 'border-slate-200 bg-white hover:border-amber-300 hover:bg-amber-50/30 text-slate-800';
 
                         return (
-                          <div
+                          <motion.div
                             key={idx}
+                            whileTap={{ scale: 0.985 }}
+                            animate={
+                              isSelected
+                                ? { scale: [0.985, 1.006, 1] }
+                                : { scale: 1 }
+                            }
+                            transition={{ type: 'spring', stiffness: 480, damping: 28 }}
                             onContextMenu={(e) => {
                               e.preventDefault();
                               toggleEliminateOption(idx);
                             }}
-                            className={`group w-full rounded-xl border transition-all flex items-center gap-2 pr-2.5 ${cardStyle}`}
+                            className={`group w-full rounded-xl border transition-colors flex items-center gap-2 pr-2.5 will-change-transform ${cardStyle}`}
                           >
                             <button
                               type="button"
@@ -1898,17 +2292,25 @@ export function ExamRunner({
                               onClick={() => selectOption(idx)}
                               className="flex-1 text-left p-4 flex items-start gap-3.5 cursor-pointer"
                             >
-                              <span
-                                className={`font-mono text-xs font-bold w-6 h-6 rounded-md flex items-center justify-center shrink-0 mt-0.5 border ${
+                              <motion.span
+                                key={`radio_${currentQuestion.id}_${idx}_${isSelected}`}
+                                initial={false}
+                                animate={
                                   isSelected
-                                    ? 'bg-[#FACC15] border-[#0F172A] text-[#0F172A]'
+                                    ? { scale: [0.75, 1.18, 1] }
+                                    : { scale: 1 }
+                                }
+                                transition={{ type: 'spring', stiffness: 520, damping: 18 }}
+                                className={`font-mono text-xs font-bold w-6 h-6 rounded-full flex items-center justify-center shrink-0 mt-0.5 border will-change-transform ${
+                                  isSelected
+                                    ? 'bg-[#FACC15] border-[#0F172A] text-[#0F172A] shadow-xs'
                                     : dark
                                     ? 'bg-slate-800 border-slate-700 text-slate-300'
-                                    : 'bg-slate-50 border-slate-200 text-slate-700'
+                                    : 'bg-slate-50 border-slate-300 text-slate-700'
                                 }`}
                               >
                                 {OPTION_LETTERS[idx]}
-                              </span>
+                              </motion.span>
                               <span
                                 className={`${optionTextSize} leading-relaxed flex-1 transition-opacity ${
                                   isEliminated ? 'line-through opacity-40' : ''
@@ -1937,10 +2339,72 @@ export function ExamRunner({
                             >
                               <Strikethrough className="w-3.5 h-3.5" />
                             </button>
-                          </div>
+                          </motion.div>
                         );
                       })}
                     </div>
+
+                    {/* Smooth Practice-Mode Explanation Drawer (GPU transform/opacity reveal) */}
+                    {mode === 'practice' &&
+                      selectedForCurrent !== undefined &&
+                      practiceExplanations?.[currentQuestion.id] && (
+                        <div
+                          className={`rounded-xl border overflow-hidden ${
+                            dark
+                              ? 'border-emerald-800/70 bg-emerald-950/30'
+                              : 'border-[#6E9C87]/45 bg-[#F3F8F5]'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setExplanationOpen((o) => !o)}
+                            className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-bold cursor-pointer"
+                          >
+                            <span className="inline-flex items-center gap-2 text-emerald-700 dark:text-emerald-300">
+                              <Sparkles className="w-3.5 h-3.5" />
+                              {selectedForCurrent ===
+                              practiceExplanations[currentQuestion.id].correctIndex
+                                ? 'Correct! View Explanation'
+                                : `Correct Answer: Option ${
+                                    OPTION_LETTERS[
+                                      practiceExplanations[currentQuestion.id].correctIndex
+                                    ]
+                                  } · View Explanation`}
+                            </span>
+                            <motion.span
+                              animate={{ rotate: explanationOpen ? 180 : 0 }}
+                              transition={{ duration: 0.2 }}
+                              className="inline-flex text-slate-500"
+                            >
+                              <ChevronDown className="w-4 h-4" />
+                            </motion.span>
+                          </button>
+                          <AnimatePresence initial={false}>
+                            {explanationOpen && (
+                              <motion.div
+                                key="explanation-body"
+                                initial={{ opacity: 0, y: -6, scaleY: 0.96 }}
+                                animate={{ opacity: 1, y: 0, scaleY: 1 }}
+                                exit={{ opacity: 0, y: -4, scaleY: 0.96 }}
+                                style={{ transformOrigin: 'top center' }}
+                                transition={{ duration: 0.22, ease: SOFT_EASE }}
+                                className={`px-4 pb-3.5 pt-1 text-xs leading-relaxed border-t ${
+                                  dark
+                                    ? 'border-emerald-900/50 text-slate-200'
+                                    : 'border-[#6E9C87]/25 text-slate-700'
+                                }`}
+                              >
+                                <p>{displayExplanation}</p>
+                                {displayShortcutTip && (
+                                  <p className="mt-2 font-semibold text-emerald-800 dark:text-emerald-300">
+                                    Shortcut: {displayShortcutTip}
+                                  </p>
+                                )}
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                      )}
 
                     {/* Real-Exam OMR Discipline Inline Alert */}
                     {omrWarningMsg && (
@@ -2666,25 +3130,19 @@ export function ExamRunner({
                   <span>{focusMode ? 'Exit Focus' : 'Focus Mode'}</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    void toggleFullscreen();
-                    setMobileToolsOpen(false);
-                  }}
-                  className={`min-h-[46px] flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs font-semibold text-left cursor-pointer ${
-                    isFullscreen
-                      ? 'bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A]'
-                      : toolBtnCls
-                  }`}
-                >
-                  {isFullscreen ? (
-                    <Shrink className="w-4 h-4 shrink-0" />
-                  ) : (
+                {!isFullscreen && !fullscreenUnsupported && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void enterLockedFullscreen();
+                      setMobileToolsOpen(false);
+                    }}
+                    className="min-h-[46px] flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs font-semibold text-left cursor-pointer bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A]"
+                  >
                     <Expand className="w-4 h-4 shrink-0" />
-                  )}
-                  <span>{isFullscreen ? 'Exit Full-Screen' : 'Full-Screen Lock'}</span>
-                </button>
+                    <span>Enter Full-Screen Lock</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -2897,6 +3355,55 @@ export function ExamRunner({
                 className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer shadow-xs"
               >
                 Confirm &amp; Submit
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Strict Full-Screen Lock Curtain — Appears whenever Escape / Fullscreen Exit is attempted */}
+      {fullscreenLockBroken && !submitting && !autoSubmittedRef.current && (
+        <div
+          className="fixed inset-0 z-[95] bg-[#0B1120]/98 backdrop-blur-xl flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="fs-lock-title"
+        >
+          <div className="max-w-md w-full rounded-3xl bg-[#0F172A] border-2 border-[#FACC15]/70 p-7 text-center text-white shadow-2xl space-y-5">
+            <div className="w-14 h-14 rounded-2xl bg-[#FACC15]/15 border border-[#FACC15]/40 text-[#FACC15] flex items-center justify-center mx-auto">
+              <Lock className="w-7 h-7" />
+            </div>
+            <div className="space-y-2">
+              <p className="text-xs font-extrabold uppercase tracking-wider text-[#FACC15]">
+                Full-Screen Exam Lock Active
+              </p>
+              <h2 id="fs-lock-title" className="text-xl font-extrabold text-white">
+                Exam Cannot Be Minimized
+              </h2>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Your answers are continuously auto-saved and the exam timer ({mode === 'timed' ? formatClock(secondsLeft) : formatClock(elapsedSeconds)}) continues running. Return to full-screen mode to resume or submit your test.
+              </p>
+            </div>
+            <div className="space-y-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => void enterLockedFullscreen()}
+                className="w-full h-12 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] font-extrabold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Expand className="w-4 h-4" />
+                <span>Resume Full-Screen Test</span>
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  setFullscreenLockBroken(false);
+                  setConfirmOpen(true);
+                }}
+                className="w-full h-11 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 font-bold text-xs inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Submit Test</span>
               </button>
             </div>
           </div>

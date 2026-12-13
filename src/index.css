@@ -119,6 +119,38 @@
   background-color: #1E293B;
 }
 
+@keyframes sv-timer-urgent-pulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.45);
+  }
+  50% {
+    transform: scale(1.035);
+    box-shadow: 0 0 0 6px rgba(220, 38, 38, 0);
+  }
+}
+
+.sv-timer-urgent {
+  animation: sv-timer-urgent-pulse 1.15s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+[data-protected-question="true"],
+.sv-protected-question {
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+[data-protected-question="true"] input,
+[data-protected-question="true"] textarea,
+.sv-protected-question input,
+.sv-protected-question textarea {
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  user-select: text;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -163,3 +195,25 @@ body.sv-test-active textarea {
   -webkit-user-select: text;
   user-select: text;
 }
+
+/* Keep Google Website Translator completely headless behind ScoreVault's LanguageSelector */
+.goog-te-banner-frame.skiptranslate,
+iframe.goog-te-banner-frame,
+.VIpgJd-ZVi9od-ORHb-OEVmcd,
+.VIpgJd-ZVi9od-aZ2wEe-wOHMyf,
+#goog-gt-tt,
+.goog-te-balloon-frame {
+  display: none !important;
+  visibility: hidden !important;
+}
+
+body {
+  top: 0px !important;
+  position: static !important;
+}
+
+font[style] {
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+

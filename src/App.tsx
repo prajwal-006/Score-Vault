@@ -2,19 +2,32 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { AlertTriangle, CheckCircle2, Loader2, XCircle } from 'lucide-react';
 import type { AdminTabId } from './components/AdminControlPanel';
+import { DonateModal } from './components/DonateModal';
 import { EdTechSidebar } from './components/EdTechSidebar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import type { ExamSubmissionPayload } from './components/ExamRunner';
 import { HomePage } from './components/HomePage';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { BreathingVaultLoader, RouteProgressBar } from './components/MotionPrimitives';
 import { Navbar } from './components/Navbar';
 import { QuickSubExamSearch } from './components/QuickSubExamSearch';
 import type { ExplorerScreenView } from './components/UpscExplorerFlow';
 import { DEFAULT_SITE_SETTINGS } from './data/seedPlatform';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import {
+  buildUnionActivePasses,
+  hasTestAccess,
+  normalizeCategoryTag,
+  passPlanToPricingPlan,
+  type TestAccessDescriptor,
+} from './lib/accessControl';
 import { auth } from './lib/firebase';
 import { subscribeToScheduledTests } from './lib/googleCalendarService';
 import { lazyWithRetry } from './lib/lazyWithRetry';
+import {
+  subscribeToPricingPlans,
+  subscribeToUserActivePasses,
+} from './lib/pricingService';
 import {
   cleanupExpiredNotificationsViaApi,
   getNotificationsLastReadMs,
@@ -85,6 +98,7 @@ import {
 } from './lib/upscTreeService';
 import { saveMistakesToErrorNotebook } from './lib/errorNotebookService';
 import {
+  applyFontScaleToDocument,
   applyThemeToDocument,
   loadUserPreferences,
   resolveEffectiveTheme,
@@ -99,6 +113,7 @@ import {
   resolveExamCategory,
   type ActiveRecallGame,
   type ActiveRecallTreeNode,
+  type ActiveUserPass,
   type AdminAccessContext,
   type AdminAuditLog,
   type AdminHierarchyMember,
@@ -116,6 +131,7 @@ import {
   type MockTest,
   type PassPlan,
   type PassPurchase,
+  type PricingPlan,
   type PushNotificationRecord,
   type ReferralRecord,
   type SanitizedQuestion,
@@ -161,6 +177,12 @@ const NotificationsPage = lazyWithRetry(() =>
 const PassesPage = lazyWithRetry(() =>
   import('./components/PassesPage').then((m) => ({ default: m.PassesPage }))
 );
+const PurchasedCoursesPage = lazyWithRetry(() =>
+  import('./components/PurchasedCoursesPage').then((m) => ({ default: m.PurchasedCoursesPage }))
+);
+const UnlockExamModal = lazyWithRetry(() =>
+  import('./components/UnlockExamModal').then((m) => ({ default: m.UnlockExamModal }))
+);
 const ProfilePage = lazyWithRetry(() =>
   import('./components/ProfilePage').then((m) => ({ default: m.ProfilePage }))
 );
@@ -196,6 +218,9 @@ const PermissionsPreferencesModal = lazyWithRetry(() =>
 );
 const PreTestModal = lazyWithRetry(() =>
   import('./components/PreTestModal').then((m) => ({ default: m.PreTestModal }))
+);
+const LocationConsentModal = lazyWithRetry(() =>
+  import('./components/LocationConsentModal').then((m) => ({ default: m.LocationConsentModal }))
 );
 const PWAInstallBanner = lazyWithRetry(() =>
   import('./components/PWAInstallBanner').then((m) => ({ default: m.PWAInstallBanner }))
@@ -330,7 +355,8 @@ function parsePathToRoute(pathname: string): AppRoute {
   if (clean === '/active-recall' || clean.startsWith('/active-recall/')) return { view: 'home' };
   if (clean === '/faq') return { view: 'faq' };
   if (clean === '/revision') return { view: 'revision' };
-  if (clean === '/passes') return { view: 'passes' };
+  if (clean === '/passes' || clean === '/store' || clean === '/pricing') return { view: 'passes' };
+  if (clean === '/courses' || clean === '/purchased-courses') return { view: 'purchased_courses' };
   if (clean === '/history') return { view: 'history' };
   if (clean === '/refer') return { view: 'refer' };
   if (clean === '/planner') return { view: 'planner' };
@@ -373,7 +399,9 @@ function routeToPath(route: AppRoute): string | null {
     case 'revision':
       return '/revision';
     case 'passes':
-      return '/passes';
+      return '/store';
+    case 'purchased_courses':
+      return '/courses';
     case 'history':
       return '/history';
     case 'refer':
@@ -420,8 +448,11 @@ export default function App() {
     }
   });
 
+  const [donateModalOpen, setDonateModalOpen] = useState(false);
+
   useEffect(() => {
     applyThemeToDocument(userPrefs.theme);
+    applyFontScaleToDocument(userPrefs.fontScale);
     setEffectiveTheme(resolveEffectiveTheme(userPrefs.theme));
     if (userPrefs.theme !== 'system' || typeof window === 'undefined') return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -431,12 +462,13 @@ export default function App() {
     };
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
-  }, [userPrefs.theme]);
+  }, [userPrefs.theme, userPrefs.fontScale]);
 
   const handleUpdateUserPrefs = useCallback((next: UserPreferences) => {
     setUserPrefs(next);
     saveUserPreferences(next);
     applyThemeToDocument(next.theme);
+    applyFontScaleToDocument(next.fontScale);
     setEffectiveTheme(resolveEffectiveTheme(next.theme));
   }, []);
 
@@ -549,6 +581,12 @@ export default function App() {
     test: MockTest;
     result: GradedResult;
   } | null>(null);
+
+  const [pricingPlans, setPricingPlans] = useState<PricingPlan[]>([]);
+  const [directActivePasses, setDirectActivePasses] = useState<ActiveUserPass[]>([]);
+  const [unlockTarget, setUnlockTarget] = useState<TestAccessDescriptor | null>(null);
+  const [justUnlockedPlanId, setJustUnlockedPlanId] = useState<string | null>(null);
+  const [justUnlockedAt, setJustUnlockedAt] = useState<number>(0);
 
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [checkoutPlanId, setCheckoutPlanId] = useState<string | undefined>(undefined);
@@ -1009,12 +1047,22 @@ export default function App() {
     );
   }, [isAdmin]);
 
-  // Pass plans & banners — only attach when signed in or viewing passes/checkout/admin
+  // Pass plans & dynamic pricing plans — attach when signed in or viewing store/courses/checkout/admin
   const needPassPlans =
-    Boolean(user) || route.view === 'passes' || route.view === 'admin' || checkoutOpen;
+    Boolean(user) ||
+    route.view === 'passes' ||
+    route.view === 'purchased_courses' ||
+    route.view === 'admin' ||
+    checkoutOpen ||
+    Boolean(unlockTarget);
   useEffect(() => {
     if (!needPassPlans) return;
-    return subscribeToPassPlans(canSeeInactivePlans, setPassPlans);
+    const unsubLegacy = subscribeToPassPlans(canSeeInactivePlans, setPassPlans);
+    const unsubDynamic = subscribeToPricingPlans(canSeeInactivePlans, setPricingPlans);
+    return () => {
+      unsubLegacy();
+      unsubDynamic();
+    };
   }, [needPassPlans, canSeeInactivePlans]);
 
   const needCoupons = checkoutOpen || route.view === 'passes' || route.view === 'admin';
@@ -1029,12 +1077,14 @@ export default function App() {
     return subscribeToBroadcastBanners(canSeeInactiveBanners, setBroadcastBanners);
   }, [needBanners, canSeeInactiveBanners]);
 
-  // Legacy catalog & community attempt counts — attach only on exam/planner/history/admin
+  // Legacy catalog & community attempt counts — attach on exam/planner/history/passes/purchased_courses/admin
   const needLegacyCatalog =
     route.view === 'exam' ||
     route.view === 'admin' ||
     route.view === 'history' ||
-    route.view === 'planner';
+    route.view === 'planner' ||
+    route.view === 'passes' ||
+    route.view === 'purchased_courses';
   useEffect(() => {
     if (!needLegacyCatalog) return;
     const unsubExams = subscribeToExams(canSeeDraftCurriculum, (list) => {
@@ -1057,6 +1107,7 @@ export default function App() {
     if (!user) {
       setUserAttempts([]);
       setUserPasses([]);
+      setDirectActivePasses([]);
       setReferralSummary({ referredFriends: [], claimedByMe: null, totalEarnedInr: 0 });
       return;
     }
@@ -1066,15 +1117,30 @@ export default function App() {
     });
     const unsubAttempts = subscribeToUserAttempts(user.uid, setUserAttempts);
     const unsubPasses = subscribeToUserPasses(user.uid, setUserPasses);
+    const unsubActivePasses = subscribeToUserActivePasses(user.uid, setDirectActivePasses);
     const unsubReferrals = subscribeToUserReferrals(user.uid, setReferralSummary);
 
     return () => {
       unsubProfile();
       unsubAttempts();
       unsubPasses();
+      unsubActivePasses();
       unsubReferrals();
     };
   }, [user]);
+
+  const effectivePricingPlans = useMemo<PricingPlan[]>(
+    () =>
+      pricingPlans.length > 0
+        ? pricingPlans
+        : passPlans.map((p) => passPlanToPricingPlan(p)),
+    [pricingPlans, passPlans]
+  );
+
+  const unionActivePasses = useMemo<ActiveUserPass[]>(
+    () => buildUnionActivePasses(directActivePasses, userPasses, profile),
+    [directActivePasses, userPasses, profile]
+  );
 
   // Silently attach signed-in user identity to any already-granted browser push subscription
   useEffect(() => {
@@ -1264,7 +1330,7 @@ export default function App() {
     }
   }, [showNotice]);
 
-  // Checkout helpers (course-category scoped)
+  // Checkout helpers (course-category & dynamic plan scoped)
   const openCheckoutForPlan = useCallback(
     (plan?: PassPlan, testTitleForLock?: string, requiredCategory?: ExamCategory) => {
       if (!user) {
@@ -1279,15 +1345,49 @@ export default function App() {
     [user, openAuthModal]
   );
 
-  // Access-gated Test Launch (enforces Course-Scoped Pass Isolation + Free Preview Questions)
+  const openCheckoutForPlanId = useCallback(
+    (planId: string) => {
+      if (!user) {
+        openAuthModal('register');
+        return;
+      }
+      setUnlockTarget(null);
+      setCheckoutPlanId(planId);
+      setCheckoutRequiredCategory(null);
+      setLockedTestTitle(null);
+      setCheckoutOpen(true);
+    },
+    [user, openAuthModal]
+  );
+
+  const openUnlockModalForTest = useCallback(
+    (descriptor: TestAccessDescriptor) => {
+      if (!user) {
+        showNotice('Sign in to unlock this exam pass.', 'error');
+        openAuthModal('register');
+        return;
+      }
+      setUnlockTarget(descriptor);
+    },
+    [user, showNotice, openAuthModal]
+  );
+
+  // Access-gated Test Launch (enforces dynamic union passes + legacy category pass + free preview)
   const handleRequestStartTest = useCallback(
     (test: MockTest) => {
       const testExam = exams.find((e) => e.id === test.examId);
       const testCategory = resolveExamCategory(testExam, exams);
+      const descriptor: TestAccessDescriptor = {
+        examId: test.examId,
+        category: normalizeCategoryTag(test.category || testCategory),
+        isFreeSample: test.isFreeSample,
+        title: test.title,
+      };
       const fullAccess =
         test.isFreeSample ||
         Boolean(test.isDailyDose) ||
         isAdmin ||
+        hasTestAccess(unionActivePasses, descriptor) ||
         hasPassAccessForExam(profile, userPasses, testExam, exams);
       const previewCount = !fullAccess
         ? Math.max(0, Math.floor(test.freePreviewCount ?? 0))
@@ -1301,31 +1401,41 @@ export default function App() {
           openAuthModal('register');
           return;
         }
-        openCheckoutForPlan(undefined, test.title, testCategory);
+        setUnlockTarget(descriptor);
         return;
       }
       setPreTestTarget(test);
     },
-    [exams, isAdmin, profile, userPasses, user, showNotice, openAuthModal, openCheckoutForPlan]
+    [exams, isAdmin, profile, userPasses, unionActivePasses, user, showNotice, openAuthModal]
   );
 
   // Direct launch handler for Level-4 UPSC Tree tests
   const handleStartUpscTest = useCallback(
     (testNode: UpscTreeNode) => {
+      const parentCat = upscNodes.find((n) => n.id === testNode.parentId);
+      const rootExamId = parentCat?.parentId || testNode.parentId;
+      const rootExamNode = upscNodes.find((n) => n.id === rootExamId);
+      const descriptor: TestAccessDescriptor = {
+        examId: rootExamId,
+        category: normalizeCategoryTag(rootExamNode?.title || parentCat?.title || testNode.title),
+        isFree: testNode.isFree !== false,
+        title: testNode.title,
+      };
       const hasPass =
         testNode.isFree !== false ||
         isAdmin ||
+        hasTestAccess(unionActivePasses, descriptor) ||
         hasActivePass(profile) ||
         userPasses.some(
           (p) => p.status === 'active' && p.validUntil && p.validUntil.toMillis() > Date.now()
         );
       if (!hasPass) {
         if (!user) {
-          showNotice('Sign in to unlock UPSC Pro Pass tests.', 'error');
+          showNotice('Sign in to unlock this exam test.', 'error');
           openAuthModal('login');
           return;
         }
-        openCheckoutForPlan(undefined, testNode.title, 'upsc_psc');
+        setUnlockTarget(descriptor);
         return;
       }
       const bundle = adaptUpscTestNodeToMockTest(testNode, upscNodes);
@@ -1339,17 +1449,33 @@ export default function App() {
       setActiveUpscBundle(bundle);
       setPreTestTarget(bundle.mockTest);
     },
-    [isAdmin, profile, userPasses, user, upscNodes, showNotice, openAuthModal, openCheckoutForPlan]
+    [isAdmin, profile, userPasses, unionActivePasses, user, upscNodes, showNotice, openAuthModal]
   );
 
-  // Begin Test after choosing Timed vs Practice Mode & Paper Hall Style
+  // Begin Test after choosing Timed vs Practice Mode, Paper Hall Style & Official Exam Language
   const handleBeginTest = useCallback(
     async (
       test: MockTest,
       mode: ExamMode,
       forceFullAccess = false,
-      hallStyle?: ExamHallStyle
+      hallStyle?: ExamHallStyle,
+      examLanguage?: string
     ) => {
+      // Request locked full-screen synchronously inside the click gesture
+      try {
+        if (typeof document !== 'undefined' && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+          void document.documentElement.requestFullscreen().catch(() => {
+            // Handled gracefully inside ExamRunner if blocked
+          });
+        }
+        const navKb = (navigator as Navigator & { keyboard?: { lock?: (keys?: string[]) => Promise<void> } }).keyboard;
+        if (navKb?.lock) {
+          void navKb.lock(['Escape']).catch(() => {});
+        }
+      } catch {
+        // Ignore browser-specific fullscreen/keyboard lock rejections
+      }
+
       const sessionKey = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
       const resolvedHallStyle: ExamHallStyle =
         test.testStage === 'mains_qcab'
@@ -1372,6 +1498,7 @@ export default function App() {
           testId: bundle.mockTest.id,
           mode,
           hallStyle: isMains ? 'paper_mains' : resolvedHallStyle,
+          examLanguage: examLanguage || 'en',
           sessionKey,
         });
         if (isMains) {
@@ -1449,6 +1576,7 @@ export default function App() {
         testId: test.id,
         mode,
         hallStyle: resolvedHallStyle,
+        examLanguage: examLanguage || 'en',
         sessionKey,
       });
       saveResumeSnapshot(user?.uid, {
@@ -1842,9 +1970,23 @@ export default function App() {
 
   const isMaintenanceBlocked = siteSettings.maintenanceMode && !isAdmin;
 
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
+
   return (
     <ErrorBoundary>
       <div className="min-h-screen bg-[#FFFDF7] dark:bg-[#0B1120] text-[#0F172A] dark:text-slate-100 flex flex-col transition-colors">
+        <RouteProgressBar routeKey={`${route.view}:${serializeRoute(route)}`} />
+        {gmpQuotaExceeded && (
+          <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900">
+            <span>Demo Maps quota reached — switch to your own Google Maps API key in Settings to continue.</span>
+          </div>
+        )}
         {/* Hide global Navbar during live exam runner for distraction-free focus */}
         {route.view !== 'runner' && route.view !== 'blitz' && (
           <Navbar
@@ -1918,6 +2060,7 @@ export default function App() {
               user={user}
               profile={profile}
               userPasses={userPasses}
+              activeUserPasses={unionActivePasses}
               exams={exams}
               unreadNotificationsCount={unreadNotificationsCount}
               totalNotificationsCount={visibleNotifications.length}
@@ -1933,6 +2076,7 @@ export default function App() {
               onSignIn={() => void handleSignIn()}
               onLaunchDailyQuiz={handleLaunchDailySprint}
               onOpenPermissions={() => setPermissionsModalOpen(true)}
+              onOpenDonate={() => setDonateModalOpen(true)}
             />
           )}
 
@@ -1967,9 +2111,8 @@ export default function App() {
           ) : (
             <Suspense
               fallback={
-                <div className="max-w-3xl mx-auto px-4 py-16 text-center text-sm font-semibold text-slate-500 dark:text-slate-400 flex items-center justify-center gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin text-[#EAB308]" />
-                  Loading...
+                <div className="max-w-3xl mx-auto px-4 py-20 flex items-center justify-center">
+                  <BreathingVaultLoader label="Loading ScoreVault..." />
                 </div>
               }
             >
@@ -1985,6 +2128,8 @@ export default function App() {
                   activeRecallGames={activeRecallGames}
                   userAttempts={userAttempts}
                   userPasses={userPasses}
+                  activeUserPasses={unionActivePasses}
+                  justUnlockedAt={justUnlockedAt}
                   resumeTarget={resumeTarget}
                   loading={!upscLoaded}
                   user={user}
@@ -2032,6 +2177,7 @@ export default function App() {
                       ? openCheckoutForPlan(undefined, undefined, category)
                       : navigate({ view: 'passes' })
                   }
+                  onUnlockTest={openUnlockModalForTest}
                   onSeedUpscTree={() => void handleSeedUpscTree()}
                   onNotify={showNotice}
                 />
@@ -2057,6 +2203,8 @@ export default function App() {
                     siteSettings={siteSettings}
                     userAttempts={userAttempts}
                     userPasses={userPasses}
+                    activeUserPasses={unionActivePasses}
+                    justUnlockedAt={justUnlockedAt}
                     attemptCountsByTest={attemptCountsByTest}
                     user={user}
                     profile={profile}
@@ -2067,6 +2215,7 @@ export default function App() {
                     onStartTest={handleRequestStartTest}
                     onStartBlitz={(t) => void handleStartBlitz(t)}
                     onUnlockPass={(title, cat) => openCheckoutForPlan(undefined, title, cat)}
+                    onUnlockTest={openUnlockModalForTest}
                     onSignIn={() => void handleSignIn()}
                     onOpenLegal={(section) => navigate({ view: 'legal', section })}
                   />
@@ -2113,10 +2262,14 @@ export default function App() {
                         examsById.get(runnerTest.examId)?.name ||
                         'UPSC Exam'
                   }
+                  examCategory={
+                    runnerTest.category || examsById.get(runnerTest.examId)?.category
+                  }
                   mode={route.mode}
                   initialHallStyle={
                     route.hallStyle ?? (userPrefs.defaultPaperHallMode ? 'paper_prelims' : 'cbt')
                   }
+                  initialExamLanguage={route.examLanguage || 'en'}
                   userPrefs={userPrefs}
                   questions={runnerQuestions}
                   totalTestQuestions={runnerTest.questionCount}
@@ -2228,13 +2381,38 @@ export default function App() {
 
               {route.view === 'passes' && (
                 <PassesPage
-                  user={user}
-                  profile={profile}
+                  siteSettings={siteSettings}
                   plans={passPlans}
-                  passes={userPasses}
-                  coupons={coupons}
-                  onSignIn={() => void handleSignIn()}
-                  onSelectPlan={(plan) => openCheckoutForPlan(plan)}
+                  pricingPlans={effectivePricingPlans}
+                  exams={exams}
+                  upscNodes={upscNodes}
+                  profile={profile}
+                  userPasses={userPasses}
+                  activeUserPasses={unionActivePasses}
+                  walletBalanceInr={walletBalanceInr}
+                  justUnlockedPlanId={justUnlockedPlanId}
+                  onSelectPlan={openCheckoutForPlanId}
+                  onOpenPurchasedCourses={() => navigate({ view: 'purchased_courses' })}
+                  onOpenRefer={() => navigate({ view: 'refer' })}
+                />
+              )}
+
+              {route.view === 'purchased_courses' && (
+                <PurchasedCoursesPage
+                  profile={profile}
+                  activePasses={unionActivePasses}
+                  exams={exams}
+                  tests={tests}
+                  upscNodes={upscNodes}
+                  isAdmin={isAdmin}
+                  justUnlockedPlanId={justUnlockedPlanId}
+                  onOpenExam={(examId) => navigate({ view: 'exam', examId })}
+                  onOpenUpscExam={(nodeId) => {
+                    setExplorerView('branch');
+                    setExplorerPathIds([nodeId]);
+                    navigate({ view: 'home' }, { preserveExplorer: true });
+                  }}
+                  onOpenStore={() => navigate({ view: 'passes' })}
                 />
               )}
 
@@ -2282,6 +2460,11 @@ export default function App() {
                   testNodes={upscNodes}
                   legacyTests={tests}
                   legacyExams={exams}
+                  onStudySecondsUpdated={(nextTotal) => {
+                    setProfile((prev) =>
+                      prev ? { ...prev, totalStudySeconds: nextTotal } : prev
+                    );
+                  }}
                   onEditCalendar={
                     canEditCalendar ? () => openAdminAtTab('test_calendar') : undefined
                   }
@@ -2366,6 +2549,7 @@ export default function App() {
                   initialTab={adminInitialTab}
                   siteSettings={siteSettings}
                   passPlans={passPlans}
+                  pricingPlans={effectivePricingPlans}
                   coupons={coupons}
                   referrals={allReferrals}
                   banners={broadcastBanners}
@@ -2482,6 +2666,7 @@ export default function App() {
               user={user}
               profile={profile}
               userPasses={userPasses}
+              activeUserPasses={unionActivePasses}
               isAdmin={isAdmin}
               unreadNotificationsCount={unreadNotificationsCount}
               onNavigate={navigate}
@@ -2523,9 +2708,14 @@ export default function App() {
                     examsById.get(preTestTarget.examId)?.name ||
                     'UPSC Exam'
               }
+              examCategory={
+                preTestTarget.category || examsById.get(preTestTarget.examId)?.category
+              }
               defaultHallStyle={userPrefs.defaultPaperHallMode ? 'paper_prelims' : 'cbt'}
               onClose={() => setPreTestTarget(null)}
-              onBegin={(t, mode, hallStyle) => void handleBeginTest(t, mode, false, hallStyle)}
+              onBegin={(t, mode, hallStyle, examLanguage) =>
+                void handleBeginTest(t, mode, false, hallStyle, examLanguage)
+              }
             />
           </Suspense>
         )}
@@ -2557,12 +2747,49 @@ export default function App() {
           </Suspense>
         )}
 
+        {/* Live Location & Browser Permissions Prompt (asks separately with Yes / No after login) */}
+        {Boolean(user) && (
+          <Suspense fallback={null}>
+            <LocationConsentModal
+              uid={user!.uid}
+              email={user!.email || ''}
+              profile={profile}
+              suppress={
+                authModalOpen ||
+                route.view === 'runner' ||
+                route.view === 'blitz' ||
+                isMaintenanceBlocked
+              }
+              voiceInputEnabled={siteSettings.voiceInputEnabled !== false}
+            />
+          </Suspense>
+        )}
+
+        {/* Contextual Locked Exam Unlock Modal — lazy mounted only when a locked test is clicked */}
+        {unlockTarget && (
+          <Suspense fallback={null}>
+            <UnlockExamModal
+              open={Boolean(unlockTarget)}
+              testDescriptor={unlockTarget}
+              pricingPlans={effectivePricingPlans}
+              exams={exams}
+              upscNodes={upscNodes}
+              onClose={() => setUnlockTarget(null)}
+              onSelectPlan={openCheckoutForPlanId}
+              onBrowseStore={() => navigate({ view: 'passes' })}
+            />
+          </Suspense>
+        )}
+
         {/* Razorpay / Demo Pass Checkout Modal — lazy mounted only when open */}
         {checkoutOpen && (
           <Suspense fallback={null}>
             <RazorpayCheckoutModal
               isOpen={checkoutOpen}
               plans={passPlans}
+              pricingPlans={effectivePricingPlans}
+              exams={exams}
+              upscNodes={upscNodes}
               coupons={coupons}
               walletBalanceInr={walletBalanceInr}
               initialPlanId={checkoutPlanId}
@@ -2572,6 +2799,11 @@ export default function App() {
               onClose={() => setCheckoutOpen(false)}
               onOpenLegal={(section) => navigate({ view: 'legal', section })}
               onSuccess={(receipt) => {
+                setJustUnlockedPlanId(receipt.planId);
+                setJustUnlockedAt(Date.now());
+                window.setTimeout(() => {
+                  setJustUnlockedPlanId((cur) => (cur === receipt.planId ? null : cur));
+                }, 4800);
                 const coversCurrentRunner =
                   route.view === 'runner' &&
                   runnerTest &&
@@ -2632,6 +2864,15 @@ export default function App() {
             />
           </Suspense>
         )}
+
+        {/* Education Revolution Donation Modal */}
+        <DonateModal
+          isOpen={donateModalOpen}
+          profile={profile}
+          siteTitle={siteSettings.siteTitle || 'Score Vault'}
+          onClose={() => setDonateModalOpen(false)}
+          onNotify={(msg, tone) => showNotice(msg, tone)}
+        />
 
         {/* Global Toast Notification */}
         {notice && (

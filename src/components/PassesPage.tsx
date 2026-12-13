@@ -1,479 +1,343 @@
 import { useMemo, useState } from 'react';
-import type { User } from 'firebase/auth';
-import { Check, CheckCircle2, Layers, Printer, Receipt, ShieldCheck, Tag, X } from 'lucide-react';
 import {
-  EXAM_CATEGORY_LABELS,
-  formatDateShort,
-  getActivePassScopes,
-  getDaysRemaining,
-  getPassPlanScopeLabel,
-  hasActivePass,
-  isCouponApplicableToPlan,
-  PRIMARY_EXAM_CATEGORIES,
-  type CouponCode,
-  type ExamCategory,
-  type PassPlan,
-  type PassPurchase,
-  type UserProfile,
+  ArrowRight,
+  CheckCircle2,
+  Crown,
+  GraduationCap,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  Wallet,
+} from 'lucide-react';
+import { motion } from 'motion/react';
+import {
+  buildSelectableExamOptions,
+  classifyPlanType,
+  describeAccessScope,
+  passPlanToPricingPlan,
+} from '../lib/accessControl';
+import {
+  AnimatedPadlock,
+  RollingNumber,
+  StaggerGridItem,
+  TAB_SPRING,
+  TACTILE_HOVER,
+  TACTILE_TAP,
+  UnlockSheenOverlay,
+} from './MotionPrimitives';
+import type {
+  ActiveUserPass,
+  Exam,
+  ExamCategory,
+  PassPlan,
+  PassPurchase,
+  PricingPlan,
+  PricingPlanType,
+  SiteSettings,
+  UpscTreeNode,
+  UserProfile,
 } from '../types/platform';
 
 interface PassesPageProps {
-  user: User | null;
-  profile: UserProfile | null;
+  siteSettings?: SiteSettings;
   plans: PassPlan[];
-  passes: PassPurchase[];
-  coupons?: CouponCode[];
-  onSignIn: () => void;
-  onSelectPlan: (plan: PassPlan) => void;
+  pricingPlans?: PricingPlan[];
+  exams?: Exam[];
+  upscNodes?: UpscTreeNode[];
+  profile: UserProfile | null;
+  userPasses: PassPurchase[];
+  activeUserPasses?: ActiveUserPass[];
+  walletBalanceInr: number;
+  initialCategoryFilter?: ExamCategory | 'all';
+  justUnlockedPlanId?: string | null;
+  onSelectPlan: (planId: string) => void;
+  onOpenPurchasedCourses?: () => void;
+  onOpenRefer?: () => void;
 }
 
-type PassFilterKey = 'all' | 'all_access' | ExamCategory;
+type StoreFilterTab = 'all' | PricingPlanType;
+
+const FILTER_TABS: { id: StoreFilterTab; label: string }[] = [
+  { id: 'all', label: 'All Passes' },
+  { id: 'single_exam', label: 'Single Exam' },
+  { id: 'full_category', label: 'Full Category' },
+  { id: 'combo', label: 'Combos' },
+  { id: 'all_access', label: 'All-Access' },
+];
 
 export function PassesPage({
-  user,
-  profile,
+  siteSettings,
   plans,
-  passes,
-  coupons = [],
-  onSignIn,
+  pricingPlans = [],
+  exams = [],
+  upscNodes = [],
+  activeUserPasses = [],
+  walletBalanceInr,
+  justUnlockedPlanId = null,
   onSelectPlan,
+  onOpenPurchasedCourses,
+  onOpenRefer,
 }: PassesPageProps) {
-  const [selectedCategory, setSelectedCategory] = useState<PassFilterKey>('all');
-  const [receiptModalPass, setReceiptModalPass] = useState<PassPurchase | null>(null);
+  const [activeFilter, setActiveFilter] = useState<StoreFilterTab>('all');
 
-  const activePass = hasActivePass(profile);
-  const daysLeft = getDaysRemaining(profile);
-  const activeScopes = getActivePassScopes(profile, passes);
-  const activePlans = useMemo(() => plans.filter((p) => p.isActive), [plans]);
+  const livePricingPlans = useMemo<PricingPlan[]>(() => {
+    const source =
+      pricingPlans.length > 0 ? pricingPlans : plans.map((p) => passPlanToPricingPlan(p));
+    return source
+      .filter((p) => p.isActive)
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.priceINR - b.priceINR);
+  }, [pricingPlans, plans]);
+
+  const examOptions = useMemo(
+    () => buildSelectableExamOptions(exams, upscNodes),
+    [exams, upscNodes]
+  );
+
+  const nowMs = Date.now();
+  const activeOwnedPasses = useMemo(
+    () =>
+      activeUserPasses.filter((p) => {
+        if (p.status !== 'active' || !p.expiresAt) return false;
+        const ms = typeof p.expiresAt === 'number' ? p.expiresAt : p.expiresAt.toMillis();
+        return ms > nowMs;
+      }),
+    [activeUserPasses, nowMs]
+  );
+
+  const ownedPlanIds = useMemo(
+    () => new Set(activeOwnedPasses.map((p) => p.planId)),
+    [activeOwnedPasses]
+  );
 
   const filteredPlans = useMemo(() => {
-    if (selectedCategory === 'all') return activePlans;
-    if (selectedCategory === 'all_access') {
-      return activePlans.filter(
-        (p) => !Array.isArray(p.allowedCategories) || p.allowedCategories.length === 0
-      );
-    }
-    return activePlans.filter(
-      (p) =>
-        !Array.isArray(p.allowedCategories) ||
-        p.allowedCategories.length === 0 ||
-        p.allowedCategories.includes(selectedCategory)
-    );
-  }, [activePlans, selectedCategory]);
+    if (activeFilter === 'all') return livePricingPlans;
+    return livePricingPlans.filter((p) => classifyPlanType(p) === activeFilter);
+  }, [livePricingPlans, activeFilter]);
 
-  const enrolledScopeSummary = activeScopes.hasAllAccess
-    ? 'All Competitive Exams'
-    : activeScopes.categories.length > 0
-    ? activeScopes.categories.map((c) => EXAM_CATEGORY_LABELS[c]).join(' + ')
-    : 'Free Sample Access';
+  const referralEnabled = siteSettings?.referralEnabled !== false;
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 space-y-10">
-      <section className="max-w-2xl space-y-3">
-        <p className="text-xs font-bold uppercase tracking-wider text-[#B45309]">
-          Exam-Scoped &amp; All-Access Prepaid Passes
-        </p>
-        <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#0F172A] [text-wrap:balance]">
-          Unlock your target exam track or go All-Access.
-        </h1>
-        <p className="text-base text-slate-600 leading-relaxed">
-          All Free Sample tests stay open forever. Pick a focused single-exam pass (Bank, SSC,
-          UPSC CSE, CAPF AC, State PSCs, Railways) or unlock every Indian competitive exam under
-          one ScoreVault All-Access Pass.
-        </p>
-      </section>
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-8">
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-slate-200 dark:border-slate-800">
+        <div className="space-y-1.5">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
+            Exam Pass Store
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
+            Choose a dedicated single-exam pass, a complete category pack, a custom combo, or
+            All-Access. Every pass you purchase stacks cleanly on your account.
+          </p>
+        </div>
 
-      {user && (
-        <section className="bg-white border border-amber-200 rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
-          <div className="space-y-1">
-            <p className="text-xs text-slate-500">
-              Account Enrollment Status ·{' '}
-              {profile?.email || profile?.phone || user.email || user.phoneNumber}
-            </p>
-            {activePass ? (
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-[#059669]">
-                  <CheckCircle2 className="w-5 h-5 shrink-0" />
-                  <p className="text-lg font-bold text-[#0F172A]">
-                    {profile?.activePassName || 'Active Pass'}
-                  </p>
-                </div>
-                <p className="text-xs text-slate-600 inline-flex items-center gap-1.5">
-                  <Layers className="w-3.5 h-3.5 text-[#B45309]" />
-                  Unlocked Course Access:{' '}
-                  <strong className="text-[#0F172A]">{enrolledScopeSummary}</strong>
-                </p>
-              </div>
-            ) : (
-              <p className="text-lg font-bold text-[#0F172A]">
-                No Active Pass (Free Sample Access)
-              </p>
-            )}
-          </div>
-
-          {activePass && (
-            <div className="sm:text-right">
-              <p className="text-xs text-slate-500">Valid Until</p>
-              <p className="font-mono text-sm font-semibold text-[#0F172A] tabular-nums mt-0.5">
-                {formatDateShort(profile?.validUntil)} ({daysLeft}{' '}
-                {daysLeft === 1 ? 'day' : 'days'} remaining)
-              </p>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Exam Category Filter Bar */}
-      <div className="flex flex-wrap items-center gap-2">
-        {(
-          [
-            { id: 'all', label: 'All Passes' },
-            ...PRIMARY_EXAM_CATEGORIES.map((cat) => ({
-              id: cat,
-              label: EXAM_CATEGORY_LABELS[cat],
-            })),
-            { id: 'all_access', label: 'All-Access Pro' },
-          ] as Array<{ id: PassFilterKey; label: string }>
-        ).map((tab) => {
-          const active = selectedCategory === tab.id;
-          return (
-            <button
-              key={tab.id}
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {activeOwnedPasses.length > 0 && onOpenPurchasedCourses && (
+            <motion.button
               type="button"
-              onClick={() => setSelectedCategory(tab.id)}
-              className={`px-3.5 py-2 text-xs font-semibold rounded-xl border transition-colors whitespace-nowrap cursor-pointer ${
-                active
-                  ? 'bg-[#FACC15] border-[#0F172A] text-[#0F172A]'
-                  : 'bg-white border-slate-200 text-slate-600 hover:border-amber-300 hover:text-[#0F172A]'
-              }`}
+              whileHover={TACTILE_HOVER}
+              whileTap={TACTILE_TAP}
+              onClick={onOpenPurchasedCourses}
+              className="h-10 px-4 rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
             >
-              {tab.label}
+              <GraduationCap className="w-4 h-4" />
+              <span>
+                Purchased Courses (<RollingNumber value={activeOwnedPasses.length} />)
+              </span>
+            </motion.button>
+          )}
+          {walletBalanceInr > 0 && referralEnabled && onOpenRefer && (
+            <button
+              type="button"
+              onClick={onOpenRefer}
+              className="h-10 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Wallet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span className="font-mono tabular-nums">₹{walletBalanceInr} Wallet</span>
             </button>
-          );
-        })}
+          )}
+        </div>
       </div>
 
-      {/* Live Database Pass Plans */}
-      {filteredPlans.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-8 text-sm text-slate-600">
-          No active pass plans match this filter yet.
-        </div>
-      ) : (
-        <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredPlans.map((plan) => {
-            const perDay = (plan.priceInr / Math.max(1, plan.durationDays)).toFixed(2);
-            const scopeText = getPassPlanScopeLabel(plan);
-            const isScoped =
-              Array.isArray(plan.allowedCategories) && plan.allowedCategories.length > 0;
-            const matchingCoupons = coupons.filter(
-              (c) =>
-                c.isActive &&
-                (!c.expiresAt || c.expiresAt.toMillis() > Date.now()) &&
-                (c.usageLimit === 0 || c.usedCount < c.usageLimit) &&
-                plan.priceInr >= c.minOrderInr &&
-                isCouponApplicableToPlan(c, plan)
-            );
-            // Prefer exam/plan-specific coupon over global coupon when highlighting on card
-            const highlightedCoupon =
-              matchingCoupons.find(
-                (c) =>
-                  (Array.isArray(c.applicablePlanIds) && c.applicablePlanIds.length > 0) ||
-                  (Array.isArray(c.allowedCategories) && c.allowedCategories.length > 0)
-              ) ?? matchingCoupons[0];
+      {/* Sliding Filter Tabs */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        <div className="inline-flex items-center gap-1 p-1 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
+          {FILTER_TABS.map((tab) => {
+            const isSelected = activeFilter === tab.id;
             return (
-              <div
-                key={plan.id}
-                className={`bg-white rounded-2xl p-7 flex flex-col justify-between border transition-shadow ${
-                  plan.isPopular
-                    ? 'border-[#EAB308] ring-1 ring-[#FACC15] shadow-md'
-                    : 'border-slate-200 hover:border-amber-300'
+              <motion.button
+                key={tab.id}
+                type="button"
+                whileHover={TACTILE_HOVER}
+                whileTap={TACTILE_TAP}
+                onClick={() => setActiveFilter(tab.id)}
+                className={`relative h-9 px-4 rounded-full text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'text-[#0F172A]'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
                 }`}
               >
-                <div>
-                  <div className="flex items-center justify-between gap-3">
-                    <span
-                      className={`inline-flex items-center gap-1.5 text-[11px] font-bold ${
-                        isScoped ? 'text-[#B45309]' : 'text-[#059669]'
-                      }`}
-                    >
-                      <Layers className="w-3.5 h-3.5" />
-                      {scopeText}
-                    </span>
-                    {plan.isPopular && (
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#0F172A] bg-[#FEF9C3] border border-amber-300 px-2 py-0.5 rounded-md">
-                        Recommended
+                {isSelected && (
+                  <motion.span
+                    layoutId="pricing-filter-pill"
+                    transition={TAB_SPRING}
+                    className="absolute inset-0 rounded-full bg-[#FACC15] shadow-xs"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
+              </motion.button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Pricing Cards Grid */}
+      {filteredPlans.length === 0 ? (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-10 text-center space-y-3">
+          <ShoppingBag className="w-8 h-8 text-slate-400 mx-auto" />
+          <p className="font-display text-base font-bold text-slate-900 dark:text-white">
+            No passes in this filter right now
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Switch to All Passes to view all active exam plans.
+          </p>
+          {activeFilter !== 'all' && (
+            <button
+              type="button"
+              onClick={() => setActiveFilter('all')}
+              className="text-xs font-bold text-amber-700 dark:text-[#FACC15] hover:underline cursor-pointer"
+            >
+              Show All Passes
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {filteredPlans.map((plan, idx) => {
+            const type = classifyPlanType(plan);
+            const scopeDescription = describeAccessScope(plan.accessScope, examOptions).summary;
+            const isOwned = ownedPlanIds.has(plan.id);
+            const isJustUnlocked = justUnlockedPlanId === plan.id;
+            const isHighlight = type === 'all_access' || Boolean(plan.badgeText);
+
+            return (
+              <StaggerGridItem key={plan.id} index={idx}>
+                <div
+                  className={`relative overflow-hidden h-full flex flex-col justify-between rounded-2xl border p-6 transition-all shadow-xs ${
+                    isOwned
+                      ? 'border-emerald-300 dark:border-emerald-500/40 bg-white dark:bg-slate-900'
+                      : isHighlight
+                      ? 'border-amber-300 dark:border-[#FACC15]/50 bg-white dark:bg-slate-900'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                  }`}
+                >
+                  <UnlockSheenOverlay active={isJustUnlocked} />
+
+                  <div className="space-y-4">
+                    {/* Top Row */}
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                          {type === 'all_access' ? (
+                            <Crown className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
+                          ) : (
+                            <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                          )}
+                          <span>
+                            {FILTER_TABS.find((t) => t.id === type)?.label || 'Exam Pass'}
+                            {plan.badgeText ? ` · ${plan.badgeText}` : ''}
+                          </span>
+                        </div>
+                        <h2 className="font-display text-lg font-bold text-slate-950 dark:text-white leading-snug">
+                          {plan.title}
+                        </h2>
+                      </div>
+
+                      {isOwned && (
+                        <div className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
+                          <AnimatedPadlock
+                            state="unlocking"
+                            size={16}
+                            className="text-emerald-600 dark:text-emerald-400"
+                          />
+                          <span>Active</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Price */}
+                    <div className="flex items-baseline gap-2">
+                      <span className="font-mono text-3xl font-extrabold text-slate-950 dark:text-white tabular-nums">
+                        ₹<RollingNumber value={plan.priceINR} />
                       </span>
+                      <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                        / {plan.validityDays} days
+                      </span>
+                    </div>
+
+                    {/* Exact Included Scope */}
+                    <div className="rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-100 dark:border-slate-800 px-3.5 py-2.5 space-y-0.5">
+                      <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        Included access
+                      </p>
+                      <p className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-relaxed">
+                        {scopeDescription}
+                      </p>
+                    </div>
+
+                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {plan.description}
+                    </p>
+
+                    {/* Highlights */}
+                    {plan.highlights && plan.highlights.length > 0 && (
+                      <ul className="space-y-2 pt-1">
+                        {plan.highlights.map((item: string, hIdx: number) => (
+                          <li
+                            key={hIdx}
+                            className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
                     )}
                   </div>
 
-                  <h2 className="mt-2.5 text-xl font-bold text-[#0F172A]">{plan.name}</h2>
-
-                  <div className="mt-4 flex items-baseline gap-2">
-                    <span className="font-mono text-4xl font-bold text-[#0F172A] tabular-nums">
-                      ₹{plan.priceInr}
-                    </span>
-                    <span className="text-xs font-mono text-slate-500 tabular-nums">
-                      / {plan.durationDays} days · ₹{perDay}/day
-                    </span>
+                  {/* CTA */}
+                  <div className="pt-6">
+                    <motion.button
+                      type="button"
+                      whileHover={TACTILE_HOVER}
+                      whileTap={TACTILE_TAP}
+                      onClick={() => onSelectPlan(plan.id)}
+                      className={`w-full h-11 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                        isOwned
+                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                          : isHighlight
+                          ? 'bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A]'
+                          : 'bg-[#0F172A] dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white'
+                      }`}
+                    >
+                      <span>{isOwned ? 'Extend Pass' : `Buy Pass · ₹${plan.priceINR}`}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </motion.button>
                   </div>
-
-                  <p className="mt-3 text-sm text-slate-600 leading-relaxed">{plan.description}</p>
-
-                  <ul className="mt-6 pt-5 border-t border-slate-100 space-y-2.5">
-                    {plan.highlights.map((h) => (
-                      <li key={h} className="flex items-start gap-2.5 text-sm text-slate-700">
-                        <Check className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" />
-                        <span>{h}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  {highlightedCoupon && (
-                    <div className="mt-5 px-3 py-2 rounded-lg bg-amber-50/90 border border-dashed border-amber-400 flex items-center justify-between gap-2 text-xs">
-                      <span className="inline-flex items-center gap-1.5 text-amber-900 font-semibold min-w-0 truncate">
-                        <Tag className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
-                        Use{' '}
-                        <span className="font-mono font-bold text-[#0F172A]">
-                          {highlightedCoupon.code}
-                        </span>
-                      </span>
-                      <span className="font-mono font-bold text-[#059669] shrink-0">
-                        {highlightedCoupon.discountType === 'percent'
-                          ? `${highlightedCoupon.discountValue}% OFF`
-                          : `₹${highlightedCoupon.discountValue} OFF`}
-                      </span>
-                    </div>
-                  )}
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => (user ? onSelectPlan(plan) : onSignIn())}
-                  className={`mt-8 w-full py-3 px-4 text-sm font-bold rounded-xl transition-colors cursor-pointer ${
-                    plan.isPopular
-                      ? 'bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] shadow-xs'
-                      : 'bg-[#0F172A] hover:bg-slate-800 text-white'
-                  }`}
-                >
-                  {!user
-                    ? 'Register / Login to Enroll'
-                    : activePass
-                    ? `Enroll / Extend +${plan.durationDays} Days — ₹${plan.priceInr}`
-                    : `Enroll Now — ₹${plan.priceInr}`}
-                </button>
-              </div>
+              </StaggerGridItem>
             );
           })}
-        </section>
-      )}
-
-      <p className="text-xs text-slate-500 flex items-center gap-2">
-        <ShieldCheck className="w-4 h-4 text-[#059669] shrink-0" />
-        Server-verified course access: each exam pass unlocks all mock tests, analytics,
-        and formula sheets for its category without auto-renewal.
-      </p>
-
-      {/* Receipt Table */}
-      {user && (
-        <section className="space-y-4">
-          <div className="flex items-center gap-2">
-            <Receipt className="w-4 h-4 text-[#B45309]" />
-            <h2 className="text-xl font-bold text-[#0F172A]">
-              Your Enrollment &amp; Pass History
-            </h2>
-          </div>
-
-          {passes.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-600">
-              No passes purchased yet.
-            </div>
-          ) : (
-            <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200 text-xs text-slate-500 bg-slate-50/70">
-                  <tr>
-                    <th className="py-3 px-5 font-medium">Plan</th>
-                    <th className="py-3 px-5 font-medium">Course Access</th>
-                    <th className="py-3 px-5 font-medium">Amount</th>
-                    <th className="py-3 px-5 font-medium">Duration</th>
-                    <th className="py-3 px-5 font-medium">Source</th>
-                    <th className="py-3 px-5 font-medium">Purchased</th>
-                    <th className="py-3 px-5 font-medium">Valid Until</th>
-                    <th className="py-3 px-5 font-medium text-right">Receipt</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {passes.map((p) => (
-                    <tr key={p.id} className="hover:bg-amber-50/30">
-                      <td className="py-3.5 px-5 font-medium text-[#0F172A]">{p.planName}</td>
-                      <td className="py-3.5 px-5 text-xs font-semibold text-[#B45309]">
-                        {getPassPlanScopeLabel({
-                          allowedCategories: p.allowedCategories,
-                          scopeLabel: p.scopeLabel,
-                        })}
-                      </td>
-                      <td className="py-3.5 px-5 font-mono tabular-nums text-[#0F172A]">
-                        ₹{p.amountInr}
-                      </td>
-                      <td className="py-3.5 px-5 font-mono tabular-nums text-xs text-slate-600">
-                        {p.durationDays} days
-                      </td>
-                      <td className="py-3.5 px-5 font-mono text-xs text-slate-600">
-                        {p.paymentProvider === 'razorpay'
-                          ? 'Razorpay'
-                          : p.paymentProvider === 'admin_grant'
-                          ? 'Complimentary Pass'
-                          : p.paymentProvider === 'free_coupon'
-                          ? 'Promo Coupon'
-                          : 'Test Checkout'}
-                      </td>
-                      <td className="py-3.5 px-5 font-mono text-xs tabular-nums text-slate-600">
-                        {formatDateShort(p.purchasedAt)}
-                      </td>
-                      <td className="py-3.5 px-5 font-mono text-xs tabular-nums font-medium text-[#0F172A]">
-                        {formatDateShort(p.validUntil)}
-                      </td>
-                      <td className="py-3.5 px-5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setReceiptModalPass(p)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#0F172A] bg-[#FEF9C3] hover:bg-[#FACC15] border border-amber-300 rounded-lg cursor-pointer whitespace-nowrap"
-                        >
-                          <Receipt className="w-3.5 h-3.5" />
-                          View
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Printable Payment Receipt Modal */}
-      {receiptModalPass && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[2px]"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setReceiptModalPass(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-lg w-full bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden"
-          >
-            <div className="px-6 py-4 bg-[#0F172A] text-white flex items-center justify-between gap-3">
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#FACC15]">
-                  ScoreVault Official Receipt
-                </p>
-                <h3 className="text-base font-bold mt-0.5">{receiptModalPass.planName}</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setReceiptModalPass(null)}
-                className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer print:hidden"
-                aria-label="Close receipt"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-6 space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3 pb-4 border-b border-slate-100">
-                <div>
-                  <p className="text-slate-500">Candidate</p>
-                  <p className="font-semibold text-[#0F172A] mt-0.5">
-                    {profile?.displayName || user?.displayName || 'ScoreVault Learner'}
-                  </p>
-                  <p className="text-slate-500">
-                    {profile?.email || profile?.phone || user?.email || ''}
-                  </p>
-                </div>
-                <div className="text-right">
-                  <p className="text-slate-500">Receipt Reference</p>
-                  <p className="font-mono font-semibold text-[#0F172A] mt-0.5 break-all">
-                    {receiptModalPass.razorpayPaymentId ||
-                      receiptModalPass.razorpayOrderId ||
-                      receiptModalPass.id}
-                  </p>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-600">Unlocked Scope</span>
-                  <span className="font-semibold text-[#0F172A]">
-                    {getPassPlanScopeLabel({
-                      allowedCategories: receiptModalPass.allowedCategories,
-                      scopeLabel: receiptModalPass.scopeLabel,
-                    })}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-600">Validity Period</span>
-                  <span className="font-mono tabular-nums text-[#0F172A]">
-                    {formatDateShort(receiptModalPass.purchasedAt)} →{' '}
-                    {formatDateShort(receiptModalPass.validUntil)} ({receiptModalPass.durationDays}{' '}
-                    days)
-                  </span>
-                </div>
-                {receiptModalPass.originalAmountInr !== undefined &&
-                  receiptModalPass.originalAmountInr > receiptModalPass.amountInr && (
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-600">Original Price</span>
-                      <span className="font-mono tabular-nums text-slate-500">
-                        ₹{receiptModalPass.originalAmountInr}.00
-                      </span>
-                    </div>
-                  )}
-                {(receiptModalPass.couponDiscountInr ?? 0) > 0 && (
-                  <div className="flex items-center justify-between text-[#059669]">
-                    <span>
-                      Coupon Discount
-                      {receiptModalPass.couponCode ? ` (${receiptModalPass.couponCode})` : ''}
-                    </span>
-                    <span className="font-mono tabular-nums">
-                      -₹{receiptModalPass.couponDiscountInr}.00
-                    </span>
-                  </div>
-                )}
-                {(receiptModalPass.walletUsedInr ?? 0) > 0 && (
-                  <div className="flex items-center justify-between text-[#059669]">
-                    <span>Referral Wallet Applied</span>
-                    <span className="font-mono tabular-nums">
-                      -₹{receiptModalPass.walletUsedInr}.00
-                    </span>
-                  </div>
-                )}
-                <div className="pt-3 border-t border-slate-200 flex items-center justify-between text-sm font-bold text-[#0F172A]">
-                  <span>Total Paid</span>
-                  <span className="font-mono tabular-nums">₹{receiptModalPass.amountInr}.00</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5 print:hidden">
-              <button
-                type="button"
-                onClick={() => setReceiptModalPass(null)}
-                className="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:text-[#0F172A] cursor-pointer"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-lg cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                Print / Save PDF
-              </button>
-            </div>
-          </div>
         </div>
       )}
+
+      {/* Trust Note */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+        <span className="inline-flex items-center gap-1.5">
+          <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          Instant activation via Razorpay UPI, Cards & NetBanking. Multiple passes stack without
+          overwriting previous purchases.
+        </span>
+      </div>
     </div>
   );
 }

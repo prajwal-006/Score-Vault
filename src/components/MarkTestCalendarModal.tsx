@@ -86,10 +86,15 @@ export function GoogleSignInCalendarButton({
 }
 
 const REMINDER_OPTIONS = [
-  { label: '10 minutes before', value: 10 },
+  { label: '1 minute before', value: 1 },
+  { label: '2 minutes before', value: 2 },
+  { label: '5 minutes before', value: 5 },
+  { label: '15 minutes before', value: 15 },
   { label: '30 minutes before', value: 30 },
   { label: '1 hour before', value: 60 },
   { label: '1 day before', value: 1440 },
+  { label: '1 week before', value: 10080 },
+  { label: '4 weeks before (1 month)', value: 40320 },
 ];
 
 export function MarkTestCalendarModal({

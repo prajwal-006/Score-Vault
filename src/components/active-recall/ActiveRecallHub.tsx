@@ -132,7 +132,7 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
   treeNodes = [],
   rootNodeId = ACTIVE_RECALL_ROOT_ID,
   hubTitle = 'Active Recall',
-  hubSubtitle = 'Choose an exam to open sub-exams, topic sheets, and playable recall games.',
+  hubSubtitle = 'Sharpen your memory reflexes — pick an exam arena to drill topic sheets and rapid recall challenges.',
   userId = null,
   profile = null,
   userPasses = [],
@@ -505,7 +505,28 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
   // ============================================================================
   // SCREEN: MULTI-LEVEL HIERARCHY BROWSER (Exam -> Sub-Exam -> Sections -> Games)
   // ============================================================================
-  const rootDescendantCount = collectDescendantGames(currentParentId).length;
+  const rootDescendantGames = collectDescendantGames(currentParentId);
+  const rootDescendantCount = rootDescendantGames.length;
+  const totalSessions = playHistory.length;
+  const avgRecallScore = useMemo(() => {
+    if (playHistory.length === 0) return null;
+    const sum = playHistory.reduce((acc, item) => acc + (item.scorePct || 0), 0);
+    return Math.round(sum / playHistory.length);
+  }, [playHistory]);
+
+  const handleLaunchSurpriseDrill = () => {
+    const pool = rootDescendantGames.filter((g) => {
+      const { unlocked } = getExamAccess(`${g.examId} ${pathNodes[0]?.title || g.examTitle}`);
+      return unlocked;
+    });
+    const candidates = pool.length > 0 ? pool : rootDescendantGames;
+    if (candidates.length === 0) return;
+    const unplayed = candidates.filter((g) => !bestScoreByGameId.has(g.id));
+    const pickFrom = unplayed.length > 0 ? unplayed : candidates;
+    const chosen = pickFrom[Math.floor(Math.random() * pickFrom.length)];
+    if (chosen) setSelectedGameId(chosen.id);
+  };
+
   const levelLabel = !currentNode
     ? 'Select Exam'
     : currentNode.nodeType === 'exam'
@@ -585,8 +606,8 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
         </div>
       )}
 
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+      {/* Header + Quick Drill Action */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1">
           {currentNode && (
             <p className="text-xs font-semibold text-amber-700 dark:text-[#FACC15]">
@@ -600,20 +621,37 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
             {currentNode?.description || hubSubtitle}
           </p>
         </div>
-        <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
-          {childNodes.length > 0
-            ? `${childNodes.length} ${
-                !currentNode
-                  ? childNodes.length === 1
-                    ? 'Exam'
-                    : 'Exams'
-                  : childNodes.length === 1
-                  ? 'Folder'
-                  : 'Folders'
-              } · `
-            : ''}
-          {rootDescendantCount} {rootDescendantCount === 1 ? 'Game' : 'Games'}
-        </span>
+
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+            {childNodes.length > 0
+              ? `${childNodes.length} ${
+                  !currentNode
+                    ? childNodes.length === 1
+                      ? 'Exam'
+                      : 'Exams'
+                    : childNodes.length === 1
+                    ? 'Folder'
+                    : 'Folders'
+                } · `
+              : ''}
+            {rootDescendantCount} {rootDescendantCount === 1 ? 'Game' : 'Games'}
+            {totalSessions > 0 && avgRecallScore !== null
+              ? ` · ${totalSessions} Played (${avgRecallScore}% avg)`
+              : ''}
+          </span>
+
+          {rootDescendantCount > 0 && (
+            <button
+              type="button"
+              onClick={handleLaunchSurpriseDrill}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Quick Drill</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* 1. Child Level Cards (Exams -> Sub-Exams -> Sections -> Nested Topics) */}

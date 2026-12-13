@@ -1,27 +1,62 @@
-import { useEffect, useState } from 'react';
-import { BookOpen, Clock, FileText, NotebookPen, Play, ShieldAlert, X } from 'lucide-react';
-import type { ExamHallStyle, ExamMode, MockTest } from '../types/platform';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  BookOpen,
+  Clock,
+  FileText,
+  Globe,
+  Lock,
+  NotebookPen,
+  Play,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
+import { getAllowedExamLanguages } from '../lib/examLanguages';
+import type { ExamCategory, ExamHallStyle, ExamMode, MockTest } from '../types/platform';
 
 interface PreTestModalProps {
   test: MockTest | null;
   examName: string;
+  examCategory?: ExamCategory | string;
   defaultHallStyle?: ExamHallStyle;
   onClose: () => void;
-  onBegin: (test: MockTest, mode: ExamMode, hallStyle: ExamHallStyle) => void;
+  onBegin: (
+    test: MockTest,
+    mode: ExamMode,
+    hallStyle: ExamHallStyle,
+    examLanguage: string
+  ) => void;
 }
 
 export function PreTestModal({
   test,
   examName,
+  examCategory,
   defaultHallStyle = 'cbt',
   onClose,
   onBegin,
 }: PreTestModalProps) {
   const [hallStyle, setHallStyle] = useState<ExamHallStyle>(defaultHallStyle);
 
+  const languagePolicy = useMemo(
+    () =>
+      getAllowedExamLanguages(
+        examName,
+        test?.title || '',
+        examCategory || test?.category
+      ),
+    [examName, test?.title, examCategory, test?.category]
+  );
+
+  const [examLanguage, setExamLanguage] = useState<string>('en');
+
   useEffect(() => {
     setHallStyle(defaultHallStyle);
   }, [defaultHallStyle, test?.id]);
+
+  useEffect(() => {
+    const allowedCodes = languagePolicy.languages.map((l) => l.code);
+    setExamLanguage((prev) => (allowedCodes.includes(prev) ? prev : allowedCodes[0] || 'en'));
+  }, [languagePolicy, test?.id]);
 
   if (!test) return null;
 
@@ -38,38 +73,41 @@ export function PreTestModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-w-xl w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden"
+        className="max-w-xl w-full max-h-[92vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl"
       >
-        <div className="px-6 py-5 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-[#FACC15]">
-              {examName}
+        <div className="px-6 py-5 border-b border-slate-200 dark:border-slate-800 bg-[#0F172A] text-white flex items-start justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-xs font-extrabold text-[#FACC15]">
+              Are you ready for war? · {examName}
               {test.sectionLabel ? ` · ${test.sectionLabel}` : ''}
             </p>
             <h2
               id="pretest-title"
-              className="text-xl font-bold text-[#0F172A] dark:text-white mt-1"
+              className="text-xl font-extrabold text-white leading-snug"
             >
               {test.title}
             </h2>
+            <p className="text-xs text-slate-300">
+              Lock in your focus — every mark and every second counts on exam day.
+            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="p-6 space-y-5">
-          {/* Core Marking Facts */}
+          {/* Core Exam Facts */}
           <div className="grid grid-cols-3 gap-3 bg-[#FAF8F5] dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4 text-center">
             <div>
               <p className="text-xs text-slate-500 dark:text-slate-400">Questions</p>
               <p className="font-mono text-lg font-bold text-[#0F172A] dark:text-white tabular-nums mt-0.5">
-                {test.questionCount}
+                {test.questionCount} Qs
               </p>
             </div>
             <div>
@@ -86,11 +124,55 @@ export function PreTestModal({
             </div>
           </div>
 
+          {/* Official Real-World Exam Language Prompt */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="pretest-exam-language"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F172A] dark:text-white"
+              >
+                <Globe className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
+                <span>Choose Exam Paper Language</span>
+              </label>
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                {languagePolicy.policyLabel}
+              </span>
+            </div>
+
+            {languagePolicy.languages.length === 1 ? (
+              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <span>
+                  {languagePolicy.languages[0].name} (Only permitted language for this exam)
+                </span>
+                <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              </div>
+            ) : (
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                <select
+                  id="pretest-exam-language"
+                  value={examLanguage}
+                  onChange={(e) => setExamLanguage(e.target.value)}
+                  className="flex-1 h-10 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-semibold text-[#0F172A] dark:text-white focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15] cursor-pointer"
+                >
+                  {languagePolicy.languages.map((lang) => (
+                    <option key={lang.code} value={lang.code}>
+                      {lang.name}
+                      {lang.code !== 'en' ? ` (${lang.nativeName})` : ''}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Switchable anytime inside the test
+                </span>
+              </div>
+            )}
+          </div>
+
           {/* Paper Hall Mode Selector */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                Examination Hall Layout
+              <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                Choose Exam Interface
               </p>
               <span className="text-[11px] font-semibold text-amber-700 dark:text-[#FACC15]">
                 {isPaperHall ? 'Actual Paper Feel Active' : 'Standard Digital CBT'}
@@ -148,33 +230,34 @@ export function PreTestModal({
             </div>
           </div>
 
-          {test.negativeMarks > 0 && hallStyle !== 'paper_mains' && (
-            <div className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 rounded-xl p-3.5 leading-relaxed">
-              <ShieldAlert className="w-4 h-4 text-[#D97706] dark:text-[#FACC15] shrink-0 mt-0.5" />
-              <span>
-                Maximum score is <strong className="font-mono">{maxScore}</strong>. Each incorrect
-                answer deducts <strong className="font-mono">-{test.negativeMarks}</strong> marks
-                (1/3rd UPSC penalty). Tag confidence inside the test to measure negative-mark
-                leakage.
-              </span>
-            </div>
-          )}
+          {/* Full-Screen Lock & Auto-Save Integrity Rule */}
+          <div className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 rounded-xl p-3.5 leading-relaxed">
+            <ShieldAlert className="w-4 h-4 text-[#D97706] dark:text-[#FACC15] shrink-0 mt-0.5" />
+            <span>
+              <strong>Locked Full-Screen Exam Mode:</strong> Once started, the exam locks to full
+              screen until you submit. If the window or device closes unexpectedly, your answers
+              auto-save and the timer continues running in real time.
+              {test.negativeMarks > 0 && hallStyle !== 'paper_mains'
+                ? ` Max score: ${maxScore} (-${test.negativeMarks} per wrong answer).`
+                : ''}
+            </span>
+          </div>
 
           {/* Mode Launch Actions */}
           {hallStyle === 'paper_mains' ? (
             <button
               type="button"
-              onClick={() => onBegin(test, 'timed', 'paper_mains')}
+              onClick={() => onBegin(test, 'timed', 'paper_mains', examLanguage)}
               className="w-full inline-flex items-center justify-center gap-2 py-3 px-5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-sm font-extrabold transition-colors cursor-pointer"
             >
               <NotebookPen className="w-4 h-4" />
-              Open UPSC Mains QCAB Booklet
+              Start Mains Booklet (QCAB)
             </button>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <button
                 type="button"
-                onClick={() => onBegin(test, 'timed', hallStyle)}
+                onClick={() => onBegin(test, 'timed', hallStyle, examLanguage)}
                 className="text-left p-4 rounded-xl border-2 border-[#0F172A] dark:border-[#FACC15] bg-[#0F172A] text-white hover:bg-slate-800 transition-colors cursor-pointer space-y-2"
               >
                 <div className="flex items-center justify-between">
@@ -185,13 +268,13 @@ export function PreTestModal({
                   <Play className="w-3.5 h-3.5 text-[#FACC15] fill-current" />
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  Strict {test.durationMinutes}-min countdown with Performance Autopsy &amp; Test Leaderboard.
+                  Strict {test.durationMinutes}-min countdown with Performance Analysis &amp; All-India Rank.
                 </p>
               </button>
 
               <button
                 type="button"
-                onClick={() => onBegin(test, 'practice', hallStyle)}
+                onClick={() => onBegin(test, 'practice', hallStyle, examLanguage)}
                 className="text-left p-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] bg-white dark:bg-slate-950 transition-colors cursor-pointer space-y-2"
               >
                 <div className="flex items-center justify-between">
@@ -202,7 +285,7 @@ export function PreTestModal({
                   <Play className="w-3.5 h-3.5 text-slate-400" />
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Pause anytime, drill elimination &amp; confidence tags without time pressure.
+                  View explanations and practice at your own pace with confidence tags.
                 </p>
               </button>
             </div>

@@ -1,6 +1,6 @@
 {
   "name": "Prashna",
   "description": "A curated quiz platform with Google Sign-In, 2 free quiz trials, 15-day (₹100) and 30-day (₹200) all-access passes, and an admin question studio.",
-  "requestFramePermissions": ["microphone"],
+  "requestFramePermissions": ["microphone", "geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

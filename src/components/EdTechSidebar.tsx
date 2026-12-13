@@ -1,24 +1,27 @@
 import type { User } from 'firebase/auth';
 import {
   BarChart3,
-  Bell,
   BookMarked,
   BookOpen,
   CalendarCheck,
   ChevronLeft,
   ChevronRight,
   Flame,
-  Gift,
-  HelpCircle,
+  GraduationCap,
+  HeartHandshake,
   LogIn,
   Settings,
   ShieldCheck,
+  ShoppingBag,
   TrendingUp,
   User as UserIcon,
   X,
 } from 'lucide-react';
+import { motion } from 'motion/react';
+import { TAB_SPRING, TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
 import {
   getActivePassScopes,
+  type ActiveUserPass,
   type AppRoute,
   type Exam,
   type PassPurchase,
@@ -32,6 +35,7 @@ interface EdTechSidebarProps {
   user?: User | null;
   profile: UserProfile | null;
   userPasses: PassPurchase[];
+  activeUserPasses?: ActiveUserPass[];
   exams: Exam[];
   unreadNotificationsCount?: number;
   totalNotificationsCount?: number;
@@ -48,22 +52,25 @@ interface EdTechSidebarProps {
   onLaunchDailyQuiz: () => void;
   onOpenSearch?: () => void;
   onOpenPermissions?: () => void;
+  onOpenDonate?: () => void;
 }
 
 interface SidebarActionItem {
   id: string;
   label: string;
+  englishOnly?: boolean;
   icon: typeof BookOpen;
   active?: boolean;
   metaText?: string;
-  metaTone?: 'emerald' | 'alert' | 'muted';
+  metaTone?: 'emerald' | 'muted';
   onClick: () => void;
 }
 
 /**
- * Symmetrical Left Sidebar (Desktop) + Phone/Tablet Slide-Over Drawer.
- * Enforces 3 user visibility tiers (Logged-Out, Free Logged-In, Course Pass Holder)
- * with zero button duplication against Top Navbar and Mobile Bottom Nav.
+ * Left Slide-Bar (Desktop) + Phone/Tablet Slide-Over Drawer.
+ * - Notifications live strictly in the top-right Bell button.
+ * - "Settings" is permanently locked to English (`notranslate`) so learners can always find it.
+ * - Includes the dedicated Education Revolution Donate action.
  */
 export function EdTechSidebar({
   siteSettings,
@@ -71,61 +78,77 @@ export function EdTechSidebar({
   user = null,
   profile,
   userPasses,
-  unreadNotificationsCount = 0,
-  totalNotificationsCount = 0,
+  activeUserPasses = [],
   isAdmin,
-  walletBalanceInr,
   collapsed,
   mobileOpen,
   hideDesktopSidebar = false,
-  hasDailyQuiz,
   onToggleCollapse,
   onCloseMobile,
   onNavigate,
   onSignIn,
-  onLaunchDailyQuiz,
+  onOpenDonate,
 }: EdTechSidebarProps) {
-  const referralEnabled = siteSettings.referralEnabled !== false;
   const calendarEnabled = siteSettings.calendarEnabled !== false;
+  const passesEnabled = siteSettings.passesEnabled !== false;
+  const nowMs = Date.now();
+  const liveDirectPassesCount = activeUserPasses.filter((p) => {
+    if (p.status !== 'active' || !p.expiresAt) return false;
+    const ms = typeof p.expiresAt === 'number' ? p.expiresAt : p.expiresAt.toMillis();
+    return ms > nowMs;
+  }).length;
+  const legacyActive = getActivePassScopes(profile, userPasses).hasAnyActive;
   const hasCourseAccess =
-    isAdmin || (Boolean(user) && getActivePassScopes(profile, userPasses).hasAnyActive);
+    isAdmin || (Boolean(user) && (liveDirectPassesCount > 0 || legacyActive));
+  const activePassesBadge =
+    liveDirectPassesCount > 0
+      ? String(liveDirectPassesCount)
+      : legacyActive
+      ? '1'
+      : undefined;
 
   const go = (target: AppRoute) => {
     onNavigate(target);
     onCloseMobile();
   };
 
-  const notifBadgeText =
-    unreadNotificationsCount > 0
-      ? unreadNotificationsCount > 9
-        ? '9+'
-        : String(unreadNotificationsCount)
-      : totalNotificationsCount > 0
-      ? String(totalNotificationsCount)
-      : undefined;
+  const buildPrimaryItems = (): SidebarActionItem[] => {
+    const list: SidebarActionItem[] = [];
 
-  // Build study & account lists cleanly based on user tier and viewport (desktop vs mobile drawer)
-  const buildStudyItems = (isMobileDrawer: boolean): SidebarActionItem[] => {
-    if (!user) {
-      // Tier 1 (Logged-Out): minimal essentials only — FAQ only
-      return [
-        {
-          id: 'faq',
-          label: 'FAQ',
-          icon: HelpCircle,
-          active: route.view === 'faq',
-          onClick: () => go({ view: 'faq' }),
-        },
-      ];
+    if (passesEnabled) {
+      list.push({
+        id: 'store',
+        label: 'Pass Store',
+        icon: ShoppingBag,
+        active: route.view === 'passes',
+        onClick: () => go({ view: 'passes' }),
+      });
     }
+
+    if (user) {
+      list.push({
+        id: 'purchased_courses',
+        label: 'Purchased Courses',
+        icon: GraduationCap,
+        active: route.view === 'purchased_courses',
+        metaText: activePassesBadge,
+        metaTone: 'emerald',
+        onClick: () => go({ view: 'purchased_courses' }),
+      });
+    }
+
+    return list;
+  };
+
+  const buildStudyItems = (isMobileDrawer: boolean): SidebarActionItem[] => {
+    if (!user) return [];
 
     const list: SidebarActionItem[] = [];
 
-    // Desktop sidebar holds Progress Graphs (mobile bottom nav already shows Progress)
     if (!isMobileDrawer) {
       list.push({
         id: 'progress',
-        label: 'Progress Graphs',
+        label: 'Progress',
         icon: TrendingUp,
         active: route.view === 'progress',
         onClick: () => go({ view: 'progress' }),
@@ -134,78 +157,31 @@ export function EdTechSidebar({
 
     list.push(
       {
+        id: 'revision',
+        label: 'Revision Vault',
+        icon: BookMarked,
+        active: route.view === 'revision',
+        onClick: () => go({ view: 'revision' }),
+      },
+      {
         id: 'history',
         label: 'Attempt History',
         icon: BarChart3,
         active: route.view === 'history',
         onClick: () => go({ view: 'history' }),
-      },
-      {
-        id: 'revision',
-        label: 'Revision Notebook',
-        icon: BookMarked,
-        active: route.view === 'revision',
-        onClick: () => go({ view: 'revision' }),
       }
     );
 
-    // Tier 3 (Paid Course Pass or Admin): unlock Test Calendar
     if (hasCourseAccess && calendarEnabled) {
       list.push({
         id: 'planner',
-        label: 'Test Calendar',
+        label: 'Focus & Calendar',
         icon: CalendarCheck,
         active: route.view === 'planner',
         onClick: () => go({ view: 'planner' }),
       });
     }
 
-    if (hasDailyQuiz) {
-      list.push({
-        id: 'daily',
-        label: 'Daily Quiz',
-        icon: Flame,
-        onClick: () => {
-          onCloseMobile();
-          onLaunchDailyQuiz();
-        },
-      });
-    }
-
-    // Mobile bottom nav already shows Alerts when hasCourseAccess, so only include in drawer for unpaid users or on desktop
-    if (!isMobileDrawer || !hasCourseAccess) {
-      list.push({
-        id: 'notifications',
-        label: 'Notifications',
-        icon: Bell,
-        active: route.view === 'notifications',
-        metaText: notifBadgeText,
-        metaTone: unreadNotificationsCount > 0 ? 'alert' : 'muted',
-        onClick: () => go({ view: 'notifications' }),
-      });
-    }
-
-    if (referralEnabled) {
-      list.push({
-        id: 'refer',
-        label: 'Refer & Earn',
-        icon: Gift,
-        active: route.view === 'refer',
-        metaText: walletBalanceInr > 0 ? `₹${walletBalanceInr}` : undefined,
-        metaTone: 'emerald',
-        onClick: () => go({ view: 'refer' }),
-      });
-    }
-
-    list.push({
-      id: 'faq',
-      label: 'FAQ',
-      icon: HelpCircle,
-      active: route.view === 'faq',
-      onClick: () => go({ view: 'faq' }),
-    });
-
-    // Admin link only inside mobile drawer (desktop top bar already has Admin tab)
     if (isMobileDrawer && isAdmin) {
       list.push({
         id: 'admin',
@@ -220,24 +196,34 @@ export function EdTechSidebar({
   };
 
   const accountItems: SidebarActionItem[] = !user
-    ? onSignIn
-      ? [
-          {
-            id: 'signin',
-            label: 'Sign In / Join',
-            icon: LogIn,
-            active: false,
-            onClick: () => {
-              onCloseMobile();
-              onSignIn();
-            },
-          },
-        ]
-      : []
+    ? [
+        ...(onSignIn
+          ? [
+              {
+                id: 'signin',
+                label: 'Sign In',
+                icon: LogIn,
+                active: false,
+                onClick: () => {
+                  onCloseMobile();
+                  onSignIn();
+                },
+              },
+            ]
+          : []),
+        {
+          id: 'settings',
+          label: 'Settings',
+          englishOnly: true,
+          icon: Settings,
+          active: route.view === 'settings',
+          onClick: () => go({ view: 'settings' }),
+        },
+      ]
     : [
         {
           id: 'profile',
-          label: 'My Profile',
+          label: 'Profile',
           icon: UserIcon,
           active: route.view === 'profile',
           onClick: () => go({ view: 'profile' }),
@@ -245,6 +231,7 @@ export function EdTechSidebar({
         {
           id: 'settings',
           label: 'Settings',
+          englishOnly: true,
           icon: Settings,
           active: route.view === 'settings',
           onClick: () => go({ view: 'settings' }),
@@ -257,11 +244,12 @@ export function EdTechSidebar({
     isMobileDrawer: boolean
   ) => {
     const Icon = item.icon;
-    const isUnreadAlert = item.metaTone === 'alert';
     return (
-      <button
+      <motion.button
         key={item.id}
         type="button"
+        whileHover={TACTILE_HOVER}
+        whileTap={TACTILE_TAP}
         onClick={item.onClick}
         title={compact ? item.label : undefined}
         className={`relative ${
@@ -270,11 +258,19 @@ export function EdTechSidebar({
           compact ? 'w-10 mx-auto justify-center px-0' : 'w-full justify-between px-3'
         } ${
           item.active
-            ? 'bg-[#FACC15] text-[#0F172A] font-bold shadow-xs'
+            ? 'text-[#0F172A] font-bold'
             : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-950 dark:hover:text-white'
         }`}
       >
-        <span className="inline-flex items-center gap-3 min-w-0">
+        {item.active && (
+          <motion.span
+            layoutId={isMobileDrawer ? 'mobile-sidebar-active' : 'desktop-sidebar-active'}
+            transition={TAB_SPRING}
+            className="absolute inset-0 rounded-xl bg-[#FACC15] shadow-xs"
+          />
+        )}
+
+        <span className="relative z-10 inline-flex items-center gap-3 min-w-0">
           <Icon
             className={`w-[18px] h-[18px] shrink-0 ${
               item.active
@@ -282,22 +278,21 @@ export function EdTechSidebar({
                 : 'text-slate-500 dark:text-slate-400 group-hover:text-slate-900 dark:group-hover:text-[#FACC15]'
             }`}
           />
-          {!compact && <span className="truncate whitespace-nowrap">{item.label}</span>}
+          {!compact && (
+            <span
+              className={`truncate whitespace-nowrap ${item.englishOnly ? 'notranslate' : ''}`}
+              translate={item.englishOnly ? 'no' : undefined}
+            >
+              {item.label}
+            </span>
+          )}
         </span>
-
-        {compact && isUnreadAlert && item.metaText && (
-          <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white font-mono text-[9px] font-extrabold tabular-nums flex items-center justify-center">
-            {item.metaText}
-          </span>
-        )}
 
         {!compact && item.metaText && (
           <span
-            className={`font-mono text-[11px] font-bold tabular-nums shrink-0 ${
+            className={`relative z-10 font-mono text-[11px] font-bold tabular-nums shrink-0 ${
               item.active
                 ? 'text-[#0F172A]'
-                : isUnreadAlert
-                ? 'text-red-600 dark:text-red-400'
                 : item.metaTone === 'emerald'
                 ? 'text-emerald-700 dark:text-emerald-400'
                 : 'text-slate-400 dark:text-slate-500'
@@ -306,48 +301,113 @@ export function EdTechSidebar({
             {item.metaText}
           </span>
         )}
-      </button>
+      </motion.button>
+    );
+  };
+
+  const renderDonateCard = (compact: boolean) => {
+    if (!onOpenDonate) return null;
+    if (compact) {
+      return (
+        <motion.button
+          type="button"
+          whileHover={TACTILE_HOVER}
+          whileTap={TACTILE_TAP}
+          onClick={() => {
+            onCloseMobile();
+            onOpenDonate();
+          }}
+          title="Donate · Fuel the Education Revolution"
+          aria-label="Donate for the Education Revolution"
+          className="w-10 h-10 mx-auto rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shadow-xs hover:opacity-95 transition-opacity cursor-pointer"
+        >
+          <HeartHandshake className="w-[18px] h-[18px]" />
+        </motion.button>
+      );
+    }
+
+    return (
+      <motion.button
+        type="button"
+        whileHover={TACTILE_HOVER}
+        whileTap={TACTILE_TAP}
+        onClick={() => {
+          onCloseMobile();
+          onOpenDonate();
+        }}
+        className="w-full text-left rounded-2xl bg-[#0F172A] dark:bg-slate-900 border border-slate-800 dark:border-[#FACC15]/35 p-3.5 text-white hover:border-[#FACC15] transition-colors cursor-pointer group space-y-2 shadow-xs"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#FACC15]">
+            <Flame className="w-3.5 h-3.5 shrink-0" />
+            <span>Education Revolution</span>
+          </span>
+          <HeartHandshake className="w-4 h-4 text-[#FACC15] shrink-0 transition-transform group-hover:scale-110" />
+        </div>
+        <p className="text-xs font-extrabold text-white leading-snug">
+          Donate for Education Revolution
+        </p>
+        <p className="text-[11px] text-slate-300 leading-snug">
+          Support accessible exam preparation for every learner.
+        </p>
+      </motion.button>
     );
   };
 
   const renderSidebarBody = (compact: boolean, isMobileDrawer: boolean) => {
+    const primaryItems = buildPrimaryItems();
     const studyItems = buildStudyItems(isMobileDrawer);
+
     return (
       <div
         className={`flex-1 flex flex-col justify-between overflow-y-auto overscroll-contain px-3 py-4 gap-5 ${
           isMobileDrawer ? 'pb-safe' : ''
         }`}
       >
-        <div className="space-y-4">
-          {/* Study & Tools Group */}
-          <div className="space-y-1">
-            {!compact && studyItems.length > 0 && (
-              <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-                {user ? 'Study & Tools' : 'Help & Info'}
-              </p>
-            )}
-            {studyItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
-          </div>
+        <div className="space-y-5">
+          {primaryItems.length > 0 && (
+            <div className="space-y-1">
+              {!compact && (
+                <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                  Passes
+                </p>
+              )}
+              {primaryItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
+            </div>
+          )}
+
+          {studyItems.length > 0 && (
+            <div className="space-y-1">
+              {!compact && (
+                <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                  Study
+                </p>
+              )}
+              {studyItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
+            </div>
+          )}
         </div>
 
-        {/* Lower group: Account — Settings always last */}
-        {accountItems.length > 0 && (
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-1">
-            {!compact && (
-              <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-                Account
-              </p>
-            )}
-            {accountItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
-          </div>
-        )}
+        <div className="space-y-3">
+          {renderDonateCard(compact)}
+
+          {accountItems.length > 0 && (
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-1">
+              {!compact && (
+                <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                  Account
+                </p>
+              )}
+              {accountItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
+            </div>
+          )}
+        </div>
       </div>
     );
   };
 
   return (
     <>
-      {/* Desktop Sticky Left Sidebar (hidden on Admin view where Admin has its own desktop sidebar) */}
       {!hideDesktopSidebar && (
         <aside
           className={`hidden lg:flex flex-col shrink-0 bg-white dark:bg-slate-950 border-r border-slate-200/80 dark:border-slate-800 sticky top-16 h-[calc(100vh-4rem)] transition-[width] duration-200 z-20 ${
@@ -357,7 +417,6 @@ export function EdTechSidebar({
         >
           {renderSidebarBody(collapsed, false)}
 
-          {/* Symmetrical Collapse Toggle */}
           <div className="px-3 py-2.5 border-t border-slate-100 dark:border-slate-800/80 shrink-0">
             <button
               type="button"
@@ -372,7 +431,7 @@ export function EdTechSidebar({
               ) : (
                 <>
                   <ChevronLeft className="w-4 h-4" />
-                  <span className="whitespace-nowrap">Collapse Menu</span>
+                  <span className="whitespace-nowrap">Collapse</span>
                 </>
               )}
             </button>
@@ -380,7 +439,6 @@ export function EdTechSidebar({
         </aside>
       )}
 
-      {/* Phone & Tablet Complete Slide-Over Drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div

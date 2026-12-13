@@ -3,6 +3,7 @@ import {
   Bell,
   BellRing,
   Calendar,
+  CalendarPlus,
   CheckCircle2,
   Clock,
   Loader2,
@@ -12,6 +13,7 @@ import {
   Ticket,
 } from 'lucide-react';
 import { formatCalendarDateTime } from '../lib/googleCalendarService';
+import { MarkTestCalendarModal, type CalendarTestDraftTarget } from './MarkTestCalendarModal';
 import {
   getCurrentPushSubscriptionStatus,
   subscribeDeviceToWebPush,
@@ -66,6 +68,9 @@ export function GoogleCalendarHubSection({
   const [pushSupported, setPushSupported] = useState(true);
   const [enablingPush, setEnablingPush] = useState(false);
   const [pushHint, setPushHint] = useState<string | null>(null);
+  const [calendarModalTarget, setCalendarModalTarget] = useState<CalendarTestDraftTarget | null>(
+    null
+  );
 
   useEffect(() => {
     let active = true;
@@ -280,8 +285,27 @@ export function GoogleCalendarHubSection({
                     )}
                   </div>
 
-                  {item.testId && onStartTestById && (
-                    <div className="flex items-center shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCalendarModalTarget({
+                          testId: item.testId || undefined,
+                          scheduleId: item.id,
+                          title: item.testTitle,
+                          examLabel: item.examLabel || EXAM_CATEGORY_LABELS[cat],
+                          description: item.description,
+                          durationMinutes: item.durationMinutes,
+                          suggestedStartIso: item.scheduledStartIso,
+                          suggestedReminderMinutes: item.reminderMinutes || 30,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-slate-800 dark:text-slate-100 text-xs font-bold cursor-pointer whitespace-nowrap"
+                    >
+                      <CalendarPlus className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
+                      Add to Calendar
+                    </button>
+                    {item.testId && onStartTestById && (
                       <button
                         type="button"
                         onClick={() => onStartTestById(item.testId)}
@@ -290,14 +314,22 @@ export function GoogleCalendarHubSection({
                         <Play className="w-3.5 h-3.5 fill-current" />
                         Open Test
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               );
             })}
           </div>
         )}
       </div>
+
+      <MarkTestCalendarModal
+        target={calendarModalTarget}
+        onClose={() => setCalendarModalTarget(null)}
+        onMarked={() => {
+          onNotify?.('Added to your Google Calendar with reminders!');
+        }}
+      />
     </section>
   );
 }

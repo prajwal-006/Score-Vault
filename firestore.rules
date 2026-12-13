@@ -257,7 +257,7 @@ service cloud.firestore {
           'minPassPercentage', 'advanceWithoutPassing', 'pointsPerLevel', 'totalTrackLevels',
           'pointsToCashEnabled', 'pointsPerCashUnit', 'rupeesPerCashUnit',
           'minPointsToConvert', 'maxMonthlyCashoutInr',
-          'requireMicPrePrompt', 'voiceInputEnabled',
+          'requireMicPrePrompt', 'voiceInputEnabled', 'allowAdminsViewUserLocations',
           'updatedAt'
         ]) &&
         data.siteTitle is string && data.siteTitle.size() >= 2 && data.siteTitle.size() <= 60 &&
@@ -307,6 +307,7 @@ service cloud.firestore {
         (!('maxMonthlyCashoutInr' in data) || (data.maxMonthlyCashoutInr is int && data.maxMonthlyCashoutInr >= 10 && data.maxMonthlyCashoutInr <= 50000)) &&
         (!('requireMicPrePrompt' in data) || data.requireMicPrePrompt is bool) &&
         (!('voiceInputEnabled' in data) || data.voiceInputEnabled is bool) &&
+        (!('allowAdminsViewUserLocations' in data) || data.allowAdminsViewUserLocations is bool) &&
         data.updatedAt is timestamp;
     }
 
@@ -403,7 +404,7 @@ service cloud.firestore {
           'benchmarkAvgScore', 'benchmarkTopperScore', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'examId', 'subjectId', 'title', 'description', 'testType',
+          'id', 'examId', 'subjectId', 'category', 'title', 'description', 'testType',
           'sectionLabel', 'topicLabel', 'durationMinutes', 'positiveMarks', 'negativeMarks',
           'questionCount', 'isFreeSample', 'freePreviewCount', 'isDailyDose', 'isPublished',
           'allowSectionSwitching', 'xpReward',
@@ -413,6 +414,7 @@ service cloud.firestore {
         data.id is string && data.id == testId && isValidId(data.id) &&
         data.examId is string && isValidId(data.examId) &&
         data.subjectId is string && data.subjectId.size() <= 128 &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 40)) &&
         data.title is string && data.title.size() >= 3 && data.title.size() <= 140 &&
         data.description is string && data.description.size() >= 5 && data.description.size() <= 400 &&
         data.testType in ['full', 'sectional', 'subject', 'pyp', 'gamified_sprint'] &&
@@ -495,6 +497,7 @@ service cloud.firestore {
           'pointsRedeemed', 'pointsCashEarnedInr',
           'xp', 'level', 'currentStreakDays', 'longestStreakDays', 'lastActiveDate',
           'streakShields', 'badges', 'dailyQuestProgress', 'dailyDoubtUsage', 'lastSessionState',
+          'totalStudySeconds',
           'createdAt', 'updatedAt'
         ]) &&
         data.uid is string && data.uid == userId && isValidId(data.uid) &&
@@ -535,6 +538,7 @@ service cloud.firestore {
           data.dailyDoubtUsage.count is int && data.dailyDoubtUsage.count >= 0 && data.dailyDoubtUsage.count <= 500
         )) &&
         (!('lastSessionState' in data) || (data.lastSessionState is map && data.lastSessionState.keys().hasOnly(['lastVisitedRoute', 'activeExamId', 'inProgressAttemptId', 'activeTestTitle', 'lastActiveAt']))) &&
+        (!('totalStudySeconds' in data) || (data.totalStudySeconds is int && data.totalStudySeconds >= 0 && data.totalStudySeconds <= 1000000000)) &&
         data.activePassPlanId is string && data.activePassPlanId.size() <= 128 &&
         data.activePassName is string && data.activePassName.size() <= 100 &&
         (data.validUntil == null || data.validUntil is timestamp) &&
@@ -657,12 +661,12 @@ service cloud.firestore {
         data.level is int && data.level >= 0 && data.level <= 3 &&
         data.parentEmail is string && (data.parentEmail == '' || isValidEmailId(data.parentEmail)) &&
         data.ancestorPath is list && data.ancestorPath.size() <= 10 &&
-        data.permissions is list && data.permissions.size() <= 15 &&
+        data.permissions is list && data.permissions.size() <= 16 &&
         data.permissions.hasOnly([
           'view_overview', 'manage_curriculum', 'manage_questions', 'manage_calendar',
           'manage_plans', 'manage_coupons', 'manage_referrals', 'manage_users',
           'manage_banners', 'manage_push', 'manage_chatbot', 'manage_appearance',
-          'manage_gamification', 'manage_team'
+          'manage_gamification', 'view_user_locations', 'manage_team'
         ]) &&
         data.isActive is bool &&
         data.createdBy is string && isValidEmailId(data.createdBy) &&
@@ -693,7 +697,7 @@ service cloud.firestore {
           'view_overview', 'manage_curriculum', 'manage_questions', 'manage_calendar',
           'manage_plans', 'manage_coupons', 'manage_referrals', 'manage_users',
           'manage_banners', 'manage_push', 'manage_chatbot', 'manage_appearance',
-          'manage_gamification', 'manage_team', 'system'
+          'manage_gamification', 'view_user_locations', 'manage_team', 'system'
         ] &&
         data.targetLabel is string && data.targetLabel.size() >= 1 && data.targetLabel.size() <= 160 &&
         data.details is string && data.details.size() <= 500 &&
@@ -976,6 +980,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'testId', 'testTitle', 'examLabel', 'examCategory', 'description',
           'scheduledStartIso', 'durationMinutes', 'reminderMinutes',
+          'pushEnabled', 'pushLeadMinutes', 'pushSendAtIso',
           'audience', 'invitedCount', 'googleCalendarEventId', 'googleCalendarLink',
           'isActive', 'createdByUid', 'createdByEmail', 'createdAt', 'updatedAt'
         ]) &&
@@ -987,7 +992,10 @@ service cloud.firestore {
         data.description is string && data.description.size() <= 400 &&
         data.scheduledStartIso is string && data.scheduledStartIso.size() >= 10 && data.scheduledStartIso.size() <= 40 &&
         data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 360 &&
-        data.reminderMinutes is int && data.reminderMinutes >= 5 && data.reminderMinutes <= 10080 &&
+        data.reminderMinutes is int && data.reminderMinutes >= 0 && data.reminderMinutes <= 44640 &&
+        (!('pushEnabled' in data) || data.pushEnabled is bool) &&
+        (!('pushLeadMinutes' in data) || (data.pushLeadMinutes is int && data.pushLeadMinutes >= 0 && data.pushLeadMinutes <= 44640)) &&
+        (!('pushSendAtIso' in data) || (data.pushSendAtIso is string && data.pushSendAtIso.size() <= 40)) &&
         data.audience in ['all', 'pass_holders', 'selected'] &&
         data.invitedCount is int && data.invitedCount >= 0 && data.invitedCount <= 10000 &&
         data.googleCalendarEventId is string && data.googleCalendarEventId.size() <= 200 &&
@@ -1126,7 +1134,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           (
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'examId', 'subjectId', 'title', 'description', 'testType',
+              'examId', 'subjectId', 'category', 'title', 'description', 'testType',
               'sectionLabel', 'topicLabel', 'durationMinutes', 'positiveMarks', 'negativeMarks',
               'questionCount', 'isFreeSample', 'freePreviewCount', 'isDailyDose', 'isPublished',
               'allowSectionSwitching', 'xpReward',
@@ -1255,8 +1263,16 @@ service cloud.firestore {
               'state', 'city', 'targetExam', 'qualification', 'registrationCompleted',
               'referralCode', 'xp', 'level', 'currentStreakDays', 'longestStreakDays',
               'lastActiveDate', 'streakShields', 'badges', 'dailyQuestProgress',
-              'dailyDoubtUsage', 'lastSessionState', 'updatedAt'
+              'dailyDoubtUsage', 'lastSessionState', 'totalStudySeconds', 'updatedAt'
             ]) &&
+            (
+              !incoming().diff(existing()).affectedKeys().hasAny(['totalStudySeconds']) ||
+              (
+                incoming().totalStudySeconds is int &&
+                incoming().totalStudySeconds >= ('totalStudySeconds' in existing() && existing().totalStudySeconds is int ? existing().totalStudySeconds : 0) &&
+                incoming().totalStudySeconds <= ('totalStudySeconds' in existing() && existing().totalStudySeconds is int ? existing().totalStudySeconds : 0) + 86400
+              )
+            ) &&
             (
               // Username is non-editable by users once claimed; scorevault47@gmail.com exclusively owns @scorevault
               !incoming().diff(existing()).affectedKeys().hasAny(['username', 'usernameLower']) ||
@@ -1328,6 +1344,45 @@ service cloud.firestore {
                   : 0
               )
             )
+          ) ||
+          // Action 2b: Activate Dynamic Pass Atomically Linked to /users/{uid}/active_passes/{paymentId} & /payments/{paymentId}
+          (
+            request.auth.uid == userId &&
+            incoming().email == existing().email &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'activePassPlanId', 'activePassName', 'validUntil', 'lastPassId',
+              'enrolledCategories', 'hasAllAccessPass', 'walletSpentInr', 'updatedAt'
+            ]) &&
+            isValidId(incoming().activePassPlanId) &&
+            isValidId(incoming().lastPassId) &&
+            incoming().validUntil is timestamp &&
+            incoming().validUntil > request.time &&
+            existingWalletSpent(incoming()) >= existingWalletSpent(existing()) &&
+            existingWalletSpent(incoming()) <= existingWalletEarned(existing()) &&
+            (
+              (
+                exists(/databases/$(database)/documents/pricing_plans/$(incoming().activePassPlanId)) &&
+                get(/databases/$(database)/documents/pricing_plans/$(incoming().activePassPlanId)).data.isActive == true &&
+                isBoundedDynamicPassExpiry(
+                  incoming().validUntil,
+                  existing().validUntil,
+                  get(/databases/$(database)/documents/pricing_plans/$(incoming().activePassPlanId)).data.validityDays
+                )
+              ) || (
+                exists(/databases/$(database)/documents/pass_plans/$(incoming().activePassPlanId)) &&
+                get(/databases/$(database)/documents/pass_plans/$(incoming().activePassPlanId)).data.isActive == true &&
+                isBoundedDynamicPassExpiry(
+                  incoming().validUntil,
+                  existing().validUntil,
+                  get(/databases/$(database)/documents/pass_plans/$(incoming().activePassPlanId)).data.durationDays
+                )
+              )
+            ) &&
+            existsAfter(/databases/$(database)/documents/users/$(userId)/active_passes/$(incoming().lastPassId)) &&
+            getAfter(/databases/$(database)/documents/users/$(userId)/active_passes/$(incoming().lastPassId)).data.planId == incoming().activePassPlanId &&
+            existsAfter(/databases/$(database)/documents/payments/$(incoming().lastPassId)) &&
+            getAfter(/databases/$(database)/documents/payments/$(incoming().lastPassId)).data.uid == userId &&
+            getAfter(/databases/$(database)/documents/payments/$(incoming().lastPassId)).data.planId == incoming().activePassPlanId
           ) ||
           // Action 3: Atomic Referral Reward Credit (fired ONLY in the same batch as creating /referrals/{callerUid})
           (
@@ -1426,6 +1481,48 @@ service cloud.firestore {
           request.auth.uid == userId &&
           isValidId(userId) &&
           isValidId(questionId);
+      }
+
+      // Subcollection: /users/{userId}/active_passes/{passId} (Idempotent Union Access Entitlements)
+      match /active_passes/{passId} {
+        allow get, list: if isVerifiedSignedIn() && isValidId(userId) && (
+          request.auth.uid == userId ||
+          hasAdminPerm('manage_users') ||
+          hasAdminPerm('view_overview')
+        );
+
+        allow create: if isVerifiedSignedIn() &&
+          isNotDisposableEmail() &&
+          isValidId(userId) &&
+          isValidId(passId) &&
+          isValidActiveUserPass(incoming(), passId) &&
+          incoming().purchasedAt == request.time &&
+          incoming().expiresAt > request.time && (
+            (
+              request.auth.uid == userId &&
+              incoming().status == 'active' &&
+              (
+                exists(/databases/$(database)/documents/pricing_plans/$(incoming().planId)) ||
+                exists(/databases/$(database)/documents/pass_plans/$(incoming().planId))
+              ) &&
+              existsAfter(/databases/$(database)/documents/payments/$(passId)) &&
+              getAfter(/databases/$(database)/documents/payments/$(passId)).data.uid == userId &&
+              getAfter(/databases/$(database)/documents/payments/$(passId)).data.planId == incoming().planId
+            ) ||
+            hasAdminPerm('manage_users')
+          );
+
+        allow update: if isVerifiedSignedIn() &&
+          isValidId(userId) &&
+          isValidId(passId) &&
+          isValidActiveUserPass(incoming(), passId) &&
+          incoming().id == existing().id &&
+          hasAdminPerm('manage_users');
+
+        allow delete: if isVerifiedSignedIn() &&
+          isValidId(userId) &&
+          isValidId(passId) &&
+          hasAdminPerm('manage_users');
       }
     }
 
@@ -2097,6 +2194,7 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'testId', 'testTitle', 'examLabel', 'examCategory', 'description',
           'scheduledStartIso', 'durationMinutes', 'reminderMinutes',
+          'pushEnabled', 'pushLeadMinutes', 'pushSendAtIso',
           'audience', 'invitedCount', 'googleCalendarEventId', 'googleCalendarLink',
           'isActive', 'updatedAt'
         ]);
@@ -2427,6 +2525,268 @@ service cloud.firestore {
       allow delete: if isVerifiedSignedIn() &&
         isValidId(gameId) &&
         (hasAdminPerm('manage_curriculum') || hasAdminPerm('manage_questions'));
+    }
+
+    // =========================================================================
+    // Collection: /user_locations/{userId} & /user_locations/{userId}/history/{visitId}
+    // Write-only for the authenticated user; readable strictly by Owners or permitted Admins
+    // =========================================================================
+    function adminsCanViewUserLocations() {
+      return exists(/databases/$(database)/documents/site_settings/global) &&
+        'allowAdminsViewUserLocations' in get(/databases/$(database)/documents/site_settings/global).data &&
+        get(/databases/$(database)/documents/site_settings/global).data.allowAdminsViewUserLocations == true;
+    }
+
+    function canViewUserLocations() {
+      return isVerifiedSignedIn() && (
+        isOwner() ||
+        (hasAdminPerm('view_user_locations') && adminsCanViewUserLocations())
+      );
+    }
+
+    function isValidUserLocationRecord(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'permissionStatus', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'username', 'enteredCity', 'enteredState',
+          'latestLat', 'latestLng', 'latestAccuracyMeters', 'latestFormattedAddress',
+          'latestLocality', 'latestRegion', 'latestCountry', 'latestPlusCode',
+          'permissionStatus', 'totalCheckIns', 'lastCapturedAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == userId && isValidId(data.uid) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        (!('username' in data) || (data.username is string && data.username.size() <= 40)) &&
+        (!('enteredCity' in data) || (data.enteredCity is string && data.enteredCity.size() <= 80)) &&
+        (!('enteredState' in data) || (data.enteredState is string && data.enteredState.size() <= 80)) &&
+        (!('latestLat' in data) || (data.latestLat is number && data.latestLat >= -90 && data.latestLat <= 90)) &&
+        (!('latestLng' in data) || (data.latestLng is number && data.latestLng >= -180 && data.latestLng <= 180)) &&
+        (!('latestAccuracyMeters' in data) || (data.latestAccuracyMeters is int && data.latestAccuracyMeters >= 1 && data.latestAccuracyMeters <= 100000)) &&
+        (!('latestFormattedAddress' in data) || (data.latestFormattedAddress is string && data.latestFormattedAddress.size() <= 260)) &&
+        (!('latestLocality' in data) || (data.latestLocality is string && data.latestLocality.size() <= 100)) &&
+        (!('latestRegion' in data) || (data.latestRegion is string && data.latestRegion.size() <= 100)) &&
+        (!('latestCountry' in data) || (data.latestCountry is string && data.latestCountry.size() <= 80)) &&
+        (!('latestPlusCode' in data) || (data.latestPlusCode is string && data.latestPlusCode.size() <= 64)) &&
+        data.permissionStatus in ['granted', 'denied', 'dismissed', 'unavailable'] &&
+        (!('totalCheckIns' in data) || (data.totalCheckIns is int && data.totalCheckIns >= 0 && data.totalCheckIns <= 1000000)) &&
+        (!('lastCapturedAt' in data) || data.lastCapturedAt is timestamp) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserLocationVisit(data, userId, visitId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'lat', 'lng', 'accuracyMeters', 'capturedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'lat', 'lng', 'accuracyMeters', 'formattedAddress',
+          'locality', 'region', 'country', 'plusCode',
+          'enteredCity', 'enteredState', 'deviceSummary', 'capturedAt'
+        ]) &&
+        data.id is string && data.id == visitId && isValidId(data.id) &&
+        data.uid is string && data.uid == userId && isValidId(data.uid) &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        data.accuracyMeters is int && data.accuracyMeters >= 1 && data.accuracyMeters <= 100000 &&
+        (!('formattedAddress' in data) || (data.formattedAddress is string && data.formattedAddress.size() <= 260)) &&
+        (!('locality' in data) || (data.locality is string && data.locality.size() <= 100)) &&
+        (!('region' in data) || (data.region is string && data.region.size() <= 100)) &&
+        (!('country' in data) || (data.country is string && data.country.size() <= 80)) &&
+        (!('plusCode' in data) || (data.plusCode is string && data.plusCode.size() <= 64)) &&
+        (!('enteredCity' in data) || (data.enteredCity is string && data.enteredCity.size() <= 80)) &&
+        (!('enteredState' in data) || (data.enteredState is string && data.enteredState.size() <= 80)) &&
+        (!('deviceSummary' in data) || (data.deviceSummary is string && data.deviceSummary.size() <= 100)) &&
+        data.capturedAt is timestamp;
+    }
+
+    match /user_locations/{userId} {
+      allow get: if isValidId(userId) && canViewUserLocations();
+      allow list: if canViewUserLocations() &&
+        request.query.limit != null &&
+        request.query.limit <= 500;
+
+      allow create: if isVerifiedSignedIn() &&
+        isNotDisposableEmail() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserLocationRecord(incoming(), userId) &&
+        incoming().updatedAt == request.time &&
+        (!('lastCapturedAt' in incoming()) || incoming().lastCapturedAt == request.time);
+
+      allow update: if isVerifiedSignedIn() &&
+        isNotDisposableEmail() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserLocationRecord(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        (
+          !('lastCapturedAt' in incoming()) ||
+          incoming().lastCapturedAt == request.time ||
+          ('lastCapturedAt' in existing() && incoming().lastCapturedAt == existing().lastCapturedAt)
+        ) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'displayName', 'username', 'enteredCity', 'enteredState',
+          'latestLat', 'latestLng', 'latestAccuracyMeters', 'latestFormattedAddress',
+          'latestLocality', 'latestRegion', 'latestCountry', 'latestPlusCode',
+          'permissionStatus', 'totalCheckIns', 'lastCapturedAt', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedSignedIn() && isValidId(userId) && isOwner();
+
+      match /history/{visitId} {
+        allow get: if isValidId(userId) && isValidId(visitId) && canViewUserLocations();
+        allow list: if isValidId(userId) &&
+          canViewUserLocations() &&
+          request.query.limit != null &&
+          request.query.limit <= 100;
+
+        allow create: if isVerifiedSignedIn() &&
+          isNotDisposableEmail() &&
+          isValidId(userId) &&
+          isValidId(visitId) &&
+          request.auth.uid == userId &&
+          isValidUserLocationVisit(incoming(), userId, visitId) &&
+          incoming().capturedAt == request.time &&
+          (
+            exists(/databases/$(database)/documents/user_locations/$(userId)) ||
+            existsAfter(/databases/$(database)/documents/user_locations/$(userId))
+          );
+
+        allow update: if false;
+        allow delete: if isVerifiedSignedIn() && isValidId(userId) && isValidId(visitId) && isOwner();
+      }
+    }
+
+    // =========================================================================
+    // Dynamic Pricing Plans (/pricing_plans) & Payment Receipts (/payments)
+    // =========================================================================
+    function isValidAccessScope(scope) {
+      return scope is map &&
+        scope.keys().hasAll(['isAllAccess', 'allowedCategories', 'allowedExams']) &&
+        scope.keys().hasOnly(['isAllAccess', 'allowedCategories', 'allowedExams']) &&
+        scope.isAllAccess is bool &&
+        scope.allowedCategories is list &&
+        scope.allowedCategories.size() <= 16 &&
+        (scope.allowedCategories.size() == 0 || (scope.allowedCategories[0] is string && scope.allowedCategories[0].size() >= 1 && scope.allowedCategories[0].size() <= 40)) &&
+        scope.allowedExams is list &&
+        scope.allowedExams.size() <= 50 &&
+        (scope.allowedExams.size() == 0 || (scope.allowedExams[0] is string && scope.allowedExams[0].size() >= 1 && scope.allowedExams[0].size() <= 128));
+    }
+
+    function isValidPricingPlan(data, planId) {
+      return data.keys().hasAll([
+          'id', 'title', 'description', 'priceINR', 'validityDays',
+          'isActive', 'sortOrder', 'passType', 'highlights', 'accessScope', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'description', 'priceINR', 'validityDays',
+          'isActive', 'sortOrder', 'passType', 'highlights', 'accessScope',
+          'badgeText', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == planId && isValidId(data.id) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
+        data.description is string && data.description.size() >= 2 && data.description.size() <= 260 &&
+        data.priceINR is int && data.priceINR >= 1 && data.priceINR <= 100000 &&
+        data.validityDays is int && data.validityDays >= 1 && data.validityDays <= 3650 &&
+        data.isActive is bool &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        data.passType in ['single_exam', 'full_category', 'category', 'combo', 'all_access'] &&
+        isValidHighlights(data.highlights) &&
+        isValidAccessScope(data.accessScope) &&
+        (!('badgeText' in data) || (data.badgeText is string && data.badgeText.size() <= 40)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActiveUserPass(data, passId) {
+      return data.keys().hasAll([
+          'id', 'planId', 'planTitle', 'accessScope', 'paymentId',
+          'orderId', 'amountINR', 'purchasedAt', 'expiresAt', 'status'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'planId', 'planTitle', 'accessScope', 'paymentId',
+          'orderId', 'amountINR', 'purchasedAt', 'expiresAt', 'status'
+        ]) &&
+        data.id is string && data.id == passId && isValidId(data.id) &&
+        data.planId is string && isValidId(data.planId) &&
+        data.planTitle is string && data.planTitle.size() >= 2 && data.planTitle.size() <= 100 &&
+        isValidAccessScope(data.accessScope) &&
+        data.paymentId is string && data.paymentId == passId && isValidId(data.paymentId) &&
+        data.orderId is string && data.orderId.size() >= 2 && data.orderId.size() <= 128 &&
+        data.amountINR is int && data.amountINR >= 0 && data.amountINR <= 100000 &&
+        data.purchasedAt is timestamp &&
+        data.expiresAt is timestamp &&
+        data.status in ['active', 'expired', 'revoked'];
+    }
+
+    function isValidPaymentReceipt(data, paymentId) {
+      return data.keys().hasAll([
+          'id', 'paymentId', 'orderId', 'uid', 'planId', 'planTitle',
+          'amountINR', 'currency', 'provider', 'accessScope', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'paymentId', 'orderId', 'uid', 'planId', 'planTitle',
+          'amountINR', 'currency', 'provider', 'accessScope', 'status', 'createdAt'
+        ]) &&
+        data.id is string && data.id == paymentId && isValidId(data.id) &&
+        data.paymentId is string && data.paymentId == paymentId && isValidId(data.paymentId) &&
+        data.orderId is string && data.orderId.size() >= 2 && data.orderId.size() <= 128 &&
+        data.uid is string && isValidId(data.uid) &&
+        data.planId is string && isValidId(data.planId) &&
+        data.planTitle is string && data.planTitle.size() >= 2 && data.planTitle.size() <= 100 &&
+        data.amountINR is int && data.amountINR >= 0 && data.amountINR <= 100000 &&
+        data.currency == 'INR' &&
+        data.provider in ['razorpay', 'demo', 'free_coupon'] &&
+        isValidAccessScope(data.accessScope) &&
+        data.status in ['captured', 'demo', 'free_coupon'] &&
+        data.createdAt is timestamp;
+    }
+
+    match /pricing_plans/{planId} {
+      allow get: if isValidId(planId) && (existing().isActive == true || isAdmin());
+      allow list: if existing().isActive == true || isAdmin();
+      allow create: if isVerifiedSignedIn() &&
+        isValidId(planId) &&
+        isValidPricingPlan(incoming(), planId) &&
+        incoming().updatedAt == request.time &&
+        hasAdminPerm('manage_plans');
+      allow update: if isVerifiedSignedIn() &&
+        isValidId(planId) &&
+        isValidPricingPlan(incoming(), planId) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'priceINR', 'validityDays',
+          'isActive', 'sortOrder', 'passType', 'highlights',
+          'accessScope', 'badgeText', 'updatedAt'
+        ]) &&
+        hasAdminPerm('manage_plans');
+      allow delete: if isVerifiedSignedIn() && isValidId(planId) && hasAdminPerm('manage_plans');
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isVerifiedSignedIn() && isValidId(paymentId) && (
+        existing().uid == request.auth.uid ||
+        hasAdminPerm('manage_users') ||
+        hasAdminPerm('view_overview')
+      );
+      allow list: if isVerifiedSignedIn() && (
+        existing().uid == request.auth.uid ||
+        hasAdminPerm('manage_users') ||
+        hasAdminPerm('view_overview')
+      );
+      allow create: if isVerifiedSignedIn() &&
+        isNotDisposableEmail() &&
+        isValidId(paymentId) &&
+        isValidPaymentReceipt(incoming(), paymentId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (
+          exists(/databases/$(database)/documents/pricing_plans/$(incoming().planId)) ||
+          exists(/databases/$(database)/documents/pass_plans/$(incoming().planId))
+        );
+      allow update: if false;
+      allow delete: if false;
     }
   }
 }

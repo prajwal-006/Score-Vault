@@ -15,6 +15,7 @@ import {
   Loader2,
   Lock,
   Mail,
+  MapPin,
   RefreshCw,
   User as UserIcon,
   X,
@@ -22,6 +23,7 @@ import {
 import {
   auth,
   authPersistenceReady,
+  authPersistenceSettled,
   createUserWithEmailAndPassword,
   FIREBASE_PROJECT_ID,
   googleProvider,
@@ -30,6 +32,7 @@ import {
   signInWithEmailAndPassword,
   updateProfile,
 } from '../lib/firebase';
+import { INDIAN_STATES, WORLD_COUNTRIES } from '../lib/countries';
 import {
   blockDigitsKeyDown,
   isValidPersonName,
@@ -37,6 +40,7 @@ import {
   sanitizeNameInput,
 } from '../lib/inputValidation';
 import { isDisposableEmail } from '../lib/botGuard';
+import { syncEnteredLocationToUserRecord } from '../lib/locationService';
 import { FOUNDER_USERNAME, isFounderEmail } from '../lib/officialIdentity';
 import {
   completeStudentRegistration,
@@ -44,32 +48,7 @@ import {
 } from '../lib/platformService';
 import type { SiteSettings, UserProfile } from '../types/platform';
 
-export const INDIAN_STATES = [
-  'Karnataka',
-  'Maharashtra',
-  'Uttar Pradesh',
-  'Bihar',
-  'Delhi NCR',
-  'Tamil Nadu',
-  'Rajasthan',
-  'Gujarat',
-  'Madhya Pradesh',
-  'West Bengal',
-  'Andhra Pradesh',
-  'Telangana',
-  'Kerala',
-  'Punjab',
-  'Haryana',
-  'Odisha',
-  'Assam',
-  'Jharkhand',
-  'Chhattisgarh',
-  'Uttarakhand',
-  'Himachal Pradesh',
-  'Jammu & Kashmir',
-  'Goa',
-  'Other State / UT',
-];
+export { INDIAN_STATES };
 
 export const QUALIFICATIONS = [
   'Graduate (BA / B.Sc / B.Com)',
@@ -128,6 +107,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [enteredCountry, setEnteredCountry] = useState('India');
+  const [enteredState, setEnteredState] = useState('Karnataka');
+  const [enteredCity, setEnteredCity] = useState('');
 
   const [signedInUser, setSignedInUser] = useState<User | null>(null);
   const [pendingName, setPendingName] = useState('');
@@ -137,6 +119,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [infoBanner, setInfoBanner] = useState<string | null>(null);
   const [providerHint, setProviderHint] = useState<'email' | 'domain' | null>(null);
   const [copiedDomain, setCopiedDomain] = useState(false);
+
+  const resolveEnteredLocationFields = () => {
+    const cleanCountry = enteredCountry.trim() || 'India';
+    const cleanRegion = enteredState.trim();
+    const cleanCity = enteredCity.trim();
+    const storedState =
+      cleanCountry === 'India'
+        ? cleanRegion || 'Other State / UT'
+        : cleanRegion
+        ? `${cleanRegion}, ${cleanCountry}`
+        : cleanCountry;
+    const storedCity = cleanCity || cleanCountry;
+    return { storedCity, storedState };
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -197,7 +193,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setProviderHint(null);
     setBusy(true);
     try {
-      await authPersistenceReady;
+      if (!authPersistenceSettled) {
+        await authPersistenceReady;
+      }
       const cred = await signInWithPopup(auth, googleProvider);
       let profile: UserProfile;
       try {
@@ -226,18 +224,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           const cleanName =
             sanitizeNameInput(profile.displayName || cred.user.displayName || '').trim() ||
             'Learner';
+          const loc = resolveEnteredLocationFields();
+          const finalState = profile.state || loc.storedState;
+          const finalCity = profile.city || loc.storedCity;
           await completeStudentRegistration(cred.user.uid, {
             displayName: cleanName,
             authMethod: 'google',
-            state: profile.state || 'Other State / UT',
-            city: profile.city || 'India',
+            state: finalState,
+            city: finalCity,
             targetExam: profile.targetExam || 'upsc_psc',
             qualification: profile.qualification || QUALIFICATIONS[0],
+          });
+          void syncEnteredLocationToUserRecord({
+            uid: cred.user.uid,
+            email: cred.user.email || '',
+            displayName: cleanName,
+            username: profile.usernameLower || profile.username || '',
+            city: finalCity,
+            state: finalState,
           });
           profile = {
             ...profile,
             registrationCompleted: true,
             displayName: cleanName,
+            state: finalState,
+            city: finalCity,
             targetExam: profile.targetExam || 'upsc_psc',
           };
         } catch {
@@ -406,14 +417,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
       const profile = await ensureUserProfile(activeUser);
       const finalName = pendingName || profile.displayName || activeUser.displayName || 'Aspirant';
+      const loc = resolveEnteredLocationFields();
+      const finalState = profile.state || loc.storedState;
+      const finalCity = profile.city || loc.storedCity;
       try {
         await completeStudentRegistration(activeUser.uid, {
           displayName: finalName,
           authMethod: 'email',
-          state: profile.state || 'Other State / UT',
-          city: profile.city || 'India',
+          state: finalState,
+          city: finalCity,
           targetExam: profile.targetExam || 'upsc_psc',
           qualification: profile.qualification || QUALIFICATIONS[0],
+        });
+        void syncEnteredLocationToUserRecord({
+          uid: activeUser.uid,
+          email: activeUser.email || '',
+          displayName: finalName,
+          username: profile.usernameLower || profile.username || '',
+          city: finalCity,
+          state: finalState,
         });
       } catch {
         // Non-fatal
@@ -424,6 +446,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {
           ...profile,
           displayName: finalName,
+          state: finalState,
+          city: finalCity,
           registrationCompleted: true,
           targetExam: profile.targetExam || 'upsc_psc',
           ...(isFounderEmail(activeUser.email)
@@ -615,25 +639,101 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 {/* Clean Email & Password Form */}
                 <form onSubmit={(e) => void handleEmailPasswordSubmit(e)} className="space-y-3">
                   {tab === 'register' && (
-                    <div>
-                      <label className="block text-xs font-bold text-[#0F172A] dark:text-slate-200 mb-1">
-                        Full Name
-                      </label>
-                      <div className="relative">
-                        <UserIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          required
-                          pattern="[^\d]{2,80}"
-                          title={NAME_RULE_HINT}
-                          value={fullName}
-                          onKeyDown={blockDigitsKeyDown}
-                          onChange={(e) => setFullName(sanitizeNameInput(e.target.value))}
-                          placeholder="Your full name"
-                          className="w-full min-h-[44px] pl-9 pr-3 py-2.5 text-base sm:text-sm bg-white dark:bg-slate-950 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
-                        />
+                    <>
+                      <div>
+                        <label className="block text-xs font-bold text-[#0F172A] dark:text-slate-200 mb-1">
+                          Full Name
+                        </label>
+                        <div className="relative">
+                          <UserIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            required
+                            pattern="[^\d]{2,80}"
+                            title={NAME_RULE_HINT}
+                            value={fullName}
+                            onKeyDown={blockDigitsKeyDown}
+                            onChange={(e) => setFullName(sanitizeNameInput(e.target.value))}
+                            placeholder="Your full name"
+                            className="w-full min-h-[44px] pl-9 pr-3 py-2.5 text-base sm:text-sm bg-white dark:bg-slate-950 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
+                          />
+                        </div>
                       </div>
-                    </div>
+
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-950/60 p-3 space-y-2.5">
+                        <p className="text-[11px] font-bold text-[#0F172A] dark:text-slate-200 flex items-center gap-1.5">
+                          <MapPin className="w-3.5 h-3.5 text-[#CA8A04]" />
+                          Your Location (Registration Only)
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                              Country
+                            </label>
+                            <select
+                              value={enteredCountry}
+                              onChange={(e) => {
+                                const nextCountry = e.target.value;
+                                setEnteredCountry(nextCountry);
+                                setEnteredState(nextCountry === 'India' ? 'Karnataka' : '');
+                              }}
+                              className="w-full min-h-[40px] px-2.5 py-2 text-xs bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
+                            >
+                              {WORLD_COUNTRIES.map((c) => (
+                                <option key={c.code} value={c.country}>
+                                  {c.country}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                              {enteredCountry === 'India' ? 'State / UT' : 'State / Province'}
+                            </label>
+                            {enteredCountry === 'India' ? (
+                              <select
+                                value={enteredState}
+                                onChange={(e) => setEnteredState(e.target.value)}
+                                className="w-full min-h-[40px] px-2.5 py-2 text-xs bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
+                              >
+                                {INDIAN_STATES.map((st) => (
+                                  <option key={st} value={st}>
+                                    {st}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <input
+                                type="text"
+                                value={enteredState}
+                                onChange={(e) => setEnteredState(e.target.value)}
+                                placeholder="e.g. California, Ontario"
+                                className="w-full min-h-[40px] px-2.5 py-2 text-xs bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
+                              />
+                            )}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                            City / Town
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={enteredCity}
+                            onChange={(e) => setEnteredCity(e.target.value)}
+                            placeholder={
+                              enteredCountry === 'India'
+                                ? 'e.g. Bengaluru, Pune, Delhi'
+                                : 'e.g. London, Toronto, Dubai'
+                            }
+                            className="w-full min-h-[40px] px-3 py-2 text-xs bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
+                          />
+                        </div>
+                      </div>
+                    </>
                   )}
 
                   <div>

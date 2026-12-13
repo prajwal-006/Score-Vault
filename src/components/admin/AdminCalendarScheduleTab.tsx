@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
+  BellOff,
   BellRing,
   Calendar,
   CalendarCheck,
   CalendarPlus,
+  Check,
   Clock,
   ExternalLink,
   Eye,
@@ -33,7 +37,10 @@ import {
   updateScheduledTestDoc,
   updateTestCalendarEvent,
 } from '../../lib/googleCalendarService';
-import { sendAdminPushNotification } from '../../lib/pushNotificationService';
+import {
+  scheduleAdminPushNotification,
+  sendAdminPushNotification,
+} from '../../lib/pushNotificationService';
 import {
   ALL_EXAM_CATEGORIES,
   EXAM_CATEGORY_LABELS,
@@ -51,15 +58,43 @@ interface AdminCalendarScheduleTabProps {
   canEditCalendar: boolean;
   upscNodes: UpscTreeNode[];
   users: UserProfile[];
-  onNotify: (msg: string) => void;
+  onNotify: (msg: string, tone?: 'success' | 'error') => void;
 }
 
-const REMINDER_OPTIONS = [
-  { label: '15 minutes before', value: 15 },
-  { label: '30 minutes before', value: 30 },
-  { label: '1 hour before', value: 60 },
-  { label: '1 day before', value: 1440 },
+interface PushLeadOption {
+  label: string;
+  shortLabel: string;
+  minutes: number;
+}
+
+const PUSH_TIMING_OPTIONS: PushLeadOption[] = [
+  { label: 'Send Immediately Now', shortLabel: 'Now', minutes: 0 },
+  { label: '1 minute before', shortLabel: '1 min', minutes: 1 },
+  { label: '2 minutes before', shortLabel: '2 mins', minutes: 2 },
+  { label: '5 minutes before', shortLabel: '5 mins', minutes: 5 },
+  { label: '15 minutes before', shortLabel: '15 mins', minutes: 15 },
+  { label: '30 minutes before', shortLabel: '30 mins', minutes: 30 },
+  { label: '1 hour before', shortLabel: '1 hour', minutes: 60 },
+  { label: '1 day before', shortLabel: '1 day', minutes: 1440 },
+  { label: '1 week before', shortLabel: '1 week', minutes: 10080 },
+  { label: '1 month before', shortLabel: '1 month', minutes: 43200 },
 ];
+
+function formatLeadMinutesLabel(minutes?: number): string {
+  if (minutes === undefined || minutes === null) return '30 mins before';
+  const exact = PUSH_TIMING_OPTIONS.find((opt) => opt.minutes === minutes);
+  if (exact) return exact.label;
+  if (minutes === 0) return 'Immediately';
+  if (minutes < 60) return `${minutes} min${minutes === 1 ? '' : 's'} before`;
+  if (minutes < 1440) {
+    const h = Math.round(minutes / 60);
+    return `${h} hour${h === 1 ? '' : 's'} before`;
+  }
+  const d = Math.round(minutes / 1440);
+  return `${d} day${d === 1 ? '' : 's'} before`;
+}
+
+type WizardStep = 1 | 2 | 3 | 4;
 
 export function AdminCalendarScheduleTab({
   canEditCalendar,
@@ -73,8 +108,8 @@ export function AdminCalendarScheduleTab({
   });
   const [connecting, setConnecting] = useState(false);
   const [scheduledTests, setScheduledTests] = useState<ScheduledTestEvent[]>([]);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'hidden'>('all');
 
-  // Form state (supports both Creating and Editing calendar items)
   const publishedTests = useMemo(
     () =>
       upscNodes
@@ -89,27 +124,32 @@ export function AdminCalendarScheduleTab({
     return d;
   }, []);
 
+  // Guided 4-Step Tree Wizard state
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [step, setStep] = useState<WizardStep>(1);
   const [editingSchedule, setEditingSchedule] = useState<ScheduledTestEvent | null>(null);
+
+  // Step 1: Test & Category
   const [selectedTestId, setSelectedTestId] = useState<string>('');
   const [testTitle, setTestTitle] = useState('');
   const [examCategory, setExamCategory] = useState<ExamCategory>('upsc_psc');
   const [examLabel, setExamLabel] = useState('UPSC Prelims');
   const [description, setDescription] = useState('');
+
+  // Step 2: Date, Time & Google Calendar
   const [dateVal, setDateVal] = useState(() => toLocalDateInputValue(defaultTomorrow));
   const [timeVal, setTimeVal] = useState(() => toLocalTimeInputValue(defaultTomorrow));
   const [durationMinutes, setDurationMinutes] = useState(120);
-  const [reminderMinutes, setReminderMinutes] = useState(30);
-
-  // Automatic Push Notification toggle (always ON by default — strictly targets paid holders of examCategory)
-  const [sendPushAlert, setSendPushAlert] = useState(true);
-
-  // Optional Google Calendar sync for the root owner
-  const [sendCalendarInvite, setSendCalendarInvite] = useState(false);
+  const [syncToGoogleCalendar, setSyncToGoogleCalendar] = useState(false);
   const [audience, setAudience] = useState<ScheduledTestAudience>('pass_holders');
   const [customEmailsInput, setCustomEmailsInput] = useState('');
 
-  // Confirmation dialogs
-  const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
+  // Step 3: Push Notification Timing
+  const [pushEnabled, setPushEnabled] = useState(true);
+  const [pushLeadMinutes, setPushLeadMinutes] = useState<number>(60);
+  const [alsoSendNow, setAlsoSendNow] = useState(false);
+
+  // Dialog & action state
   const [deleteTarget, setDeleteTarget] = useState<ScheduledTestEvent | null>(null);
   const [alsoDeleteGoogleEvent, setAlsoDeleteGoogleEvent] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -156,7 +196,28 @@ export function AdminCalendarScheduleTab({
     ).slice(0, 100);
   }, [audience, allStudentEmails, passHolderEmails, customEmailsInput]);
 
-  const resetForm = () => {
+  const computedStartIso = useMemo(() => {
+    if (!dateVal || !timeVal) return '';
+    const dt = new Date(`${dateVal}T${timeVal}:00`);
+    return Number.isFinite(dt.getTime()) ? dt.toISOString() : '';
+  }, [dateVal, timeVal]);
+
+  const computedPushSendIso = useMemo(() => {
+    if (!pushEnabled || !computedStartIso) return '';
+    const startMs = new Date(computedStartIso).getTime();
+    if (!Number.isFinite(startMs)) return '';
+    if (pushLeadMinutes <= 0) return new Date().toISOString();
+    const targetMs = startMs - pushLeadMinutes * 60 * 1000;
+    return new Date(Math.max(Date.now(), targetMs)).toISOString();
+  }, [pushEnabled, computedStartIso, pushLeadMinutes]);
+
+  const filteredTests = useMemo(() => {
+    if (statusFilter === 'active') return scheduledTests.filter((item) => item.isActive);
+    if (statusFilter === 'hidden') return scheduledTests.filter((item) => !item.isActive);
+    return scheduledTests;
+  }, [scheduledTests, statusFilter]);
+
+  const openCreateWizard = () => {
     setEditingSchedule(null);
     setSelectedTestId('');
     setTestTitle('');
@@ -166,12 +227,18 @@ export function AdminCalendarScheduleTab({
     setDateVal(toLocalDateInputValue(defaultTomorrow));
     setTimeVal(toLocalTimeInputValue(defaultTomorrow));
     setDurationMinutes(120);
-    setReminderMinutes(30);
-    setSendPushAlert(true);
+    setSyncToGoogleCalendar(calendarAuth.connected);
+    setAudience('pass_holders');
+    setCustomEmailsInput('');
+    setPushEnabled(true);
+    setPushLeadMinutes(60);
+    setAlsoSendNow(false);
     setErrorMsg(null);
+    setStep(1);
+    setWizardOpen(true);
   };
 
-  const handleStartEdit = (item: ScheduledTestEvent) => {
+  const openEditWizard = (item: ScheduledTestEvent) => {
     setEditingSchedule(item);
     setSelectedTestId(item.testId || '');
     setTestTitle(item.testTitle);
@@ -184,10 +251,23 @@ export function AdminCalendarScheduleTab({
       setTimeVal(toLocalTimeInputValue(dt));
     }
     setDurationMinutes(item.durationMinutes || 120);
-    setReminderMinutes(item.reminderMinutes || 30);
-    setSendPushAlert(true);
+    setSyncToGoogleCalendar(Boolean(item.googleCalendarEventId && calendarAuth.connected));
+    setPushEnabled(item.pushEnabled !== false);
+    setPushLeadMinutes(
+      typeof item.pushLeadMinutes === 'number'
+        ? item.pushLeadMinutes
+        : item.reminderMinutes || 60
+    );
+    setAlsoSendNow(false);
     setErrorMsg(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setStep(1);
+    setWizardOpen(true);
+  };
+
+  const closeWizard = () => {
+    setWizardOpen(false);
+    setEditingSchedule(null);
+    setErrorMsg(null);
   };
 
   const handleSelectTest = (id: string) => {
@@ -212,79 +292,56 @@ export function AdminCalendarScheduleTab({
     }
   };
 
-  const computedStartIso = useMemo(() => {
-    if (!dateVal || !timeVal) return '';
-    const dt = new Date(`${dateVal}T${timeVal}:00`);
-    return Number.isFinite(dt.getTime()) ? dt.toISOString() : '';
-  }, [dateVal, timeVal]);
-
   const handleConnect = async () => {
     setConnecting(true);
     setErrorMsg(null);
     try {
       const res = await connectGoogleCalendar();
-      onNotify(`Connected Google Calendar (${res.email}).`);
+      onNotify(`Connected Google Calendar (${res.email}).`, 'success');
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : 'Google Calendar connection was cancelled.'
+        err instanceof Error
+          ? err.message
+          : 'Google Calendar sign-in was cancelled. Click the button again whenever ready.'
       );
     } finally {
       setConnecting(false);
     }
   };
 
-  const handleReviewSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleNextStep = () => {
     setErrorMsg(null);
-    if (!canEditCalendar) {
-      setErrorMsg('Only the Owner or admins granted Test Calendar permission can edit dates.');
+    if (step === 1) {
+      if (!testTitle.trim() || testTitle.trim().length < 2) {
+        setErrorMsg('Enter a test title or pick an existing mock test to continue.');
+        return;
+      }
+      setStep(2);
       return;
     }
-    if (!testTitle.trim() || testTitle.trim().length < 2) {
-      setErrorMsg('Please enter a test name or calendar announcement.');
+    if (step === 2) {
+      if (!computedStartIso) {
+        setErrorMsg('Choose a valid test date and start time.');
+        return;
+      }
+      if (syncToGoogleCalendar && !calendarAuth.connected) {
+        setErrorMsg(
+          'Connect your Google Calendar first, or switch Google Calendar sync off to continue.'
+        );
+        return;
+      }
+      setStep(3);
       return;
     }
-    if (!computedStartIso) {
-      setErrorMsg('Please choose a valid date and time.');
-      return;
+    if (step === 3) {
+      setStep(4);
     }
-    if (!editingSchedule && sendCalendarInvite && !calendarAuth.connected) {
-      setErrorMsg(
-        'Connect your Google Calendar first to send calendar invites, or uncheck Google Calendar invite to publish and push-notify directly.'
-      );
-      return;
-    }
-    setConfirmSaveOpen(true);
   };
 
-  const buildPushPayload = (isEdit: boolean) => {
-    const cleanTitle = testTitle.trim();
-    const cleanExam = examLabel.trim() || EXAM_CATEGORY_LABELS[examCategory];
-    const whenText = formatCalendarDateTime(computedStartIso);
-    const noteSuffix = description.trim() ? ` — ${description.trim()}` : '';
-    const title = (
-      isEdit ? `Test Date Updated: ${cleanTitle}` : `New Test Date: ${cleanTitle}`
-    ).slice(0, 100);
-    const body = `${cleanExam} · ${whenText} (${durationMinutes} mins)${noteSuffix}`.slice(0, 320);
-
-    return {
-      title,
-      body,
-      actionUrl: '/planner',
-      actionLabel: 'View Calendar',
-      examCategory,
-      audience: 'signed_in' as const,
-      priority: 'urgent' as const,
-      ttlSeconds: 86400,
-      sendPhonePush: true,
-    };
-  };
-
-  const handleConfirmSave = async () => {
+  const handleConfirmPublish = async () => {
     const currentUser = auth.currentUser;
     if (!currentUser || !canEditCalendar) {
-      setErrorMsg('Only Owners or admins with Test Calendar permission can modify the calendar.');
-      setConfirmSaveOpen(false);
+      setErrorMsg('Only Owners or admins with Test Calendar permission can modify dates.');
       return;
     }
 
@@ -292,42 +349,50 @@ export function AdminCalendarScheduleTab({
     setErrorMsg(null);
     try {
       const isEdit = Boolean(editingSchedule);
+      const cleanTitle = testTitle.trim();
+      const cleanExamLabel = examLabel.trim() || EXAM_CATEGORY_LABELS[examCategory];
+      const reminderMins = pushEnabled ? pushLeadMinutes : 30;
+      const pushSendAtIso = pushEnabled ? computedPushSendIso : '';
+
+      let scheduleId = editingSchedule?.id || `sched_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
       if (editingSchedule) {
-        if (editingSchedule.googleCalendarEventId && calendarAuth.connected) {
+        if (syncToGoogleCalendar && editingSchedule.googleCalendarEventId && calendarAuth.connected) {
           await updateTestCalendarEvent(editingSchedule.googleCalendarEventId, {
-            title: `${examLabel.trim() || 'UPSC Mock'}: ${testTitle.trim()}`,
+            title: `${cleanExamLabel}: ${cleanTitle}`,
             startIso: computedStartIso,
             durationMinutes,
-            reminderMinutes,
+            reminderMinutes: Math.max(1, reminderMins),
           }).catch(() => undefined);
         }
 
         await updateScheduledTestDoc(editingSchedule.id, {
           testId: selectedTestId,
-          testTitle: testTitle.trim(),
-          examLabel: examLabel.trim() || EXAM_CATEGORY_LABELS[examCategory],
+          testTitle: cleanTitle,
+          examLabel: cleanExamLabel,
           examCategory,
           description: description.trim(),
           scheduledStartIso: computedStartIso,
           durationMinutes,
-          reminderMinutes,
+          reminderMinutes: reminderMins,
+          pushEnabled,
+          pushLeadMinutes: pushEnabled ? pushLeadMinutes : 0,
+          pushSendAtIso,
         });
       } else {
-        const scheduleId = `sched_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
         let googleEventId = '';
         let googleLink = '';
         let invitedCount = 0;
 
-        if (sendCalendarInvite && calendarAuth.connected) {
+        if (syncToGoogleCalendar && calendarAuth.connected) {
           const created = await createTestCalendarEvent({
-            title: `${examLabel.trim() || EXAM_CATEGORY_LABELS[examCategory]}: ${testTitle.trim()}`,
+            title: `${cleanExamLabel}: ${cleanTitle}`,
             description:
               description.trim() ||
-              `Official test date scheduled on the calendar (${testTitle.trim()}).`,
+              `Official test date scheduled on the calendar (${cleanTitle}).`,
             startIso: computedStartIso,
             durationMinutes,
-            reminderMinutes,
+            reminderMinutes: Math.max(1, reminderMins),
             testId: selectedTestId || undefined,
             scheduleId,
             attendeeEmails: selectedEmails,
@@ -341,13 +406,16 @@ export function AdminCalendarScheduleTab({
         await createScheduledTestDoc({
           id: scheduleId,
           testId: selectedTestId,
-          testTitle: testTitle.trim(),
-          examLabel: examLabel.trim() || EXAM_CATEGORY_LABELS[examCategory],
+          testTitle: cleanTitle,
+          examLabel: cleanExamLabel,
           examCategory,
           description: description.trim(),
           scheduledStartIso: computedStartIso,
           durationMinutes,
-          reminderMinutes,
+          reminderMinutes: reminderMins,
+          pushEnabled,
+          pushLeadMinutes: pushEnabled ? pushLeadMinutes : 0,
+          pushSendAtIso,
           audience,
           invitedCount,
           googleCalendarEventId: googleEventId,
@@ -357,31 +425,75 @@ export function AdminCalendarScheduleTab({
         });
       }
 
-      let pushStatusNote = '';
-      if (sendPushAlert) {
+      // Trigger or schedule automated push notification according to admin choice
+      let pushNote = '';
+      if (pushEnabled) {
+        const whenText = formatCalendarDateTime(computedStartIso);
+        const noteSuffix = description.trim() ? ` — ${description.trim()}` : '';
+        const pushTitle = (
+          pushLeadMinutes === 0
+            ? isEdit
+              ? `Test Updated: ${cleanTitle}`
+              : `New Test Scheduled: ${cleanTitle}`
+            : `Upcoming Test (${formatLeadMinutesLabel(pushLeadMinutes)}): ${cleanTitle}`
+        ).slice(0, 100);
+        const pushBody = `${cleanExamLabel} · ${whenText} (${durationMinutes} mins)${noteSuffix}`.slice(
+          0,
+          320
+        );
+
         try {
-          const pushResult = await sendAdminPushNotification(buildPushPayload(isEdit));
-          pushStatusNote =
-            pushResult.deliveredCount > 0
-              ? ` Push alert sent to ${pushResult.deliveredCount} device${
-                  pushResult.deliveredCount === 1 ? '' : 's'
-                } & website bell.`
-              : ' Published to website notification bell & push queue.';
+          if (pushLeadMinutes === 0) {
+            const res = await sendAdminPushNotification({
+              title: pushTitle,
+              body: pushBody,
+              actionUrl: '/planner',
+              actionLabel: 'View Calendar',
+              examCategory,
+              audience: 'signed_in',
+              priority: 'urgent',
+              ttlSeconds: 86400,
+              sendPhonePush: true,
+            });
+            pushNote =
+              res.deliveredCount > 0
+                ? ` Sent push immediately to ${res.deliveredCount} device${
+                    res.deliveredCount === 1 ? '' : 's'
+                  }.`
+                : ' Published alert to student notification bell.';
+          } else {
+            const res = await scheduleAdminPushNotification({
+              scheduleId,
+              title: pushTitle,
+              body: pushBody,
+              actionUrl: '/planner',
+              actionLabel: 'View Calendar',
+              examCategory,
+              audience: 'signed_in',
+              priority: 'urgent',
+              sendAtIso: pushSendAtIso || computedStartIso,
+              sendNowCopy: alsoSendNow,
+            });
+            pushNote = res.sentImmediately
+              ? ' Push alert sent immediately.'
+              : ` Auto-push scheduled for ${formatCalendarDateTime(res.sendAtIso)}${
+                  alsoSendNow ? ' (+ instant announcement sent).' : '.'
+                }`;
+          }
         } catch (pushErr) {
-          pushStatusNote = ` (Calendar saved, but push failed: ${
-            pushErr instanceof Error ? pushErr.message : 'unknown error'
+          pushNote = ` (Calendar saved, but push scheduler returned: ${
+            pushErr instanceof Error ? pushErr.message : 'error'
           })`;
         }
       }
 
-      setConfirmSaveOpen(false);
-      resetForm();
+      closeWizard();
       onNotify(
-        `${isEdit ? 'Calendar entry updated!' : 'Calendar entry published!'}${pushStatusNote}`
+        `${isEdit ? 'Test date updated.' : 'Test date published.'}${pushNote}`,
+        'success'
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not save calendar entry.');
-      setConfirmSaveOpen(false);
     } finally {
       setBusy(false);
     }
@@ -399,29 +511,27 @@ export function AdminCalendarScheduleTab({
         ).catch(() => undefined);
       }
       await deleteScheduledTestDoc(deleteTarget.id);
-      if (editingSchedule?.id === deleteTarget.id) {
-        resetForm();
-      }
       setDeleteTarget(null);
-      onNotify('Calendar entry removed.');
+      onNotify('Scheduled test removed.', 'success');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not remove scheduled test.');
+      setErrorMsg(err instanceof Error ? err.message : 'Could not delete scheduled test.');
     } finally {
       setBusy(false);
     }
   };
 
-  // Hard guard if rendered without Owner or delegated Test Calendar permission
   if (!canEditCalendar) {
     return (
-      <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center space-y-3">
-        <div className="w-11 h-11 rounded-2xl bg-slate-100 text-slate-700 mx-auto flex items-center justify-center">
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 text-center space-y-3">
+        <div className="w-11 h-11 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 mx-auto flex items-center justify-center">
           <Lock className="w-5 h-5" />
         </div>
-        <h3 className="text-base font-bold text-slate-900">Calendar Editing Restricted</h3>
-        <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
-          Only Owners or admins explicitly granted the &ldquo;Test Calendar &amp; Push Alerts&rdquo;
-          permission in the Admin Team Tree can edit official calendar dates.
+        <h3 className="text-base font-bold text-slate-900 dark:text-white">
+          Calendar Editing Restricted
+        </h3>
+        <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
+          Only Owners or admins granted Test Calendar permission in Admin Team Tree can publish
+          official test dates.
         </p>
       </div>
     );
@@ -429,571 +539,716 @@ export function AdminCalendarScheduleTab({
 
   return (
     <div className="space-y-6">
-      {/* Header + Optional Google Calendar Connection */}
-      <div className="rounded-2xl bg-[#0F172A] text-white p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-1 max-w-2xl">
-          <p className="text-xs font-bold uppercase tracking-wider text-[#FACC15] inline-flex items-center gap-1.5">
-            <Lock className="w-3.5 h-3.5" />
-            Owner &amp; Permitted Admins Calendar
-          </p>
-          <h3 className="text-base sm:text-lg font-bold">
-            Post or update official test dates &amp; notify paid exam holders
-          </h3>
-          <p className="text-xs text-slate-300 leading-relaxed">
-            Editable only by Owners and admins permitted in Admin Team Tree. Test dates and push
-            notifications are visible strictly to learners who hold an active paid pass for the
-            selected exam category.
+      {/* Compact Header & Primary Actions */}
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h2 className="font-display text-lg font-extrabold text-slate-950 dark:text-white">
+            Test Calendar &amp; Auto-Push Reminders
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Shows in <strong className="text-slate-700 dark:text-slate-200">Student Test Calendar</strong>{' '}
+            &amp; <strong className="text-slate-700 dark:text-slate-200">Push Alerts</strong> · Students
+            can also add dates to their own Google Calendar.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           {calendarAuth.connected ? (
-            <>
-              <span className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-xs font-semibold text-emerald-300">
-                Google Calendar: {calendarAuth.email}
+            <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs">
+              <CalendarCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="font-semibold text-emerald-900 dark:text-emerald-200 max-w-[180px] truncate">
+                {calendarAuth.email}
               </span>
               <button
                 type="button"
                 onClick={() => {
                   disconnectGoogleCalendar();
-                  onNotify('Disconnected Google Calendar session.');
+                  onNotify('Disconnected Google Calendar.', 'success');
                 }}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-slate-200 cursor-pointer"
+                className="text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                title="Disconnect Google Calendar"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                Disconnect
               </button>
-            </>
+            </div>
           ) : (
             <GoogleSignInCalendarButton
               loading={connecting}
-              label="Optional: Link Google Calendar"
+              label="Link Google Calendar"
               onClick={() => void handleConnect()}
             />
           )}
+
+          <button
+            type="button"
+            onClick={openCreateWizard}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer whitespace-nowrap"
+          >
+            <CalendarPlus className="w-4 h-4" />
+            Schedule Test Date
+          </button>
         </div>
       </div>
 
-      {errorMsg && (
-        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
-          {errorMsg}
+      {errorMsg && !wizardOpen && (
+        <div className="px-4 py-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3">
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            className="text-amber-700 dark:text-amber-300 hover:opacity-75 cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
-      {/* Create / Edit Calendar Entry Form */}
-      <form
-        onSubmit={handleReviewSubmit}
-        className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-5"
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div className="space-y-0.5">
-            <h4 className="text-sm font-bold text-slate-900">
-              {editingSchedule
-                ? `Editing: ${editingSchedule.testTitle}`
-                : '1. Mention Test Date, Time or Calendar Note'}
-            </h4>
-            <p className="text-xs text-slate-500">
-              Pick an existing mock test to link it directly, or type any upcoming test date or
-              schedule notice.
-            </p>
-          </div>
-          {editingSchedule && (
-            <button
-              type="button"
-              onClick={resetForm}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-600 cursor-pointer shrink-0"
-            >
-              <X className="w-3.5 h-3.5" />
-              Cancel Edit
-            </button>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">
-              Link Existing Mock Test (optional)
-            </label>
-            <select
-              value={selectedTestId}
-              onChange={(e) => handleSelectTest(e.target.value)}
-              className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white text-slate-900"
-            >
-              <option value="">— Custom test date or calendar note —</option>
-              {publishedTests.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.title} ({t.durationMinutes || 60} mins)
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">
-              Test Name or Announcement *
-            </label>
-            <input
-              type="text"
-              required
-              maxLength={140}
-              value={testTitle}
-              onChange={(e) => setTestTitle(e.target.value)}
-              placeholder="e.g. Sunday All-India UPSC Prelims GS Mock #4"
-              className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white text-slate-900"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-          <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">
-              Paid Exam Category *
-            </label>
-            <select
-              value={examCategory}
-              onChange={(e) => {
-                const nextCat = e.target.value as ExamCategory;
-                setExamCategory(nextCat);
-                if (!examLabel.trim() || Object.values(EXAM_CATEGORY_LABELS).includes(examLabel.trim())) {
-                  setExamLabel(EXAM_CATEGORY_LABELS[nextCat]);
-                }
-              }}
-              className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white text-slate-900 font-semibold"
-            >
-              {ALL_EXAM_CATEGORIES.map((cat) => (
-                <option key={cat} value={cat}>
-                  {EXAM_CATEGORY_LABELS[cat]}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">Sub-Exam / Label</label>
-            <input
-              type="text"
-              maxLength={80}
-              value={examLabel}
-              onChange={(e) => setExamLabel(e.target.value)}
-              placeholder="e.g. UPSC Prelims"
-              className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white text-slate-900"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">Test Date *</label>
-            <input
-              type="date"
-              required
-              value={dateVal}
-              onChange={(e) => setDateVal(e.target.value)}
-              className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white text-slate-900"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">Start Time *</label>
-            <input
-              type="time"
-              required
-              value={timeVal}
-              onChange={(e) => setTimeVal(e.target.value)}
-              className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white text-slate-900"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">Duration (mins)</label>
-            <input
-              type="number"
-              min={5}
-              max={360}
-              value={durationMinutes}
-              onChange={(e) => setDurationMinutes(Number(e.target.value) || 60)}
-              className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white text-slate-900"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="md:col-span-2 space-y-1">
-            <label className="text-xs font-semibold text-slate-700">
-              Note / Syllabus / Details (included in push notification)
-            </label>
-            <input
-              type="text"
-              maxLength={360}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="e.g. Covers Polity + Current Affairs Jan–Jun. Join 10 minutes early."
-              className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white text-slate-900"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700">Reminder Lead Time</label>
-            <select
-              value={reminderMinutes}
-              onChange={(e) => setReminderMinutes(Number(e.target.value))}
-              className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white text-slate-900"
-            >
-              {REMINDER_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Automatic Push Notification (Default ON) */}
-        <div className="pt-4 border-t border-slate-100 space-y-3">
-          <label className="flex items-start gap-3 p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={sendPushAlert}
-              onChange={(e) => setSendPushAlert(e.target.checked)}
-              className="mt-1 h-4 w-4 accent-[#0F172A] rounded"
-            />
-            <div>
-              <span className="text-xs sm:text-sm font-bold text-slate-900 inline-flex items-center gap-1.5">
-                <BellRing className="w-4 h-4 text-amber-700" />
-                Notify paid {EXAM_CATEGORY_LABELS[examCategory]} students via Website &amp; Phone Push
-              </span>
-              <span className="text-xs text-slate-600 block mt-0.5">
-                Strictly notifies ONLY learners who have an active paid pass covering{' '}
-                <strong>{EXAM_CATEGORY_LABELS[examCategory]}</strong> (website bell &amp; phone
-                push). Unpaid users will not see or receive this alert.
-              </span>
-            </div>
-          </label>
-
-          {/* Optional Google Calendar Invite (Create mode only) */}
-          {!editingSchedule && (
-            <>
-              <label className="flex items-start gap-3 cursor-pointer px-1">
-                <input
-                  type="checkbox"
-                  checked={sendCalendarInvite}
-                  onChange={(e) => setSendCalendarInvite(e.target.checked)}
-                  className="mt-1 h-4 w-4 accent-[#0F172A] rounded"
-                />
-                <div>
-                  <span className="text-xs sm:text-sm font-semibold text-slate-800 block">
-                    Optional: Also create event on my Google Calendar &amp; email invites
-                  </span>
-                  <span className="text-xs text-slate-500 block">
-                    Requires connecting your Google Calendar above. Not required for website
-                    calendar display or push notifications.
-                  </span>
-                </div>
-              </label>
-
-              {sendCalendarInvite && (
-                <div className="pl-7 space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setAudience('all')}
-                      className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                        audience === 'all'
-                          ? 'border-[#0F172A] bg-[#FEF9C3]/60 text-[#0F172A]'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <p className="text-xs font-bold">All Registered Students</p>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        {allStudentEmails.length} email{allStudentEmails.length === 1 ? '' : 's'}{' '}
-                        ready
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setAudience('pass_holders')}
-                      className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                        audience === 'pass_holders'
-                          ? 'border-[#0F172A] bg-[#FEF9C3]/60 text-[#0F172A]'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <p className="text-xs font-bold">Active Pro Pass Holders</p>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        {passHolderEmails.length} email{passHolderEmails.length === 1 ? '' : 's'}{' '}
-                        ready
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setAudience('selected')}
-                      className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                        audience === 'selected'
-                          ? 'border-[#0F172A] bg-[#FEF9C3]/60 text-[#0F172A]'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <p className="text-xs font-bold">Specific Student Emails</p>
-                      <p className="text-[11px] text-slate-500 mt-0.5">Paste emails manually</p>
-                    </button>
-                  </div>
-
-                  {audience === 'selected' && (
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-700">
-                        Student Email Addresses (comma or line separated)
-                      </label>
-                      <textarea
-                        rows={2}
-                        value={customEmailsInput}
-                        onChange={(e) => setCustomEmailsInput(e.target.value)}
-                        placeholder="student1@gmail.com, student2@gmail.com"
-                        className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white text-slate-900"
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-
-        <div className="flex items-center justify-end gap-2 pt-2">
-          {editingSchedule && (
-            <button
-              type="button"
-              onClick={resetForm}
-              className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              Cancel
-            </button>
-          )}
-          <button
-            type="submit"
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs sm:text-sm font-extrabold cursor-pointer"
-          >
-            <CalendarPlus className="w-4 h-4" />
-            {editingSchedule
-              ? sendPushAlert
-                ? 'Save Update & Notify Users'
-                : 'Save Calendar Update'
-              : sendPushAlert
-              ? 'Publish Date & Notify Users'
-              : 'Publish to Calendar'}
-          </button>
-        </div>
-      </form>
-
       {/* Scheduled Tests List */}
-      <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-          <div>
-            <h4 className="text-sm font-bold text-slate-900 inline-flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-amber-600" />
-              Official Calendar Entries ({scheduledTests.length})
-            </h4>
-            <p className="text-xs text-slate-500">
-              Active dates appear read-only on users&apos; home screen and Test Calendar page.
-            </p>
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Calendar className="w-4 h-4 text-amber-600 dark:text-[#FACC15]" />
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Scheduled Tests
+            </h3>
+            <span className="text-xs font-mono tabular-nums text-slate-400">
+              ({filteredTests.length})
+            </span>
           </div>
-        </div>
 
-        {scheduledTests.length === 0 ? (
-          <div className="p-8 text-center text-xs text-slate-500">
-            No dates added yet. Use the form above to publish a test date and notify all users.
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-100">
-            {scheduledTests.map((item) => (
-              <div
-                key={item.id}
-                className={`px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                  editingSchedule?.id === item.id ? 'bg-amber-50/50' : ''
+          <div className="flex items-center gap-1 text-xs">
+            {(['all', 'active', 'hidden'] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setStatusFilter(tab)}
+                className={`px-2.5 py-1 rounded-lg font-semibold capitalize transition-colors cursor-pointer ${
+                  statusFilter === tab
+                    ? 'bg-[#0F172A] dark:bg-[#FACC15] text-white dark:text-[#0F172A]'
+                    : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                    <span className="font-bold text-amber-800">
-                      {EXAM_CATEGORY_LABELS[resolveScheduledTestCategory(item, upscNodes)]}
-                    </span>
-                    <span className="text-slate-300">·</span>
-                    <span className="font-semibold text-slate-700">{item.examLabel}</span>
-                    <span className="text-slate-300">·</span>
-                    <span
-                      className={`font-semibold ${
-                        item.isActive ? 'text-emerald-700' : 'text-slate-400'
-                      }`}
-                    >
-                      {item.isActive ? 'Visible to Paid Pass Holders' : 'Hidden'}
-                    </span>
-                    {item.invitedCount > 0 && (
-                      <>
-                        <span className="text-slate-300">·</span>
-                        <span className="inline-flex items-center gap-1 text-slate-600 font-medium">
-                          <Users className="w-3 h-3" />
-                          {item.invitedCount} email invite{item.invitedCount === 1 ? '' : 's'}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                  <p className="text-sm font-bold text-slate-900 truncate">{item.testTitle}</p>
-                  <p className="text-xs text-slate-600 font-mono inline-flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-slate-400" />
-                    {formatCalendarDateTime(item.scheduledStartIso)} · {item.durationMinutes} mins
-                  </p>
-                  {item.description && (
-                    <p className="text-xs text-slate-500 line-clamp-2">{item.description}</p>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  {item.googleCalendarLink && (
-                    <a
-                      href={item.googleCalendarLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
-                    >
-                      Google Calendar
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => handleStartEdit(item)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-amber-400 hover:bg-amber-50 text-xs font-semibold text-slate-700 cursor-pointer"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void toggleScheduledTestActive(item.id, !item.isActive).then(() =>
-                        onNotify(
-                          item.isActive ? 'Hidden from users.' : 'Now visible to users.'
-                        )
-                      )
-                    }
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-                  >
-                    {item.isActive ? (
-                      <EyeOff className="w-3.5 h-3.5" />
-                    ) : (
-                      <Eye className="w-3.5 h-3.5" />
-                    )}
-                    {item.isActive ? 'Hide' : 'Show'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAlsoDeleteGoogleEvent(Boolean(item.googleCalendarEventId));
-                      setDeleteTarget(item);
-                    }}
-                    className="p-1.5 rounded-lg border border-slate-200 hover:border-red-300 hover:text-red-600 text-slate-500 cursor-pointer"
-                    title="Delete calendar entry"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
+                {tab}
+              </button>
             ))}
+          </div>
+        </div>
+
+        {filteredTests.length === 0 ? (
+          <div className="p-10 text-center space-y-3">
+            <Calendar className="w-7 h-7 text-slate-300 dark:text-slate-600 mx-auto" />
+            <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
+              No scheduled test dates yet
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Click <strong>Schedule Test Date</strong> above to step through adding a test, syncing
+              Google Calendar, and choosing your push timing.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {filteredTests.map((item) => {
+              const pushOn = item.pushEnabled !== false;
+              const leadMins =
+                typeof item.pushLeadMinutes === 'number'
+                  ? item.pushLeadMinutes
+                  : item.reminderMinutes;
+              return (
+                <div
+                  key={item.id}
+                  className="px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      <span className="font-bold text-amber-700 dark:text-[#FACC15]">
+                        {EXAM_CATEGORY_LABELS[resolveScheduledTestCategory(item, upscNodes)]}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className={item.isActive ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-slate-400'}>
+                        {item.isActive ? 'Live' : 'Hidden'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      {pushOn ? (
+                        <span className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300">
+                          <BellRing className="w-3 h-3 text-amber-600 dark:text-[#FACC15]" />
+                          Push: {formatLeadMinutesLabel(leadMins)}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-slate-400">
+                          <BellOff className="w-3 h-3" />
+                          Push Off
+                        </span>
+                      )}
+                      {item.googleCalendarEventId && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-sky-700 dark:text-sky-400 font-semibold">
+                            Google Calendar Linked
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                      {item.testTitle}
+                    </p>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums inline-flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      {formatCalendarDateTime(item.scheduledStartIso)} · {item.durationMinutes} mins
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {item.googleCalendarLink && (
+                      <a
+                        href={item.googleCalendarLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                      >
+                        Calendar
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openEditWizard(item)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-amber-400 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void toggleScheduledTestActive(item.id, !item.isActive).then(() =>
+                          onNotify(
+                            item.isActive ? 'Hidden from students.' : 'Visible to students.',
+                            'success'
+                          )
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      {item.isActive ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      {item.isActive ? 'Hide' : 'Show'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAlsoDeleteGoogleEvent(Boolean(item.googleCalendarEventId));
+                        setDeleteTarget(item);
+                      }}
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-red-300 hover:text-red-600 text-slate-500 cursor-pointer"
+                      title="Delete scheduled test"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
 
-      {/* Confirmation Modal: Publish / Update + Push Notification */}
-      {confirmSaveOpen && (
+      {/* ==================================================================== */}
+      {/* 4-STEP PROGRESSIVE TREE WIZARD MODAL (Step -> Next -> Confirm)        */}
+      {/* ==================================================================== */}
+      {wizardOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 space-y-4 shadow-2xl">
-            <h3 className="text-base font-bold text-slate-900">
-              {editingSchedule ? 'Confirm Calendar Update' : 'Confirm New Test Date'}
-            </h3>
-            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5 text-xs text-slate-700">
-              <p className="font-bold text-slate-900 text-sm">{testTitle}</p>
-              <p>
-                <strong>When:</strong> {formatCalendarDateTime(computedStartIso)} ({durationMinutes}{' '}
-                mins)
-              </p>
-              {description.trim() && (
-                <p>
-                  <strong>Note:</strong> {description.trim()}
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            {/* Modal Top Stepper */}
+            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-mono font-bold text-amber-700 dark:text-[#FACC15]">
+                  Step {step} of 4 ·{' '}
+                  {step === 1
+                    ? 'Choose Test'
+                    : step === 2
+                    ? 'Date & Google Calendar'
+                    : step === 3
+                    ? 'Push Notification Timing'
+                    : 'Confirm & Publish'}
                 </p>
+                <h3 className="text-base font-extrabold text-slate-950 dark:text-white">
+                  {editingSchedule ? 'Update Scheduled Test' : 'Schedule New Test Date'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={closeWizard}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                aria-label="Close wizard"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Progress Bar */}
+            <div className="h-1 bg-slate-100 dark:bg-slate-800">
+              <div
+                className="h-full bg-[#FACC15] transition-all duration-200"
+                style={{ width: `${(step / 4) * 100}%` }}
+              />
+            </div>
+
+            {/* Step Body */}
+            <div className="p-5 overflow-y-auto space-y-4">
+              {errorMsg && (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 font-medium">
+                  {errorMsg}
+                </div>
               )}
-              <p>
-                <strong>Visibility:</strong> Shown strictly to students who paid for{' '}
-                <strong>{EXAM_CATEGORY_LABELS[examCategory]}</strong> (or All-Access Pass).
-              </p>
-              {sendPushAlert && (
-                <p className="text-emerald-800 font-semibold">
-                  <strong>Push Notification:</strong> Sends immediately ONLY to paid{' '}
-                  {EXAM_CATEGORY_LABELS[examCategory]} students&apos; phones &amp; notification
-                  bells.
-                </p>
+
+              {/* STEP 1: TEST & CATEGORY */}
+              {step === 1 && (
+                <div className="space-y-4">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                      Link an Existing Mock Test (optional)
+                    </label>
+                    <select
+                      value={selectedTestId}
+                      onChange={(e) => handleSelectTest(e.target.value)}
+                      className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                    >
+                      <option value="">— Custom test date or announcement —</option>
+                      {publishedTests.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.title} ({t.durationMinutes || 60} mins)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                      Test Name *
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={140}
+                      value={testTitle}
+                      onChange={(e) => setTestTitle(e.target.value)}
+                      placeholder="e.g. Sunday All-India UPSC Prelims Mock #4"
+                      className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                        Paid Exam Category *
+                      </label>
+                      <select
+                        value={examCategory}
+                        onChange={(e) => {
+                          const nextCat = e.target.value as ExamCategory;
+                          setExamCategory(nextCat);
+                          if (
+                            !examLabel.trim() ||
+                            Object.values(EXAM_CATEGORY_LABELS).includes(examLabel.trim())
+                          ) {
+                            setExamLabel(EXAM_CATEGORY_LABELS[nextCat]);
+                          }
+                        }}
+                        className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white font-semibold"
+                      >
+                        {ALL_EXAM_CATEGORIES.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {EXAM_CATEGORY_LABELS[cat]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                        Short Label
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={examLabel}
+                        onChange={(e) => setExamLabel(e.target.value)}
+                        placeholder="e.g. UPSC Prelims"
+                        className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                      Syllabus / Short Note (optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={320}
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      placeholder="e.g. Polity + Current Affairs. Join 10 mins early."
+                      className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
               )}
-              {!editingSchedule && sendCalendarInvite && calendarAuth.connected && (
-                <p>
-                  <strong>Google Calendar:</strong> Creates event on{' '}
-                  <strong>{calendarAuth.email}</strong>
-                  {selectedEmails.length > 0
-                    ? ` & emails ${selectedEmails.length} student${
-                        selectedEmails.length === 1 ? '' : 's'
-                      }.`
-                    : '.'}
-                </p>
+
+              {/* STEP 2: DATE, TIME & GOOGLE CALENDAR */}
+              {step === 2 && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                        Test Date *
+                      </label>
+                      <input
+                        type="date"
+                        value={dateVal}
+                        onChange={(e) => setDateVal(e.target.value)}
+                        className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                        Start Time *
+                      </label>
+                      <input
+                        type="time"
+                        value={timeVal}
+                        onChange={(e) => setTimeVal(e.target.value)}
+                        className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                        Duration (mins)
+                      </label>
+                      <input
+                        type="number"
+                        min={5}
+                        max={360}
+                        value={durationMinutes}
+                        onChange={(e) => setDurationMinutes(Number(e.target.value) || 60)}
+                        className="w-full px-3 py-2.5 text-sm font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Google Calendar Sync Choice */}
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-bold text-slate-900 dark:text-white">
+                          Sync to Admin Google Calendar
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          Creates an official Google Calendar event (students can also save to their
+                          own calendar with one click).
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={syncToGoogleCalendar}
+                        onClick={() => setSyncToGoogleCalendar((v) => !v)}
+                        className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 cursor-pointer ${
+                          syncToGoogleCalendar ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                            syncToGoogleCalendar ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {syncToGoogleCalendar && !calendarAuth.connected && (
+                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+                        <p className="text-xs text-slate-600 dark:text-slate-300">
+                          Sign in with Google to enable Calendar sync:
+                        </p>
+                        <GoogleSignInCalendarButton
+                          loading={connecting}
+                          label="Connect Google"
+                          onClick={() => void handleConnect()}
+                        />
+                      </div>
+                    )}
+
+                    {syncToGoogleCalendar && calendarAuth.connected && !editingSchedule && (
+                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                        <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                          Google Calendar Email Invites
+                        </p>
+                        <div className="grid grid-cols-3 gap-2">
+                          {[
+                            {
+                              id: 'pass_holders' as const,
+                              label: 'Pass Holders',
+                              count: passHolderEmails.length,
+                            },
+                            {
+                              id: 'all' as const,
+                              label: 'All Students',
+                              count: allStudentEmails.length,
+                            },
+                            {
+                              id: 'selected' as const,
+                              label: 'Custom Emails',
+                              count: null,
+                            },
+                          ].map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setAudience(opt.id)}
+                              className={`p-2.5 rounded-xl border text-left text-xs cursor-pointer transition-colors ${
+                                audience === opt.id
+                                  ? 'border-[#0F172A] dark:border-[#FACC15] bg-amber-50/70 dark:bg-amber-500/10 font-bold text-slate-900 dark:text-white'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              <span className="block truncate">{opt.label}</span>
+                              {opt.count !== null && (
+                                <span className="block text-[10px] font-mono text-slate-500 mt-0.5">
+                                  {opt.count} email{opt.count === 1 ? '' : 's'}
+                                </span>
+                              )}
+                            </button>
+                          ))}
+                        </div>
+
+                        {audience === 'selected' && (
+                          <textarea
+                            rows={2}
+                            value={customEmailsInput}
+                            onChange={(e) => setCustomEmailsInput(e.target.value)}
+                            placeholder="student1@gmail.com, student2@gmail.com"
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 3: PUSH NOTIFICATION CONTROL */}
+              {step === 3 && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-3 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60">
+                    <div>
+                      <p className="text-sm font-bold text-slate-900 dark:text-white inline-flex items-center gap-1.5">
+                        <BellRing className="w-4 h-4 text-amber-600 dark:text-[#FACC15]" />
+                        Send Push Notification?
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Automatically notifies paid{' '}
+                        <strong>{EXAM_CATEGORY_LABELS[examCategory]}</strong> students on their
+                        phone &amp; website bell.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={pushEnabled}
+                      onClick={() => setPushEnabled((v) => !v)}
+                      className={`w-12 h-6 rounded-full transition-colors p-0.5 shrink-0 cursor-pointer ${
+                        pushEnabled ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                          pushEnabled ? 'translate-x-6' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {pushEnabled ? (
+                    <div className="space-y-3">
+                      <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                        When should the push notification go out?
+                      </p>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        {PUSH_TIMING_OPTIONS.map((opt) => {
+                          const active = pushLeadMinutes === opt.minutes;
+                          return (
+                            <button
+                              key={opt.minutes}
+                              type="button"
+                              onClick={() => setPushLeadMinutes(opt.minutes)}
+                              className={`px-3 py-2.5 rounded-xl border text-left text-xs font-bold transition-colors cursor-pointer flex items-center justify-between gap-1 ${
+                                active
+                                  ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] border-transparent'
+                                  : 'bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-amber-400'
+                              }`}
+                            >
+                              <span>{opt.shortLabel}</span>
+                              {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {pushLeadMinutes > 0 && computedPushSendIso && (
+                        <div className="p-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/50 space-y-2 text-xs">
+                          <p className="font-semibold text-amber-950 dark:text-amber-200">
+                            Scheduled delivery:{' '}
+                            <span className="font-mono">
+                              {formatCalendarDateTime(computedPushSendIso)}
+                            </span>
+                          </p>
+                          <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={alsoSendNow}
+                              onChange={(e) => setAlsoSendNow(e.target.checked)}
+                              className="h-4 w-4 accent-[#0F172A] rounded"
+                            />
+                            <span>Also send an instant announcement right now</span>
+                          </label>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 px-1">
+                      Push notifications are turned <strong>OFF</strong>. The test date will still
+                      appear silently on students&apos; Test Calendar.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* STEP 4: CONFIRM & PUBLISH */}
+              {step === 4 && (
+                <div className="space-y-3">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Review every detail below before publishing:
+                  </p>
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 p-4 space-y-2 text-xs text-slate-700 dark:text-slate-300">
+                    <p className="text-sm font-extrabold text-slate-950 dark:text-white">
+                      {testTitle}
+                    </p>
+                    <p>
+                      <strong>Exam Audience:</strong> {EXAM_CATEGORY_LABELS[examCategory]} paid pass
+                      holders
+                    </p>
+                    <p>
+                      <strong>Test Time:</strong>{' '}
+                      <span className="font-mono">{formatCalendarDateTime(computedStartIso)}</span>{' '}
+                      ({durationMinutes} mins)
+                    </p>
+                    <p>
+                      <strong>Google Calendar:</strong>{' '}
+                      {syncToGoogleCalendar && calendarAuth.connected
+                        ? `Sync to ${calendarAuth.email}${
+                            !editingSchedule && selectedEmails.length > 0
+                              ? ` (${selectedEmails.length} student invites)`
+                              : ''
+                          }`
+                        : 'Website calendar only (students can still save to their Google Calendar)'}
+                    </p>
+                    <p>
+                      <strong>Push Notification:</strong>{' '}
+                      {pushEnabled
+                        ? pushLeadMinutes === 0
+                          ? 'Sends immediately on publish'
+                          : `Auto-sends ${formatLeadMinutesLabel(pushLeadMinutes)} (${formatCalendarDateTime(
+                              computedPushSendIso
+                            )})${alsoSendNow ? ' + instant announcement now' : ''}`
+                        : 'OFF (no push sent)'}
+                    </p>
+                  </div>
+                </div>
               )}
             </div>
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setConfirmSaveOpen(false)}
-                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleConfirmSave()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-60"
-              >
-                {busy ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    Saving...
-                  </>
-                ) : (
-                  <>
-                    <CalendarCheck className="w-3.5 h-3.5" />
-                    {sendPushAlert ? 'Confirm & Notify Users' : 'Confirm & Save'}
-                  </>
-                )}
-              </button>
+
+            {/* Wizard Footer Navigation */}
+            <div className="px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/50 dark:bg-slate-950/40">
+              {step > 1 ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setStep((s) => (s - 1) as WizardStep);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Back
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={closeWizard}
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              )}
+
+              {step < 4 ? (
+                <button
+                  type="button"
+                  onClick={handleNextStep}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold cursor-pointer"
+                >
+                  Next
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleConfirmPublish()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                >
+                  {busy ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Publishing...
+                    </>
+                  ) : (
+                    <>
+                      <CalendarCheck className="w-3.5 h-3.5" />
+                      {editingSchedule ? 'Confirm & Update' : 'Confirm & Publish'}
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* Confirmation Modal: Delete Calendar Entry */}
+      {/* Explicit Confirmation Modal: Delete Calendar Entry */}
       {deleteTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-sm rounded-2xl bg-white border border-slate-200 p-5 space-y-4 shadow-2xl">
-            <h3 className="text-sm font-bold text-slate-900">Delete Calendar Entry?</h3>
-            <p className="text-xs text-slate-600 leading-relaxed">
+          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-2xl">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Delete Scheduled Test?
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               Remove <strong>{deleteTarget.testTitle}</strong> (
               {formatCalendarDateTime(deleteTarget.scheduledStartIso)}) from the official schedule?
             </p>
             {deleteTarget.googleCalendarEventId && calendarAuth.connected && (
-              <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+              <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={alsoDeleteGoogleEvent}
@@ -1011,7 +1266,7 @@ export function AdminCalendarScheduleTab({
                 type="button"
                 disabled={busy}
                 onClick={() => setDeleteTarget(null)}
-                className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
               >
                 Cancel
               </button>

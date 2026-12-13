@@ -94,7 +94,7 @@ export function resolveGamificationConfig(
     advanceWithoutPassing: siteSettings?.advanceWithoutPassing !== false,
     pointsPerLevel: Math.max(50, Math.min(2000, Number(siteSettings?.pointsPerLevel) || 150)),
     totalTrackLevels: Math.max(5, Math.min(20, Number(siteSettings?.totalTrackLevels) || 10)),
-    pointsToCashEnabled: siteSettings?.pointsToCashEnabled !== false,
+    pointsToCashEnabled: false,
     pointsPerCashUnit: Math.max(
       10,
       Math.min(10000, Math.floor(Number(siteSettings?.pointsPerCashUnit) || 100))

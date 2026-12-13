@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
   Bell,
@@ -9,6 +10,7 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
+import { SOFT_EASE, TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
 import {
   formatNotificationDateTime,
   getCurrentPushSubscriptionStatus,
@@ -48,6 +50,7 @@ export function NotificationBellMenu({
   isAdmin = false,
   notifications,
   onNavigatePath,
+  onNavigateRoute,
 }: NotificationBellMenuProps) {
   const [open, setOpen] = useState(false);
   const [rawItems, setRawItems] = useState<PushNotificationRecord[]>([]);
@@ -116,6 +119,16 @@ export function NotificationBellMenu({
     }).length;
   }, [items, lastReadMs]);
 
+  const [chimeCycle, setChimeCycle] = useState(0);
+  const prevUnreadRef = useRef(0);
+
+  useEffect(() => {
+    if (unreadCount > prevUnreadRef.current) {
+      setChimeCycle((c) => c + 1);
+    }
+    prevUnreadRef.current = unreadCount;
+  }, [unreadCount]);
+
   const handleToggleOpen = () => {
     setOpen((prev) => {
       const next = !prev;
@@ -166,26 +179,51 @@ export function NotificationBellMenu({
 
   return (
     <div className="relative" ref={containerRef}>
-      <button
+      <motion.button
         type="button"
+        whileHover={TACTILE_HOVER}
+        whileTap={TACTILE_TAP}
         onClick={handleToggleOpen}
         aria-label="Notifications"
         aria-expanded={open}
         title="Notifications & Phone Alerts"
         className="relative h-9 w-9 inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-slate-800 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors shrink-0 cursor-pointer"
       >
-        {pushSubscribed ? <BellRing className="w-4 h-4 text-[#EAB308]" /> : <Bell className="w-4 h-4" />}
+        {/* Gentle two-swing pendulum chime on incoming notifications/requests */}
+        <motion.span
+          key={`bell-chime-${chimeCycle}`}
+          style={{ transformOrigin: '50% 15%' }}
+          animate={
+            chimeCycle > 0 || unreadCount > 0
+              ? { rotate: [0, 16, -13, 9, -5, 0] }
+              : { rotate: 0 }
+          }
+          transition={{ duration: 0.85, ease: 'easeInOut' }}
+          className="inline-flex will-change-transform"
+        >
+          {pushSubscribed ? <BellRing className="w-4 h-4 text-[#EAB308]" /> : <Bell className="w-4 h-4" />}
+        </motion.span>
         {unreadCount > 0 && (
-          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white font-mono text-[10px] font-extrabold tabular-nums flex items-center justify-center shadow-xs">
+          <motion.span
+            initial={{ scale: 0.6, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+            className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white font-mono text-[10px] font-extrabold tabular-nums flex items-center justify-center shadow-xs"
+          >
             {unreadCount > 9 ? '9+' : unreadCount}
-          </span>
+          </motion.span>
         )}
-      </button>
+      </motion.button>
 
+      <AnimatePresence>
       {open && (
-        <div
+        <motion.div
           role="dialog"
           aria-label="Notifications Inbox"
+          initial={{ opacity: 0, y: -6, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -4, scale: 0.98 }}
+          transition={{ duration: 0.18, ease: SOFT_EASE }}
           className="absolute right-0 mt-2 w-[340px] sm:w-[380px] max-w-[calc(100vw-2rem)] rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] shadow-2xl overflow-hidden z-50"
         >
           {/* Header */}
@@ -342,8 +380,25 @@ export function NotificationBellMenu({
               })
             )}
           </div>
-        </div>
+
+          {onNavigateRoute && (
+            <div className="px-4 py-2.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onNavigateRoute({ view: 'notifications' });
+                }}
+                className="w-full inline-flex items-center justify-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:text-amber-700 dark:hover:text-[#FACC15] transition-colors cursor-pointer"
+              >
+                <span>View all notifications</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -614,7 +614,7 @@ export default function AdminUpscAiGeneratorModal({
                         : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    <p className="text-[11px] font-mono font-extrabold">gemini-2.5-flash</p>
+                    <p className="text-[11px] font-mono font-extrabold">Gemini 4 Balanced</p>
                     <p className="text-[10px] opacity-80">Fast · 25–100 Q mocks</p>
                   </button>
                   <button
@@ -627,7 +627,7 @@ export default function AdminUpscAiGeneratorModal({
                         : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    <p className="text-[11px] font-mono font-extrabold">gemini-2.5-pro</p>
+                    <p className="text-[11px] font-mono font-extrabold">Gemini 4 Deep</p>
                     <p className="text-[10px] opacity-80">Deep · Hard / Mains</p>
                   </button>
                 </div>

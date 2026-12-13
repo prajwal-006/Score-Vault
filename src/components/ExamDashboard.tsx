@@ -1,6 +1,8 @@
 import type { User } from 'firebase/auth';
 import { DEFAULT_SITE_SETTINGS } from '../data/seedPlatform';
+import type { TestAccessDescriptor } from '../lib/accessControl';
 import type {
+  ActiveUserPass,
   Exam,
   ExamCategory,
   LegalSectionId,
@@ -23,6 +25,8 @@ interface ExamDashboardProps {
   siteSettings?: SiteSettings;
   userAttempts: TestAttempt[];
   userPasses: PassPurchase[];
+  activeUserPasses?: ActiveUserPass[];
+  justUnlockedAt?: number;
   attemptCountsByTest: Record<string, number>;
   user: User | null;
   profile: UserProfile | null;
@@ -32,6 +36,7 @@ interface ExamDashboardProps {
   onStartTest: (test: MockTest) => void;
   onStartBlitz?: (test: MockTest) => void;
   onUnlockPass: (testTitle: string, category?: ExamCategory) => void;
+  onUnlockTest?: (descriptor: TestAccessDescriptor) => void;
   onSignIn: () => void;
   onOpenLegal: (section: LegalSectionId) => void;
   initialTab?: TestType;
@@ -45,6 +50,8 @@ export function ExamDashboard({
   siteSettings = DEFAULT_SITE_SETTINGS,
   userAttempts,
   userPasses,
+  activeUserPasses = [],
+  justUnlockedAt = 0,
   attemptCountsByTest,
   user,
   profile,
@@ -53,6 +60,7 @@ export function ExamDashboard({
   onStartTest,
   onStartBlitz,
   onUnlockPass,
+  onUnlockTest,
   onSignIn,
   onOpenLegal,
 }: ExamDashboardProps) {
@@ -65,6 +73,8 @@ export function ExamDashboard({
         siteSettings={siteSettings}
         userAttempts={userAttempts}
         userPasses={userPasses}
+        activeUserPasses={activeUserPasses}
+        justUnlockedAt={justUnlockedAt}
         attemptCountsByTest={attemptCountsByTest}
         profile={profile}
         isAdmin={isAdmin}
@@ -73,6 +83,7 @@ export function ExamDashboard({
         onStartTest={onStartTest}
         onStartBlitz={onStartBlitz}
         onUnlockPass={onUnlockPass}
+        onUnlockTest={onUnlockTest}
       />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 pb-10">

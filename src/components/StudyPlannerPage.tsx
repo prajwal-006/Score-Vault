@@ -1,30 +1,27 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
-  AlertTriangle,
-  ArrowRight,
-  BrainCircuit,
-  Calculator,
+  Bell,
+  BellOff,
+  BellRing,
+  Calendar,
   CalendarCheck,
-  CheckCircle2,
-  Circle,
-  Loader2,
+  Clock,
+  ExternalLink,
   Lock,
   Pause,
   Play,
-  Plus,
   RotateCcw,
-  Sparkles,
-  Ticket,
+  ShieldCheck,
   Timer,
-  Trash2,
-  TrendingUp,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
-  generateAiStudyCoachPlan,
-  type AiStudyCoachPlan,
+  addUserStudySeconds,
+  formatStudyDuration,
+  loadLocalStudySeconds,
 } from '../lib/platformService';
-import { loadStudyGoal } from '../lib/studyVault';
 import {
   EXAM_CATEGORY_LABELS,
   getActivePassScopes,
@@ -36,814 +33,639 @@ import {
   type UpscTreeNode,
   type UserProfile,
 } from '../types/platform';
-import { GoogleCalendarHubSection } from './GoogleCalendarHubSection';
+import {
+  AnimatedPadlock,
+  FocusVaultModal,
+  playFocusAlarmTone,
+} from './MotionPrimitives';
+
+function buildGoogleCalendarAddUrl(params: {
+  title: string;
+  description?: string;
+  startIso: string;
+  durationMinutes: number;
+}): string {
+  const startMs = new Date(params.startIso).getTime();
+  const safeStart = Number.isFinite(startMs) ? new Date(startMs) : new Date();
+  const safeEnd = new Date(safeStart.getTime() + Math.max(5, params.durationMinutes) * 60_000);
+  const fmt = (d: Date) =>
+    d
+      .toISOString()
+      .replace(/[-:]/g, '')
+      .replace(/\.\d{3}Z$/, 'Z');
+  const query = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: params.title,
+    dates: `${fmt(safeStart)}/${fmt(safeEnd)}`,
+    details: params.description || 'Scheduled ScoreVault Test',
+  });
+  return `https://calendar.google.com/calendar/render?${query.toString()}`;
+}
 
 interface StudyPlannerPageProps {
   user: User | null;
   profile: UserProfile | null;
-  userPasses: PassPurchase[];
+  userPasses?: PassPurchase[];
   userAttempts: TestAttempt[];
-  isAdmin: boolean;
-  scheduledTests: ScheduledTestEvent[];
-  testNodes: UpscTreeNode[];
+  isAdmin?: boolean;
+  scheduledTests?: ScheduledTestEvent[];
+  testNodes?: UpscTreeNode[];
   legacyTests?: MockTest[];
   legacyExams?: Exam[];
-  onStartTestById: (testId: string) => void;
   onEditCalendar?: () => void;
-  onNotify: (msg: string) => void;
-  onOpenFormulaSheet: () => void;
-  onNavigatePasses: () => void;
-  onSignIn: () => void;
+  onStartTestById?: (testId: string) => void;
+  onUpgradePass?: () => void;
+  onNavigatePasses?: () => void;
+  onOpenFormulaSheet?: () => void;
+  onNotify?: (msg: string, tone?: 'success' | 'error') => void;
+  onSignIn?: () => void;
+  onStudySecondsUpdated?: (nextTotalSeconds: number) => void;
 }
 
-interface PlannerTask {
-  id: string;
-  text: string;
-  subject: string;
-  done: boolean;
-}
-
-const TIMER_PRESETS = [
-  { id: 'focus25', label: '25m Focus', seconds: 25 * 60 },
-  { id: 'deep50', label: '50m Deep Prep', seconds: 50 * 60 },
-  { id: 'break5', label: '5m Break', seconds: 5 * 60 },
-] as const;
-
-function playSoftChime() {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(660, ctx.currentTime);
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.6);
-  } catch {
-    // Ignore audio context block
-  }
-}
+const FOCUS_QUICK_MINUTES = [25, 40, 50, 90, 120] as const;
 
 export function StudyPlannerPage({
   user,
   profile,
-  userPasses,
-  userAttempts,
-  isAdmin,
-  scheduledTests,
-  testNodes,
-  legacyTests = [],
-  legacyExams = [],
-  onStartTestById,
+  userPasses = [],
+  isAdmin = false,
+  scheduledTests = [],
   onEditCalendar,
-  onNotify,
-  onOpenFormulaSheet,
+  onStartTestById,
+  onUpgradePass,
   onNavigatePasses,
-  onSignIn,
+  onStudySecondsUpdated,
 }: StudyPlannerPageProps) {
-  const userId = user?.uid;
-  const storageKey = `scorevault_planner_tasks_${userId || 'guest'}`;
-  const aiPlanKey = `scorevault_ai_coach_plan_${userId || 'guest'}`;
+  const handleExplorePasses = onNavigatePasses ?? onUpgradePass;
 
-  const passScopes = useMemo(
+  // Official Test Calendar access (Paid pass holders & admins)
+  const passScope = useMemo(
     () => getActivePassScopes(profile, userPasses),
     [profile, userPasses]
   );
-  const hasCourseAccess = isAdmin || passScopes.hasAnyActive;
-  const hasBankingAccess =
-    isAdmin || passScopes.hasAllAccess || passScopes.categories.includes('banking');
-  const hasUpscOnly =
-    !isAdmin &&
-    !passScopes.hasAllAccess &&
-    passScopes.categories.length === 1 &&
-    passScopes.categories[0] === 'upsc_psc';
+  const canSeeOfficialCalendar = isAdmin || passScope.hasAnyActive;
 
-  const subjectTags = useMemo(() => {
-    if (hasUpscOnly) {
-      return ['Polity', 'Economy', 'History & Geo', 'Environment', 'CSAT', 'Mock Review'];
+  const visibleScheduledTests = useMemo(() => {
+    if (!canSeeOfficialCalendar) return [];
+    const now = Date.now();
+    return scheduledTests
+      .filter((item) => item.isActive)
+      .filter((item) => {
+        if (isAdmin || passScope.hasAllAccess) return true;
+        if (!item.examCategory) return passScope.hasAnyActive;
+        return passScope.categories.includes(item.examCategory);
+      })
+      .sort(
+        (a, b) =>
+          new Date(a.scheduledStartIso).getTime() - new Date(b.scheduledStartIso).getTime()
+      )
+      .filter((item) => {
+        const endMs =
+          new Date(item.scheduledStartIso).getTime() + (item.durationMinutes || 60) * 60_000;
+        return Number.isNaN(endMs) || endMs >= now - 6 * 3600_000;
+      });
+  }, [scheduledTests, canSeeOfficialCalendar, isAdmin, passScope]);
+
+  // Persistent Cumulative Study Time (Profile + localStorage mirror)
+  const [totalStudySeconds, setTotalStudySeconds] = useState<number>(() =>
+    Math.max(profile?.totalStudySeconds || 0, loadLocalStudySeconds(user?.uid))
+  );
+
+  useEffect(() => {
+    setTotalStudySeconds((prev) =>
+      Math.max(prev, profile?.totalStudySeconds || 0, loadLocalStudySeconds(user?.uid))
+    );
+  }, [profile?.totalStudySeconds, user?.uid]);
+
+  const totalStudySecondsRef = useRef(totalStudySeconds);
+  totalStudySecondsRef.current = totalStudySeconds;
+
+  const recordStudySeconds = useCallback(
+    (deltaSeconds: number) => {
+      const clean = Math.max(0, Math.floor(deltaSeconds));
+      if (clean <= 0) return;
+      const optimisticNext = totalStudySecondsRef.current + clean;
+      totalStudySecondsRef.current = optimisticNext;
+      setTotalStudySeconds(optimisticNext);
+      onStudySecondsUpdated?.(optimisticNext);
+      void addUserStudySeconds(user?.uid, clean, totalStudySecondsRef.current - clean).then(
+        (persisted) => {
+          if (persisted > totalStudySecondsRef.current) {
+            totalStudySecondsRef.current = persisted;
+            setTotalStudySeconds(persisted);
+            onStudySecondsUpdated?.(persisted);
+          }
+        }
+      );
+    },
+    [user?.uid, onStudySecondsUpdated]
+  );
+
+  // Focus Timer State (Custom target minutes + alarm + partial session accounting)
+  const [targetMinutes, setTargetMinutes] = useState<number>(50);
+  const [customMinutesInput, setCustomMinutesInput] = useState<string>('50');
+  const [secondsLeft, setSecondsLeft] = useState<number>(50 * 60);
+  const [running, setRunning] = useState<boolean>(false);
+  const [alarmMuted, setAlarmMuted] = useState<boolean>(false);
+  const [alarmRinging, setAlarmRinging] = useState<boolean>(false);
+  const [sessionElapsedSeconds, setSessionElapsedSeconds] = useState<number>(0);
+  const [focusVaultOpen, setFocusVaultOpen] = useState<boolean>(false);
+  const [lastSavedNotice, setLastSavedNotice] = useState<string | null>(null);
+
+  const unflushedInlineSecondsRef = useRef<number>(0);
+  const alarmIntervalRef = useRef<number | null>(null);
+
+  const stopAlarm = useCallback(() => {
+    if (alarmIntervalRef.current !== null) {
+      window.clearInterval(alarmIntervalRef.current);
+      alarmIntervalRef.current = null;
     }
-    return ['Quant', 'Reasoning', 'English', 'General Awareness', 'Mock Review'];
-  }, [hasUpscOnly]);
+    setAlarmRinging(false);
+  }, []);
 
-  const defaultTasks = useMemo<PlannerTask[]>(() => {
-    if (hasUpscOnly) {
-      return [
-        { id: 'u1', text: 'Solve 25 UPSC Prelims Polity & Economy MCQs', subject: 'Polity', done: false },
-        { id: 'u2', text: 'Revise Current Affairs & Environment notes', subject: 'Environment', done: false },
-        { id: 'u3', text: 'Review wrong answers in Revision Notebook', subject: 'Mock Review', done: false },
-      ];
+  const triggerAlarm = useCallback(() => {
+    stopAlarm();
+    setAlarmRinging(true);
+    if (!alarmMuted) {
+      playFocusAlarmTone();
+      let rings = 0;
+      alarmIntervalRef.current = window.setInterval(() => {
+        rings += 1;
+        if (rings >= 20) {
+          stopAlarm();
+          return;
+        }
+        playFocusAlarmTone();
+      }, 1500);
     }
-    return [
-      { id: 't1', text: 'Solve 1 SBI Clerk Quant Topic-Wise Mock', subject: 'Quant', done: false },
-      { id: 't2', text: 'Practice 2 Seating Arrangement & Puzzle sets', subject: 'Reasoning', done: false },
-      { id: 't3', text: 'Review wrong questions in Revision Notebook', subject: 'Mock Review', done: false },
-    ];
-  }, [hasUpscOnly]);
+  }, [alarmMuted, stopAlarm]);
 
-  const [tasks, setTasks] = useState<PlannerTask[]>(() => {
-    try {
-      const raw = localStorage.getItem(storageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw) as PlannerTask[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+  const flushInlineStudiedTime = useCallback(
+    (showToast = false) => {
+      const delta = unflushedInlineSecondsRef.current;
+      if (delta <= 0) return;
+      unflushedInlineSecondsRef.current = 0;
+      recordStudySeconds(delta);
+      if (showToast && delta >= 5) {
+        setLastSavedNotice(`+${formatStudyDuration(delta)} added to your profile study time`);
+        window.setTimeout(() => setLastSavedNotice(null), 4000);
       }
-    } catch {
-      // Fallback
-    }
-    return defaultTasks;
-  });
+    },
+    [recordStudySeconds]
+  );
 
-  const [newTaskText, setNewTaskText] = useState('');
-  const [newTaskSubject, setNewTaskSubject] = useState<string>(subjectTags[0]);
-
-  // AI Study Coach State
-  const studyGoal = useMemo(() => loadStudyGoal(userId), [userId]);
-  const [dailyHours, setDailyHours] = useState<number>(4);
-  const [preferredSlot, setPreferredSlot] = useState<'morning' | 'balanced' | 'evening'>('balanced');
-  const [aiPlan, setAiPlan] = useState<AiStudyCoachPlan | null>(() => {
-    try {
-      const raw = localStorage.getItem(aiPlanKey);
-      if (raw) return JSON.parse(raw) as AiStudyCoachPlan;
-    } catch {
-      // ignore
-    }
-    return null;
-  });
-  const [selectedDayIdx, setSelectedDayIdx] = useState(0);
-  const [generatingPlan, setGeneratingPlan] = useState(false);
-  const [planError, setPlanError] = useState<string | null>(null);
-  const [addedDayNotice, setAddedDayNotice] = useState<string | null>(null);
-
-  // Aggregate real learner attempt performance across all mock tests
-  const performanceDigest = useMemo(() => {
-    const topicMap = new Map<string, { correct: number; total: number }>();
-    let totalAcc = 0;
-
-    for (const att of userAttempts) {
-      totalAcc += Number(att.accuracyPct) || 0;
-      const label = (att.testTitle || att.examName || 'Mock Test').trim();
-      const totalQ =
-        (Number(att.correctCount) || 0) +
-        (Number(att.incorrectCount) || 0) +
-        (Number(att.skippedCount) || 0);
-      if (totalQ > 0) {
-        const cur = topicMap.get(label) || { correct: 0, total: 0 };
-        cur.correct += Number(att.correctCount) || 0;
-        cur.total += totalQ;
-        topicMap.set(label, cur);
-      }
-    }
-
-    const topicStats = Array.from(topicMap.entries())
-      .map(([topic, data]) => ({
-        topic,
-        correct: data.correct,
-        total: data.total,
-        accuracyPct: data.total > 0 ? Math.round((data.correct / data.total) * 100) : 0,
-      }))
-      .sort((a, b) => a.accuracyPct - b.accuracyPct);
-
-    const recentTests = userAttempts.slice(0, 8).map((a) => ({
-      title: a.testTitle,
-      score: a.score,
-      maxScore: a.maxScore,
-      accuracyPct: a.accuracyPct,
-      durationSeconds: a.durationSeconds,
-    }));
-
-    return {
-      totalAttempts: userAttempts.length,
-      avgAccuracyPct:
-        userAttempts.length > 0 ? Math.round(totalAcc / userAttempts.length) : 0,
-      recentTests,
-      topicStats,
+  // Flush studied time on tab close / unmount so nothing is ever lost
+  useEffect(() => {
+    const onBeforeUnload = () => flushInlineStudiedTime(false);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      flushInlineStudiedTime(false);
+      stopAlarm();
     };
-  }, [userAttempts]);
+  }, [flushInlineStudiedTime, stopAlarm]);
 
-  // Pomodoro Timer State
-  const [presetId, setPresetId] = useState<(typeof TIMER_PRESETS)[number]['id']>('focus25');
-  const [secondsLeft, setSecondsLeft] = useState<number>(25 * 60);
-  const [running, setRunning] = useState(false);
-  const [completedSessions, setCompletedSessions] = useState(0);
-
+  // Inline countdown ticker
   useEffect(() => {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(tasks));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [storageKey, tasks]);
-
-  useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => {
+    if (!running || focusVaultOpen) return;
+    const id = window.setInterval(() => {
+      unflushedInlineSecondsRef.current += 1;
+      setSessionElapsedSeconds((prev) => prev + 1);
       setSecondsLeft((prev) => {
         if (prev <= 1) {
           setRunning(false);
-          setCompletedSessions((s) => s + 1);
-          playSoftChime();
+          flushInlineStudiedTime(true);
+          triggerAlarm();
           return 0;
         }
         return prev - 1;
       });
     }, 1000);
-    return () => window.clearInterval(timer);
-  }, [running]);
+    return () => window.clearInterval(id);
+  }, [running, focusVaultOpen, flushInlineStudiedTime, triggerAlarm]);
 
-  const handleGenerateAiPlan = async () => {
-    if (!user) {
-      onSignIn();
+  const applyCustomMinutes = (mins: number) => {
+    const clamped = Math.max(1, Math.min(300, Math.round(mins)));
+    // Save whatever time the user already studied before changing target!
+    flushInlineStudiedTime(true);
+    stopAlarm();
+    setRunning(false);
+    setTargetMinutes(clamped);
+    setCustomMinutesInput(String(clamped));
+    setSecondsLeft(clamped * 60);
+    setSessionElapsedSeconds(0);
+  };
+
+  const handleRestartTimer = () => {
+    // Example: User set 50 mins, studied 40 mins, and clicked Restart -> 40 mins are added to profile!
+    flushInlineStudiedTime(true);
+    stopAlarm();
+    setSecondsLeft(targetMinutes * 60);
+    setSessionElapsedSeconds(0);
+    setRunning(true);
+  };
+
+  const handleTogglePlayPause = () => {
+    stopAlarm();
+    if (secondsLeft === 0) {
+      setSecondsLeft(targetMinutes * 60);
+      setSessionElapsedSeconds(0);
+      setRunning(true);
       return;
     }
-    setGeneratingPlan(true);
-    setPlanError(null);
-
-    try {
-      const enrolledNames = passScopes.categories.map((c) => EXAM_CATEGORY_LABELS[c]).join(' & ');
-      const resp = await generateAiStudyCoachPlan({
-        mode: 'full_plan',
-        dailyStudyHours: dailyHours,
-        targetExamName: studyGoal.targetExamName || enrolledNames || 'Banking Exam',
-        targetExamDate: studyGoal.targetExamDateIso || 'Upcoming Exam',
-        preferredSlot,
-        attemptSummary: performanceDigest,
-      });
-      setAiPlan(resp.plan);
-      setSelectedDayIdx(0);
-      try {
-        localStorage.setItem(aiPlanKey, JSON.stringify(resp.plan));
-      } catch {
-        // ignore quota
-      }
-    } catch (err) {
-      setPlanError(err instanceof Error ? err.message : 'Could not build AI study timetable.');
-    } finally {
-      setGeneratingPlan(false);
+    if (running) {
+      flushInlineStudiedTime(true);
+      setRunning(false);
+    } else {
+      setRunning(true);
     }
   };
 
-  const handleSyncDayToChecklist = (dayIdx: number) => {
-    if (!aiPlan || !aiPlan.weeklyTimetable[dayIdx]) return;
-    const dayObj = aiPlan.weeklyTimetable[dayIdx];
-    const newItems: PlannerTask[] = dayObj.blocks.map((b, idx) => ({
-      id: `ai_${Date.now()}_${idx}`,
-      text: `[${b.timeSlot}] ${b.task}`,
-      subject: b.subject.slice(0, 24),
-      done: false,
-    }));
-    setTasks((prev) => [...newItems, ...prev]);
-    setAddedDayNotice(`Added ${newItems.length} blocks from ${dayObj.day} to Today's Checklist!`);
-    window.setTimeout(() => setAddedDayNotice(null), 3000);
+  const handleOpenFocusVault = () => {
+    flushInlineStudiedTime(false);
+    stopAlarm();
+    setRunning(false);
+    setFocusVaultOpen(true);
   };
 
-  const currentPreset = TIMER_PRESETS.find((p) => p.id === presetId) ?? TIMER_PRESETS[0];
-  const timerProgressPct = Math.round(
-    ((currentPreset.seconds - secondsLeft) / currentPreset.seconds) * 100
+  const displayMins = Math.floor(secondsLeft / 60);
+  const displaySecs = secondsLeft % 60;
+  const totalTargetSeconds = Math.max(60, targetMinutes * 60);
+  const progressPct = Math.min(
+    100,
+    Math.max(0, Math.round(((totalTargetSeconds - secondsLeft) / totalTargetSeconds) * 100))
   );
 
-  const selectPreset = (id: (typeof TIMER_PRESETS)[number]['id']) => {
-    const preset = TIMER_PRESETS.find((p) => p.id === id) ?? TIMER_PRESETS[0];
-    setPresetId(preset.id);
-    setSecondsLeft(preset.seconds);
-    setRunning(false);
-  };
-
-  const handleAddTask = (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = newTaskText.trim();
-    if (!clean) return;
-    setTasks((prev) => [
-      { id: `task_${Date.now()}`, text: clean, subject: newTaskSubject, done: false },
-      ...prev,
-    ]);
-    setNewTaskText('');
-  };
-
-  const toggleTask = (id: string) => {
-    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
-  };
-
-  const removeTask = (id: string) => {
-    setTasks((prev) => prev.filter((t) => t.id !== id));
-  };
-
-  const doneCount = tasks.filter((t) => t.done).length;
-  const taskPct = tasks.length > 0 ? Math.round((doneCount / tasks.length) * 100) : 0;
-  const mins = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
-  const secs = String(secondsLeft % 60).padStart(2, '0');
-
-  const activeTimetableDay = aiPlan?.weeklyTimetable?.[selectedDayIdx] ?? null;
+  const liveTotalStudyLabel = formatStudyDuration(
+    totalStudySeconds + unflushedInlineSecondsRef.current
+  );
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-8">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8] mb-1">
-            <Sparkles className="w-4 h-4" />
-            Gemini AI Study Intelligence &amp; Focus Studio
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      {/* Page Header with Live Cumulative Study Time */}
+      <section className="rounded-3xl bg-[#0F172A] text-white p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg">
+        <div className="space-y-1.5">
+          <p className="text-xs font-extrabold uppercase tracking-wider text-[#FACC15] inline-flex items-center gap-1.5">
+            <CalendarCheck className="w-3.5 h-3.5" />
+            <span>Test Calendar &amp; Focus Mode</span>
           </p>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">
-            AI Study Coach &amp; Personalized Timetable
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+            Focus Timer &amp; Official Exam Dates
           </h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Gemini analyzes your mock test strengths and weaknesses to craft a realistic 7-day
-            timetable strictly tailored to your enrolled course.
+          <p className="text-xs sm:text-sm text-slate-300">
+            Set your target study duration with an alarm. Every minute you study is permanently
+            added to your profile.
           </p>
         </div>
-      </div>
 
-      {/* SECTION 0: OFFICIAL TEST CALENDAR (STRICTLY FILTERED TO PAID EXAMS) */}
-      <GoogleCalendarHubSection
-        scheduledTests={scheduledTests}
-        userId={user?.uid}
-        userEmail={user?.email}
-        profile={profile}
-        userPasses={userPasses}
-        isAdmin={isAdmin}
-        upscNodes={testNodes}
-        legacyTests={legacyTests}
-        legacyExams={legacyExams}
-        onStartTestById={onStartTestById}
-        onEditCalendar={onEditCalendar}
-        onNavigatePasses={onNavigatePasses}
-        onSignIn={onSignIn}
-        onNotify={onNotify}
-      />
-
-      {/* SECTION 1: PERSONALIZED AI WEAKNESS/STRENGTH COACH & 7-DAY TIMETABLE */}
-      <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-        <div className="px-6 py-4 bg-slate-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm sm:text-base font-bold inline-flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-blue-300" />
-              AI Weakness &amp; Strength Timetable Builder
-            </h2>
-            <p className="text-xs text-slate-300 mt-0.5">
-              Reads your {performanceDigest.totalAttempts} completed mock attempt
-              {performanceDigest.totalAttempts === 1 ? '' : 's'} (Avg Accuracy:{' '}
-              {performanceDigest.avgAccuracyPct}%) and adapts your weekly schedule automatically.
-            </p>
-          </div>
-          {hasCourseAccess && (
-            <button
-              type="button"
-              disabled={generatingPlan}
-              onClick={() => void handleGenerateAiPlan()}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#2563EB] disabled:opacity-60 rounded-lg transition-colors cursor-pointer shrink-0"
-            >
-              {generatingPlan ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Analyzing Performance...
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-3.5 h-3.5" />
-                  {aiPlan ? 'Regenerate AI Timetable' : 'Generate My AI Timetable'}
-                </>
-              )}
-            </button>
-          )}
-        </div>
-
-        <div className="p-6 space-y-6">
-          {!user || !hasCourseAccess ? (
-            <div className="py-6 text-center space-y-4">
-              <div className="w-11 h-11 rounded-xl bg-blue-50 text-[#1D4ED8] flex items-center justify-center mx-auto">
-                <Lock className="w-5 h-5" />
-              </div>
-              <div className="space-y-1 max-w-md mx-auto">
-                <h3 className="text-base font-bold text-slate-900">
-                  Enroll in a Course Pass to Unlock AI Study Coach
-                </h3>
-                <p className="text-xs text-slate-600">
-                  Get AI-diagnosed strengths, weak-topic root causes, and a custom 7-day timetable
-                  built from your real mock test attempts.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={user ? onNavigatePasses : onSignIn}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
-              >
-                <Ticket className="w-3.5 h-3.5" />
-                {user ? 'View Course Passes' : 'Register / Login'}
-              </button>
-            </div>
-          ) : (
-            <>
-              {/* Controls Row */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-slate-50 border border-slate-200 rounded-xl p-4">
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-bold text-slate-700 flex items-center justify-between">
-                    <span>Daily Study Hours</span>
-                    <span className="font-mono text-[#1D4ED8]">{dailyHours} hrs / day</span>
-                  </label>
-                  <input
-                    type="range"
-                    min={1}
-                    max={12}
-                    value={dailyHours}
-                    onChange={(e) => setDailyHours(Number(e.target.value))}
-                    className="w-full accent-[#1D4ED8]"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-bold text-slate-700">Study Rhythm</label>
-                  <select
-                    value={preferredSlot}
-                    onChange={(e) =>
-                      setPreferredSlot(e.target.value as 'morning' | 'balanced' | 'evening')
-                    }
-                    className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
-                  >
-                    <option value="morning">Early Morning Focus</option>
-                    <option value="balanced">Balanced Full-Day</option>
-                    <option value="evening">Evening / Working Aspirant</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <span className="text-[11px] font-bold text-slate-700">Live Data Signal</span>
-                  <p className="text-xs text-slate-600">
-                    {performanceDigest.topicStats.length > 0
-                      ? `Tracking ${performanceDigest.topicStats.length} topics from your tests`
-                      : 'Ready for Week-1 diagnostic blueprint'}
-                  </p>
-                </div>
-              </div>
-
-              {planError && (
-                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-[#DC2626] font-medium">
-                  {planError}
-                </div>
-              )}
-
-              {aiPlan ? (
-                <div className="space-y-6">
-                  {/* Readiness Summary */}
-                  <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 text-sm text-slate-800 leading-relaxed">
-                    <span className="font-bold text-[#1D4ED8] mr-1.5">AI Assessment:</span>
-                    {aiPlan.readinessSummary}
-                  </div>
-
-                  {/* Strengths vs Weaknesses Grid */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="border border-emerald-200 bg-emerald-50/40 rounded-xl p-4 space-y-3">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#059669] inline-flex items-center gap-1.5">
-                        <TrendingUp className="w-4 h-4" />
-                        Your Core Strengths
-                      </h3>
-                      {aiPlan.strengths.length === 0 ? (
-                        <p className="text-xs text-slate-600">
-                          Take your first mock test to highlight high-scoring topics!
-                        </p>
-                      ) : (
-                        <div className="space-y-2.5">
-                          {aiPlan.strengths.map((s, idx) => (
-                            <div
-                              key={idx}
-                              className="bg-white border border-emerald-100 rounded-lg p-3 space-y-1"
-                            >
-                              <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-900">
-                                <span>{s.topic}</span>
-                                <span className="font-mono text-[#059669]">{s.accuracyPct}%</span>
-                              </div>
-                              <p className="text-[11px] text-slate-600">{s.insight}</p>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="border border-amber-200 bg-amber-50/40 rounded-xl p-4 space-y-3">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#B45309] inline-flex items-center gap-1.5">
-                        <AlertTriangle className="w-4 h-4" />
-                        Priority Weaknesses to Fix
-                      </h3>
-                      <div className="space-y-2.5">
-                        {aiPlan.weaknesses.map((w, idx) => (
-                          <div
-                            key={idx}
-                            className="bg-white border border-amber-100 rounded-lg p-3 space-y-1.5"
-                          >
-                            <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-900">
-                              <span>{w.topic}</span>
-                              <span className="font-mono text-[#DC2626]">{w.accuracyPct}%</span>
-                            </div>
-                            <p className="text-[11px] text-slate-600">
-                              <strong className="text-slate-800">Why:</strong> {w.rootCause}
-                            </p>
-                            <p className="text-[11px] text-slate-700">
-                              <strong className="text-[#1D4ED8]">Fix:</strong> {w.actionStep}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Interactive 7-Day Personalized Timetable */}
-                  {aiPlan.weeklyTimetable.length > 0 && (
-                    <div className="space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="text-sm font-bold text-slate-900">
-                          Your 7-Day Personalized Study Timetable
-                        </h3>
-                        <button
-                          type="button"
-                          onClick={() => handleSyncDayToChecklist(selectedDayIdx)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          Sync {activeTimetableDay?.day} to Today&apos;s Checklist
-                        </button>
-                      </div>
-
-                      {addedDayNotice && (
-                        <p className="text-xs font-semibold text-[#059669]">{addedDayNotice}</p>
-                      )}
-
-                      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                        {aiPlan.weeklyTimetable.map((d, idx) => (
-                          <button
-                            key={d.day}
-                            type="button"
-                            onClick={() => setSelectedDayIdx(idx)}
-                            className={`px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                              selectedDayIdx === idx
-                                ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
-                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                            }`}
-                          >
-                            {d.day}
-                          </button>
-                        ))}
-                      </div>
-
-                      {activeTimetableDay && (
-                        <div className="border border-slate-200 rounded-xl p-4 space-y-3 bg-slate-50/40">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-slate-900">
-                              {activeTimetableDay.day} — {activeTimetableDay.focusTheme}
-                            </span>
-                            <span className="text-[11px] font-mono text-slate-500">
-                              {activeTimetableDay.blocks.length} Study Blocks
-                            </span>
-                          </div>
-
-                          <div className="space-y-2">
-                            {activeTimetableDay.blocks.map((block, bIdx) => (
-                              <div
-                                key={bIdx}
-                                className="bg-white border border-slate-200 rounded-lg px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                              >
-                                <div className="space-y-0.5">
-                                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                                    <span className="font-mono font-bold text-[#1D4ED8]">
-                                      {block.timeSlot}
-                                    </span>
-                                    <span className="text-slate-300">·</span>
-                                    <span className="font-semibold text-slate-800">
-                                      {block.subject}
-                                    </span>
-                                  </div>
-                                  <p className="text-xs text-slate-700">{block.task}</p>
-                                </div>
-                                <span
-                                  className={`px-2 py-0.5 text-[10px] font-bold uppercase rounded border self-start sm:self-auto shrink-0 ${
-                                    block.priority === 'high'
-                                      ? 'bg-red-50 text-[#DC2626] border-red-200'
-                                      : block.priority === 'revision'
-                                      ? 'bg-amber-50 text-[#B45309] border-amber-200'
-                                      : 'bg-emerald-50 text-[#059669] border-emerald-200'
-                                  }`}
-                                >
-                                  {block.priority}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Smart Exam Strategy Tips */}
-                  {aiPlan.smartTips.length > 0 && (
-                    <div className="pt-3 border-t border-slate-100 space-y-2">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                        Smart AI Efficiency Tips
-                      </h4>
-                      <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {aiPlan.smartTips.map((tip, i) => (
-                          <li
-                            key={i}
-                            className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-3"
-                          >
-                            {tip}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="py-4 text-center text-xs text-slate-500">
-                  Click <strong>&ldquo;Generate My AI Timetable&rdquo;</strong> above to analyze your
-                  weaknesses, strengths, and get a custom 7-day study schedule!
-                </div>
-              )}
-            </>
-          )}
+        <div className="rounded-2xl bg-slate-900/90 border border-slate-700/80 px-5 py-3.5 shrink-0 text-left sm:text-right">
+          <p className="text-[11px] font-semibold text-slate-400">Your Total Study Time</p>
+          <p className="font-mono text-2xl font-black text-[#FACC15] tabular-nums mt-0.5">
+            {liveTotalStudyLabel}
+          </p>
+          <p className="text-[11px] text-slate-400 mt-0.5">
+            {profile?.username ? `@${profile.username}` : profile?.displayName || 'Saved to account'}
+          </p>
         </div>
       </section>
 
-      {/* SECTION 2: POMODORO FOCUS TIMER & TODAY'S CHECKLIST */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Pomodoro Focus Timer Card */}
-        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-2 text-sm font-bold text-slate-900">
-              <Timer className="w-4 h-4 text-[#1D4ED8]" />
-              Focus Timer
-            </span>
-            <span className="text-xs font-mono text-slate-500">
-              {completedSessions} {completedSessions === 1 ? 'session' : 'sessions'} today
-            </span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-lg">
-            {TIMER_PRESETS.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => selectPreset(p.id)}
-                className={`py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                  presetId === p.id
-                    ? 'bg-white text-[#1D4ED8] shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="py-6 text-center space-y-3">
-            <p className="font-mono text-5xl sm:text-6xl font-bold tracking-tight text-slate-900 tabular-nums">
-              {mins}:{secs}
+      {/* FOCUS MODE TIMER CARD (Clean Timer + Custom Target + Alarm Only — No AI Timetable) */}
+      <section className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 space-y-6 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <h2 className="text-lg font-extrabold text-[#0F172A] dark:text-white inline-flex items-center gap-2">
+              <Timer className="w-5 h-5 text-amber-600 dark:text-[#FACC15]" />
+              <span>Focus Mode Timer</span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Set any study target (1–300 min). Restarting mid-session automatically saves your
+              completed minutes.
             </p>
-            <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => playFocusAlarmTone()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <BellRing className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
+              Test Alarm
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAlarmMuted((m) => {
+                  const next = !m;
+                  if (next) stopAlarm();
+                  return next;
+                });
+              }}
+              aria-label={alarmMuted ? 'Unmute alarm' : 'Mute alarm'}
+              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              {alarmMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Ringing Alarm Banner */}
+        {alarmRinging && (
+          <div className="rounded-2xl bg-[#FEF9C3] dark:bg-amber-500/20 border-2 border-[#EAB308] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-sm font-extrabold text-[#0F172A] dark:text-[#FACC15]">
+              <BellRing className="w-5 h-5 animate-bounce" />
+              <span>Focus Session Complete! Time&apos;s up.</span>
+            </div>
+            <button
+              type="button"
+              onClick={stopAlarm}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F172A] text-[#FACC15] text-xs font-extrabold cursor-pointer"
+            >
+              <BellOff className="w-3.5 h-3.5" />
+              Stop Alarm
+            </button>
+          </div>
+        )}
+
+        {lastSavedNotice && (
+          <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-4 py-2.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+            {lastSavedNotice}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+          {/* Countdown Dial */}
+          <div className="lg:col-span-6 flex flex-col items-center justify-center rounded-2xl bg-[#FAF8F5] dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-4">
+            <p className="font-mono text-6xl sm:text-7xl font-black tracking-tight text-[#0F172A] dark:text-white tabular-nums">
+              {String(displayMins).padStart(2, '0')}:{String(displaySecs).padStart(2, '0')}
+            </p>
+            <div className="w-full max-w-xs h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
               <div
-                className="h-full bg-[#1D4ED8] transition-all duration-500"
-                style={{ width: `${Math.min(100, Math.max(0, timerProgressPct))}%` }}
+                className="h-full bg-[#EAB308] transition-all duration-300"
+                style={{ width: `${progressPct}%` }}
               />
             </div>
-          </div>
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {running
+                ? `Focusing · ${formatStudyDuration(sessionElapsedSeconds)} studied in this session`
+                : sessionElapsedSeconds > 0
+                ? `Paused · ${formatStudyDuration(sessionElapsedSeconds)} saved so far`
+                : `Target set to ${targetMinutes} minutes`}
+            </p>
 
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setRunning((r) => !r)}
-              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
-            >
-              {running ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
-              {running ? 'Pause' : secondsLeft === 0 ? 'Restart' : 'Start Focus'}
-            </button>
-            <button
-              type="button"
-              onClick={() => selectPreset(presetId)}
-              title="Reset timer"
-              className="p-2.5 text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4" />
-            </button>
-          </div>
-
-          {hasBankingAccess && (
-            <div className="pt-4 border-t border-slate-100">
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
               <button
                 type="button"
-                onClick={onOpenFormulaSheet}
-                className="w-full p-2.5 text-center bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 hover:text-[#1D4ED8] inline-flex items-center justify-center gap-2 cursor-pointer"
+                onClick={handleTogglePlayPause}
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] font-extrabold text-sm cursor-pointer shadow-xs"
               >
-                <Calculator className="w-4 h-4" />
-                Open Quant &amp; Reasoning Formula Sheet
+                {running ? (
+                  <>
+                    <Pause className="w-4 h-4" />
+                    Pause
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-4 h-4 fill-current" />
+                    {secondsLeft === 0 ? 'Start Again' : sessionElapsedSeconds > 0 ? 'Resume' : 'Start Timer'}
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleRestartTimer}
+                title="Restart timer — all minutes studied so far are automatically added to your profile"
+                className="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                Restart
               </button>
             </div>
+          </div>
+
+          {/* Custom Time Target Controls + Enter Full-Screen Focus Vault */}
+          <div className="lg:col-span-6 space-y-5">
+            <div className="space-y-2.5">
+              <label
+                htmlFor="focus-target-minutes"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300"
+              >
+                Custom Time Target (Minutes)
+              </label>
+              <div className="flex items-center gap-2.5">
+                <input
+                  id="focus-target-minutes"
+                  type="number"
+                  min={1}
+                  max={300}
+                  value={customMinutesInput}
+                  onChange={(e) => setCustomMinutesInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      const val = Number(customMinutesInput);
+                      if (Number.isFinite(val) && val >= 1) applyCustomMinutes(val);
+                    }
+                  }}
+                  placeholder="50"
+                  className="w-28 h-11 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-base font-bold text-[#0F172A] dark:text-white focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const val = Number(customMinutesInput);
+                    if (Number.isFinite(val) && val >= 1) applyCustomMinutes(val);
+                  }}
+                  className="h-11 px-4 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-white dark:text-[#0F172A] text-xs font-extrabold cursor-pointer"
+                >
+                  Apply Target
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {FOCUS_QUICK_MINUTES.map((mins) => {
+                  const active = targetMinutes === mins;
+                  return (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => applyCustomMinutes(mins)}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A] dark:border-[#FACC15]'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-400'
+                      }`}
+                    >
+                      {mins} min
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-3">
+              <button
+                type="button"
+                onClick={handleOpenFocusVault}
+                className="w-full inline-flex items-center justify-center gap-2.5 h-12 rounded-xl bg-[#0B1412] hover:bg-[#13221F] text-[#94C9AF] border border-[#6E9C87]/40 font-extrabold text-sm transition-colors cursor-pointer shadow-sm"
+              >
+                <AnimatedPadlock state="locked" size={16} />
+                <span>Enter Full-Screen Focus Vault</span>
+              </button>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                Tip: If you set 50 minutes, study 40 minutes, and restart, those 40 minutes are
+                instantly added to your permanent profile study time.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* OFFICIAL TEST CALENDAR (Upcoming Scheduled Tests) */}
+      <section className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-7 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-extrabold text-[#0F172A] dark:text-white inline-flex items-center gap-2">
+              <Calendar className="w-5 h-5 text-amber-600 dark:text-[#FACC15]" />
+              <span>Official Test Calendar</span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Scheduled live test dates published by ScoreVault faculty.
+            </p>
+          </div>
+          {onEditCalendar && (
+            <button
+              type="button"
+              onClick={onEditCalendar}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F172A] text-[#FACC15] text-xs font-bold hover:bg-slate-800 cursor-pointer"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Manage Calendar
+            </button>
           )}
         </div>
 
-        {/* Daily Study Checklist */}
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900 inline-flex items-center gap-1.5">
-                <CalendarCheck className="w-4 h-4 text-[#1D4ED8]" />
-                Today&apos;s Study Checklist
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {doneCount} of {tasks.length} targets completed ({taskPct}%)
-              </p>
+        {!canSeeOfficialCalendar ? (
+          <div className="rounded-2xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/25 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <Lock className="w-5 h-5 text-amber-700 dark:text-[#FACC15] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-[#0F172A] dark:text-white">
+                  Official Test Schedule is for Active Pass Holders
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Activate an exam pass to view official mock test dates and automatic reminders.
+                </p>
+              </div>
             </div>
-            <div className="w-28 h-2 bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-[#059669] transition-all duration-300"
-                style={{ width: `${taskPct}%` }}
-              />
-            </div>
-          </div>
-
-          <form onSubmit={handleAddTask} className="flex flex-col sm:flex-row gap-2">
-            <input
-              type="text"
-              value={newTaskText}
-              onChange={(e) => setNewTaskText(e.target.value)}
-              placeholder="Add a study target..."
-              className="flex-1 px-3.5 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:bg-white focus:border-[#1D4ED8]"
-            />
-            <select
-              value={newTaskSubject}
-              onChange={(e) => setNewTaskSubject(e.target.value)}
-              className="px-3 py-2 text-xs font-semibold bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
-            >
-              {subjectTags.map((tag) => (
-                <option key={tag} value={tag}>
-                  {tag}
-                </option>
-              ))}
-            </select>
-            <button
-              type="submit"
-              disabled={!newTaskText.trim()}
-              className="inline-flex items-center justify-center gap-1 px-3.5 py-2 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 rounded-lg cursor-pointer shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Add
-            </button>
-          </form>
-
-          <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-            {tasks.length === 0 ? (
-              <p className="p-6 text-center text-xs text-slate-500">
-                No study tasks yet. Sync a day from your AI Timetable or add a goal above!
-              </p>
-            ) : (
-              tasks.map((task) => (
-                <div
-                  key={task.id}
-                  className={`px-4 py-3 flex items-center justify-between gap-3 ${
-                    task.done ? 'bg-slate-50/70' : 'bg-white'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => toggleTask(task.id)}
-                    className="flex items-center gap-3 text-left min-w-0 flex-1 cursor-pointer"
-                  >
-                    {task.done ? (
-                      <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0" />
-                    ) : (
-                      <Circle className="w-4 h-4 text-slate-300 shrink-0" />
-                    )}
-                    <span
-                      className={`text-xs sm:text-sm truncate ${
-                        task.done ? 'line-through text-slate-400' : 'text-slate-800 font-medium'
-                      }`}
-                    >
-                      {task.text}
-                    </span>
-                  </button>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="px-2 py-0.5 text-[10px] font-semibold bg-slate-100 text-slate-600 rounded-md">
-                      {task.subject}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => removeTask(task.id)}
-                      aria-label="Delete task"
-                      className="p-1 text-slate-400 hover:text-[#DC2626] rounded cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))
+            {handleExplorePasses && (
+              <button
+                type="button"
+                onClick={handleExplorePasses}
+                className="px-4 py-2.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer shrink-0"
+              >
+                Explore Passes
+              </button>
             )}
           </div>
-        </div>
-      </div>
+        ) : visibleScheduledTests.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+            No upcoming scheduled tests right now. New test dates added by admins will appear here
+            automatically.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+            {visibleScheduledTests.map((item) => {
+              const dt = new Date(item.scheduledStartIso);
+              const dateLabel = Number.isNaN(dt.getTime())
+                ? item.scheduledStartIso
+                : dt.toLocaleString('en-IN', {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+              const gcalUrl =
+                item.googleCalendarLink ||
+                buildGoogleCalendarAddUrl({
+                  title: `${item.examLabel}: ${item.testTitle}`,
+                  description: item.description || 'Scheduled ScoreVault Test',
+                  startIso: item.scheduledStartIso,
+                  durationMinutes: item.durationMinutes || 60,
+                });
+              return (
+                <div
+                  key={item.id}
+                  className="p-4 sm:p-5 bg-white dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                      <span className="text-amber-700 dark:text-[#FACC15]">
+                        {item.examCategory
+                          ? EXAM_CATEGORY_LABELS[item.examCategory]
+                          : item.examLabel}
+                      </span>
+                      <span className="text-slate-400">·</span>
+                      <span className="inline-flex items-center gap-1 font-mono text-slate-600 dark:text-slate-300">
+                        <Clock className="w-3 h-3" />
+                        {dateLabel}
+                      </span>
+                      {item.pushEnabled && (
+                        <>
+                          <span className="text-slate-400">·</span>
+                          <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                            <Bell className="w-3 h-3" />
+                            Reminder On
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <h3 className="text-sm sm:text-base font-bold text-[#0F172A] dark:text-white">
+                      {item.testTitle}
+                    </h3>
+                    {item.description && (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {item.description}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={gcalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Calendar
+                    </a>
+                    {item.testId && onStartTestById && (
+                      <button
+                        type="button"
+                        onClick={() => onStartTestById(item.testId)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        Open Test
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Full-Screen Focus Vault Modal */}
+      <FocusVaultModal
+        open={focusVaultOpen}
+        initialSeconds={secondsLeft > 0 ? secondsLeft : targetMinutes * 60}
+        totalProfileStudyLabel={liveTotalStudyLabel}
+        onClose={() => setFocusVaultOpen(false)}
+        onRecordStudySeconds={recordStudySeconds}
+      />
     </div>
   );
 }

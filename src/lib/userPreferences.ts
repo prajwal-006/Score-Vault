@@ -92,3 +92,17 @@ export function applyThemeToDocument(theme: ThemePreference): 'light' | 'dark' {
   }
   return effective;
 }
+
+const FONT_SCALE_ROOT_PX: Record<FontScalePreference, string> = {
+  sm: '14px',
+  md: '16px',
+  lg: '18.5px',
+};
+
+export function applyFontScaleToDocument(fontScale: FontScalePreference): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.dataset.fontScale = fontScale;
+  root.style.fontSize = FONT_SCALE_ROOT_PX[fontScale] || '16px';
+}
+

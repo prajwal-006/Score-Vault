@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUp,
   Award,
-  Banknote,
   BookOpen,
   Building2,
   CheckCircle2,
@@ -46,13 +45,19 @@ import {
 } from '../lib/examTree';
 import {
   computeGamificationProfile,
-  computePointsCashSummary,
   estimateTestRewardXp,
 } from '../lib/gamification';
+import {
+  hasTestAccess,
+  normalizeCategoryTag,
+  type TestAccessDescriptor,
+} from '../lib/accessControl';
+import { AnimatedPadlock, UnlockSheenOverlay } from './MotionPrimitives';
 import {
   EXAM_CATEGORY_LABELS,
   hasPassAccessForCategory,
   resolveExamCategory,
+  type ActiveUserPass,
   type Exam,
   type ExamCategory,
   type MockTest,
@@ -71,6 +76,8 @@ interface ExamQuestTreeProps {
   siteSettings: SiteSettings;
   userAttempts: TestAttempt[];
   userPasses: PassPurchase[];
+  activeUserPasses?: ActiveUserPass[];
+  justUnlockedAt?: number;
   attemptCountsByTest: Record<string, number>;
   profile: UserProfile | null;
   isAdmin: boolean;
@@ -80,6 +87,7 @@ interface ExamQuestTreeProps {
   onStartTest: (test: MockTest) => void;
   onStartBlitz?: (test: MockTest) => void;
   onUnlockPass?: (testTitle: string, category?: ExamCategory) => void;
+  onUnlockTest?: (descriptor: TestAccessDescriptor) => void;
   onSeedQuestTree?: () => void;
 }
 
@@ -335,6 +343,8 @@ export function ExamQuestTree({
   siteSettings,
   userAttempts,
   userPasses,
+  activeUserPasses = [],
+  justUnlockedAt = 0,
   attemptCountsByTest,
   profile,
   isAdmin,
@@ -343,8 +353,10 @@ export function ExamQuestTree({
   onStartTest,
   onStartBlitz,
   onUnlockPass,
+  onUnlockTest,
   onSeedQuestTree,
 }: ExamQuestTreeProps) {
+  const [rattlingTestId, setRattlingTestId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('tree');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
@@ -371,17 +383,6 @@ export function ExamQuestTree({
   const gameProfile = useMemo(
     () => computeGamificationProfile(userAttempts, siteSettings),
     [userAttempts, siteSettings]
-  );
-
-  const pointsCash = useMemo(
-    () =>
-      computePointsCashSummary(
-        gameProfile.totalXp,
-        profile?.pointsRedeemed ?? 0,
-        profile?.pointsCashEarnedInr ?? 0,
-        siteSettings
-      ),
-    [gameProfile.totalXp, profile?.pointsRedeemed, profile?.pointsCashEarnedInr, siteSettings]
   );
 
   const bestAccuracyByTest = useMemo(() => {
@@ -1158,16 +1159,6 @@ export function ExamQuestTree({
                     {gameProfile.totalXp} pts
                   </p>
                 </div>
-                {pointsCash.enabled && (
-                  <div className="rounded-xl bg-emerald-950/70 border border-emerald-500/40 px-3 py-1.5 text-center">
-                    <p className="text-[9px] font-mono text-emerald-300 uppercase">
-                      {pointsCash.pointsPerCashUnit}pts = ₹{pointsCash.rupeesPerCashUnit}
-                    </p>
-                    <p className="font-mono font-extrabold text-emerald-400 tabular-nums inline-flex items-center gap-1">
-                      <Banknote className="w-3 h-3" />₹{pointsCash.convertibleRupees} Ready
-                    </p>
-                  </div>
-                )}
                 <div className="rounded-xl bg-slate-800/80 border border-slate-700 px-3 py-1.5 text-center">
                   <p className="text-[9px] font-mono text-slate-400 uppercase">Stars</p>
                   <p className="font-mono font-bold text-[#FACC15] tabular-nums inline-flex items-center gap-0.5">
@@ -1523,10 +1514,17 @@ export function ExamQuestTree({
                         const stars = computeStarRating(bestAcc);
                         const completed = bestAcc !== undefined;
                         const xpReward = estimateTestRewardXp(test, siteSettings);
-                        const rupeeHint = pointsCash.enabled
-                          ? Math.round((xpReward / pointsCash.pointsPerCashUnit) * pointsCash.rupeesPerCashUnit)
-                          : 0;
-                        const isUnlocked = test.isFreeSample || hasLeafPass;
+                        const testDescriptor: TestAccessDescriptor = {
+                          examId: test.examId,
+                          category: normalizeCategoryTag(test.category || leafCategory),
+                          isFreeSample: test.isFreeSample,
+                          title: test.title,
+                        };
+                        const isUnlocked =
+                          isAdmin ||
+                          test.isFreeSample ||
+                          hasTestAccess(activeUserPasses, testDescriptor) ||
+                          hasLeafPass;
                         const totalMarks = Math.round(test.questionCount * test.positiveMarks * 10) / 10;
                         const isInfoOpen = openInfoTestId === test.id;
 
@@ -1536,7 +1534,7 @@ export function ExamQuestTree({
                             initial={{ opacity: 0, y: 8 }}
                             animate={{ opacity: 1, y: 0 }}
                             transition={{ duration: 0.18, delay: Math.min(idx * 0.025, 0.2) }}
-                            className={`rounded-2xl border-2 bg-white p-4 sm:p-5 transition-all ${
+                            className={`relative overflow-hidden rounded-2xl border-2 bg-white p-4 sm:p-5 transition-all ${
                               meta.isBoss
                                 ? 'border-[#FACC15] shadow-[0_8px_24px_-14px_rgba(234,179,8,0.6)]'
                                 : completed
@@ -1544,6 +1542,7 @@ export function ExamQuestTree({
                                 : 'border-slate-200 hover:border-[#EAB308]'
                             }`}
                           >
+                            <UnlockSheenOverlay active={isUnlocked && justUnlockedAt > 0} />
                             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                               {/* Left: Title, Badges, Specs */}
                               <div className="flex items-start gap-3.5 min-w-0">
@@ -1597,9 +1596,9 @@ export function ExamQuestTree({
                                       {meta.badge}
                                     </span>
 
-                                    {/* +XP & Real Money Hint */}
+                                    {/* +XP Practice Points */}
                                     <span className="px-2 py-0.5 rounded-md bg-[#FEF9C3] border border-[#FDE68A] text-[#0F172A] font-mono text-[10px] font-extrabold">
-                                      +{xpReward} pts{rupeeHint > 0 ? ` (≈ ₹${rupeeHint})` : ''}
+                                      +{xpReward} pts
                                     </span>
 
                                     {/* 0-3 Animated Stars */}
@@ -1674,14 +1673,26 @@ export function ExamQuestTree({
                                 ) : (
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      onUnlockPass
-                                        ? onUnlockPass(test.title, leafCategory)
-                                        : onStartTest(test)
-                                    }
+                                    onClick={() => {
+                                      setRattlingTestId(test.id);
+                                      window.setTimeout(() => {
+                                        setRattlingTestId((cur) => (cur === test.id ? null : cur));
+                                        if (onUnlockTest) {
+                                          onUnlockTest(testDescriptor);
+                                        } else if (onUnlockPass) {
+                                          onUnlockPass(test.title, leafCategory);
+                                        } else {
+                                          onStartTest(test);
+                                        }
+                                      }, 260);
+                                    }}
                                     className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold text-[#FACC15] bg-[#0F172A] hover:bg-slate-800 shadow-xs transition-colors cursor-pointer"
                                   >
-                                    <Lock className="w-3.5 h-3.5" />
+                                    <AnimatedPadlock
+                                      state={rattlingTestId === test.id ? 'rattle' : 'locked'}
+                                      size={15}
+                                      className="text-[#FACC15]"
+                                    />
                                     Unlock Pass
                                   </button>
                                 )}

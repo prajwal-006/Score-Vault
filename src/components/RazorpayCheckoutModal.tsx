@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Check, Layers, Loader2, ShieldCheck, Tag, Wallet, X } from 'lucide-react';
 import {
-  activatePassInFirestore,
+  buildSelectableExamOptions,
+  describeAccessScope,
+  passPlanToPricingPlan,
+  pricingPlanToPassPlan,
+} from '../lib/accessControl';
+import { activatePurchasedPassIdempotent } from '../lib/pricingService';
+import {
   createPaymentOrder,
   evaluateCouponForOrder,
   fetchPaymentConfig,
@@ -15,16 +21,22 @@ import {
   getPassPlanScopeLabel,
   isCouponApplicableToPlan,
   type CouponCode,
+  type Exam,
   type ExamCategory,
   type LegalSectionId,
   type PassPlan,
   type PassPurchase,
+  type PricingPlan,
+  type UpscTreeNode,
   type UserProfile,
 } from '../types/platform';
 
 interface RazorpayCheckoutModalProps {
   isOpen: boolean;
   plans: PassPlan[];
+  pricingPlans?: PricingPlan[];
+  exams?: Exam[];
+  upscNodes?: UpscTreeNode[];
   coupons: CouponCode[];
   walletBalanceInr: number;
   initialPlanId?: string;
@@ -49,6 +61,9 @@ interface RazorpayWindow {
 export function RazorpayCheckoutModal({
   isOpen,
   plans,
+  pricingPlans = [],
+  exams = [],
+  upscNodes = [],
   coupons,
   walletBalanceInr,
   initialPlanId,
@@ -59,7 +74,31 @@ export function RazorpayCheckoutModal({
   onSuccess,
   onOpenLegal,
 }: RazorpayCheckoutModalProps) {
-  const activePlans = plans.filter((p) => p.isActive);
+  const examOptions = useMemo(
+    () => buildSelectableExamOptions(exams, upscNodes),
+    [exams, upscNodes]
+  );
+
+  const activePricingPlans = useMemo<PricingPlan[]>(() => {
+    const source =
+      pricingPlans.length > 0 ? pricingPlans : plans.map((p) => passPlanToPricingPlan(p));
+    return source
+      .filter((p) => p.isActive)
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.priceINR - b.priceINR);
+  }, [pricingPlans, plans]);
+
+  const activePlans = useMemo<PassPlan[]>(
+    () =>
+      activePricingPlans.map((p) => {
+        const mapped = pricingPlanToPassPlan(p);
+        return {
+          ...mapped,
+          scopeLabel: describeAccessScope(p.accessScope, examOptions).summary.slice(0, 80),
+        };
+      }),
+    [activePricingPlans, examOptions]
+  );
+
   const [selectedPlanId, setSelectedPlanId] = useState<string>(
     initialPlanId || activePlans[0]?.id || ''
   );
@@ -99,6 +138,9 @@ export function RazorpayCheckoutModal({
   }, [isOpen, initialPlanId, requiredCategory]);
 
   const selectedPlan = activePlans.find((p) => p.id === selectedPlanId) ?? activePlans[0];
+  const selectedPricingPlan =
+    activePricingPlans.find((p) => p.id === selectedPlan?.id) ??
+    (selectedPlan ? passPlanToPricingPlan(selectedPlan) : null);
 
   const availableActiveCoupons = useMemo(() => {
     if (!selectedPlan) return [];
@@ -124,7 +166,7 @@ export function RazorpayCheckoutModal({
     }
   }, [appliedCoupon, selectedPlan, couponEval]);
 
-  if (!isOpen || !selectedPlan) return null;
+  if (!isOpen || !selectedPlan || !selectedPricingPlan) return null;
 
   const couponDiscountInr = couponEval.valid ? couponEval.discountInr : 0;
   const afterCouponInr = Math.max(0, selectedPlan.priceInr - couponDiscountInr);
@@ -192,8 +234,12 @@ export function RazorpayCheckoutModal({
             amount: order.amount,
             currency: order.currency,
             name: 'ScoreVault',
-            description: `${selectedPlan.name} (${selectedPlan.durationDays} days)`,
+            description: `${selectedPricingPlan.title} (${selectedPricingPlan.validityDays} days)`,
             order_id: order.orderId,
+            notes: {
+              uid: profile.uid,
+              planId: selectedPricingPlan.id,
+            },
             prefill: {
               name: profile.displayName,
               email: profile.email || undefined,
@@ -215,9 +261,9 @@ export function RazorpayCheckoutModal({
           signature: paymentResult.razorpay_signature,
         });
 
-        const receipt = await activatePassInFirestore({
+        const { legacyReceipt } = await activatePurchasedPassIdempotent({
           profile,
-          plan: selectedPlan,
+          plan: selectedPricingPlan,
           provider: verified.provider,
           orderId: verified.orderId,
           paymentId: verified.paymentId,
@@ -226,7 +272,7 @@ export function RazorpayCheckoutModal({
           couponDiscountInr: verifiedCouponDiscount,
           walletUsedInr: verifiedWalletUsed,
         });
-        onSuccess(receipt);
+        onSuccess(legacyReceipt);
         onClose();
       } else {
         // Server-verified ₹0 full coverage (free_coupon) or Demo Checkout when Razorpay keys are not set
@@ -235,9 +281,9 @@ export function RazorpayCheckoutModal({
           orderId: order.orderId,
         });
 
-        const receipt = await activatePassInFirestore({
+        const { legacyReceipt } = await activatePurchasedPassIdempotent({
           profile,
-          plan: selectedPlan,
+          plan: selectedPricingPlan,
           provider: verified.provider,
           orderId: verified.orderId,
           paymentId: verified.paymentId,
@@ -246,7 +292,7 @@ export function RazorpayCheckoutModal({
           couponDiscountInr: verifiedCouponDiscount,
           walletUsedInr: verifiedWalletUsed,
         });
-        onSuccess(receipt);
+        onSuccess(legacyReceipt);
         onClose();
       }
     } catch (err) {

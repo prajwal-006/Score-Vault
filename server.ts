@@ -5,7 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import compression from 'compression';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAppCheck } from 'firebase-admin/app-check';
@@ -118,7 +118,8 @@ async function verifyAppCheckMiddleware(
 }
 
 function buildRateLimitKey(req: Request): string {
-  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const rawIp = req.ip || req.socket.remoteAddress || '127.0.0.1';
+  const ip = ipKeyGenerator(rawIp);
   const authHeader = req.headers.authorization || '';
   if (authHeader.startsWith('Bearer ') && authHeader.length > 20) {
     const tokenHash = crypto
@@ -693,7 +694,7 @@ async function startServer() {
   app.use((_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), geolocation=()');
+    res.setHeader('Permissions-Policy', 'camera=(), geolocation=(self)');
     next();
   });
 
@@ -825,25 +826,60 @@ async function startServer() {
       return;
     }
 
-    // 1. Fetch authoritative live pass plan directly from Firestore
-    const livePlan = await fetchFirestoreDocAsCaller('pass_plans', planId, user.rawToken);
+    // 1. Fetch authoritative live pricing plan directly from Firestore (pricing_plans first, then legacy pass_plans)
+    const dynamicPlan = await fetchFirestoreDocAsCaller('pricing_plans', planId, user.rawToken);
+    const legacyPlan = dynamicPlan
+      ? null
+      : await fetchFirestoreDocAsCaller('pass_plans', planId, user.rawToken);
+
+    const livePlan = dynamicPlan || legacyPlan;
+    const rawPriceInr = dynamicPlan
+      ? Number(dynamicPlan.priceINR)
+      : Number(legacyPlan?.priceInr);
+    const rawDurationDays = dynamicPlan
+      ? Number(dynamicPlan.validityDays)
+      : Number(legacyPlan?.durationDays);
+
     if (
       !livePlan ||
       livePlan.isActive !== true ||
-      typeof livePlan.priceInr !== 'number' ||
-      typeof livePlan.durationDays !== 'number'
+      !Number.isFinite(rawPriceInr) ||
+      rawPriceInr <= 0 ||
+      !Number.isFinite(rawDurationDays) ||
+      rawDurationDays <= 0
     ) {
       res.status(404).json({ error: 'Selected pass plan is unavailable or inactive.' });
       return;
     }
 
-    const planName = String(livePlan.name || 'Unlimited Pass').slice(0, 100);
-    const originalPriceInr = Math.max(1, Math.floor(livePlan.priceInr));
-    const durationDays = Math.max(1, Math.floor(livePlan.durationDays));
-    const allowedCategories = Array.isArray(livePlan.allowedCategories)
-      ? livePlan.allowedCategories.filter((c): c is string => typeof c === 'string')
+    const planName = String(
+      (dynamicPlan ? dynamicPlan.title : legacyPlan?.name) || 'Unlimited Pass'
+    ).slice(0, 100);
+    const originalPriceInr = Math.max(1, Math.floor(rawPriceInr));
+    const durationDays = Math.max(1, Math.floor(rawDurationDays));
+    const dynamicScope =
+      dynamicPlan && typeof dynamicPlan.accessScope === 'object' && dynamicPlan.accessScope !== null
+        ? (dynamicPlan.accessScope as {
+            isAllAccess?: boolean;
+            allowedCategories?: unknown[];
+            allowedExams?: unknown[];
+          })
+        : null;
+    const allowedCategories = dynamicScope
+      ? dynamicScope.isAllAccess
+        ? []
+        : Array.isArray(dynamicScope.allowedCategories)
+        ? dynamicScope.allowedCategories.filter((c): c is string => typeof c === 'string')
+        : []
+      : Array.isArray(legacyPlan?.allowedCategories)
+      ? legacyPlan.allowedCategories.filter((c): c is string => typeof c === 'string')
       : [];
-    const scopeLabel = typeof livePlan.scopeLabel === 'string' ? livePlan.scopeLabel.slice(0, 80) : '';
+    const scopeLabel =
+      typeof legacyPlan?.scopeLabel === 'string'
+        ? legacyPlan.scopeLabel.slice(0, 80)
+        : dynamicScope?.isAllAccess
+        ? 'All Competitive Exams'
+        : allowedCategories.join(' + ').slice(0, 80);
 
     // 2. Independently validate & compute coupon discount from live Firestore
     let verifiedCouponId = '';
@@ -1020,10 +1056,11 @@ async function startServer() {
           currency: 'INR',
           receipt,
           notes: {
+            uid: user.uid,
+            userId: user.uid,
             planId,
             planName: planName.slice(0, 80),
             durationDays: String(durationDays),
-            userId: user.uid,
             couponCode: verifiedCouponCode,
             couponDiscountInr: String(verifiedCouponDiscountInr),
             walletUsedInr: String(verifiedWalletUsedInr),
@@ -1164,6 +1201,189 @@ async function startServer() {
       orderId,
       paymentId,
       webhookConfirmed: verifiedWebhookPayments.has(orderId),
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // 2b. Education Revolution Donation Orders & Verification
+  // ---------------------------------------------------------------------------
+  const pendingDonationOrders = new Map<
+    string,
+    { orderId: string; amountInr: number; donorName: string; message: string; mode: 'razorpay' | 'demo'; createdAt: number }
+  >();
+
+  app.post('/api/donations/create-order', paymentOrderRateLimiter, async (req: Request, res: Response) => {
+    const now = Date.now();
+    for (const [k, v] of pendingDonationOrders.entries()) {
+      if (now - v.createdAt > 60 * 60 * 1000) pendingDonationOrders.delete(k);
+    }
+
+    const { amountInr, donorName, message } = req.body as {
+      amountInr?: number;
+      donorName?: string;
+      message?: string;
+    };
+
+    const safeAmountInr = Math.floor(Number(amountInr) || 0);
+    if (!Number.isFinite(safeAmountInr) || safeAmountInr < 1 || safeAmountInr > 100000) {
+      res.status(400).json({ error: 'Please enter a valid amount between ₹1 and ₹1,00,000.' });
+      return;
+    }
+
+    const safeName =
+      typeof donorName === 'string' && donorName.trim()
+        ? donorName.trim().slice(0, 80)
+        : 'Education Champion';
+    const safeMessage =
+      typeof message === 'string' && message.trim() ? message.trim().slice(0, 220) : '';
+    const amountPaise = safeAmountInr * 100;
+    const receipt = `sv_donate_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+
+    if (!isRazorpayConfigured()) {
+      const demoOrderId = `donate_demo_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      pendingDonationOrders.set(demoOrderId, {
+        orderId: demoOrderId,
+        amountInr: safeAmountInr,
+        donorName: safeName,
+        message: safeMessage,
+        mode: 'demo',
+        createdAt: now,
+      });
+      res.json({
+        mode: 'demo',
+        orderId: demoOrderId,
+        amount: amountPaise,
+        amountInr: safeAmountInr,
+        currency: 'INR',
+        keyId: null,
+      });
+      return;
+    }
+
+    try {
+      const keyId = process.env.RAZORPAY_KEY_ID!.trim();
+      const keySecret = process.env.RAZORPAY_KEY_SECRET!.trim();
+      const authHeader = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+
+      const rzpResponse = await fetch('https://api.razorpay.com/v1/orders', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Basic ${authHeader}`,
+        },
+        body: JSON.stringify({
+          amount: amountPaise,
+          currency: 'INR',
+          receipt,
+          notes: {
+            purpose: 'Education Revolution Donation',
+            donorName: safeName,
+            message: safeMessage.slice(0, 120),
+          },
+        }),
+      });
+
+      if (!rzpResponse.ok) {
+        const text = await rzpResponse.text();
+        res.status(502).json({ error: `Donation checkout unavailable: ${text.slice(0, 160)}` });
+        return;
+      }
+
+      const order = (await rzpResponse.json()) as {
+        id: string;
+        amount: number;
+        currency: string;
+      };
+
+      pendingDonationOrders.set(order.id, {
+        orderId: order.id,
+        amountInr: safeAmountInr,
+        donorName: safeName,
+        message: safeMessage,
+        mode: 'razorpay',
+        createdAt: now,
+      });
+
+      res.json({
+        mode: 'razorpay',
+        orderId: order.id,
+        amount: order.amount,
+        amountInr: safeAmountInr,
+        currency: order.currency,
+        keyId,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to start donation checkout.',
+      });
+    }
+  });
+
+  app.post('/api/donations/verify', (req: Request, res: Response) => {
+    const { mode, orderId, paymentId, signature } = req.body as {
+      mode?: 'razorpay' | 'demo';
+      orderId?: string;
+      paymentId?: string;
+      signature?: string;
+    };
+
+    if (typeof orderId !== 'string' || orderId.length < 4 || orderId.length > 128) {
+      res.status(400).json({ error: 'Invalid donation reference.' });
+      return;
+    }
+
+    const pending = pendingDonationOrders.get(orderId);
+    if (!pending) {
+      res.status(400).json({ error: 'Donation session expired. Please try again.' });
+      return;
+    }
+
+    if (mode === 'demo') {
+      if (isRazorpayConfigured() || pending.mode !== 'demo') {
+        res.status(403).json({ error: 'Demo donation verification is disabled.' });
+        return;
+      }
+      pendingDonationOrders.delete(orderId);
+      res.json({
+        verified: true,
+        provider: 'demo',
+        receiptId: `SV-REV-${Date.now().toString(36).toUpperCase()}`,
+        amountInr: pending.amountInr,
+        donorName: pending.donorName,
+        message: pending.message,
+      });
+      return;
+    }
+
+    if (
+      !isRazorpayConfigured() ||
+      typeof paymentId !== 'string' ||
+      typeof signature !== 'string'
+    ) {
+      res.status(400).json({ error: 'Missing donation verification parameters.' });
+      return;
+    }
+
+    const keySecret = process.env.RAZORPAY_KEY_SECRET!.trim();
+    const expectedSig = crypto
+      .createHmac('sha256', keySecret)
+      .update(`${orderId}|${paymentId}`)
+      .digest('hex');
+
+    if (!timingSafeHexEqual(expectedSig, signature)) {
+      res.status(400).json({ error: 'Donation signature verification failed.' });
+      return;
+    }
+
+    pendingDonationOrders.delete(orderId);
+    res.json({
+      verified: true,
+      provider: 'razorpay',
+      receiptId: `SV-REV-${paymentId.slice(-8).toUpperCase()}`,
+      paymentId,
+      amountInr: pending.amountInr,
+      donorName: pending.donorName,
+      message: pending.message,
     });
   });
 
@@ -1442,10 +1662,8 @@ Return a JSON array of ${safeCount} questions adhering strictly to the response 
       usedModel: string;
       groundingSources: Array<{ title: string; uri: string }>;
     }> => {
-      const candidateModels =
-        requestedModel === 'gemini-2.5-pro'
-          ? ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-4-hydrogen']
-          : ['gemini-2.5-flash', 'gemini-4-hydrogen'];
+      const isDeepMode = requestedModel === 'gemini-2.5-pro';
+      const candidateModels = ['gemini-4-hydrogen'];
 
       let lastErr: unknown = null;
 
@@ -1458,6 +1676,9 @@ Return a JSON array of ${safeCount} questions adhering strictly to the response 
           try {
             const config: Record<string, unknown> = {
               systemInstruction,
+              thinkingConfig: {
+                thinkingLevel: isDeepMode ? ThinkingLevel.HIGH : ThinkingLevel.MEDIUM,
+              },
             };
             if (useLiveSearch) {
               config.tools = [{ googleSearch: {} }];
@@ -5327,6 +5548,1483 @@ Requirements:
   });
 
   // ---------------------------------------------------------------------------
+  // 4e-2. Server-Side Google Maps Platform Reverse Geocoding Proxy (Avoids CORS)
+  // POST /api/location/reverse-geocode
+  // ---------------------------------------------------------------------------
+  app.post('/api/location/reverse-geocode', async (req: Request, res: Response) => {
+    const caller = await verifyOptionalBearer(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authenticated sign-in is required.' });
+      return;
+    }
+
+    const body = req.body as { lat?: unknown; lng?: unknown };
+    const lat = Number(body.lat);
+    const lng = Number(body.lng);
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180
+    ) {
+      res.status(400).json({ error: 'Invalid latitude or longitude coordinates.' });
+      return;
+    }
+
+    const mapsApiKey = (
+      process.env.VITE_GOOGLE_MAPS_API_KEY ||
+      process.env.GOOGLE_MAPS_API_KEY ||
+      ''
+    ).trim();
+
+    const coordFallback = {
+      formattedAddress: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+      locality: '',
+      region: '',
+      country: '',
+      plusCode: '',
+    };
+
+    if (!mapsApiKey) {
+      res.json(coordFallback);
+      return;
+    }
+
+    try {
+      // Primary: Google Maps Platform Geocoding API v4 (modern REST endpoint)
+      const v4Url = new URL('https://geocode.googleapis.com/v4/geocode/location');
+      v4Url.searchParams.append('location.latitude', String(lat));
+      v4Url.searchParams.append('location.longitude', String(lng));
+      v4Url.searchParams.append('languageCode', 'en');
+
+      const v4Resp = await fetch(v4Url.toString(), {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': mapsApiKey,
+          'X-Goog-FieldMask':
+            'results.placeId,results.formattedAddress,results.addressComponents,plusCode',
+          'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
+        },
+      });
+
+      if (v4Resp.status === 429) {
+        res.status(429).json({
+          ...coordFallback,
+          quotaExceeded: true,
+          error: { status: 'RESOURCE_EXHAUSTED' },
+        });
+        return;
+      }
+
+      if (v4Resp.ok) {
+        const v4Json = (await v4Resp.json()) as {
+          plusCode?: { compoundCode?: string; globalCode?: string };
+          results?: Array<{
+            formattedAddress?: string;
+            addressComponents?: Array<{
+              longText?: string;
+              shortText?: string;
+              types?: string[];
+            }>;
+          }>;
+        };
+        const first = v4Json.results?.[0];
+        if (first?.formattedAddress) {
+          const comps = first.addressComponents || [];
+          const pick = (type: string) =>
+            comps.find((c) => Array.isArray(c.types) && c.types.includes(type))?.longText || '';
+          const locality =
+            pick('locality') ||
+            pick('administrative_area_level_3') ||
+            pick('administrative_area_level_2') ||
+            pick('sublocality_level_1');
+          const region = pick('administrative_area_level_1');
+          const country = pick('country');
+          const plusCode =
+            v4Json.plusCode?.compoundCode || v4Json.plusCode?.globalCode || '';
+
+          res.json({
+            formattedAddress: first.formattedAddress.slice(0, 260),
+            locality: locality.slice(0, 100),
+            region: region.slice(0, 100),
+            country: country.slice(0, 80),
+            plusCode: plusCode.slice(0, 64),
+          });
+          return;
+        }
+      }
+
+      // Fallback: Standard Geocoding REST API (server-side only, never legacy JS Geocoder)
+      const classicUrl = new URL('https://maps.googleapis.com/maps/api/geocode/json');
+      classicUrl.searchParams.append('latlng', `${lat},${lng}`);
+      classicUrl.searchParams.append('language', 'en');
+      classicUrl.searchParams.append('key', mapsApiKey);
+
+      const classicResp = await fetch(classicUrl.toString(), {
+        headers: {
+          'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
+        },
+      });
+      if (classicResp.status === 429) {
+        res.status(429).json({
+          ...coordFallback,
+          quotaExceeded: true,
+          error: { status: 'RESOURCE_EXHAUSTED' },
+        });
+        return;
+      }
+      if (classicResp.ok) {
+        const classicJson = (await classicResp.json()) as {
+          status?: string;
+          plus_code?: { compound_code?: string; global_code?: string };
+          results?: Array<{
+            formatted_address?: string;
+            address_components?: Array<{
+              long_name?: string;
+              short_name?: string;
+              types?: string[];
+            }>;
+          }>;
+        };
+        if (classicJson.status === 'OVER_QUERY_LIMIT') {
+          res.status(429).json({
+            ...coordFallback,
+            quotaExceeded: true,
+            error: { status: 'RESOURCE_EXHAUSTED' },
+          });
+          return;
+        }
+        const first = classicJson.results?.[0];
+        if (first?.formatted_address) {
+          const comps = first.address_components || [];
+          const pick = (type: string) =>
+            comps.find((c) => Array.isArray(c.types) && c.types.includes(type))?.long_name || '';
+          const locality =
+            pick('locality') ||
+            pick('administrative_area_level_3') ||
+            pick('administrative_area_level_2') ||
+            pick('sublocality_level_1');
+          const region = pick('administrative_area_level_1');
+          const country = pick('country');
+          const plusCode =
+            classicJson.plus_code?.compound_code || classicJson.plus_code?.global_code || '';
+
+          res.json({
+            formattedAddress: first.formatted_address.slice(0, 260),
+            locality: locality.slice(0, 100),
+            region: region.slice(0, 100),
+            country: country.slice(0, 80),
+            plusCode: plusCode.slice(0, 64),
+          });
+          return;
+        }
+      }
+
+      res.json(coordFallback);
+    } catch {
+      res.json(coordFallback);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 4e-2b. Authenticated Network Geolocation Fallback (ONLY called after user clicks Yes
+  //        and browser GPS is blocked by iframe Permissions-Policy or OS location settings)
+  // POST /api/location/geolocate
+  // ---------------------------------------------------------------------------
+  app.post('/api/location/geolocate', async (req: Request, res: Response) => {
+    const caller = await verifyOptionalBearer(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authenticated sign-in is required.' });
+      return;
+    }
+
+    const xff = req.headers['x-forwarded-for'];
+    const rawXff = Array.isArray(xff) ? xff[0] : typeof xff === 'string' ? xff : '';
+    const candidates = rawXff
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (req.ip) candidates.push(req.ip);
+
+    const isPrivateIp = (ip: string) =>
+      !ip ||
+      ip === '::1' ||
+      ip.startsWith('127.') ||
+      ip.startsWith('10.') ||
+      ip.startsWith('192.168.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(ip) ||
+      ip.startsWith('fc') ||
+      ip.startsWith('fd') ||
+      ip.startsWith('fe80:');
+
+    let clientIp = '';
+    for (const candidate of candidates) {
+      const clean = candidate.replace(/^::ffff:/, '').trim();
+      if (!isPrivateIp(clean) && /^[0-9a-fA-F:.]+$/.test(clean)) {
+        clientIp = clean;
+        break;
+      }
+    }
+
+    const fetchWithTimeout = async (url: string, timeoutMs = 5000) => {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await fetch(url, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json', 'User-Agent': 'ScoreVault/1.0' },
+        });
+      } finally {
+        clearTimeout(t);
+      }
+    };
+
+    try {
+      // Primary IP geolocation provider: ipwho.is (HTTPS, reliable, supports IPv4 & IPv6)
+      const ipWhoUrl = clientIp
+        ? `https://ipwho.is/${encodeURIComponent(clientIp)}`
+        : 'https://ipwho.is/';
+      const resp = await fetchWithTimeout(ipWhoUrl, 5000);
+      if (resp.ok) {
+        const data = (await resp.json()) as {
+          success?: boolean;
+          latitude?: number;
+          longitude?: number;
+          city?: string;
+          region?: string;
+          country?: string;
+        };
+        if (
+          data.success !== false &&
+          typeof data.latitude === 'number' &&
+          typeof data.longitude === 'number' &&
+          Number.isFinite(data.latitude) &&
+          Number.isFinite(data.longitude) &&
+          (data.latitude !== 0 || data.longitude !== 0)
+        ) {
+          const locality = typeof data.city === 'string' ? data.city.trim().slice(0, 100) : '';
+          const region = typeof data.region === 'string' ? data.region.trim().slice(0, 100) : '';
+          const country = typeof data.country === 'string' ? data.country.trim().slice(0, 80) : '';
+          const formattedAddress =
+            [locality, region, country].filter(Boolean).join(', ') ||
+            `${data.latitude.toFixed(5)}, ${data.longitude.toFixed(5)}`;
+          res.json({
+            lat: Number(data.latitude.toFixed(6)),
+            lng: Number(data.longitude.toFixed(6)),
+            accuracyMeters: 5000,
+            source: 'network',
+            geoHint: {
+              formattedAddress: formattedAddress.slice(0, 260),
+              locality,
+              region,
+              country,
+              plusCode: '',
+            },
+          });
+          return;
+        }
+      }
+    } catch {
+      // Fall through to secondary provider
+    }
+
+    try {
+      // Secondary IP geolocation provider: ipapi.co
+      const ipApiUrl = clientIp
+        ? `https://ipapi.co/${encodeURIComponent(clientIp)}/json/`
+        : 'https://ipapi.co/json/';
+      const resp2 = await fetchWithTimeout(ipApiUrl, 5000);
+      if (resp2.ok) {
+        const data2 = (await resp2.json()) as {
+          latitude?: number;
+          longitude?: number;
+          city?: string;
+          region?: string;
+          country_name?: string;
+          error?: boolean;
+        };
+        if (
+          !data2.error &&
+          typeof data2.latitude === 'number' &&
+          typeof data2.longitude === 'number' &&
+          Number.isFinite(data2.latitude) &&
+          Number.isFinite(data2.longitude) &&
+          (data2.latitude !== 0 || data2.longitude !== 0)
+        ) {
+          const locality = typeof data2.city === 'string' ? data2.city.trim().slice(0, 100) : '';
+          const region = typeof data2.region === 'string' ? data2.region.trim().slice(0, 100) : '';
+          const country =
+            typeof data2.country_name === 'string' ? data2.country_name.trim().slice(0, 80) : '';
+          const formattedAddress =
+            [locality, region, country].filter(Boolean).join(', ') ||
+            `${data2.latitude.toFixed(5)}, ${data2.longitude.toFixed(5)}`;
+          res.json({
+            lat: Number(data2.latitude.toFixed(6)),
+            lng: Number(data2.longitude.toFixed(6)),
+            accuracyMeters: 5000,
+            source: 'network',
+            geoHint: {
+              formattedAddress: formattedAddress.slice(0, 260),
+              locality,
+              region,
+              country,
+              plusCode: '',
+            },
+          });
+          return;
+        }
+      }
+    } catch {
+      // Fall through to 503
+    }
+
+    res.status(503).json({ error: 'Unable to determine network location.' });
+  });
+
+  // ---------------------------------------------------------------------------
+  // 4e-3. Natural Idiomatic Indian Languages Localization Engine
+  // Uses Gemini 4 Hydrogen (ThinkingLevel.LOW) for meaningful, non-literal UI
+  // localization so buttons and competitive-exam copy sound authentic in every
+  // regional Indian language, with instant server cache and graceful fallback.
+  // POST /api/translate
+  // ---------------------------------------------------------------------------
+  const serverTranslationCache = new Map<string, string>();
+  const INDIAN_TRANSLATE_LANG_NAMES: Record<string, string> = {
+    en: 'English',
+    hi: 'Hindi',
+    kn: 'Kannada',
+    ta: 'Tamil',
+    te: 'Telugu',
+    mr: 'Marathi',
+    bn: 'Bengali',
+    gu: 'Gujarati',
+    ml: 'Malayalam',
+    pa: 'Punjabi',
+    or: 'Odia',
+    as: 'Assamese',
+    ur: 'Urdu',
+  };
+
+  app.post('/api/translate', async (req: Request, res: Response) => {
+    try {
+      const targetLang =
+        typeof req.body?.targetLang === 'string' ? req.body.targetLang.trim() : '';
+      const rawTexts: unknown[] = Array.isArray(req.body?.texts) ? req.body.texts : [];
+
+      const langName = INDIAN_TRANSLATE_LANG_NAMES[targetLang];
+      if (!langName) {
+        res.status(400).json({ error: 'Unsupported target language.' });
+        return;
+      }
+      const texts = rawTexts
+        .slice(0, 60)
+        .map((t) => (typeof t === 'string' ? t.trim().slice(0, 1000) : ''));
+
+      if (targetLang === 'en' || texts.length === 0) {
+        res.json({ translations: texts });
+        return;
+      }
+
+      const translations: string[] = new Array(texts.length);
+      const uncachedIndices: number[] = [];
+
+      texts.forEach((text, idx) => {
+        if (!text || text === 'Settings' || text === 'Change Language') {
+          translations[idx] = text;
+          return;
+        }
+        const hit = serverTranslationCache.get(`${targetLang}::${text}`);
+        if (hit !== undefined) {
+          translations[idx] = hit;
+        } else {
+          uncachedIndices.push(idx);
+        }
+      });
+
+      const saveCache = (src: string, translated: string) => {
+        if (!translated.trim()) return;
+        if (serverTranslationCache.size > 25000) {
+          const firstKey = serverTranslationCache.keys().next().value;
+          if (firstKey) serverTranslationCache.delete(firstKey);
+        }
+        serverTranslationCache.set(`${targetLang}::${src}`, translated.trim());
+      };
+
+      const callGoogleTranslateRaw = async (queryText: string): Promise<string | null> => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 4500);
+        try {
+          const url =
+            `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en` +
+            `&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(queryText)}`;
+          const resp = await fetch(url, {
+            signal: controller.signal,
+            headers: { 'User-Agent': 'ScoreVault/1.0' },
+          });
+          if (!resp.ok) return null;
+          const json = (await resp.json()) as unknown[];
+          if (Array.isArray(json) && Array.isArray(json[0])) {
+            return (json[0] as unknown[])
+              .map((seg) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+              .join('');
+          }
+          return null;
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      // Primary path: Gemini idiomatic localization (translates by meaning, never weird literal mimicry)
+      const ai = getGeminiClient();
+      const remainingIndices: number[] = [];
+
+      if (ai && uncachedIndices.length > 0) {
+        // Group into batches of up to 35 items for fast parallel localization
+        const aiBatches: number[][] = [];
+        for (let i = 0; i < uncachedIndices.length; i += 35) {
+          aiBatches.push(uncachedIndices.slice(i, i + 35));
+        }
+
+        const localizationInstruction = `You are a native ${langName} UX writer and competitive-exam localization specialist for ScoreVault, an Indian mock-test platform (UPSC, SSC, Banking, Defence).
+Translate the given JSON array of English UI labels, buttons, motivational exam phrases, and questions into natural, idiomatic ${langName} written strictly in native ${langName} script.
+
+CRITICAL LOCALIZATION RULES:
+1. Translate by MEANING and USER INTENT — NEVER do awkward literal word-for-word translation. Every button or heading must sound completely natural, clear, and meaningful to a native ${langName} speaker taking competitive exams.
+2. For energizing / gamified competitive-exam phrases (e.g., "Are you ready for war?", "Enter the Arena", "Start Battle", "Battle Report", "Sparring Mode", "Fuel the Education Revolution"), transcreate them into inspiring, dignified, idiomatic ${langName} phrases that carry the exact competitive spirit without sounding strange or robotic.
+3. Keep button labels crisp and compact so they fit cleanly on UI buttons.
+4. Keep official exam acronyms, codes, handles, numbers, currency symbols (₹), and brand names intact (e.g., ScoreVault, UPSC, SSC, IBPS, SBI, RBI, OMR, CBT, QCAB, CSAT, GS, AI, UPI).
+5. Never translate the exact words "Settings" or "Change Language" — return them unchanged if they appear.
+6. Return ONLY a JSON array of strings with the EXACT SAME LENGTH and order as the input array.`;
+
+        await Promise.all(
+          aiBatches.map(async (batchIndices) => {
+            const batchPayload = batchIndices.map((idx) => texts[idx]);
+            try {
+              const response = await ai.models.generateContent({
+                model: 'gemini-4-hydrogen',
+                contents: JSON.stringify(batchPayload),
+                config: {
+                  systemInstruction: localizationInstruction,
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  responseMimeType: 'application/json',
+                  responseSchema: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                },
+              });
+              const parsed = JSON.parse((response.text ?? '[]').trim()) as unknown;
+              if (Array.isArray(parsed) && parsed.length === batchIndices.length) {
+                batchIndices.forEach((idx, pos) => {
+                  const rawTr = typeof parsed[pos] === 'string' ? parsed[pos].trim() : '';
+                  const tr = rawTr || texts[idx];
+                  translations[idx] = tr;
+                  saveCache(texts[idx], tr);
+                });
+                return;
+              }
+            } catch {
+              // Fall through to resilient fallback below for this batch only
+            }
+            remainingIndices.push(...batchIndices);
+          })
+        );
+      } else {
+        remainingIndices.push(...uncachedIndices);
+      }
+
+      // Fallback path ONLY if Gemini is unavailable or a batch mismatched
+      if (remainingIndices.length > 0) {
+        const chunks: number[][] = [];
+        let currentChunk: number[] = [];
+        let currentChars = 0;
+
+        for (const idx of remainingIndices) {
+          const cleanLen = texts[idx].length + 2;
+          if (currentChunk.length > 0 && (currentChars + cleanLen > 1600 || currentChunk.length >= 30)) {
+            chunks.push(currentChunk);
+            currentChunk = [];
+            currentChars = 0;
+          }
+          currentChunk.push(idx);
+          currentChars += cleanLen;
+        }
+        if (currentChunk.length > 0) chunks.push(currentChunk);
+
+        await Promise.all(
+          chunks.map(async (chunkIndices) => {
+            const sanitized = chunkIndices.map((idx) =>
+              texts[idx].replace(/\r?\n+/g, ' ').trim()
+            );
+            const joined = await callGoogleTranslateRaw(sanitized.join('\n'));
+            if (joined) {
+              const lines = joined.split('\n');
+              if (lines.length === chunkIndices.length) {
+                chunkIndices.forEach((idx, pos) => {
+                  const tr = lines[pos]?.trim() || texts[idx];
+                  translations[idx] = tr;
+                  saveCache(texts[idx], tr);
+                });
+                return;
+              }
+            }
+
+            await Promise.all(
+              chunkIndices.map(async (idx) => {
+                const single = await callGoogleTranslateRaw(texts[idx]);
+                const tr = single?.trim() || texts[idx];
+                translations[idx] = tr;
+                saveCache(texts[idx], tr);
+              })
+            );
+          })
+        );
+      }
+
+      for (let i = 0; i < texts.length; i++) {
+        if (translations[i] === undefined) {
+          translations[i] = texts[i];
+        }
+      }
+
+      res.json({ translations });
+    } catch {
+      res.status(500).json({ error: 'Translation failed.' });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 4e-3. Full AI Test & Question Generation Studio (2025-2026 Latest Trend)
+  // POST /api/admin/ai-studio/blueprint
+  // POST /api/admin/ai-studio/generate-batch
+  // POST /api/admin/ai-studio/regenerate-one
+  // POST /api/admin/ai-studio/audit-test
+  // ---------------------------------------------------------------------------
+  const stripOptionPrefix = (raw: string): string =>
+    raw
+      .trim()
+      .replace(/^(?:\([a-dA-D1-4]\)|[a-dA-D1-4][.)]|Option\s+[a-dA-D1-4][:.)]?)\s*/i, '')
+      .trim();
+
+  const extractJsonBlock = (raw: string, expectArray: boolean): unknown => {
+    const cleaned = raw
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/```\s*$/i, '')
+      .trim();
+    try {
+      return JSON.parse(cleaned);
+    } catch {
+      const openChar = expectArray ? '[' : '{';
+      const closeChar = expectArray ? ']' : '}';
+      const start = cleaned.indexOf(openChar);
+      const end = cleaned.lastIndexOf(closeChar);
+      if (start !== -1 && end > start) {
+        return JSON.parse(cleaned.slice(start, end + 1));
+      }
+      throw new Error('Model returned malformed JSON output.');
+    }
+  };
+
+  const VALID_STUDIO_QTYPES = new Set([
+    'single_mcq',
+    'multi_statement',
+    'pair_matching',
+    'assertion_reason',
+    'passage_set',
+  ]);
+
+  const normalizeStudioQuestion = (
+    raw: Record<string, unknown>,
+    fallbackSection: string,
+    index: number
+  ) => {
+    const qTypeRaw = String(raw.questionType || 'single_mcq').trim();
+    const questionType = VALID_STUDIO_QTYPES.has(qTypeRaw) ? qTypeRaw : 'single_mcq';
+    const rawOpts = Array.isArray(raw.options) ? raw.options : [];
+    const options: [string, string, string, string] = [
+      stripOptionPrefix(String(rawOpts[0] || 'Only one')).slice(0, 480) || 'Option A',
+      stripOptionPrefix(String(rawOpts[1] || 'Only two')).slice(0, 480) || 'Option B',
+      stripOptionPrefix(String(rawOpts[2] || 'All three')).slice(0, 480) || 'Option C',
+      stripOptionPrefix(String(rawOpts[3] || 'None of the above')).slice(0, 480) || 'Option D',
+    ];
+    const correctIndexRaw = Math.floor(Number(raw.correctIndex));
+    const correctIndex =
+      Number.isFinite(correctIndexRaw) && correctIndexRaw >= 0 && correctIndexRaw <= 3
+        ? correctIndexRaw
+        : 0;
+    const rawStatements = Array.isArray(raw.statements)
+      ? raw.statements
+          .map((s) => String(s || '').trim())
+          .filter(Boolean)
+          .slice(0, 8)
+          .map((s) => s.slice(0, 400))
+      : [];
+    const diffNum = Math.floor(Number(raw.difficulty));
+    const difficulty: 1 | 2 | 3 = diffNum === 1 ? 1 : diffNum === 3 ? 3 : 2;
+    const passage =
+      typeof raw.passageOrSetData === 'string' && raw.passageOrSetData.trim().length > 0
+        ? raw.passageOrSetData.trim().slice(0, 1400)
+        : undefined;
+
+    return {
+      id: `aiq_${Date.now()}_${index + 1}_${Math.random().toString(36).slice(2, 6)}`,
+      section: String(raw.section || fallbackSection || 'General').trim().slice(0, 80),
+      topic: String(raw.topic || fallbackSection || 'Core Concepts').trim().slice(0, 80),
+      questionType,
+      ...(passage ? { passageOrSetData: passage } : {}),
+      ...(rawStatements.length > 0 ? { statements: rawStatements } : {}),
+      prompt: String(raw.prompt || '').trim().slice(0, 1800),
+      options,
+      correctIndex,
+      explanation:
+        String(raw.explanation || '').trim().slice(0, 1800) ||
+        'Review the conceptual distinction highlighted in the official solution.',
+      ...(typeof raw.shortcutTip === 'string' && raw.shortcutTip.trim()
+        ? { shortcutTip: raw.shortcutTip.trim().slice(0, 320) }
+        : {}),
+      difficulty,
+      ...(typeof raw.pyqTag === 'string' && raw.pyqTag.trim()
+        ? { pyqTag: raw.pyqTag.trim().slice(0, 80) }
+        : {}),
+      ...(typeof raw.conceptTitle === 'string' && raw.conceptTitle.trim()
+        ? { conceptTitle: raw.conceptTitle.trim().slice(0, 120) }
+        : {}),
+      ...(typeof raw.sourceReference === 'string' && raw.sourceReference.trim()
+        ? { sourceReference: raw.sourceReference.trim().slice(0, 120) }
+        : {}),
+    };
+  };
+
+  app.post('/api/admin/ai-studio/blueprint', async (req: Request, res: Response) => {
+    const adminUser = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions']);
+    if (!adminUser) {
+      res.status(403).json({ error: 'Admin authorization required for AI Test Studio.' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({ error: 'Server GEMINI_API_KEY is not configured.' });
+      return;
+    }
+
+    const body = req.body as {
+      command?: string;
+      presetId?: string;
+      stage?: 'prelims_mcq' | 'mains_qcab';
+      targetCount?: number;
+      questionFormats?: string[];
+      difficultyProfile?: 'foundation' | 'balanced_trend' | 'hard_elimination';
+      useSearchGrounding?: boolean;
+    };
+
+    const cleanCommand = String(body.command || '').trim().slice(0, 1400);
+    if (!cleanCommand) {
+      res.status(400).json({ error: 'Please describe the exam or test you want to build.' });
+      return;
+    }
+
+    const stage: 'prelims_mcq' | 'mains_qcab' =
+      body.stage === 'mains_qcab' ? 'mains_qcab' : 'prelims_mcq';
+    const targetCount =
+      stage === 'mains_qcab'
+        ? Math.max(1, Math.min(20, Math.floor(Number(body.targetCount) || 5)))
+        : Math.max(5, Math.min(100, Math.floor(Number(body.targetCount) || 20)));
+    const safeFormats = Array.isArray(body.questionFormats)
+      ? body.questionFormats.filter((f) => VALID_STUDIO_QTYPES.has(f))
+      : [];
+    const formatsToUse =
+      safeFormats.length > 0 ? safeFormats : ['single_mcq', 'multi_statement', 'pair_matching'];
+    const diffProfile =
+      body.difficultyProfile === 'foundation' || body.difficultyProfile === 'hard_elimination'
+        ? body.difficultyProfile
+        : 'balanced_trend';
+    const useSearchGrounding = Boolean(body.useSearchGrounding);
+
+    const blueprintSchema = {
+      type: Type.OBJECT,
+      properties: {
+        category: {
+          type: Type.STRING,
+          description:
+            'One of: banking, ssc, upsc_psc, capf_ac, state_psc, railways_insurance, defence, other',
+        },
+        categoryLabel: { type: Type.STRING },
+        organizationTitle: { type: Type.STRING },
+        subExamTitle: { type: Type.STRING },
+        testTitle: { type: Type.STRING },
+        testType: {
+          type: Type.STRING,
+          description: 'One of: full, sectional, subject, pyp, gamified_sprint',
+        },
+        totalQuestions: { type: Type.INTEGER },
+        durationMinutes: { type: Type.INTEGER },
+        positiveMarks: { type: Type.NUMBER },
+        negativeMarks: { type: Type.NUMBER },
+        allowSectionSwitching: { type: Type.BOOLEAN },
+        isFreeSample: { type: Type.BOOLEAN },
+        difficultyMix: { type: Type.STRING },
+        trendNotes: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: '3-4 concise bullet notes describing the 2025-2026 official exam trend applied.',
+        },
+        sections: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              name: { type: Type.STRING },
+              questionCount: { type: Type.INTEGER },
+              durationMinutes: { type: Type.INTEGER },
+              topics: { type: Type.ARRAY, items: { type: Type.STRING } },
+              questionTypes: { type: Type.ARRAY, items: { type: Type.STRING } },
+            },
+            required: ['name', 'questionCount', 'durationMinutes', 'topics', 'questionTypes'],
+          },
+        },
+        rationale: { type: Type.STRING },
+      },
+      required: [
+        'category',
+        'categoryLabel',
+        'organizationTitle',
+        'subExamTitle',
+        'testTitle',
+        'testType',
+        'totalQuestions',
+        'durationMinutes',
+        'positiveMarks',
+        'negativeMarks',
+        'allowSectionSwitching',
+        'isFreeSample',
+        'difficultyMix',
+        'trendNotes',
+        'sections',
+        'rationale',
+      ],
+    };
+
+    const promptText = `Design an official, latest 2025-2026 trend Indian competitive exam test blueprint.
+Admin Instruction: "${cleanCommand}"
+Stage: ${stage === 'mains_qcab' ? 'Mains Descriptive QCAB (10/15-mark analytical questions)' : 'Prelims / Objective CBT MCQ'}
+Target Total Questions: ${targetCount} (EXACTLY ensure sum of sections.questionCount == ${targetCount})
+Requested Question Formats: ${formatsToUse.join(', ')}
+Difficulty Profile: ${diffProfile}
+
+Official Pattern Guardrails (2025-2026):
+- UPSC CSE Prelims GS-I: +2 / -0.66, free switching, heavy emphasis on "How many of the statements/pairs given above are correct?" (Only one / Only two / All three / None) and Statement-I / Statement-II relationship questions.
+- UPSC CSAT Paper-II: +2.5 / -0.83, inference RC passages + Number System + Data Sufficiency.
+- UPSC Mains QCAB: 10-mark (150 words) and 15-mark (250 words) directive prompts, 0 negative marking.
+- SBI/IBPS PO & Clerk Prelims: +1 / -0.25, strict sectional lock (allowSectionSwitching: false), 3 sections (English, Quantitative/Numerical, Reasoning) with puzzles, DI caselets, and speed arithmetic.
+- SSC CGL/CHSL Tier-1: +2 / -0.50, free switching, 4 balanced sections (Reasoning, GA, Quant, English).
+- CAPF AC Paper-1: +2 / -0.66, NCERT science + Polity/Defence CA + Mental Ability.
+- RRB NTPC: +1 / -0.33, GA + Maths + Reasoning.
+- State PSC Prelims: factual chronology + match-the-pairs + assertion-reason + schemes.`;
+
+    try {
+      const config: Record<string, unknown> = {
+        systemInstruction:
+          'You are a Chief Exam Architect for Indian competitive examinations (UPSC, IBPS, SBI, SSC, CAPF, State PSC, RRB). Always return a crisp, exam-accurate JSON blueprint aligned with 2025-2026 question trends.',
+        responseMimeType: 'application/json',
+        responseSchema: blueprintSchema,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+      };
+      if (useSearchGrounding) {
+        config.tools = [{ googleSearch: {} }];
+      }
+
+      let response;
+      try {
+        response = await generateWithRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: promptText,
+            config,
+          })
+        );
+      } catch (firstErr) {
+        if (!useSearchGrounding) throw firstErr;
+        // Fallback when search + strict schema combination is rejected
+        response = await generateWithRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: `${promptText}\n\nRespond ONLY with a valid raw JSON object matching the blueprint fields.`,
+            config: {
+              systemInstruction: config.systemInstruction as string,
+              tools: [{ googleSearch: {} }],
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+            },
+          })
+        );
+      }
+
+      const raw = extractJsonBlock(response.text || '{}', false) as Record<string, unknown>;
+      const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+      const groundingSources = chunks
+        .map((ch) => ({
+          title: String(ch.web?.title || '').trim(),
+          uri: String(ch.web?.uri || '').trim(),
+        }))
+        .filter((s) => s.title || s.uri)
+        .slice(0, 8);
+
+      const validCat: CourseCategoryKey = isCourseCategoryKey(raw.category)
+        ? raw.category
+        : 'upsc_psc';
+      const validTypes = new Set(['full', 'sectional', 'subject', 'pyp', 'gamified_sprint']);
+      const mappedTypeRaw = String(raw.testType || 'full').replace('full_length', 'full').replace('topic_wise', 'subject').replace('pyq', 'pyp');
+      const safeType = validTypes.has(mappedTypeRaw) ? mappedTypeRaw : 'full';
+
+      const rawSections = Array.isArray(raw.sections) ? raw.sections : [];
+      const parsedSections = rawSections
+        .map((s) => {
+          const obj = s as Record<string, unknown>;
+          const secFormats = Array.isArray(obj.questionTypes)
+            ? obj.questionTypes.map(String).filter((f) => VALID_STUDIO_QTYPES.has(f))
+            : [];
+          return {
+            name: String(obj.name || 'General Section').trim().slice(0, 80),
+            questionCount: Math.max(1, Math.min(100, Math.floor(Number(obj.questionCount) || 5))),
+            durationMinutes: Math.max(2, Math.min(180, Math.floor(Number(obj.durationMinutes) || 15))),
+            topics: Array.isArray(obj.topics)
+              ? obj.topics.map((t) => String(t).trim()).filter(Boolean).slice(0, 10)
+              : ['Core Concepts'],
+            questionTypes: secFormats.length > 0 ? secFormats : formatsToUse,
+          };
+        })
+        .slice(0, 6);
+
+      const sections =
+        parsedSections.length > 0
+          ? parsedSections
+          : [
+              {
+                name: 'Core Paper',
+                questionCount: targetCount,
+                durationMinutes: Math.max(10, Math.round(targetCount * 1.2)),
+                topics: ['Latest Trend Concepts'],
+                questionTypes: formatsToUse,
+              },
+            ];
+
+      // Normalize section counts so they sum strictly to targetCount
+      let currentSum = sections.reduce((acc, s) => acc + s.questionCount, 0);
+      if (currentSum !== targetCount && sections.length > 0) {
+        const diff = targetCount - currentSum;
+        sections[0].questionCount = Math.max(1, sections[0].questionCount + diff);
+        currentSum = sections.reduce((acc, s) => acc + s.questionCount, 0);
+      }
+
+      const blueprint = {
+        examPresetId: String(body.presetId || 'custom').slice(0, 60),
+        category: validCat,
+        categoryLabel: String(raw.categoryLabel || COURSE_CATEGORY_DETAILS[validCat].label),
+        organizationTitle: String(raw.organizationTitle || 'Score Vault').slice(0, 60),
+        subExamTitle: String(raw.subExamTitle || 'Competitive Exam').slice(0, 80),
+        testTitle: String(raw.testTitle || cleanCommand.slice(0, 90)).slice(0, 140),
+        testType: safeType,
+        stage,
+        totalQuestions: currentSum,
+        durationMinutes: Math.max(3, Math.min(180, Math.floor(Number(raw.durationMinutes) || 25))),
+        positiveMarks: Number(raw.positiveMarks) > 0 ? Number(raw.positiveMarks) : 2,
+        negativeMarks: Number(raw.negativeMarks) >= 0 ? Number(raw.negativeMarks) : 0.66,
+        allowSectionSwitching: Boolean(raw.allowSectionSwitching),
+        isFreeSample: Boolean(raw.isFreeSample),
+        useSearchGrounding,
+        difficultyProfile: diffProfile,
+        difficultyMix: String(
+          raw.difficultyMix ||
+            (diffProfile === 'foundation'
+              ? '50% Foundation, 35% Moderate, 15% Analytical'
+              : diffProfile === 'hard_elimination'
+              ? '15% Standard, 40% Analytical, 45% Hard Elimination'
+              : '25% Foundation, 50% Moderate Analytical, 25% Hard Elimination')
+        ).slice(0, 120),
+        questionFormats: formatsToUse,
+        sections,
+        trendNotes: Array.isArray(raw.trendNotes)
+          ? raw.trendNotes.map((t) => String(t).trim()).filter(Boolean).slice(0, 5)
+          : ['Aligned with 2025–2026 official exam elimination & analytical trends.'],
+        rationale: String(
+          raw.rationale || 'Structured to mirror the latest official Indian exam standard.'
+        ).slice(0, 360),
+        groundingSources,
+      };
+
+      res.json({ blueprint });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to generate AI blueprint.',
+      });
+    }
+  });
+
+  app.post('/api/admin/ai-studio/generate-batch', async (req: Request, res: Response) => {
+    const adminUser = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions']);
+    if (!adminUser) {
+      res.status(403).json({ error: 'Admin authorization required for AI Test Studio.' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({ error: 'Server GEMINI_API_KEY is not configured.' });
+      return;
+    }
+
+    const body = req.body as {
+      blueprint?: {
+        subExamTitle?: string;
+        organizationTitle?: string;
+        testTitle?: string;
+        stage?: 'prelims_mcq' | 'mains_qcab';
+        difficultyProfile?: string;
+        difficultyMix?: string;
+        useSearchGrounding?: boolean;
+      };
+      sectionName?: string;
+      topics?: string[];
+      questionFormats?: string[];
+      count?: number;
+      startNumber?: number;
+      reasoningDepth?: 'balanced' | 'deep';
+      excludeConcepts?: string[];
+    };
+
+    const bp = body.blueprint || {};
+    const stage: 'prelims_mcq' | 'mains_qcab' =
+      bp.stage === 'mains_qcab' ? 'mains_qcab' : 'prelims_mcq';
+    const maxBatch = stage === 'mains_qcab' ? 10 : 20;
+    const count = Math.max(1, Math.min(maxBatch, Math.floor(Number(body.count) || 5)));
+    const startNumber = Math.max(1, Math.min(200, Math.floor(Number(body.startNumber) || 1)));
+    const sectionName = String(body.sectionName || 'General Studies').trim().slice(0, 80);
+    const topics = Array.isArray(body.topics)
+      ? body.topics.map((t) => String(t).trim()).filter(Boolean).slice(0, 12)
+      : ['Core Concepts'];
+    const formats = Array.isArray(body.questionFormats)
+      ? body.questionFormats.filter((f) => VALID_STUDIO_QTYPES.has(f))
+      : ['single_mcq', 'multi_statement'];
+    const safeFormats = formats.length > 0 ? formats : ['single_mcq'];
+    const useSearchGrounding = Boolean(bp.useSearchGrounding);
+    const thinkingLevel =
+      body.reasoningDepth === 'deep' ? ThinkingLevel.HIGH : ThinkingLevel.MEDIUM;
+    const excludeConcepts = Array.isArray(body.excludeConcepts)
+      ? body.excludeConcepts.map((c) => String(c).trim()).filter(Boolean).slice(0, 60)
+      : [];
+    const examLabel = `${bp.organizationTitle || ''} ${bp.subExamTitle || 'Competitive Exam'}`.trim();
+
+    try {
+      if (stage === 'mains_qcab') {
+        const mainsSchema = {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              number: { type: Type.INTEGER },
+              paper: { type: Type.STRING },
+              marks: { type: Type.INTEGER, description: '10, 15, or 20' },
+              suggestedWords: { type: Type.INTEGER, description: '150 or 250' },
+              suggestedMinutes: { type: Type.INTEGER },
+              directiveKeyword: {
+                type: Type.STRING,
+                description: 'e.g. Critically Examine, Discuss, Evaluate, Elucidate, Analyze',
+              },
+              prompt: { type: Type.STRING },
+              modelApproach: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: '4-6 crisp bullet points: Introduction hook, Core Arguments/Data, Constitutional/Committee refs, Challenges, Way Forward.',
+              },
+              conceptTitle: { type: Type.STRING },
+              sourceReference: { type: Type.STRING },
+            },
+            required: [
+              'number',
+              'paper',
+              'marks',
+              'suggestedWords',
+              'suggestedMinutes',
+              'directiveKeyword',
+              'prompt',
+              'modelApproach',
+              'conceptTitle',
+              'sourceReference',
+            ],
+          },
+        };
+
+        const mainsPrompt = `Generate EXACTLY ${count} authentic 2025-2026 UPSC/State PCS Mains QCAB analytical questions starting at Question #${startNumber}.
+Exam: ${examLabel}
+Section/Paper: ${sectionName}
+Topics: ${topics.join(', ')}
+Difficulty: ${bp.difficultyMix || 'Latest 2025-2026 Analytical Standard'}
+${excludeConcepts.length > 0 ? `DO NOT repeat any of these already-covered concepts: ${excludeConcepts.join(' | ')}` : ''}
+
+Formatting Rules:
+- Mix 10-mark (150 words, 7 min) and 15-mark (250 words, 11 min) questions.
+- Use genuine UPSC directive verbs (Critically Examine, Discuss, Evaluate, Analyze, Substantiate).
+- Include 4-6 structured Model Approach points covering Introduction, Dimensions/Data/Judgments, Counter-view, and Way Forward.
+- Cite authentic sources (Economic Survey 2025-26, ARC-II, Supreme Court verdicts, NCERT, PIB/NITI Aayog).`;
+
+        const config: Record<string, unknown> = {
+          systemInstruction:
+            'You are a Senior UPSC Mains Paper Setter. Produce authentic, deeply analytical descriptive prompts strictly following the latest 2025-2026 QCAB standard.',
+          responseMimeType: 'application/json',
+          responseSchema: mainsSchema,
+          thinkingConfig: { thinkingLevel },
+        };
+        if (useSearchGrounding) config.tools = [{ googleSearch: {} }];
+
+        let response;
+        try {
+          response = await generateWithRetry(() =>
+            ai.models.generateContent({ model: 'gemini-4-hydrogen', contents: mainsPrompt, config })
+          );
+        } catch (err) {
+          if (!useSearchGrounding) throw err;
+          response = await generateWithRetry(() =>
+            ai.models.generateContent({
+              model: 'gemini-4-hydrogen',
+              contents: `${mainsPrompt}\n\nRespond ONLY with a valid JSON array.`,
+              config: {
+                systemInstruction: config.systemInstruction as string,
+                tools: [{ googleSearch: {} }],
+                thinkingConfig: { thinkingLevel },
+              },
+            })
+          );
+        }
+
+        const parsed = extractJsonBlock(response.text || '[]', true);
+        const rawList = Array.isArray(parsed) ? parsed : [];
+        const mainsPrompts = rawList.slice(0, count).map((item, idx) => {
+          const obj = item as Record<string, unknown>;
+          const marksNum = Number(obj.marks);
+          const marks: 10 | 15 | 20 = marksNum === 10 ? 10 : marksNum === 20 ? 20 : 15;
+          return {
+            id: `mains_${Date.now()}_${startNumber + idx}`,
+            number: startNumber + idx,
+            paper: String(obj.paper || sectionName).slice(0, 60),
+            marks,
+            suggestedWords: marks === 10 ? 150 : 250,
+            suggestedMinutes: marks === 10 ? 7 : 11,
+            directiveKeyword: String(obj.directiveKeyword || 'Critically Examine').slice(0, 40),
+            prompt: String(obj.prompt || '').trim().slice(0, 1200),
+            modelApproach: Array.isArray(obj.modelApproach)
+              ? obj.modelApproach.map((m) => String(m).trim()).filter(Boolean).slice(0, 8)
+              : ['Define core concept with latest context', 'Present balanced arguments', 'Conclude with actionable way forward'],
+            conceptTitle: String(obj.conceptTitle || topics[0] || sectionName).slice(0, 120),
+            sourceReference: String(obj.sourceReference || 'Standard Reference / PIB').slice(0, 120),
+          };
+        });
+
+        const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+        const groundingSources = chunks
+          .map((ch) => ({
+            title: String(ch.web?.title || '').trim(),
+            uri: String(ch.web?.uri || '').trim(),
+          }))
+          .filter((s) => s.title || s.uri)
+          .slice(0, 10);
+
+        res.json({
+          questions: [],
+          mainsPrompts,
+          model: 'gemini-4-hydrogen',
+          groundingSources,
+        });
+        return;
+      }
+
+      // Prelims / CBT MCQ structured schema
+      const mcqSchema = {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            section: { type: Type.STRING },
+            topic: { type: Type.STRING },
+            questionType: {
+              type: Type.STRING,
+              description:
+                'One of: single_mcq, multi_statement, pair_matching, assertion_reason, passage_set',
+            },
+            passageOrSetData: {
+              type: Type.STRING,
+              description:
+                'Required ONLY for passage_set (concise RC passage, DI table/data, or seating puzzle clues). Leave empty string for other types.',
+            },
+            statements: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description:
+                'Required for multi_statement ("1. ...", "2. ...", "3. ..."), pair_matching ("Pair 1: X — Y", ...), and assertion_reason ("Statement-I: ...", "Statement-II: ..."). Empty array for single_mcq.',
+            },
+            prompt: { type: Type.STRING },
+            options: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: 'EXACTLY 4 distinct options without A)/B)/C)/D) prefix.',
+            },
+            correctIndex: { type: Type.INTEGER, description: '0, 1, 2, or 3' },
+            explanation: {
+              type: Type.STRING,
+              description:
+                'Thorough exam-grade solution explaining why the right option is correct AND why distractors/wrong statements fail.',
+            },
+            shortcutTip: {
+              type: Type.STRING,
+              description: '1 concise exam-hall elimination trick, formula, or memory hook.',
+            },
+            difficulty: { type: Type.INTEGER, description: '1 (Easy), 2 (Moderate), or 3 (Hard)' },
+            pyqTag: {
+              type: Type.STRING,
+              description: 'e.g. "UPSC 2025 Trend · How-Many-Correct" or "SBI PO 2025 Pattern"',
+            },
+            conceptTitle: { type: Type.STRING },
+            sourceReference: { type: Type.STRING },
+          },
+          required: [
+            'section',
+            'topic',
+            'questionType',
+            'prompt',
+            'options',
+            'correctIndex',
+            'explanation',
+            'shortcutTip',
+            'difficulty',
+            'pyqTag',
+            'conceptTitle',
+            'sourceReference',
+          ],
+        },
+      };
+
+      const mcqPrompt = `Generate EXACTLY ${count} authentic, publication-ready 2025-2026 competitive exam questions (Questions #${startNumber} to #${startNumber + count - 1}).
+Exam: ${examLabel}
+Test Title: ${bp.testTitle || examLabel}
+Section: ${sectionName}
+Topics to distribute across: ${topics.join(', ')}
+Required Format Mix (distribute naturally across these selected types): ${safeFormats.join(', ')}
+Difficulty Mix: ${bp.difficultyMix || 'Balanced Latest Trend'}
+${excludeConcepts.length > 0 ? `STRICT ANTI-DUPLICATION — Do NOT reuse any of these concepts: ${excludeConcepts.join(' | ')}` : ''}
+
+STRICT FORMAT & STRUCTURE STANDARDS (2025-2026 Latest Exam Trend):
+1. multi_statement: Put 2-4 crisp numbered statements in the "statements" array (e.g. "1. ...", "2. ...", "3. ..."). In "prompt", ask e.g. "How many of the statements given above are correct?" (with options ["Only one", "Only two", "All three", "None"]) OR "Which of the statements given above is/are correct?".
+2. pair_matching: Put 3-4 formatted pairs in "statements" (e.g. "1. Place/Term — Description/State"). In "prompt", ask "How many of the above pairs are correctly matched?" with exact latest UPSC/PSC options ["Only one pair", "Only two pairs", "Only three pairs", "All four pairs" / "None"].
+3. assertion_reason: Put ["Statement-I: ...", "Statement-II: ..."] in "statements". In "prompt", ask "Which one of the following is correct in respect of the above statements?" with the exact UPSC 2023-2026 4-option template!
+4. passage_set: Put a crisp, self-contained Reading Comprehension paragraph, Data Interpretation dataset, or Logical Puzzle in "passageOrSetData", and the specific analytical question in "prompt".
+5. single_mcq: Keep "statements" empty [] and craft a sharp, unambiguous exam-hall question with plausible distractors (never obvious/joke options).
+6. Mathematical & Factual Verification: Double-check EVERY calculation, Constitutional Article, date, and logical deduction BEFORE setting correctIndex. Ensure correctIndex (0..3) matches the explanation 100% with zero contradiction. Vary correctIndex naturally across 0, 1, 2, 3.`;
+
+      const config: Record<string, unknown> = {
+        systemInstruction:
+          'You are an elite Indian Competitive Exam Paper Setter and Fact-Checker. Every question you produce must be 100% factually accurate, mathematically verified, properly structured, and indistinguishable from an official 2025-2026 UPSC/IBPS/SSC/PSC question paper.',
+        responseMimeType: 'application/json',
+        responseSchema: mcqSchema,
+        thinkingConfig: { thinkingLevel },
+      };
+      if (useSearchGrounding) config.tools = [{ googleSearch: {} }];
+
+      let response;
+      try {
+        response = await generateWithRetry(() =>
+          ai.models.generateContent({ model: 'gemini-4-hydrogen', contents: mcqPrompt, config })
+        );
+      } catch (err) {
+        if (!useSearchGrounding) throw err;
+        response = await generateWithRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: `${mcqPrompt}\n\nCRITICAL: Return ONLY a valid raw JSON array of ${count} question objects.`,
+            config: {
+              systemInstruction: config.systemInstruction as string,
+              tools: [{ googleSearch: {} }],
+              thinkingConfig: { thinkingLevel },
+            },
+          })
+        );
+      }
+
+      const parsed = extractJsonBlock(response.text || '[]', true);
+      const rawArr = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object' && Array.isArray((parsed as Record<string, unknown>).questions)
+        ? ((parsed as Record<string, unknown>).questions as unknown[])
+        : [];
+
+      const questions = rawArr
+        .slice(0, count)
+        .map((item, idx) =>
+          normalizeStudioQuestion(item as Record<string, unknown>, sectionName, startNumber + idx)
+        )
+        .filter((q) => q.prompt.length >= 6);
+
+      const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+      const groundingSources = chunks
+        .map((ch) => ({
+          title: String(ch.web?.title || '').trim(),
+          uri: String(ch.web?.uri || '').trim(),
+        }))
+        .filter((s) => s.title || s.uri)
+        .slice(0, 10);
+
+      res.json({
+        questions,
+        mainsPrompts: [],
+        model: 'gemini-4-hydrogen',
+        groundingSources,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'AI Studio batch generation failed.',
+      });
+    }
+  });
+
+  app.post('/api/admin/ai-studio/regenerate-one', async (req: Request, res: Response) => {
+    const adminUser = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions']);
+    if (!adminUser) {
+      res.status(403).json({ error: 'Admin authorization required.' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({ error: 'Server GEMINI_API_KEY is not configured.' });
+      return;
+    }
+
+    const body = req.body as {
+      examLabel?: string;
+      question?: Record<string, unknown>;
+      instruction?: string;
+      targetFormat?: string;
+      targetDifficulty?: number;
+      useSearchGrounding?: boolean;
+    };
+
+    if (!body.question) {
+      res.status(400).json({ error: 'Existing question object is required.' });
+      return;
+    }
+
+    const singleSchema = {
+      type: Type.OBJECT,
+      properties: {
+        section: { type: Type.STRING },
+        topic: { type: Type.STRING },
+        questionType: { type: Type.STRING },
+        passageOrSetData: { type: Type.STRING },
+        statements: { type: Type.ARRAY, items: { type: Type.STRING } },
+        prompt: { type: Type.STRING },
+        options: { type: Type.ARRAY, items: { type: Type.STRING } },
+        correctIndex: { type: Type.INTEGER },
+        explanation: { type: Type.STRING },
+        shortcutTip: { type: Type.STRING },
+        difficulty: { type: Type.INTEGER },
+        pyqTag: { type: Type.STRING },
+        conceptTitle: { type: Type.STRING },
+        sourceReference: { type: Type.STRING },
+      },
+      required: [
+        'section',
+        'topic',
+        'questionType',
+        'prompt',
+        'options',
+        'correctIndex',
+        'explanation',
+        'shortcutTip',
+        'difficulty',
+      ],
+    };
+
+    const instruction = String(
+      body.instruction || 'Regenerate a sharper, fresh latest-trend version of this question on the same topic.'
+    ).slice(0, 500);
+    const targetFormat =
+      body.targetFormat && VALID_STUDIO_QTYPES.has(body.targetFormat)
+        ? body.targetFormat
+        : String(body.question.questionType || 'single_mcq');
+
+    try {
+      const response = await generateWithRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: `Exam: ${String(body.examLabel || 'Competitive Exam')}
+Original Question JSON: ${JSON.stringify(body.question).slice(0, 2200)}
+Required Target Format: ${targetFormat}
+${body.targetDifficulty ? `Target Difficulty (1=Easy, 2=Moderate, 3=Hard): ${body.targetDifficulty}` : ''}
+Editor Instruction: ${instruction}
+
+Return ONE upgraded, factually verified, properly formatted question matching 2025-2026 Indian exam standards. Ensure options has 4 distinct choices without letter prefixes and correctIndex (0..3) strictly matches the explanation.`,
+          config: {
+            systemInstruction:
+              'You are a Senior Competitive Exam Editor. Refine or regenerate the requested question with 100% factual accuracy and crisp exam-hall formatting.',
+            responseMimeType: 'application/json',
+            responseSchema: singleSchema,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+          },
+        })
+      );
+
+      const raw = extractJsonBlock(response.text || '{}', false) as Record<string, unknown>;
+      const normalized = normalizeStudioQuestion(
+        raw,
+        String(body.question.section || 'General'),
+        0
+      );
+      res.json({ question: normalized });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to regenerate question.',
+      });
+    }
+  });
+
+  app.post('/api/admin/ai-studio/audit-test', async (req: Request, res: Response) => {
+    const adminUser = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions']);
+    if (!adminUser) {
+      res.status(403).json({ error: 'Admin authorization required.' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({ error: 'Server GEMINI_API_KEY is not configured.' });
+      return;
+    }
+
+    const body = req.body as {
+      examLabel?: string;
+      testTitle?: string;
+      questions?: Array<Record<string, unknown>>;
+    };
+
+    const list = Array.isArray(body.questions) ? body.questions.slice(0, 50) : [];
+    if (list.length === 0) {
+      res.status(400).json({ error: 'Provide generated questions to audit.' });
+      return;
+    }
+
+    const compactForAudit = list.map((q, idx) => ({
+      index: idx,
+      type: q.questionType,
+      topic: q.topic,
+      statements: q.statements,
+      prompt: String(q.prompt || '').slice(0, 320),
+      options: q.options,
+      correctIndex: q.correctIndex,
+      explanation: String(q.explanation || '').slice(0, 320),
+    }));
+
+    const auditSchema = {
+      type: Type.OBJECT,
+      properties: {
+        overallVerdict: { type: Type.STRING },
+        structureScore: { type: Type.INTEGER, description: '0 to 100' },
+        trendAlignmentScore: { type: Type.INTEGER, description: '0 to 100' },
+        factualIntegrityScore: { type: Type.INTEGER, description: '0 to 100' },
+        strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
+        issues: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              questionIndex: { type: Type.INTEGER, description: '0-based index of question' },
+              severity: { type: Type.STRING, description: 'high, medium, or low' },
+              issue: { type: Type.STRING },
+              suggestion: { type: Type.STRING },
+            },
+            required: ['questionIndex', 'severity', 'issue', 'suggestion'],
+          },
+        },
+      },
+      required: [
+        'overallVerdict',
+        'structureScore',
+        'trendAlignmentScore',
+        'factualIntegrityScore',
+        'strengths',
+        'issues',
+      ],
+    };
+
+    try {
+      const response = await generateWithRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: `Audit this AI-generated test paper for "${String(body.examLabel || 'Competitive Exam')}" — "${String(body.testTitle || 'Mock Test')}".
+Check EVERY question for:
+1. Factual / mathematical accuracy and whether correctIndex truly matches the explanation.
+2. Proper exam format (e.g., multi_statement has statements, options are clean & balanced).
+3. Duplicate concepts or overly easy giveaways.
+4. Alignment with 2025-2026 official exam trends.
+
+Questions JSON:
+${JSON.stringify(compactForAudit)}`,
+          config: {
+            systemInstruction:
+              'You are a strict Chief Examiner Quality Auditor. Flag real errors, answer-key mismatches, weak distractors, or formatting flaws concisely.',
+            responseMimeType: 'application/json',
+            responseSchema: auditSchema,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+          },
+        })
+      );
+
+      const raw = extractJsonBlock(response.text || '{}', false) as Record<string, unknown>;
+      const clamp100 = (n: unknown) => Math.max(0, Math.min(100, Math.round(Number(n) || 85)));
+      const issues = Array.isArray(raw.issues)
+        ? raw.issues
+            .map((i) => {
+              const obj = i as Record<string, unknown>;
+              const sev = String(obj.severity || 'low').toLowerCase();
+              return {
+                questionIndex: Math.max(
+                  0,
+                  Math.min(list.length - 1, Math.floor(Number(obj.questionIndex) || 0))
+                ),
+                severity: (sev === 'high' || sev === 'medium' ? sev : 'low') as
+                  | 'high'
+                  | 'medium'
+                  | 'low',
+                issue: String(obj.issue || '').slice(0, 240),
+                suggestion: String(obj.suggestion || '').slice(0, 240),
+              };
+            })
+            .filter((i) => i.issue.length > 0)
+            .slice(0, 25)
+        : [];
+
+      res.json({
+        report: {
+          overallVerdict: String(raw.overallVerdict || 'Paper audited successfully.').slice(0, 320),
+          structureScore: clamp100(raw.structureScore),
+          trendAlignmentScore: clamp100(raw.trendAlignmentScore),
+          factualIntegrityScore: clamp100(raw.factualIntegrityScore),
+          strengths: Array.isArray(raw.strengths)
+            ? raw.strengths.map((s) => String(s).trim()).filter(Boolean).slice(0, 5)
+            : [],
+          issues,
+        },
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'AI Quality Audit failed.',
+      });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
   // 4f. Web Push Notifications (Works Logged-Out, Closed Tab, & Offline Delivery Queue)
   // ---------------------------------------------------------------------------
   app.get('/api/push/vapid-public-key', (_req: Request, res: Response) => {
@@ -5572,6 +7270,231 @@ Requirements:
       expiredCleaned: expiredDocIds.length,
       expiredNotifsDeleted,
       configuredViaEnv: hasEnvVapidKeys,
+    });
+  });
+
+  interface ScheduledPushJob {
+    id: string;
+    scheduleId: string;
+    sendAtMs: number;
+    title: string;
+    body: string;
+    actionUrl: string;
+    priority: 'normal' | 'urgent';
+    targets: Array<{ endpoint: string; p256dh: string; auth: string }>;
+  }
+
+  const scheduledPushJobs = new Map<string, ScheduledPushJob>();
+
+  async function dispatchPushToTargets(
+    job: Pick<ScheduledPushJob, 'id' | 'title' | 'body' | 'actionUrl' | 'priority' | 'targets'>
+  ): Promise<number> {
+    if (job.targets.length === 0) return 0;
+    const payload = JSON.stringify({
+      title: job.title,
+      body: job.body,
+      url: job.actionUrl,
+      tag: job.id,
+      priority: job.priority,
+    });
+    let delivered = 0;
+    const BATCH_SIZE = 20;
+    for (let i = 0; i < job.targets.length; i += BATCH_SIZE) {
+      const chunk = job.targets.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        chunk.map(async (sub) => {
+          try {
+            await webPush.sendNotification(
+              {
+                endpoint: sub.endpoint,
+                keys: { p256dh: sub.p256dh, auth: sub.auth },
+              },
+              payload,
+              {
+                TTL: 86400,
+                urgency: job.priority === 'urgent' ? 'high' : 'normal',
+              }
+            );
+            delivered += 1;
+          } catch {
+            // Skip expired/revoked endpoints quietly
+          }
+        })
+      );
+    }
+    return delivered;
+  }
+
+  // Background tick every 15 seconds to fire due timed test push alerts (1m, 2m, 1h, 1d, 1w, 1mo)
+  const scheduledPushTicker = setInterval(() => {
+    const now = Date.now();
+    for (const [jobId, job] of scheduledPushJobs.entries()) {
+      if (job.sendAtMs <= now) {
+        scheduledPushJobs.delete(jobId);
+        void dispatchPushToTargets(job);
+      }
+    }
+  }, 15_000);
+  if (typeof scheduledPushTicker.unref === 'function') {
+    scheduledPushTicker.unref();
+  }
+
+  app.post('/api/admin/push/schedule', async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_push', 'manage_banners', 'manage_calendar']);
+    if (!admin) {
+      res.status(403).json({
+        error: 'Owner or admin sign-in with Calendar or Push permission is required.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      scheduleId?: string;
+      title?: string;
+      body?: string;
+      actionUrl?: string;
+      actionLabel?: string;
+      examCategory?: string;
+      audience?: string;
+      priority?: string;
+      sendAtIso?: string;
+    };
+
+    const scheduleId = String(body.scheduleId || `sched_${Date.now()}`).trim().slice(0, 128);
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 100) : '';
+    const messageBody = typeof body.body === 'string' ? body.body.trim().slice(0, 320) : '';
+    if (title.length < 2 || messageBody.length < 2) {
+      res.status(400).json({ error: 'Notification title and message are required.' });
+      return;
+    }
+
+    const sendAtMs = Date.parse(String(body.sendAtIso || ''));
+    if (!Number.isFinite(sendAtMs)) {
+      res.status(400).json({ error: 'Please specify a valid scheduled push timestamp.' });
+      return;
+    }
+
+    const VALID_EXAM_CATEGORIES = new Set([
+      'upsc_psc',
+      'banking',
+      'ssc',
+      'capf_ac',
+      'state_psc',
+      'railways_insurance',
+      'defence',
+      'other',
+    ]);
+    const examCategory =
+      typeof body.examCategory === 'string' && VALID_EXAM_CATEGORIES.has(body.examCategory.trim())
+        ? body.examCategory.trim()
+        : '';
+
+    const rawUrl = typeof body.actionUrl === 'string' ? body.actionUrl.trim() : '/planner';
+    const actionUrl =
+      rawUrl.startsWith('/') && !rawUrl.startsWith('//') ? rawUrl.slice(0, 200) : '/planner';
+    const priority: 'normal' | 'urgent' = body.priority === 'urgent' ? 'urgent' : 'normal';
+    const audience: 'all' | 'signed_in' | 'mobile_only' =
+      body.audience === 'signed_in' || body.audience === 'mobile_only' ? body.audience : 'signed_in';
+
+    const allSubs = await listCollectionDocsAsCaller('push_subscriptions', admin.rawToken, 1500);
+    let paidEligibleUserIds: Set<string> | null = null;
+    if (examCategory) {
+      paidEligibleUserIds = new Set<string>([admin.uid]);
+      const nowMs = Date.now();
+      const [allPasses, allUsers] = await Promise.all([
+        listCollectionDocsAsCaller('passes', admin.rawToken, 2000),
+        listCollectionDocsAsCaller('users', admin.rawToken, 2000),
+      ]);
+      for (const p of allPasses) {
+        if (p.status !== 'active') continue;
+        const uid = typeof p.userId === 'string' ? p.userId : '';
+        if (!uid) continue;
+        const validUntilMs = typeof p.validUntil === 'string' ? new Date(p.validUntil).getTime() : 0;
+        if (!Number.isFinite(validUntilMs) || validUntilMs <= nowMs) continue;
+        const cats = Array.isArray(p.allowedCategories)
+          ? p.allowedCategories.filter((c): c is string => typeof c === 'string')
+          : [];
+        if (cats.length === 0 || cats.includes(examCategory)) {
+          paidEligibleUserIds.add(uid);
+        }
+      }
+      for (const u of allUsers) {
+        const uid = typeof u.uid === 'string' ? u.uid : u.__docId;
+        if (!uid) continue;
+        const validUntilMs = typeof u.validUntil === 'string' ? new Date(u.validUntil).getTime() : 0;
+        if (!Number.isFinite(validUntilMs) || validUntilMs <= nowMs) continue;
+        const cats = Array.isArray(u.enrolledCategories)
+          ? u.enrolledCategories.filter((c): c is string => typeof c === 'string')
+          : [];
+        if (
+          u.hasAllAccessPass === true ||
+          cats.includes(examCategory) ||
+          (u.hasAllAccessPass === undefined && u.enrolledCategories === undefined)
+        ) {
+          paidEligibleUserIds.add(uid);
+        }
+      }
+    }
+
+    const targets = allSubs
+      .filter((sub) => {
+        if (sub.isActive !== true) return false;
+        const endpoint = typeof sub.endpoint === 'string' ? sub.endpoint : '';
+        const p256dh = typeof sub.p256dh === 'string' ? sub.p256dh : '';
+        const authKey = typeof sub.auth === 'string' ? sub.auth : '';
+        if (!endpoint || !p256dh || !authKey || !isSafeWebPushEndpoint(endpoint)) return false;
+        const subUid = typeof sub.userId === 'string' ? sub.userId : '';
+        if (paidEligibleUserIds && (!subUid || !paidEligibleUserIds.has(subUid))) return false;
+        if (audience === 'signed_in' && !subUid) return false;
+        return true;
+      })
+      .map((sub) => ({
+        endpoint: String(sub.endpoint),
+        p256dh: String(sub.p256dh),
+        auth: String(sub.auth),
+      }));
+
+    // Replace any existing queued job for this scheduleId so edits never double-send
+    for (const [k, existing] of scheduledPushJobs.entries()) {
+      if (existing.scheduleId === scheduleId) {
+        scheduledPushJobs.delete(k);
+      }
+    }
+
+    const jobId = `job_${scheduleId}_${Date.now()}`;
+    const job: ScheduledPushJob = {
+      id: jobId,
+      scheduleId,
+      sendAtMs,
+      title,
+      body: messageBody,
+      actionUrl,
+      priority,
+      targets,
+    };
+
+    const nowMs = Date.now();
+    if (sendAtMs <= nowMs + 5_000) {
+      const delivered = await dispatchPushToTargets(job);
+      res.json({
+        ok: true,
+        scheduledJobId: jobId,
+        sendAtIso: new Date(nowMs).toISOString(),
+        targetCount: targets.length,
+        sentImmediately: true,
+        deliveredCount: delivered,
+      });
+      return;
+    }
+
+    scheduledPushJobs.set(jobId, job);
+    res.json({
+      ok: true,
+      scheduledJobId: jobId,
+      sendAtIso: new Date(sendAtMs).toISOString(),
+      targetCount: targets.length,
+      sentImmediately: false,
+      deliveredCount: 0,
     });
   });
 

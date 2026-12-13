@@ -52,6 +52,7 @@
         "maxMonthlyCashoutInr": { "type": "number" },
         "requireMicPrePrompt": { "type": "boolean" },
         "voiceInputEnabled": { "type": "boolean" },
+        "allowAdminsViewUserLocations": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -278,6 +279,7 @@
         "dailyQuestProgress": { "type": "object" },
         "dailyDoubtUsage": { "type": "object", "description": "Daily UPSC Doubt Solver session counter ({ date: YYYY-MM-DD, count: number })." },
         "lastSessionState": { "type": "object" },
+        "totalStudySeconds": { "type": "number", "description": "Cumulative focused study time in seconds linked to this user account." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -658,6 +660,9 @@
         "scheduledStartIso": { "type": "string", "minLength": 10, "maxLength": 40 },
         "durationMinutes": { "type": "number" },
         "reminderMinutes": { "type": "number" },
+        "pushEnabled": { "type": "boolean" },
+        "pushLeadMinutes": { "type": "number" },
+        "pushSendAtIso": { "type": "string", "maxLength": 40 },
         "audience": { "type": "string", "enum": ["all", "pass_holders", "selected"] },
         "invitedCount": { "type": "number" },
         "googleCalendarEventId": { "type": "string", "maxLength": 200 },
@@ -761,6 +766,120 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "examId", "examTitle", "subject", "title", "gameType", "difficulty", "estimatedMinutes", "isPublished", "sortOrder", "payloadJson", "createdAt", "updatedAt"]
+    },
+    "UserLocationRecord": {
+      "title": "UserLocationRecord",
+      "description": "Write-only-for-owner, admin-readable live location summary for a signed-in user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "username": { "type": "string", "maxLength": 40 },
+        "enteredCity": { "type": "string", "maxLength": 80 },
+        "enteredState": { "type": "string", "maxLength": 80 },
+        "latestLat": { "type": "number" },
+        "latestLng": { "type": "number" },
+        "latestAccuracyMeters": { "type": "number" },
+        "latestFormattedAddress": { "type": "string", "maxLength": 260 },
+        "latestLocality": { "type": "string", "maxLength": 100 },
+        "latestRegion": { "type": "string", "maxLength": 100 },
+        "latestCountry": { "type": "string", "maxLength": 80 },
+        "latestPlusCode": { "type": "string", "maxLength": 64 },
+        "permissionStatus": { "type": "string", "enum": ["granted", "denied", "dismissed", "unavailable"] },
+        "totalCheckIns": { "type": "number" },
+        "lastCapturedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "permissionStatus", "updatedAt"]
+    },
+    "UserLocationVisit": {
+      "title": "UserLocationVisit",
+      "description": "Append-only live location check-in history entry under /user_locations/{userId}/history/{visitId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "formattedAddress": { "type": "string", "maxLength": 260 },
+        "locality": { "type": "string", "maxLength": 100 },
+        "region": { "type": "string", "maxLength": 100 },
+        "country": { "type": "string", "maxLength": 80 },
+        "plusCode": { "type": "string", "maxLength": 64 },
+        "enteredCity": { "type": "string", "maxLength": 80 },
+        "enteredState": { "type": "string", "maxLength": 80 },
+        "deviceSummary": { "type": "string", "maxLength": 100 },
+        "capturedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "lat", "lng", "accuracyMeters", "capturedAt"]
+    },
+    "PricingPlan": {
+      "title": "PricingPlan",
+      "description": "Dynamic admin-controlled pricing plan supporting single-exam, full-category, combo, and all-access scopes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 260 },
+        "priceINR": { "type": "number" },
+        "validityDays": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "passType": { "type": "string", "enum": ["single_exam", "full_category", "combo", "all_access"] },
+        "highlights": { "type": "array", "items": { "type": "string" } },
+        "badgeText": { "type": "string", "maxLength": 40 },
+        "accessScope": {
+          "type": "object",
+          "properties": {
+            "isAllAccess": { "type": "boolean" },
+            "allowedCategories": { "type": "array", "items": { "type": "string" } },
+            "allowedExams": { "type": "array", "items": { "type": "string" } }
+          },
+          "required": ["isAllAccess", "allowedCategories", "allowedExams"]
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "description", "priceINR", "validityDays", "isActive", "sortOrder", "passType", "highlights", "accessScope", "updatedAt"]
+    },
+    "ActiveUserPass": {
+      "title": "ActiveUserPass",
+      "description": "Idempotent user active pass storing exact accessScope snapshot for union-based test entitlement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "planId": { "type": "string" },
+        "planTitle": { "type": "string", "maxLength": 100 },
+        "accessScope": { "type": "object" },
+        "paymentId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "amountINR": { "type": "number" },
+        "purchasedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["active", "expired", "revoked"] }
+      },
+      "required": ["id", "planId", "planTitle", "accessScope", "paymentId", "orderId", "amountINR", "purchasedAt", "expiresAt", "status"]
+    },
+    "PaymentReceipt": {
+      "title": "PaymentReceipt",
+      "description": "Immutable payment transaction receipt linked to a purchased pass.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "paymentId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "uid": { "type": "string" },
+        "planId": { "type": "string" },
+        "planTitle": { "type": "string" },
+        "amountINR": { "type": "number" },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "provider": { "type": "string", "enum": ["razorpay", "demo", "free_coupon"] },
+        "accessScope": { "type": "object" },
+        "status": { "type": "string", "enum": ["captured", "demo", "free_coupon"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "paymentId", "orderId", "uid", "planId", "planTitle", "amountINR", "currency", "provider", "accessScope", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -778,7 +897,11 @@
     },
     "/pass_plans/{planId}": {
       "schema": { "$ref": "#/entities/PassPlan" },
-      "description": "Admin-controlled subscription pass plans; active plans are public, writable only by manage_plans admins."
+      "description": "Legacy subscription pass plans mirror; active plans are public, writable only by manage_plans admins."
+    },
+    "/pricing_plans/{planId}": {
+      "schema": { "$ref": "#/entities/PricingPlan" },
+      "description": "Dynamic admin-controlled pricing plans (single exam, full category, combo, all-access); active plans are public, writable only by manage_plans admins."
     },
     "/coupons/{couponId}": {
       "schema": { "$ref": "#/entities/CouponCode" },
@@ -812,9 +935,17 @@
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private learner profile, active pass validUntil timestamp, and atomic referral wallet ledger."
     },
+    "/users/{userId}/active_passes/{passId}": {
+      "schema": { "$ref": "#/entities/ActiveUserPass" },
+      "description": "Owner-readable idempotent active pass entitlements with exact accessScope snapshots for union access."
+    },
     "/users/{userId}/errorNotebook/{questionId}": {
       "schema": { "$ref": "#/entities/ErrorNotebookEntry" },
       "description": "Owner-only auto-captured UPSC Error Notebook storing incorrect and Guess-tagged questions for targeted revision."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentReceipt" },
+      "description": "Immutable payment receipts readable by the owner and authorized admins."
     },
     "/passes/{passId}": {
       "schema": { "$ref": "#/entities/PassPurchase" },
@@ -871,6 +1002,14 @@
     "/active_recall_games/{gameId}": {
       "schema": { "$ref": "#/entities/ActiveRecallGame" },
       "description": "Admin-managed and AI-bot generated Active Recall games (crosswords, puzzles, match pairs, flashcards, cloze) per competitive exam; published games are publicly readable."
+    },
+    "/user_locations/{userId}": {
+      "schema": { "$ref": "#/entities/UserLocationRecord" },
+      "description": "User live location summary writable only by the authenticated owner and readable only by Owners or permitted Admins when enabled."
+    },
+    "/user_locations/{userId}/history/{visitId}": {
+      "schema": { "$ref": "#/entities/UserLocationVisit" },
+      "description": "Append-only live location visit history readable only by Owners or permitted Admins when enabled."
     }
   }
 }

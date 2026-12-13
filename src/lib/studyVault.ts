@@ -124,6 +124,7 @@ export interface ExamSessionDraft {
   totalQuestions?: number;
   mode: ExamMode;
   hallStyle?: ExamHallStyle;
+  examLanguage?: string;
   currentIndex: number;
   answers: Record<string, number>;
   confidenceTags?: Record<string, ConfidenceTag>;
@@ -134,6 +135,8 @@ export interface ExamSessionDraft {
   questionTimes: Record<string, number>;
   elapsedSeconds: number;
   secondsLeft: number;
+  startedAtMs?: number;
+  examEndsAtMs?: number;
   tabSwitches: number;
   updatedAt: number;
 }

@@ -6,7 +6,10 @@ import {
   ChevronUp,
   Edit3,
   Gift,
+  Globe,
+  Loader2,
   Lock,
+  MapPin,
   Phone,
   Search,
   ShieldOff,
@@ -15,6 +18,11 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import {
+  fetchSingleUserLocationForAdmin,
+  formatEnteredLocation,
+  formatGeneralLocation,
+} from '../../lib/locationService';
 import { fetchOfficialPublicProfiles, getEffectiveUsername } from '../../lib/officialIdentity';
 import {
   adminCreateUserAccount,
@@ -41,7 +49,9 @@ import {
   type OfficialAdminIdentity,
   type PassPlan,
   type PassPurchase,
+  type SiteSettings,
   type TestAttempt,
+  type UserLocationRecord,
   type UserProfile,
 } from '../../types/platform';
 import {
@@ -60,6 +70,7 @@ interface AdminUsersTabProps {
   passes: PassPurchase[];
   attempts: TestAttempt[];
   hierarchyMembers?: AdminHierarchyMember[];
+  siteSettings?: SiteSettings;
   adminAccess: AdminAccessContext;
   onNotify: (message: string, tone?: 'success' | 'error') => void;
 }
@@ -97,12 +108,37 @@ export function AdminUsersTab({
   passes,
   attempts,
   hierarchyMembers = [],
+  siteSettings,
   adminAccess,
   onNotify,
 }: AdminUsersTabProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'none'>('all');
   const [expandedUid, setExpandedUid] = useState<string | null>(null);
+  const [locationCache, setLocationCache] = useState<
+    Record<string, UserLocationRecord | null | 'loading'>
+  >({});
+
+  const canViewUserLocations =
+    adminAccess.isRootOwner ||
+    adminAccess.level === 0 ||
+    (siteSettings?.allowAdminsViewUserLocations === true &&
+      adminAccess.permissions.includes('view_user_locations'));
+
+  useEffect(() => {
+    if (!expandedUid || !canViewUserLocations) return;
+    if (expandedUid in locationCache) return;
+    let cancelled = false;
+    setLocationCache((prev) => ({ ...prev, [expandedUid]: 'loading' }));
+    void fetchSingleUserLocationForAdmin(expandedUid).then((rec) => {
+      if (!cancelled) {
+        setLocationCache((prev) => ({ ...prev, [expandedUid]: rec }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [expandedUid, canViewUserLocations, locationCache]);
 
   const [newUserDraft, setNewUserDraft] = useState<NewUserDraft | null>(null);
   const [editUserDraft, setEditUserDraft] = useState<EditUserDraft | null>(null);
@@ -1222,6 +1258,60 @@ export function AdminUsersTab({
                         </div>
                         <span className="font-mono text-[11px] text-slate-400">UID: {u.uid}</span>
                       </div>
+
+                      {/* Actual Location vs Entered Location */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="px-3.5 py-2.5 rounded-lg bg-[#FFFDF7] border border-[#FDE68A] space-y-0.5">
+                          <p className="text-[11px] font-semibold text-[#CA8A04] inline-flex items-center gap-1.5">
+                            <MapPin className="w-3.5 h-3.5" />
+                            Actual Location
+                          </p>
+                          {!canViewUserLocations ? (
+                            <p className="text-xs text-slate-500">Restricted to Owners &amp; permitted Admins</p>
+                          ) : locationCache[u.uid] === 'loading' || !(u.uid in locationCache) ? (
+                            <p className="text-xs text-slate-500 inline-flex items-center gap-1.5">
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                              Loading live location...
+                            </p>
+                          ) : (() => {
+                              const rec = locationCache[u.uid];
+                              if (
+                                rec &&
+                                rec !== 'loading' &&
+                                typeof rec.latestLat === 'number' &&
+                                typeof rec.latestLng === 'number'
+                              ) {
+                                const label = formatGeneralLocation({
+                                  locality: rec.latestLocality,
+                                  region: rec.latestRegion,
+                                  country: rec.latestCountry,
+                                  formattedAddress: rec.latestFormattedAddress,
+                                });
+                                return (
+                                  <p className="text-xs font-bold text-[#0F172A]">
+                                    {label || 'Recorded location'}
+                                  </p>
+                                );
+                              }
+                              return (
+                                <p className="text-xs text-slate-500">
+                                  No live location captured yet
+                                </p>
+                              );
+                            })()}
+                        </div>
+
+                        <div className="px-3.5 py-2.5 rounded-lg bg-slate-50 border border-slate-200/80 space-y-0.5">
+                          <p className="text-[11px] font-semibold text-slate-500 inline-flex items-center gap-1.5">
+                            <Globe className="w-3.5 h-3.5" />
+                            Entered Location
+                          </p>
+                          <p className="text-xs font-bold text-[#0F172A]">
+                            {formatEnteredLocation(u.city, u.state)}
+                          </p>
+                        </div>
+                      </div>
+
                       {u.notes && (
                         <div className="px-3.5 py-2 bg-blue-50/60 border border-blue-100 rounded-lg text-slate-700">
                           <span className="font-semibold text-slate-900">Admin Notes:</span>{' '}

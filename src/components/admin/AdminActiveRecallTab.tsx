@@ -1,29 +1,21 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
-  BookOpen,
   Brain,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Code2,
+  Edit3,
   Eye,
   EyeOff,
   FolderPlus,
-  FolderTree,
-  GitBranch,
   Grid3X3,
   Layers,
   Loader2,
-  Pencil,
   Plus,
   Puzzle,
+  RefreshCw,
   Shuffle,
   Sparkles,
   TextCursorInput,
   Trash2,
-  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -31,8 +23,6 @@ import {
   DEFAULT_ACTIVE_RECALL_TREE,
 } from '../../data/seedActiveRecall';
 import {
-  assistActiveRecallEditorWithAi,
-  buildClientCrosswordPayload,
   deleteActiveRecallGame,
   deleteActiveRecallTreeNodeCascade,
   generateActiveRecallGameWithBot,
@@ -41,47 +31,53 @@ import {
   saveActiveRecallGame,
   saveActiveRecallTreeNode,
   seedStarterActiveRecallGames,
-  suggestActiveRecallTreeWithAi,
-  type SuggestedActiveRecallStructure,
+  type GeneratedActiveRecallDraft,
 } from '../../lib/activeRecallService';
+import {
+  DEFAULT_HUB_BUTTONS,
+  deleteHubButton,
+  saveHubButton,
+  seedDefaultHubButtons,
+} from '../../lib/hubButtonsService';
 import type {
   ActiveRecallDifficulty,
   ActiveRecallGame,
   ActiveRecallGameType,
   ActiveRecallNodeType,
-  ActiveRecallPayload,
   ActiveRecallTreeNode,
-  ClozeItem,
-  CrosswordPayload,
-  FlashcardItem,
   HubButtonConfig,
-  MatchPairItem,
-  PuzzleItem,
   UpscTreeNode,
 } from '../../types/platform';
+import { VisualDataTree, type VisualTreeNode } from './VisualDataTree';
 
 interface AdminActiveRecallTabProps {
   games: ActiveRecallGame[];
   treeNodes?: ActiveRecallTreeNode[];
   hubButtons?: HubButtonConfig[];
   upscNodes: UpscTreeNode[];
+  activeSection?: 'tree' | 'ai_studio' | 'catalog';
+  onSectionChange?: (section: 'tree' | 'ai_studio' | 'catalog') => void;
   onNotify: (message: string, tone?: 'success' | 'error') => void;
 }
 
-const GAME_TYPE_OPTIONS: Array<{
-  value: ActiveRecallGameType;
+const GAME_FORMATS: Array<{
+  id: ActiveRecallGameType;
   label: string;
-  icon: typeof Grid3X3;
   desc: string;
+  icon: typeof Grid3X3;
 }> = [
-  { value: 'crossword', label: 'Crossword', icon: Grid3X3, desc: 'Intersecting grid with clues & hints' },
-  { value: 'puzzle', label: 'Logic / Sequence Puzzle', icon: Puzzle, desc: 'Chronology & ordering drills' },
-  { value: 'match_pairs', label: 'Match the Pairs', icon: Shuffle, desc: 'Term-to-fact grid matching' },
-  { value: 'flashcards', label: 'Flashcard Deck', icon: Layers, desc: 'Flip cards with mnemonics' },
-  { value: 'cloze', label: 'Cloze Recall', icon: TextCursorInput, desc: 'Fill-in-the-blank retrieval' },
+  { id: 'crossword', label: 'Crossword', desc: 'Intersecting clues grid', icon: Grid3X3 },
+  { id: 'puzzle', label: 'Sequence Puzzle', desc: 'Chronology & ordering', icon: Puzzle },
+  { id: 'match_pairs', label: 'Match Pairs', desc: 'Term-to-fact matching', icon: Shuffle },
+  { id: 'flashcards', label: 'Flashcards', desc: 'Flip cards + mnemonics', icon: Layers },
+  { id: 'cloze', label: 'Cloze Quiz', desc: 'Fill-in-the-blank recall', icon: TextCursorInput },
 ];
 
-type StudioSection = 'tree' | 'ai_studio' | 'catalog';
+type ActiveModal =
+  | null
+  | { kind: 'hub_button'; editing?: HubButtonConfig }
+  | { kind: 'folder'; parentId: string; nodeType: ActiveRecallNodeType; editing?: ActiveRecallTreeNode }
+  | { kind: 'ai_game'; parentNode: ActiveRecallTreeNode; editingGame?: ActiveRecallGame };
 
 export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
   games,
@@ -89,43 +85,29 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
   hubButtons = [],
   onNotify,
 }) => {
-  // Custom Active Recall roots created via Page 2 Hub Buttons
-  const rootChoices = useMemo(() => {
-    const list: Array<{ id: string; label: string }> = [
-      { id: ACTIVE_RECALL_ROOT_ID, label: 'Main Active Recall' },
-    ];
-    hubButtons
-      .filter(
-        (b) =>
-          b.targetType === 'custom_tree' &&
-          b.treeMode === 'active_recall' &&
-          Boolean(b.rootNodeId)
-      )
-      .forEach((b) => {
-        if (b.rootNodeId) {
-          list.push({ id: b.rootNodeId, label: `${b.title} (Page 2 Button)` });
-        }
-      });
-    return list;
+  const effectiveButtons = useMemo(() => {
+    const src = hubButtons.length > 0 ? hubButtons : DEFAULT_HUB_BUTTONS;
+    return src.filter(
+      (b) =>
+        b.targetType === 'active_recall' ||
+        (b.targetType === 'custom_tree' && b.treeMode === 'active_recall')
+    );
   }, [hubButtons]);
 
-  const [activeRootId, setActiveRootId] = useState<string>(ACTIVE_RECALL_ROOT_ID);
-  const [section, setSection] = useState<StudioSection>('tree');
-
-  const isTreeFallback = treeNodes.length === 0 && activeRootId === ACTIVE_RECALL_ROOT_ID;
-  const effectiveTreeNodes = useMemo(
+  const isTreeFallback = treeNodes.length === 0;
+  const effectiveNodes = useMemo(
     () => (treeNodes.length > 0 ? treeNodes : DEFAULT_ACTIVE_RECALL_TREE),
     [treeNodes]
   );
 
   const nodesById = useMemo(
-    () => new Map(effectiveTreeNodes.map((n) => [n.id, n])),
-    [effectiveTreeNodes]
+    () => new Map(effectiveNodes.map((n) => [n.id, n])),
+    [effectiveNodes]
   );
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string, ActiveRecallTreeNode[]>();
-    effectiveTreeNodes.forEach((n) => {
+    effectiveNodes.forEach((n) => {
       const arr = map.get(n.parentId) || [];
       arr.push(n);
       map.set(n.parentId, arr);
@@ -134,10 +116,50 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
       arr.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title))
     );
     return map;
-  }, [effectiveTreeNodes]);
+  }, [effectiveNodes]);
 
-  // Build readable breadcrumb path for any tree node
-  const getNodePathLabel = (nodeId: string): string => {
+  const gamesByNodeId = useMemo(() => {
+    const map = new Map<string, ActiveRecallGame[]>();
+    games.forEach((g) => {
+      const key = g.nodeId || ACTIVE_RECALL_ROOT_ID;
+      const arr = map.get(key) || [];
+      arr.push(g);
+      map.set(key, arr);
+    });
+    map.forEach((arr) =>
+      arr.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title))
+    );
+    return map;
+  }, [games]);
+
+  const [modal, setModal] = useState<ActiveModal>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [seeding, setSeeding] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // Page 2 Hub Button modal fields
+  const [btnTitle, setBtnTitle] = useState('');
+  const [btnSubtitle, setBtnSubtitle] = useState('');
+  const [btnTag, setBtnTag] = useState('Games');
+
+  // Folder (Exam / Sub-Exam / Section) modal fields
+  const [folderTitle, setFolderTitle] = useState('');
+  const [folderDesc, setFolderDesc] = useState('');
+  const [folderPublished, setFolderPublished] = useState(true);
+
+  // 3-Step AI Puzzle Wizard state
+  const [aiStep, setAiStep] = useState<1 | 2 | 3>(1);
+  const [aiGameType, setAiGameType] = useState<ActiveRecallGameType>('crossword');
+  const [aiDifficulty, setAiDifficulty] = useState<ActiveRecallDifficulty>('moderate');
+  const [aiCount, setAiCount] = useState(6);
+  const [aiTopic, setAiTopic] = useState('');
+  const [aiNotes, setAiNotes] = useState('');
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiDraft, setAiDraft] = useState<GeneratedActiveRecallDraft | null>(null);
+  const [draftTitle, setDraftTitle] = useState('');
+  const [draftPublished, setDraftPublished] = useState(true);
+
+  const getPathLabel = (nodeId: string): string => {
     const parts: string[] = [];
     const seen = new Set<string>();
     let cur = nodesById.get(nodeId);
@@ -149,8 +171,7 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
     return parts.join(' → ');
   };
 
-  // Resolve top-level Exam ancestor for any node
-  const getRootExamForNode = (nodeId: string): { id: string; title: string } => {
+  const getRootExam = (nodeId: string): { id: string; title: string } => {
     const seen = new Set<string>();
     let cur = nodesById.get(nodeId);
     let top = cur;
@@ -160,641 +181,207 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
       cur = nodesById.get(cur.parentId);
     }
     if (!top) return { id: 'upsc', title: 'UPSC CSE' };
-    const slug = top.id.replace(/^ar_node_/, '');
-    return { id: slug || top.id, title: top.title };
+    return { id: top.id.replace(/^ar_node_/, '') || top.id, title: top.title };
   };
 
-  // Flattened list of all nodes under activeRootId for dropdown selectors
-  const flatTreeOptions = useMemo(() => {
-    const result: Array<{ node: ActiveRecallTreeNode; depth: number; pathLabel: string }> = [];
-    const walk = (parentId: string, depth: number) => {
-      const kids = childrenByParent.get(parentId) || [];
-      kids.forEach((kid) => {
-        result.push({
-          node: kid,
-          depth,
-          pathLabel: getNodePathLabel(kid.id),
-        });
-        walk(kid.id, depth + 1);
+  const openHubButtonModal = (editing?: HubButtonConfig) => {
+    setBtnTitle(editing?.title || '');
+    setBtnSubtitle(editing?.subtitle || '');
+    setBtnTag(editing?.badgeText || 'Active Recall');
+    setModal({ kind: 'hub_button', editing });
+  };
+
+  const openFolderModal = (
+    parentId: string,
+    nodeType: ActiveRecallNodeType,
+    editing?: ActiveRecallTreeNode
+  ) => {
+    setFolderTitle(editing?.title || '');
+    setFolderDesc(editing?.description || '');
+    setFolderPublished(editing ? editing.isPublished !== false : true);
+    setModal({ kind: 'folder', parentId, nodeType, editing });
+  };
+
+  const openAiGameModal = (parentNode: ActiveRecallTreeNode, editingGame?: ActiveRecallGame) => {
+    setAiStep(editingGame ? 3 : 1);
+    setAiGameType(editingGame?.gameType || 'crossword');
+    setAiDifficulty(editingGame?.difficulty || 'moderate');
+    setAiCount(6);
+    setAiTopic(editingGame?.subject || parentNode.title);
+    setAiNotes('');
+    if (editingGame) {
+      setAiDraft({
+        examId: editingGame.examId,
+        examTitle: editingGame.examTitle,
+        nodeId: editingGame.nodeId,
+        nodePathLabel: editingGame.nodePathLabel,
+        subject: editingGame.subject,
+        title: editingGame.title,
+        description: editingGame.description,
+        notesSummary: editingGame.notesSummary || [],
+        gameType: editingGame.gameType,
+        difficulty: editingGame.difficulty,
+        estimatedMinutes: editingGame.estimatedMinutes,
+        createdByBot: Boolean(editingGame.createdByBot),
+        botPrompt: editingGame.botPrompt || '',
+        payloadJson: editingGame.payloadJson,
       });
-    };
-    walk(activeRootId, 0);
-    return result;
-  }, [childrenByParent, activeRootId, nodesById]);
-
-  const gamesCountByNodeId = useMemo(() => {
-    const map = new Map<string, number>();
-    games.forEach((g) => {
-      if (g.nodeId) map.set(g.nodeId, (map.get(g.nodeId) || 0) + 1);
-    });
-    return map;
-  }, [games]);
-
-  // ============================================================================
-  // 1. HIERARCHY TREE STATE & HANDLERS (Unlimited Exam -> Sub-Exam -> Section)
-  // ============================================================================
-  const [expandedNodeIds, setExpandedNodeIds] = useState<Record<string, boolean>>({});
-  const [nodeModalOpen, setNodeModalOpen] = useState(false);
-  const [editingNode, setEditingNode] = useState<ActiveRecallTreeNode | null>(null);
-  const [nodeParentId, setNodeParentId] = useState<string>(ACTIVE_RECALL_ROOT_ID);
-  const [nodeType, setNodeType] = useState<ActiveRecallNodeType>('exam');
-  const [nodeTitle, setNodeTitle] = useState('');
-  const [nodeShortCode, setNodeShortCode] = useState('');
-  const [nodeDesc, setNodeDesc] = useState('');
-  const [nodePublished, setNodePublished] = useState(true);
-  const [savingNode, setSavingNode] = useState(false);
-
-  // Gemini AI Structure Architect state
-  const [aiStructExamName, setAiStructExamName] = useState('');
-  const [aiStructInstructions, setAiStructInstructions] = useState('');
-  const [aiStructLoading, setAiStructLoading] = useState(false);
-  const [aiStructPreview, setAiStructPreview] = useState<SuggestedActiveRecallStructure | null>(
-    null
-  );
-  const [aiStructSaving, setAiStructSaving] = useState(false);
-
-  const toggleExpand = (id: string) => {
-    setExpandedNodeIds((prev) => ({ ...prev, [id]: !(prev[id] ?? true) }));
-  };
-
-  const openAddNodeModal = (parentId: string, defaultType: ActiveRecallNodeType) => {
-    setEditingNode(null);
-    setNodeParentId(parentId);
-    setNodeType(defaultType);
-    setNodeTitle('');
-    setNodeShortCode('');
-    setNodeDesc('');
-    setNodePublished(true);
-    setNodeModalOpen(true);
-  };
-
-  const openEditNodeModal = (node: ActiveRecallTreeNode) => {
-    setEditingNode(node);
-    setNodeParentId(node.parentId);
-    setNodeType(node.nodeType);
-    setNodeTitle(node.title);
-    setNodeShortCode(node.shortCode || '');
-    setNodeDesc(node.description || '');
-    setNodePublished(node.isPublished !== false);
-    setNodeModalOpen(true);
-  };
-
-  const handleSaveTreeNode = async () => {
-    if (nodeTitle.trim().length < 2) {
-      onNotify('Title must be at least 2 characters.', 'error');
-      return;
-    }
-    setSavingNode(true);
-    try {
-      if (isTreeFallback) {
-        await seedStarterActiveRecallGames();
-      }
-      const siblings = childrenByParent.get(nodeParentId) || [];
-      await saveActiveRecallTreeNode({
-        id: editingNode?.id,
-        parentId: nodeParentId,
-        nodeType,
-        title: nodeTitle.trim(),
-        shortCode: nodeShortCode.trim(),
-        description: nodeDesc.trim(),
-        sortOrder: editingNode ? editingNode.sortOrder : siblings.length + 1,
-        isPublished: nodePublished,
-      });
-      setNodeModalOpen(false);
-      setExpandedNodeIds((prev) => ({ ...prev, [nodeParentId]: true }));
-      onNotify(
-        editingNode
-          ? `Updated "${nodeTitle.trim()}".`
-          : `Added "${nodeTitle.trim()}" to Active Recall tree!`,
-        'success'
-      );
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to save folder node.', 'error');
-    } finally {
-      setSavingNode(false);
-    }
-  };
-
-  const handleReorderNode = async (parentId: string, index: number, delta: -1 | 1) => {
-    const siblings = childrenByParent.get(parentId) || [];
-    const targetIdx = index + delta;
-    if (targetIdx < 0 || targetIdx >= siblings.length) return;
-    try {
-      if (isTreeFallback) await seedStarterActiveRecallGames();
-      const copy = [...siblings];
-      const [moved] = copy.splice(index, 1);
-      copy.splice(targetIdx, 0, moved);
-      await reorderActiveRecallTreeSiblings(copy.map((s) => s.id));
-      onNotify(`Moved "${moved.title}" to position ${targetIdx + 1}.`, 'success');
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not reorder node.', 'error');
-    }
-  };
-
-  const handleDeleteNode = async (node: ActiveRecallTreeNode) => {
-    try {
-      if (isTreeFallback) await seedStarterActiveRecallGames();
-      const removed = await deleteActiveRecallTreeNodeCascade(node.id, effectiveTreeNodes);
-      onNotify(`Deleted "${node.title}" (${removed} item${removed === 1 ? '' : 's'}).`, 'success');
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to delete node.', 'error');
-    }
-  };
-
-  const handleAiArchitectTree = async () => {
-    if (aiStructExamName.trim().length < 2) {
-      onNotify('Enter an exam name (e.g., Railways, Banking, SSC, Defence).', 'error');
-      return;
-    }
-    setAiStructLoading(true);
-    try {
-      const structure = await suggestActiveRecallTreeWithAi({
-        examName: aiStructExamName.trim(),
-        extraInstructions: aiStructInstructions.trim(),
-      });
-      setAiStructPreview(structure);
-      onNotify(`Gemini AI designed "${structure.exam.title}" hierarchy! Click Apply to save.`, 'success');
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Gemini AI structure architect failed.', 'error');
-    } finally {
-      setAiStructLoading(false);
-    }
-  };
-
-  const handleApplyAiStructure = async () => {
-    if (!aiStructPreview) return;
-    setAiStructSaving(true);
-    try {
-      if (isTreeFallback) await seedStarterActiveRecallGames();
-      const topSiblings = childrenByParent.get(activeRootId) || [];
-      const examId = await saveActiveRecallTreeNode({
-        parentId: activeRootId,
-        nodeType: 'exam',
-        title: aiStructPreview.exam.title,
-        shortCode: aiStructPreview.exam.shortCode,
-        description: aiStructPreview.exam.description,
-        sortOrder: topSiblings.length + 1,
-        isPublished: true,
-      });
-
-      for (let sIdx = 0; sIdx < aiStructPreview.subExams.length; sIdx += 1) {
-        const sub = aiStructPreview.subExams[sIdx];
-        const subId = await saveActiveRecallTreeNode({
-          parentId: examId,
-          nodeType: 'sub_exam',
-          title: sub.title,
-          shortCode: sub.shortCode,
-          description: sub.description,
-          sortOrder: sIdx + 1,
-          isPublished: true,
-        });
-        for (let kIdx = 0; kIdx < sub.sections.length; kIdx += 1) {
-          const sec = sub.sections[kIdx];
-          await saveActiveRecallTreeNode({
-            parentId: subId,
-            nodeType: 'section',
-            title: sec.title,
-            shortCode: sec.shortCode,
-            description: sec.description,
-            sortOrder: kIdx + 1,
-            isPublished: true,
-          });
-        }
-      }
-
-      setExpandedNodeIds((prev) => ({ ...prev, [examId]: true }));
-      setAiStructPreview(null);
-      setAiStructExamName('');
-      setAiStructInstructions('');
-      onNotify(`Saved full "${aiStructPreview.exam.title}" hierarchy to Active Recall!`, 'success');
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to save AI hierarchy.', 'error');
-    } finally {
-      setAiStructSaving(false);
-    }
-  };
-
-  // ============================================================================
-  // 2. GEMINI AI STUDIO STATE (Topic OR Paste Notes -> Game + Study Notes)
-  // ============================================================================
-  const [targetNodeId, setTargetNodeId] = useState<string>(
-    flatTreeOptions[0]?.node.id || 'ar_sec_sbi_banking_awareness'
-  );
-  const [botSubject, setBotSubject] = useState('Banking Awareness & RBI');
-  const [botGameType, setBotGameType] = useState<ActiveRecallGameType>('crossword');
-  const [botDifficulty, setBotDifficulty] = useState<ActiveRecallDifficulty>('moderate');
-  const [botItemCount, setBotItemCount] = useState(8);
-  const [botRequirement, setBotRequirement] = useState('');
-  const [botSourceNotes, setBotSourceNotes] = useState('');
-  const [deepReasoning, setDeepReasoning] = useState(false);
-  const [generating, setGenerating] = useState(false);
-
-  // ============================================================================
-  // 3. VISUAL GAME & NOTES EDITOR STATE + INLINE GEMINI AI CO-PILOT
-  // ============================================================================
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [showRawJson, setShowRawJson] = useState(false);
-  const [editingGameId, setEditingGameId] = useState<string | null>(null);
-  const [draftNodeId, setDraftNodeId] = useState<string>('');
-  const [draftExamId, setDraftExamId] = useState('banking');
-  const [draftExamTitle, setDraftExamTitle] = useState('Banking');
-  const [draftSubject, setDraftSubject] = useState('');
-  const [draftTitle, setDraftTitle] = useState('');
-  const [draftDesc, setDraftDesc] = useState('');
-  const [draftNotes, setDraftNotes] = useState<string[]>([]);
-  const [draftType, setDraftType] = useState<ActiveRecallGameType>('crossword');
-  const [draftDifficulty, setDraftDifficulty] = useState<ActiveRecallDifficulty>('moderate');
-  const [draftMinutes, setDraftMinutes] = useState(5);
-  const [draftSortOrder, setDraftSortOrder] = useState(1);
-  const [draftPublished, setDraftPublished] = useState(true);
-  const [draftCreatedByBot, setDraftCreatedByBot] = useState(false);
-  const [draftBotPrompt, setDraftBotPrompt] = useState('');
-  const [draftPayloadJson, setDraftPayloadJson] = useState('');
-
-  // Visual editors parsed states
-  const [cwWords, setCwWords] = useState<Array<{ answer: string; clue: string; hint: string }>>([]);
-  const [cwFactNote, setCwFactNote] = useState('');
-  const [pzInstruction, setPzInstruction] = useState('');
-  const [pzExplanation, setPzExplanation] = useState('');
-  const [pzStyle, setPzStyle] = useState<'chronology' | 'ranking' | 'deduction_grid'>('chronology');
-  const [pzItems, setPzItems] = useState<PuzzleItem[]>([]);
-  const [mpLeftLabel, setMpLeftLabel] = useState('Concept');
-  const [mpRightLabel, setMpRightLabel] = useState('Key Fact');
-  const [mpPairs, setMpPairs] = useState<MatchPairItem[]>([]);
-  const [fcCards, setFcCards] = useState<FlashcardItem[]>([]);
-  const [clItems, setClItems] = useState<ClozeItem[]>([]);
-
-  // Inline Gemini AI Co-Pilot state inside Editor
-  const [copilotDirection, setCopilotDirection] = useState('');
-  const [copilotBusy, setCopilotBusy] = useState<'add' | 'enhance' | null>(null);
-
-  const [saving, setSaving] = useState(false);
-  const [seeding, setSeeding] = useState(false);
-  const [filterNodeId, setFilterNodeId] = useState<string>('all');
-  const [filterType, setFilterType] = useState<ActiveRecallGameType | 'all'>('all');
-
-  const hydrateVisualEditorFromJson = (type: ActiveRecallGameType, jsonStr: string) => {
-    try {
-      const parsed = JSON.parse(jsonStr) as ActiveRecallPayload;
-      if (type === 'crossword' && parsed.kind === 'crossword') {
-        setCwWords(
-          parsed.entries.map((e) => ({
-            answer: e.answer,
-            clue: e.clue,
-            hint: e.hint || '',
-          }))
-        );
-        setCwFactNote(parsed.factNote || '');
-      } else if (type === 'puzzle' && parsed.kind === 'puzzle') {
-        setPzStyle(parsed.puzzleStyle || 'chronology');
-        setPzInstruction(parsed.instruction || '');
-        setPzExplanation(parsed.explanation || '');
-        setPzItems(parsed.items || []);
-      } else if (type === 'match_pairs' && parsed.kind === 'match_pairs') {
-        setMpLeftLabel(parsed.leftColumnLabel || 'Concept');
-        setMpRightLabel(parsed.rightColumnLabel || 'Key Fact');
-        setMpPairs(parsed.pairs || []);
-      } else if (type === 'flashcards' && parsed.kind === 'flashcards') {
-        setFcCards(parsed.cards || []);
-      } else if (type === 'cloze' && parsed.kind === 'cloze') {
-        setClItems(parsed.items || []);
-      }
-    } catch {
-      // Leave visual defaults if JSON invalid
-    }
-  };
-
-  const serializeVisualEditorToJson = (): string => {
-    if (showRawJson) return draftPayloadJson;
-    if (draftType === 'crossword') {
-      const payload: CrosswordPayload = buildClientCrosswordPayload(cwWords, cwFactNote);
-      return JSON.stringify(payload, null, 2);
-    }
-    if (draftType === 'puzzle') {
-      return JSON.stringify(
-        {
-          kind: 'puzzle',
-          puzzleStyle: pzStyle,
-          instruction: pzInstruction.trim() || 'Arrange in the correct order.',
-          items: pzItems.filter((it) => it.label.trim()),
-          explanation: pzExplanation.trim(),
-        },
-        null,
-        2
-      );
-    }
-    if (draftType === 'match_pairs') {
-      return JSON.stringify(
-        {
-          kind: 'match_pairs',
-          leftColumnLabel: mpLeftLabel.trim() || 'Concept',
-          rightColumnLabel: mpRightLabel.trim() || 'Key Fact',
-          pairs: mpPairs.filter((p) => p.left.trim() && p.right.trim()),
-        },
-        null,
-        2
-      );
-    }
-    if (draftType === 'flashcards') {
-      return JSON.stringify(
-        {
-          kind: 'flashcards',
-          cards: fcCards.filter((c) => c.front.trim() && c.back.trim()),
-        },
-        null,
-        2
-      );
-    }
-    return JSON.stringify(
-      {
-        kind: 'cloze',
-        items: clItems.filter((it) => it.blankAnswer.trim()),
-      },
-      null,
-      2
-    );
-  };
-
-  const jumpToCreateGameForNode = (node: ActiveRecallTreeNode) => {
-    setTargetNodeId(node.id);
-    setBotSubject(node.title);
-    setSection('ai_studio');
-  };
-
-  const handleGenerateWithGemini = async () => {
-    const chosenNode = nodesById.get(targetNodeId);
-    const rootExam = getRootExamForNode(targetNodeId);
-    const subjectText = botSubject.trim() || chosenNode?.title || 'General Studies';
-
-    setGenerating(true);
-    try {
-      const draft = await generateActiveRecallGameWithBot({
-        examId: rootExam.id,
-        examTitle: rootExam.title,
-        nodeId: chosenNode?.id || targetNodeId,
-        nodePathLabel: chosenNode ? getNodePathLabel(chosenNode.id) : undefined,
-        subject: subjectText,
-        gameType: botGameType,
-        difficulty: botDifficulty,
-        itemCount: botItemCount,
-        customRequirement: botRequirement.trim(),
-        sourceNotes: botSourceNotes.trim() || undefined,
-        deepReasoning,
-      });
-
-      const prettyJson = JSON.stringify(JSON.parse(draft.payloadJson), null, 2);
-      setEditingGameId(`ar_ai_${Date.now()}`);
-      setDraftNodeId(draft.nodeId || chosenNode?.id || targetNodeId);
-      setDraftExamId(draft.examId);
-      setDraftExamTitle(draft.examTitle);
-      setDraftSubject(draft.subject);
-      setDraftTitle(draft.title);
-      setDraftDesc(draft.description);
-      setDraftNotes(draft.notesSummary || []);
-      setDraftType(draft.gameType);
-      setDraftDifficulty(draft.difficulty);
-      setDraftMinutes(draft.estimatedMinutes);
-      setDraftSortOrder(games.length + 1);
+      setDraftTitle(editingGame.title);
+      setDraftPublished(editingGame.isPublished);
+    } else {
+      setAiDraft(null);
+      setDraftTitle('');
       setDraftPublished(true);
-      setDraftCreatedByBot(true);
-      setDraftBotPrompt(draft.botPrompt);
-      setDraftPayloadJson(prettyJson);
-      hydrateVisualEditorFromJson(draft.gameType, prettyJson);
-      setShowRawJson(false);
-      setEditorOpen(true);
-      onNotify(
-        `Gemini 4 (${draft.modelUsed || 'High'}) created your ${draft.gameType.replace('_', ' ')} & study notes! Review below and Publish.`,
-        'success'
-      );
-    } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : 'Gemini AI failed to generate this Active Recall game.',
-        'error'
-      );
-    } finally {
-      setGenerating(false);
     }
+    setModal({ kind: 'ai_game', parentNode, editingGame });
   };
 
-  const handleOpenManualGame = (type: ActiveRecallGameType, presetNodeId?: string) => {
-    const resolvedNodeId = presetNodeId || targetNodeId || flatTreeOptions[0]?.node.id || '';
-    const chosenNode = nodesById.get(resolvedNodeId);
-    const rootExam = getRootExamForNode(resolvedNodeId);
-
-    const starterPayloadByType: Record<ActiveRecallGameType, ActiveRecallPayload> = {
-      crossword: buildClientCrosswordPayload(
-        [
-          { answer: 'REPO', clue: 'Rate at which RBI lends short-term funds to banks', hint: '4 letters' },
-          { answer: 'BASEL', clue: 'Global banking capital adequacy framework', hint: 'Swiss city' },
-          { answer: 'SEBI', clue: 'Capital markets regulator of India', hint: 'Mumbai HQ' },
-        ],
-        'Core monetary and regulatory concepts for competitive exams.'
-      ),
-      puzzle: {
-        kind: 'puzzle',
-        puzzleStyle: 'chronology',
-        instruction: 'Arrange the milestones from earliest to latest.',
-        items: [
-          { id: 'p1', label: 'First Milestone', detail: 'Year & key fact shown after check.' },
-          { id: 'p2', label: 'Second Milestone', detail: 'Year & key fact shown after check.' },
-          { id: 'p3', label: 'Third Milestone', detail: 'Year & key fact shown after check.' },
-        ],
-        explanation: 'Chronological takeaway for rapid revision.',
-      },
-      match_pairs: {
-        kind: 'match_pairs',
-        leftColumnLabel: 'Term',
-        rightColumnLabel: 'Key Fact',
-        pairs: [
-          { id: 'm1', left: 'CRR', right: 'Cash reserve parked with RBI', explanation: 'Earns zero interest.' },
-          { id: 'm2', left: 'SLR', right: 'Liquid assets kept by bank itself', explanation: 'Cash, gold, or G-Secs.' },
-        ],
-      },
-      flashcards: {
-        kind: 'flashcards',
-        cards: [
-          {
-            id: 'fc1',
-            front: 'What is the maximum tenure of Treasury Bills in India?',
-            back: '364 days (issued in 91, 182, and 364 day tenures).',
-            mnemonic: 'T-Bills stay under 1 year!',
-            tag: chosenNode?.title || 'Core Concept',
-          },
-        ],
-      },
-      cloze: {
-        kind: 'cloze',
-        items: [
-          {
-            id: 'cl1',
-            promptBefore: 'The Finance Commission of India is constituted under Article ',
-            blankAnswer: '280',
-            promptAfter: ' of the Constitution.',
-            options: ['280', '315', '324', '148'],
-            explanation: 'Article 280 provides for Centre-State fiscal devolution.',
-          },
-        ],
-      },
-    };
-
-    const json = JSON.stringify(starterPayloadByType[type], null, 2);
-    setEditingGameId(`ar_manual_${Date.now()}`);
-    setDraftNodeId(resolvedNodeId);
-    setDraftExamId(rootExam.id);
-    setDraftExamTitle(rootExam.title);
-    setDraftSubject(chosenNode?.title || 'Core Notes');
-    setDraftTitle(`${chosenNode?.title || 'Topic'} ${type.replace('_', ' ')}`);
-    setDraftDesc('Interactive Active Recall notes crafted by Admin.');
-    setDraftNotes(['Add concise key study points here for quick revision before playing.']);
-    setDraftType(type);
-    setDraftDifficulty('moderate');
-    setDraftMinutes(4);
-    setDraftSortOrder(games.length + 1);
-    setDraftPublished(true);
-    setDraftCreatedByBot(false);
-    setDraftBotPrompt('');
-    setDraftPayloadJson(json);
-    hydrateVisualEditorFromJson(type, json);
-    setShowRawJson(false);
-    setEditorOpen(true);
-  };
-
-  const handleOpenEditGame = (game: ActiveRecallGame) => {
-    let pretty = game.payloadJson;
-    try {
-      pretty = JSON.stringify(JSON.parse(game.payloadJson), null, 2);
-    } catch {
-      // Keep raw
-    }
-    setEditingGameId(game.id);
-    setDraftNodeId(game.nodeId || '');
-    setDraftExamId(game.examId);
-    setDraftExamTitle(game.examTitle);
-    setDraftSubject(game.subject);
-    setDraftTitle(game.title);
-    setDraftDesc(game.description);
-    setDraftNotes(Array.isArray(game.notesSummary) ? game.notesSummary : []);
-    setDraftType(game.gameType);
-    setDraftDifficulty(game.difficulty);
-    setDraftMinutes(game.estimatedMinutes);
-    setDraftSortOrder(game.sortOrder);
-    setDraftPublished(game.isPublished);
-    setDraftCreatedByBot(Boolean(game.createdByBot));
-    setDraftBotPrompt(game.botPrompt || '');
-    setDraftPayloadJson(pretty);
-    hydrateVisualEditorFromJson(game.gameType, pretty);
-    setShowRawJson(false);
-    setEditorOpen(true);
-  };
-
-  const handleCopilotAssist = async (mode: 'add_items' | 'enhance_all') => {
-    const currentJson = serializeVisualEditorToJson();
-    setCopilotBusy(mode === 'add_items' ? 'add' : 'enhance');
-    try {
-      const result = await assistActiveRecallEditorWithAi({
-        mode,
-        examTitle: draftExamTitle,
-        subject: draftSubject || draftTitle,
-        gameType: draftType,
-        difficulty: draftDifficulty,
-        currentPayloadJson: currentJson,
-        currentNotesSummary: draftNotes,
-        instruction: copilotDirection.trim() || undefined,
-        addCount: 3,
-      });
-      const pretty = JSON.stringify(JSON.parse(result.payloadJson), null, 2);
-      setDraftPayloadJson(pretty);
-      hydrateVisualEditorFromJson(draftType, pretty);
-      if (result.notesSummary.length > 0) {
-        setDraftNotes(result.notesSummary);
-      }
-      setCopilotDirection('');
-      onNotify(result.message, 'success');
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Gemini AI Co-Pilot failed.', 'error');
-    } finally {
-      setCopilotBusy(null);
-    }
-  };
-
-  const handleSaveGame = async () => {
-    if (!draftTitle.trim()) {
-      onNotify('Game title is required.', 'error');
+  const handleSaveHubButton = async () => {
+    if (btnTitle.trim().length < 2) {
+      onNotify('Enter a button name (at least 2 characters).', 'error');
       return;
     }
-    const serialized = serializeVisualEditorToJson();
-    let compactJson = serialized;
-    try {
-      const parsed = JSON.parse(serialized);
-      if (!parsed || typeof parsed !== 'object' || !parsed.kind) {
-        onNotify('Invalid game payload structure.', 'error');
-        return;
-      }
-      compactJson = JSON.stringify(parsed);
-    } catch {
-      onNotify('Payload JSON has a syntax error. Fix before saving.', 'error');
-      return;
-    }
-
-    const rootExam = draftNodeId ? getRootExamForNode(draftNodeId) : { id: draftExamId, title: draftExamTitle };
-    const pathLabel = draftNodeId ? getNodePathLabel(draftNodeId) : undefined;
-
     setSaving(true);
     try {
-      if (isTreeFallback) {
-        await seedStarterActiveRecallGames();
-      }
-      await saveActiveRecallGame({
-        id: editingGameId || `ar_${Date.now()}`,
-        examId: (rootExam.id || draftExamId || 'upsc').trim().toLowerCase(),
-        examTitle: (rootExam.title || draftExamTitle || 'Exam').trim(),
-        nodeId: draftNodeId || undefined,
-        nodePathLabel: pathLabel,
-        subject: draftSubject.trim() || nodesById.get(draftNodeId)?.title || 'General',
-        title: draftTitle.trim(),
-        description: draftDesc.trim(),
-        notesSummary: draftNotes.map((n) => n.trim()).filter(Boolean),
-        gameType: draftType,
-        difficulty: draftDifficulty,
-        estimatedMinutes: draftMinutes,
-        isPublished: draftPublished,
-        sortOrder: draftSortOrder,
-        createdByBot: draftCreatedByBot,
-        botPrompt: draftBotPrompt,
-        payloadJson: compactJson,
+      if (hubButtons.length === 0) await seedDefaultHubButtons();
+      const editing = modal?.kind === 'hub_button' ? modal.editing : undefined;
+      const slug = btnTitle
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .slice(0, 28);
+      const nextId = editing?.id || `hub_ar_${slug || 'btn'}_${Date.now().toString(36)}`;
+      await saveHubButton({
+        id: nextId,
+        title: btnTitle.trim(),
+        subtitle: btnSubtitle.trim() || 'Interactive AI puzzles, flashcards & recall drills',
+        badgeText: btnTag.trim() || 'Games',
+        iconKey: editing?.iconKey || 'brain',
+        targetType: editing?.targetType || 'custom_tree',
+        treeMode: 'active_recall',
+        rootNodeId: editing?.rootNodeId,
+        isPublished: editing ? editing.isPublished : true,
+        sortOrder: editing?.sortOrder || hubButtons.length + 1,
       });
-      setEditorOpen(false);
-      onNotify(
-        draftPublished
-          ? `Published "${draftTitle.trim()}"${pathLabel ? ` under ${pathLabel}` : ''}!`
-          : `Saved "${draftTitle.trim()}" as draft.`,
-        'success'
-      );
+      setModal(null);
+      onNotify(editing ? `Updated "${btnTitle.trim()}".` : `Added Page 2 button "${btnTitle.trim()}"!`, 'success');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not save game.', 'error');
+      onNotify(err instanceof Error ? err.message : 'Could not save button.', 'error');
     } finally {
       setSaving(false);
     }
   };
 
-  const handleTogglePublished = async (game: ActiveRecallGame) => {
+  const handleSaveFolder = async () => {
+    if (modal?.kind !== 'folder') return;
+    if (folderTitle.trim().length < 2) {
+      onNotify('Enter a name (at least 2 characters).', 'error');
+      return;
+    }
+    setSaving(true);
     try {
-      await saveActiveRecallGame({ ...game, isPublished: !game.isPublished });
+      if (isTreeFallback) await seedStarterActiveRecallGames();
+      const siblings = childrenByParent.get(modal.parentId) || [];
+      await saveActiveRecallTreeNode({
+        id: modal.editing?.id,
+        parentId: modal.parentId,
+        nodeType: modal.nodeType,
+        title: folderTitle.trim(),
+        shortCode: folderTitle.trim().slice(0, 8).toUpperCase(),
+        description: folderDesc.trim(),
+        sortOrder: modal.editing ? modal.editing.sortOrder : siblings.length + 1,
+        isPublished: folderPublished,
+      });
+      setModal(null);
       onNotify(
-        !game.isPublished ? `"${game.title}" is now live.` : `"${game.title}" moved to draft.`,
+        modal.editing ? `Updated "${folderTitle.trim()}".` : `Added "${folderTitle.trim()}" to tree!`,
         'success'
       );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to update status.', 'error');
+      onNotify(err instanceof Error ? err.message : 'Could not save tree node.', 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleDeleteGame = async (game: ActiveRecallGame) => {
+  const handleGenerateAiGame = async () => {
+    if (modal?.kind !== 'ai_game') return;
+    const node = modal.parentNode;
+    const rootExam = getRootExam(node.id);
+    setAiGenerating(true);
     try {
-      await deleteActiveRecallGame(game.id);
-      onNotify(`Deleted "${game.title}".`, 'success');
+      const draft = await generateActiveRecallGameWithBot({
+        examId: rootExam.id,
+        examTitle: rootExam.title,
+        nodeId: node.id,
+        nodePathLabel: getPathLabel(node.id),
+        subject: aiTopic.trim() || node.title,
+        gameType: aiGameType,
+        difficulty: aiDifficulty,
+        itemCount: aiCount,
+        customRequirement: 'Keep clues crisp, exam-focused, engaging, and accurate.',
+        sourceNotes: aiNotes.trim() || undefined,
+        deepReasoning: false,
+      });
+      setAiDraft(draft);
+      setDraftTitle(draft.title);
+      setAiStep(3);
+      onNotify('AI generated your puzzle! Review and confirm to publish.', 'success');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to delete game.', 'error');
+      onNotify(err instanceof Error ? err.message : 'AI generation failed.', 'error');
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
+  const handleConfirmPublishGame = async () => {
+    if (modal?.kind !== 'ai_game' || !aiDraft) return;
+    setSaving(true);
+    try {
+      if (isTreeFallback) await seedStarterActiveRecallGames();
+      const node = modal.parentNode;
+      const rootExam = getRootExam(node.id);
+      await saveActiveRecallGame({
+        id: modal.editingGame?.id || `ar_ai_${Date.now()}`,
+        examId: rootExam.id,
+        examTitle: rootExam.title,
+        nodeId: node.id,
+        nodePathLabel: getPathLabel(node.id),
+        subject: aiDraft.subject || node.title,
+        title: draftTitle.trim() || aiDraft.title,
+        description: aiDraft.description,
+        notesSummary: aiDraft.notesSummary || [],
+        gameType: aiDraft.gameType,
+        difficulty: aiDraft.difficulty,
+        estimatedMinutes: aiDraft.estimatedMinutes || 4,
+        isPublished: draftPublished,
+        sortOrder: modal.editingGame?.sortOrder ?? games.length + 1,
+        createdByBot: true,
+        botPrompt: aiDraft.botPrompt || aiTopic,
+        payloadJson: aiDraft.payloadJson,
+      });
+      setModal(null);
+      onNotify(`Published "${draftTitle.trim() || aiDraft.title}" under ${node.title}!`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not publish game.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReorder = async (parentId: string, idx: number, delta: -1 | 1) => {
+    const siblings = childrenByParent.get(parentId) || [];
+    const targetIdx = idx + delta;
+    if (targetIdx < 0 || targetIdx >= siblings.length) return;
+    try {
+      if (isTreeFallback) await seedStarterActiveRecallGames();
+      const next = [...siblings];
+      const [moved] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, moved);
+      await reorderActiveRecallTreeSiblings(next.map((s) => s.id));
+      onNotify(`Moved "${moved.title}" to #${targetIdx + 1}.`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Reorder failed.', 'error');
     }
   };
 
@@ -802,674 +389,393 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
     setSeeding(true);
     try {
       const count = await seedStarterActiveRecallGames();
-      onNotify(
-        `Synced default Active Recall tree (Banking, SSC, UPSC, State PSC) & ${count} starter games!`,
-        'success'
-      );
+      onNotify(`Synced starter Active Recall tree & ${count} games.`, 'success');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not seed starter tree & games.', 'error');
+      onNotify(err instanceof Error ? err.message : 'Could not seed games.', 'error');
     } finally {
       setSeeding(false);
     }
   };
 
-  const filteredGames = useMemo(() => {
-    return games.filter((g) => {
-      if (filterNodeId !== 'all' && g.nodeId !== filterNodeId) return false;
-      if (filterType !== 'all' && g.gameType !== filterType) return false;
-      return true;
-    });
-  }, [games, filterNodeId, filterType]);
-
-  // Recursive renderer for Active Recall Hierarchy Tree
-  const renderTreeBranch = (parentId: string, depth: number) => {
-    const kids = childrenByParent.get(parentId) || [];
-    if (kids.length === 0) return null;
-
-    return (
-      <div className={depth === 0 ? 'space-y-3' : 'pl-4 sm:pl-6 mt-2 space-y-2 border-l border-slate-200 dark:border-slate-800'}>
-        {kids.map((node, idx) => {
-          const grandKids = childrenByParent.get(node.id) || [];
-          const expanded = expandedNodeIds[node.id] ?? depth < 2;
-          const attachedGames = gamesCountByNodeId.get(node.id) || 0;
-          const nextChildType: ActiveRecallNodeType =
-            node.nodeType === 'exam' ? 'sub_exam' : 'section';
-          const Icon =
-            node.nodeType === 'exam'
-              ? Brain
-              : node.nodeType === 'sub_exam'
-              ? GitBranch
-              : FolderTree;
-
-          return (
-            <div key={node.id} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-3.5 sm:p-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => toggleExpand(node.id)}
-                    className="mt-0.5 p-1 rounded-md text-slate-400 hover:text-[#0F172A] dark:hover:text-white cursor-pointer"
-                    aria-label={expanded ? 'Collapse branch' : 'Expand branch'}
-                  >
-                    {grandKids.length > 0 ? (
-                      expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />
-                    ) : (
-                      <span className="w-4 h-4 inline-block" />
-                    )}
-                  </button>
-                  <div className="w-8 h-8 rounded-lg bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0">
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="font-bold text-[#0F172A] dark:text-white text-sm">
-                        {node.title}
-                      </span>
-                      <span className="font-mono text-[11px] text-slate-400">
-                        · {node.nodeType === 'exam' ? 'Exam' : node.nodeType === 'sub_exam' ? 'Sub-Exam' : 'Section'}
-                      </span>
-                      {attachedGames > 0 && (
-                        <span className="font-mono text-[11px] font-bold text-amber-700 dark:text-[#FACC15]">
-                          · {attachedGames} {attachedGames === 1 ? 'Game' : 'Games'}
-                        </span>
-                      )}
-                      {node.isPublished === false && (
-                        <span className="font-mono text-[11px] text-slate-400">· Hidden</span>
-                      )}
-                    </div>
-                    {node.description && (
-                      <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-1">
-                        {node.description}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0 pl-8 sm:pl-0">
-                  <button
-                    type="button"
-                    onClick={() => openAddNodeModal(node.id, nextChildType)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-[#FEF9C3] dark:hover:bg-amber-500/20 text-[11px] font-bold text-[#0F172A] dark:text-slate-200 cursor-pointer whitespace-nowrap"
-                  >
-                    <FolderPlus className="w-3.5 h-3.5" />
-                    + {nextChildType === 'sub_exam' ? 'Sub-Exam' : 'Section'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => jumpToCreateGameForNode(node)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FACC15] hover:bg-[#EAB308] text-[11px] font-extrabold text-[#0F172A] cursor-pointer whitespace-nowrap"
-                  >
-                    <Sparkles className="w-3 h-3" />
-                    + AI Game
-                  </button>
-                  <button
-                    type="button"
-                    disabled={idx === 0}
-                    onClick={() => void handleReorderNode(parentId, idx, -1)}
-                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 disabled:opacity-30 cursor-pointer"
-                    aria-label={`Move ${node.title} up`}
-                  >
-                    <ArrowUp className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={idx === kids.length - 1}
-                    onClick={() => void handleReorderNode(parentId, idx, 1)}
-                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 disabled:opacity-30 cursor-pointer"
-                    aria-label={`Move ${node.title} down`}
-                  >
-                    <ArrowDown className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openEditNodeModal(node)}
-                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
-                    aria-label={`Edit ${node.title}`}
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteNode(node)}
-                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10 cursor-pointer"
-                    aria-label={`Delete ${node.title}`}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              {expanded && grandKids.length > 0 && renderTreeBranch(node.id, depth + 1)}
-            </div>
-          );
-        })}
-      </div>
-    );
-  };
-
-  return (
-    <div className="space-y-6">
-      {/* TOP HEADER + ROOT SWITCHER + 3-TAB STUDIO BAR */}
-      <section className="rounded-3xl bg-[#0F172A] text-white border border-slate-800 p-6 sm:p-7 space-y-5 shadow-xl">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <p className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#FACC15]">
-              <Sparkles className="w-4 h-4" />
-              Gemini 4 Active Recall Studio
-            </p>
-            <h2 className="font-display text-2xl font-extrabold">
-              Build Exams, Sub-Exams, Sections &amp; Game-Format Notes
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
-              Organize multi-level study sheets and use Gemini 4 AI to turn any topic or pasted study notes into Crosswords, Puzzles, Match Pairs, Flashcards, and Cloze drills.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {rootChoices.length > 1 && (
-              <select
-                value={activeRootId}
-                onChange={(e) => setActiveRootId(e.target.value)}
-                aria-label="Select Active Recall Root"
-                className="px-3 py-2 rounded-xl bg-white/10 border border-white/15 text-xs font-bold text-white"
-              >
-                {rootChoices.map((r) => (
-                  <option key={r.id} value={r.id} className="bg-[#0F172A] text-white">
-                    {r.label}
-                  </option>
-                ))}
-              </select>
-            )}
-            <button
-              type="button"
-              disabled={seeding}
-              onClick={() => void handleSeedStarters()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white border border-white/15 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-            >
-              {seeding ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5 text-[#FACC15]" />
-              )}
-              Seed Starter Tree &amp; Games
-            </button>
-          </div>
-        </div>
-
-        {/* Studio Mode Tabs */}
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          {(
-            [
-              { id: 'tree', label: '1. Exams & Sections Tree', icon: FolderTree },
-              { id: 'ai_studio', label: '2. Gemini AI Game Creator', icon: Wand2 },
-              { id: 'catalog', label: `3. Games Catalog (${games.length})`, icon: Grid3X3 },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = section === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setSection(tab.id)}
-                className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-[#FACC15] text-[#0F172A]'
-                    : 'bg-white/8 text-slate-200 hover:bg-white/15'
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* ==================================================================== */}
-      {/* SECTION 1: MULTI-LEVEL HIERARCHY TREE BUILDER + GEMINI ARCHITECT     */}
-      {/* ==================================================================== */}
-      {section === 'tree' && (
-        <div className="space-y-6">
-          {/* 1-Click Gemini AI Structure Architect */}
-          <section className="rounded-3xl border border-amber-300/70 dark:border-[#FACC15]/30 bg-white dark:bg-slate-900 p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <p className="text-xs font-bold text-amber-700 dark:text-[#FACC15] inline-flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Gemini 4 Structure Architect
-                </p>
-                <h3 className="font-display text-lg font-extrabold text-[#0F172A] dark:text-white">
-                  Auto-Build Exam → Sub-Exams → Sections in One Click
-                </h3>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <input
-                type="text"
-                value={aiStructExamName}
-                onChange={(e) => setAiStructExamName(e.target.value)}
-                placeholder="Exam name (e.g. Railways, Defence, Teaching)"
-                className="px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-semibold text-[#0F172A] dark:text-white"
-              />
-              <input
-                type="text"
-                value={aiStructInstructions}
-                onChange={(e) => setAiStructInstructions(e.target.value)}
-                placeholder="Optional: specific sub-exams or sections..."
-                className="px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-[#0F172A] dark:text-white"
-              />
-              <button
-                type="button"
-                disabled={aiStructLoading}
-                onClick={() => void handleAiArchitectTree()}
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-50 whitespace-nowrap"
-              >
-                {aiStructLoading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Designing Tree...
-                  </>
-                ) : (
-                  <>
-                    <Wand2 className="w-4 h-4" />
-                    Generate Hierarchy with Gemini AI
-                  </>
-                )}
-              </button>
-            </div>
-
-            {aiStructPreview && (
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-bold text-amber-700 dark:text-[#FACC15]">
-                      Proposed Structure Preview
-                    </p>
-                    <h4 className="font-bold text-sm text-[#0F172A] dark:text-white">
-                      {aiStructPreview.exam.title} ({aiStructPreview.exam.shortCode})
-                    </h4>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setAiStructPreview(null)}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
-                    >
-                      Discard
-                    </button>
-                    <button
-                      type="button"
-                      disabled={aiStructSaving}
-                      onClick={() => void handleApplyAiStructure()}
-                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-50"
-                    >
-                      {aiStructSaving ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      )}
-                      Save Entire Tree
-                    </button>
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {aiStructPreview.subExams.map((sub, idx) => (
-                    <div
-                      key={idx}
-                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-1.5"
-                    >
-                      <p className="text-xs font-extrabold text-[#0F172A] dark:text-white">
-                        {sub.title}
-                      </p>
-                      <ul className="space-y-1 text-[11px] text-slate-600 dark:text-slate-400">
-                        {sub.sections.map((sec, sIdx) => (
-                          <li key={sIdx}>· {sec.title}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* Add / Edit Folder Node Drawer */}
-          {nodeModalOpen && (
-            <section className="rounded-3xl border-2 border-[#EAB308] bg-white dark:bg-slate-900 p-6 space-y-4 shadow-md">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-bold text-amber-700 dark:text-[#FACC15]">
-                    {editingNode ? 'Edit Folder' : `New ${nodeType.replace('_', ' ')}`}
-                  </p>
-                  <h4 className="font-display text-lg font-extrabold text-[#0F172A] dark:text-white">
-                    {nodeParentId === activeRootId
-                      ? 'Top-Level Exam'
-                      : `Inside: ${getNodePathLabel(nodeParentId)}`}
-                  </h4>
-                </div>
+  // Build VisualDataTree nodes: Root Buttons -> Exams -> Sub-Exams -> Sections -> Games
+  const visualRoots = useMemo<VisualTreeNode[]>(() => {
+    const buildGameLeaf = (game: ActiveRecallGame, parentNode: ActiveRecallTreeNode): VisualTreeNode => {
+      const fmt = GAME_FORMATS.find((f) => f.id === game.gameType);
+      return {
+        id: `game:${game.id}`,
+        parentId: parentNode.id,
+        kindLabel: fmt?.label || 'Recall Game',
+        title: game.title,
+        subtitle: game.description,
+        meta: [`${game.estimatedMinutes}m`, game.difficulty, game.isPublished ? 'Live' : 'Draft'],
+        accent: 'indigo',
+        paused: !game.isPublished,
+        iconActions: [
+          {
+            id: 'toggle',
+            label: game.isPublished ? 'Hide' : 'Publish',
+            icon: game.isPublished ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />,
+            onClick: () =>
+              void saveActiveRecallGame({ ...game, isPublished: !game.isPublished }).then(() =>
+                onNotify(game.isPublished ? `Hid "${game.title}".` : `Published "${game.title}".`, 'success')
+              ),
+          },
+          {
+            id: 'edit',
+            label: 'Edit / Regenerate',
+            icon: <Edit3 className="w-3.5 h-3.5" />,
+            onClick: () => openAiGameModal(parentNode, game),
+          },
+          {
+            id: 'delete',
+            label: 'Delete',
+            tone: 'danger',
+            icon: <Trash2 className="w-3.5 h-3.5" />,
+            onClick: () => setConfirmDeleteId(`game:${game.id}`),
+          },
+        ],
+        inlineConfirm:
+          confirmDeleteId === `game:${game.id}` ? (
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-[11px]">
+              <span className="font-bold text-rose-700 dark:text-rose-300">Delete game?</span>
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setNodeModalOpen(false)}
-                  className="p-2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  onClick={() => {
+                    setConfirmDeleteId(null);
+                    void deleteActiveRecallGame(game.id).then(() =>
+                      onNotify(`Deleted "${game.title}".`, 'success')
+                    );
+                  }}
+                  className="font-extrabold text-rose-700 dark:text-rose-300 hover:underline cursor-pointer"
                 >
-                  <X className="w-4 h-4" />
+                  Confirm
                 </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <label className="space-y-1">
-                  <span className="block text-[11px] font-bold text-slate-500 uppercase">Title *</span>
-                  <input
-                    type="text"
-                    value={nodeTitle}
-                    onChange={(e) => setNodeTitle(e.target.value)}
-                    placeholder="e.g., Banking, SBI, Banking Awareness"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-bold text-[#0F172A] dark:text-white"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="block text-[11px] font-bold text-slate-500 uppercase">Short Code</span>
-                  <input
-                    type="text"
-                    value={nodeShortCode}
-                    onChange={(e) => setNodeShortCode(e.target.value)}
-                    placeholder="e.g., SBI, IBPS, POL"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-mono text-[#0F172A] dark:text-white"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="block text-[11px] font-bold text-slate-500 uppercase">Visibility</span>
-                  <select
-                    value={nodePublished ? 'published' : 'hidden'}
-                    onChange={(e) => setNodePublished(e.target.value === 'published')}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-[#0F172A] dark:text-white"
-                  >
-                    <option value="published">Visible to Students</option>
-                    <option value="hidden">Hidden Draft</option>
-                  </select>
-                </label>
-              </div>
-
-              <label className="space-y-1 block">
-                <span className="block text-[11px] font-bold text-slate-500 uppercase">Short Description</span>
-                <input
-                  type="text"
-                  value={nodeDesc}
-                  onChange={(e) => setNodeDesc(e.target.value)}
-                  placeholder="One crisp line shown on the card"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-[#0F172A] dark:text-white"
-                />
-              </label>
-
-              <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setNodeModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                  onClick={() => setConfirmDeleteId(null)}
+                  className="font-semibold text-slate-500 hover:underline cursor-pointer"
                 >
                   Cancel
                 </button>
+              </div>
+            </div>
+          ) : undefined,
+        children: [],
+      };
+    };
+
+    const buildFolderBranch = (
+      node: ActiveRecallTreeNode,
+      idx: number,
+      siblingCount: number
+    ): VisualTreeNode => {
+      const subFolders = childrenByParent.get(node.id) || [];
+      const attachedGames = gamesByNodeId.get(node.id) || [];
+      const nextChildType: ActiveRecallNodeType =
+        node.nodeType === 'exam' ? 'sub_exam' : 'section';
+      const accent =
+        node.nodeType === 'exam' ? 'gold' : node.nodeType === 'sub_exam' ? 'amber' : 'emerald';
+
+      return {
+        id: node.id,
+        parentId: node.parentId,
+        kindLabel:
+          node.nodeType === 'exam' ? 'Exam' : node.nodeType === 'sub_exam' ? 'Sub-Exam' : 'Section',
+        title: node.title,
+        subtitle: node.description || undefined,
+        meta: [
+          ...(subFolders.length > 0 ? [`${subFolders.length} folders`] : []),
+          `${attachedGames.length} ${attachedGames.length === 1 ? 'game' : 'games'}`,
+        ],
+        accent,
+        paused: node.isPublished === false,
+        reorderControls: {
+          positionLabel: `#${idx + 1}`,
+          canMovePrev: idx > 0,
+          canMoveNext: idx < siblingCount - 1,
+          onMovePrev: () => void handleReorder(node.parentId, idx, -1),
+          onMoveNext: () => void handleReorder(node.parentId, idx, 1),
+        },
+        iconActions: [
+          {
+            id: 'edit',
+            label: 'Edit',
+            icon: <Edit3 className="w-3.5 h-3.5" />,
+            onClick: () => openFolderModal(node.parentId, node.nodeType, node),
+          },
+          {
+            id: 'delete',
+            label: 'Delete',
+            tone: 'danger',
+            icon: <Trash2 className="w-3.5 h-3.5" />,
+            onClick: () => setConfirmDeleteId(node.id),
+          },
+        ],
+        actions: [
+          ...(node.nodeType !== 'section'
+            ? [
+                {
+                  id: 'add-child',
+                  label: nextChildType === 'sub_exam' ? '+ Sub-Exam' : '+ Section',
+                  tone: 'subtle' as const,
+                  icon: <FolderPlus className="w-3 h-3" />,
+                  onClick: () => openFolderModal(node.id, nextChildType),
+                },
+              ]
+            : []),
+          {
+            id: 'add-ai-game',
+            label: '+ AI Game',
+            tone: 'primary' as const,
+            icon: <Sparkles className="w-3 h-3" />,
+            onClick: () => openAiGameModal(node),
+          },
+        ],
+        inlineConfirm:
+          confirmDeleteId === node.id ? (
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-[11px]">
+              <span className="font-bold text-rose-700 dark:text-rose-300">Delete branch?</span>
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={savingNode}
-                  onClick={() => void handleSaveTreeNode()}
-                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                  onClick={() => {
+                    setConfirmDeleteId(null);
+                    void deleteActiveRecallTreeNodeCascade(node.id, effectiveNodes).then(() =>
+                      onNotify(`Deleted "${node.title}".`, 'success')
+                    );
+                  }}
+                  className="font-extrabold text-rose-700 dark:text-rose-300 hover:underline cursor-pointer"
                 >
-                  {savingNode ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                  Save
+                  Confirm
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteId(null)}
+                  className="font-semibold text-slate-500 hover:underline cursor-pointer"
+                >
+                  Cancel
                 </button>
               </div>
-            </section>
-          )}
-
-          {/* Live Multi-Level Hierarchy List */}
-          <section className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="font-display text-lg font-extrabold text-[#0F172A] dark:text-white">
-                  Active Recall Hierarchy ({flatTreeOptions.length} Folders)
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Add unlimited Exams, Sub-Exams, and nested Sections. Click &ldquo;+ AI Game&rdquo; on any level to create playable notes right there.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => openAddNodeModal(activeRootId, 'exam')}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer whitespace-nowrap"
-              >
-                <Plus className="w-4 h-4" />
-                Add Top-Level Exam
-              </button>
             </div>
+          ) : undefined,
+        children: [
+          ...subFolders.map((child, cIdx) => buildFolderBranch(child, cIdx, subFolders.length)),
+          ...attachedGames.map((g) => buildGameLeaf(g, node)),
+        ],
+      };
+    };
 
-            {(childrenByParent.get(activeRootId) || []).length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-2">
-                <p className="text-sm font-bold text-[#0F172A] dark:text-white">
-                  No exams in this Active Recall root yet
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Click &ldquo;Add Top-Level Exam&rdquo; or use Gemini 4 Structure Architect above.
-                </p>
-              </div>
-            ) : (
-              renderTreeBranch(activeRootId, 0)
-            )}
-          </section>
-        </div>
-      )}
-
-      {/* ==================================================================== */}
-      {/* SECTION 2: GEMINI 4 AI GAME & NOTES CREATOR (TOPIC OR NOTES-TO-GAME) */}
-      {/* ==================================================================== */}
-      {section === 'ai_studio' && (
-        <section className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-7 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-bold text-amber-700 dark:text-[#FACC15] inline-flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5" />
-                Powered by Gemini 4 High / XHigh Reasoning
-              </p>
-              <h3 className="font-display text-xl font-extrabold text-[#0F172A] dark:text-white">
-                Create Game-Format Active Recall Notes with Gemini AI
-              </h3>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleOpenManualGame(botGameType, targetNodeId)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] cursor-pointer whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Build Manually
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <label className="space-y-1.5 sm:col-span-2">
-              <span className="block text-[11px] font-bold text-slate-500 uppercase">
-                Target Location (Exam → Sub-Exam → Section)
-              </span>
-              <select
-                value={targetNodeId}
-                onChange={(e) => {
-                  setTargetNodeId(e.target.value);
-                  const chosen = nodesById.get(e.target.value);
-                  if (chosen) setBotSubject(chosen.title);
-                }}
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-[#0F172A] dark:text-white"
-              >
-                {flatTreeOptions.map((opt) => (
-                  <option key={opt.node.id} value={opt.node.id}>
-                    {opt.pathLabel}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="space-y-1.5">
-              <span className="block text-[11px] font-bold text-slate-500 uppercase">
-                Game Format
-              </span>
-              <select
-                value={botGameType}
-                onChange={(e) => setBotGameType(e.target.value as ActiveRecallGameType)}
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-[#0F172A] dark:text-white"
-              >
-                {GAME_TYPE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <div className="grid grid-cols-2 gap-2">
-              <label className="space-y-1.5">
-                <span className="block text-[11px] font-bold text-slate-500 uppercase">Level</span>
-                <select
-                  value={botDifficulty}
-                  onChange={(e) => setBotDifficulty(e.target.value as ActiveRecallDifficulty)}
-                  className="w-full px-2.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-[#0F172A] dark:text-white"
+    return effectiveButtons.map((btn) => {
+      const rootKey =
+        btn.targetType === 'custom_tree' && btn.rootNodeId
+          ? btn.rootNodeId
+          : ACTIVE_RECALL_ROOT_ID;
+      const topExams = childrenByParent.get(rootKey) || [];
+      const isDefaultPrimary = btn.targetType === 'active_recall';
+      return {
+        id: `root:${btn.id}`,
+        parentId: null,
+        kindLabel: 'Page 2 Button',
+        title: btn.title,
+        subtitle: btn.subtitle || 'Shown on Student Page 2',
+        meta: [`${topExams.length} exams`, btn.isPublished ? 'Visible' : 'Hidden'],
+        accent: 'root',
+        paused: !btn.isPublished,
+        iconActions: [
+          {
+            id: 'edit-btn',
+            label: 'Edit Button',
+            icon: <Edit3 className="w-3.5 h-3.5" />,
+            onClick: () => openHubButtonModal(btn),
+          },
+          ...(!isDefaultPrimary
+            ? [
+                {
+                  id: 'del-btn',
+                  label: 'Delete Button',
+                  tone: 'danger' as const,
+                  icon: <Trash2 className="w-3.5 h-3.5" />,
+                  onClick: () => setConfirmDeleteId(`root:${btn.id}`),
+                },
+              ]
+            : []),
+        ],
+        actions: [
+          {
+            id: 'add-exam',
+            label: '+ Exam',
+            tone: 'primary',
+            icon: <Plus className="w-3 h-3" />,
+            onClick: () => openFolderModal(rootKey, 'exam'),
+          },
+          ...(isDefaultPrimary
+            ? [
+                {
+                  id: 'add-btn',
+                  label: '+ New Button',
+                  tone: 'dark' as const,
+                  icon: <Plus className="w-3 h-3" />,
+                  onClick: () => openHubButtonModal(),
+                },
+              ]
+            : []),
+        ],
+        inlineConfirm:
+          confirmDeleteId === `root:${btn.id}` ? (
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-rose-950/70 border border-rose-700 text-[11px] text-rose-200">
+              <span className="font-bold">Remove button?</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDeleteId(null);
+                    void deleteHubButton(btn.id).then(() =>
+                      onNotify(`Removed "${btn.title}" button.`, 'success')
+                    );
+                  }}
+                  className="font-extrabold text-rose-300 hover:underline cursor-pointer"
                 >
-                  <option value="foundation">Foundation</option>
-                  <option value="moderate">Moderate</option>
-                  <option value="advanced">Advanced</option>
-                </select>
-              </label>
-              <label className="space-y-1.5">
-                <span className="block text-[11px] font-bold text-slate-500 uppercase">Items</span>
-                <input
-                  type="number"
-                  min={4}
-                  max={12}
-                  value={botItemCount}
-                  onChange={(e) =>
-                    setBotItemCount(Math.max(4, Math.min(12, Number(e.target.value) || 8)))
-                  }
-                  className="w-full px-2.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-[#0F172A] dark:text-white"
-                />
-              </label>
+                  Confirm
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteId(null)}
+                  className="text-slate-300 hover:underline cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
             </div>
-          </div>
+          ) : undefined,
+        children: topExams.map((exam, idx) => buildFolderBranch(exam, idx, topExams.length)),
+      };
+    });
+  }, [effectiveButtons, childrenByParent, gamesByNodeId, confirmDeleteId, effectiveNodes]);
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <label className="space-y-1.5">
-              <span className="block text-[11px] font-bold text-slate-500 uppercase">
-                Topic / Chapter Name
-              </span>
-              <input
-                type="text"
-                value={botSubject}
-                onChange={(e) => setBotSubject(e.target.value)}
-                placeholder="e.g., RBI Monetary Policy, Mughal Chronology"
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-semibold text-[#0F172A] dark:text-white"
-              />
-            </label>
-            <label className="space-y-1.5 sm:col-span-2">
-              <span className="block text-[11px] font-bold text-slate-500 uppercase">
-                Special Instructions for Gemini AI
-              </span>
-              <input
-                type="text"
-                value={botRequirement}
-                onChange={(e) => setBotRequirement(e.target.value)}
-                placeholder="e.g., Focus on tricky PYQ traps, include short mnemonics and dates"
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-[#0F172A] dark:text-white"
-              />
-            </label>
-          </div>
+  const parsedPreview = useMemo(() => {
+    if (!aiDraft) return null;
+    return parseActiveRecallPayload({ payloadJson: aiDraft.payloadJson, gameType: aiDraft.gameType });
+  }, [aiDraft]);
 
-          {/* Notes-to-Game Paster */}
-          <label className="space-y-1.5 block">
-            <span className="block text-[11px] font-bold text-slate-500 uppercase">
-              Paste Study Notes (Optional — Gemini AI converts your notes directly into this game + revision bullets)
-            </span>
-            <textarea
-              rows={5}
-              value={botSourceNotes}
-              onChange={(e) => setBotSourceNotes(e.target.value)}
-              placeholder="Paste bullet notes, NCERT excerpts, RBI circulars, or lecture summaries here..."
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs sm:text-sm text-[#0F172A] dark:text-white leading-relaxed"
-            />
-          </label>
+  return (
+    <div className="space-y-5">
+      {/* Compact Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl bg-[#0F172A] text-white px-5 py-4 border border-slate-800">
+        <div className="space-y-0.5">
+          <p className="text-[11px] font-semibold text-[#FACC15]">
+            Where it shows: Page 2 → Active Recall Hub
+          </p>
+          <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight flex items-center gap-2">
+            <Brain className="w-5 h-5 text-[#FACC15]" />
+            Active Recall Tree &amp; AI Game Builder
+          </h2>
+          <p className="text-xs text-slate-300">
+            Click any box in the tree to add Page 2 buttons, exams, sections, or generate puzzles with AI.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => openHubButtonModal()}
+            className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Add Page 2 Button
+          </button>
+          <button
+            type="button"
+            disabled={seeding}
+            onClick={() => void handleSeedStarters()}
+            className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white border border-white/15 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+          >
+            {seeding ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5 text-[#FACC15]" />}
+            Sync Starter Games
+          </button>
+        </div>
+      </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={deepReasoning}
-                onChange={(e) => setDeepReasoning(e.target.checked)}
-                className="w-4 h-4 accent-[#0F172A] dark:accent-[#FACC15]"
-              />
-              <span className="text-xs font-bold text-[#0F172A] dark:text-white">
-                Gemini 4 Deep Reasoning (XHigh)
-              </span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Extra-deep verification for hard exams
-              </span>
-            </label>
+      {/* Unified Interactive Visual Tree */}
+      <VisualDataTree
+        roots={visualRoots}
+        defaultLayout="diagram"
+        searchPlaceholder="Search exams, sections, or recall games..."
+        legendItems={[
+          { label: 'Page 2 Button', colorClass: 'bg-[#0F172A]' },
+          { label: 'Exam', colorClass: 'bg-amber-400' },
+          { label: 'Sub-Exam', colorClass: 'bg-amber-200' },
+          { label: 'Section', colorClass: 'bg-emerald-500' },
+          { label: 'AI Recall Game', colorClass: 'bg-indigo-500' },
+        ]}
+        legendHint="Click + Exam, + Section, or + AI Game on any node · Use arrows to reorder"
+      />
 
-            <button
-              type="button"
-              disabled={generating}
-              onClick={() => void handleGenerateWithGemini()}
-              className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-sm font-extrabold cursor-pointer disabled:opacity-60 shadow-md whitespace-nowrap"
-            >
-              {generating ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Gemini 4 Crafting {botGameType.replace('_', ' ')}...
-                </>
-              ) : (
-                <>
-                  <Wand2 className="w-4 h-4" />
-                  Generate Game &amp; Notes with Gemini AI
-                </>
-              )}
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* ==================================================================== */}
-      {/* VISUAL GAME & STUDY NOTES EDITOR WITH INLINE GEMINI AI CO-PILOT      */}
-      {/* ==================================================================== */}
-      {editorOpen && (
-        <section className="rounded-3xl border-2 border-[#EAB308] bg-white dark:bg-slate-900 p-6 space-y-6 shadow-xl">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-bold text-amber-700 dark:text-[#FACC15]">
-                {draftCreatedByBot ? 'Gemini AI Draft Ready' : 'Visual Active Recall Editor'} ·{' '}
-                {draftType.replace('_', ' ').toUpperCase()}
-              </p>
-              <h3 className="font-display text-xl font-extrabold text-[#0F172A] dark:text-white">
-                {draftTitle || 'Untitled Game'}
-              </h3>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
+      {/* MODAL 1: Add / Edit Page 2 Active Recall Button */}
+      {modal?.kind === 'hub_button' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-[11px] font-bold text-amber-700 dark:text-[#FACC15]">
+                  Shows on Student Page 2
+                </p>
+                <h3 className="text-base font-bold text-[#0F172A] dark:text-white">
+                  {modal.editing ? 'Edit Page 2 Button' : 'Add Active Recall Button'}
+                </h3>
+              </div>
               <button
                 type="button"
-                onClick={() => {
-                  if (!showRawJson) {
-                    setDraftPayloadJson(serializeVisualEditorToJson());
-                    setShowRawJson(true);
-                  } else {
-                    hydrateVisualEditorFromJson(draftType, draftPayloadJson);
-                    setShowRawJson(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                onClick={() => setModal(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
               >
-                <Code2 className="w-3.5 h-3.5" />
-                {showRawJson ? 'Visual Editor' : 'Raw JSON'}
+                <X className="w-4 h-4" />
               </button>
+            </div>
+
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Button Name *
+                </label>
+                <input
+                  type="text"
+                  value={btnTitle}
+                  onChange={(e) => setBtnTitle(e.target.value)}
+                  placeholder="e.g., Daily Puzzles, Current Affairs Games"
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Short Description
+                </label>
+                <input
+                  type="text"
+                  value={btnSubtitle}
+                  onChange={(e) => setBtnSubtitle(e.target.value)}
+                  placeholder="e.g., 5-minute AI crosswords & flashcards"
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Short Tag
+                </label>
+                <input
+                  type="text"
+                  maxLength={20}
+                  value={btnTag}
+                  onChange={(e) => setBtnTag(e.target.value)}
+                  placeholder="e.g., AI Games"
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
-                onClick={() => setEditorOpen(false)}
+                onClick={() => setModal(null)}
                 className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 Cancel
@@ -1477,806 +783,357 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
               <button
                 type="button"
                 disabled={saving}
-                onClick={() => void handleSaveGame()}
-                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                onClick={() => void handleSaveHubButton()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-50"
               >
-                {saving ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                )}
-                Save &amp; {draftPublished ? 'Publish' : 'Save Draft'}
+                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                Confirm &amp; Save
               </button>
             </div>
           </div>
-
-          {/* Inline Gemini AI Co-Pilot Bar */}
-          <div className="rounded-2xl bg-[#0F172A] text-white p-4 flex flex-col lg:flex-row lg:items-center gap-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-[#FACC15] shrink-0">
-              <Sparkles className="w-4 h-4" />
-              Gemini AI Co-Pilot
-            </div>
-            <input
-              type="text"
-              value={copilotDirection}
-              onChange={(e) => setCopilotDirection(e.target.value)}
-              placeholder="Optional instruction (e.g., add harder RBI clues, add mnemonics, sharpen explanations)..."
-              className="flex-1 px-3 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white placeholder:text-slate-400"
-            />
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                disabled={copilotBusy !== null}
-                onClick={() => void handleCopilotAssist('add_items')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-50 whitespace-nowrap"
-              >
-                {copilotBusy === 'add' ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Plus className="w-3.5 h-3.5" />
-                )}
-                AI Add +3 Items
-              </button>
-              <button
-                type="button"
-                disabled={copilotBusy !== null}
-                onClick={() => void handleCopilotAssist('enhance_all')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/12 hover:bg-white/20 text-white border border-white/15 text-xs font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
-              >
-                {copilotBusy === 'enhance' ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Wand2 className="w-3.5 h-3.5 text-[#FACC15]" />
-                )}
-                AI Polish Clues &amp; Notes
-              </button>
-            </div>
-          </div>
-
-          {/* Core Metadata Fields */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <label className="space-y-1 sm:col-span-2">
-              <span className="block text-[11px] font-bold text-slate-500">
-                Active Recall Hierarchy Location
-              </span>
-              <select
-                value={draftNodeId}
-                onChange={(e) => {
-                  const nid = e.target.value;
-                  setDraftNodeId(nid);
-                  const rootExam = getRootExamForNode(nid);
-                  setDraftExamId(rootExam.id);
-                  setDraftExamTitle(rootExam.title);
-                }}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-[#0F172A] dark:text-white"
-              >
-                <option value="">Unassigned (Root)</option>
-                {flatTreeOptions.map((opt) => (
-                  <option key={opt.node.id} value={opt.node.id}>
-                    {opt.pathLabel}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="space-y-1">
-              <span className="block text-[11px] font-bold text-slate-500">Subject / Tag</span>
-              <input
-                type="text"
-                value={draftSubject}
-                onChange={(e) => setDraftSubject(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold text-[#0F172A] dark:text-white"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="block text-[11px] font-bold text-slate-500">Visibility</span>
-              <select
-                value={draftPublished ? 'published' : 'draft'}
-                onChange={(e) => setDraftPublished(e.target.value === 'published')}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold text-[#0F172A] dark:text-white"
-              >
-                <option value="published">Published (Live)</option>
-                <option value="draft">Draft (Admin Only)</option>
-              </select>
-            </label>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label className="space-y-1 sm:col-span-2">
-              <span className="block text-[11px] font-bold text-slate-500">Game Title</span>
-              <input
-                type="text"
-                value={draftTitle}
-                onChange={(e) => setDraftTitle(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-bold text-[#0F172A] dark:text-white"
-              />
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="space-y-1">
-                <span className="block text-[11px] font-bold text-slate-500">Mins</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={60}
-                  value={draftMinutes}
-                  onChange={(e) => setDraftMinutes(Number(e.target.value) || 5)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold text-[#0F172A] dark:text-white"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="block text-[11px] font-bold text-slate-500">Order</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={9999}
-                  value={draftSortOrder}
-                  onChange={(e) => setDraftSortOrder(Number(e.target.value) || 1)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold text-[#0F172A] dark:text-white"
-                />
-              </label>
-            </div>
-          </div>
-
-          <label className="space-y-1 block">
-            <span className="block text-[11px] font-bold text-slate-500">Description</span>
-            <input
-              type="text"
-              value={draftDesc}
-              onChange={(e) => setDraftDesc(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-[#0F172A] dark:text-white"
-            />
-          </label>
-
-          {/* Study Notes Sheet Bullets Editor */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F172A] dark:text-white">
-                <BookOpen className="w-4 h-4 text-[#CA8A04] dark:text-[#FACC15]" />
-                Quick Revision Study Notes ({draftNotes.length})
-              </span>
-              <button
-                type="button"
-                onClick={() => setDraftNotes((prev) => [...prev, ''])}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-[#0F172A] dark:text-white cursor-pointer"
-              >
-                <Plus className="w-3 h-3" /> Add Note Bullet
-              </button>
-            </div>
-            {draftNotes.length === 0 ? (
-              <p className="text-xs text-slate-400">
-                No revision notes yet. Add bullets manually or click &ldquo;AI Polish Clues &amp; Notes&rdquo; above.
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {draftNotes.map((note, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] font-bold text-slate-400 w-5">
-                      {idx + 1}.
-                    </span>
-                    <input
-                      type="text"
-                      value={note}
-                      onChange={(e) =>
-                        setDraftNotes((prev) =>
-                          prev.map((item, i) => (i === idx ? e.target.value : item))
-                        )
-                      }
-                      placeholder="Key exam fact or formula..."
-                      className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-[#0F172A] dark:text-white"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setDraftNotes((prev) => prev.filter((_, i) => i !== idx))}
-                      className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg cursor-pointer"
-                      aria-label="Remove note bullet"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Visual Format-Specific Game Editor OR Raw JSON */}
-          {showRawJson ? (
-            <label className="space-y-1 block">
-              <span className="block text-[11px] font-bold text-slate-500">
-                Interactive Game Payload JSON
-              </span>
-              <textarea
-                rows={10}
-                value={draftPayloadJson}
-                onChange={(e) => setDraftPayloadJson(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-950 text-emerald-300 font-mono text-xs leading-relaxed"
-              />
-            </label>
-          ) : (
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-4">
-              {/* CROSSWORD VISUAL EDITOR */}
-              {draftType === 'crossword' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-[#0F172A] dark:text-white">
-                      Crossword Words &amp; Clues ({cwWords.length}) — Intersecting grid auto-builds on save
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCwWords((prev) => [...prev, { answer: '', clue: '', hint: '' }])
-                      }
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Add Word
-                    </button>
-                  </div>
-                  <div className="space-y-2">
-                    {cwWords.map((w, idx) => (
-                      <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                        <input
-                          type="text"
-                          value={w.answer}
-                          onChange={(e) =>
-                            setCwWords((prev) =>
-                              prev.map((item, i) =>
-                                i === idx
-                                  ? { ...item, answer: e.target.value.toUpperCase().replace(/[^A-Z]/g, '') }
-                                  : item
-                              )
-                            )
-                          }
-                          placeholder="ANSWER"
-                          className="sm:col-span-3 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs font-bold uppercase text-[#0F172A] dark:text-white"
-                        />
-                        <input
-                          type="text"
-                          value={w.clue}
-                          onChange={(e) =>
-                            setCwWords((prev) =>
-                              prev.map((item, i) => (i === idx ? { ...item, clue: e.target.value } : item))
-                            )
-                          }
-                          placeholder="Exam clue..."
-                          className="sm:col-span-5 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-[#0F172A] dark:text-white"
-                        />
-                        <input
-                          type="text"
-                          value={w.hint}
-                          onChange={(e) =>
-                            setCwWords((prev) =>
-                              prev.map((item, i) => (i === idx ? { ...item, hint: e.target.value } : item))
-                            )
-                          }
-                          placeholder="Optional hint"
-                          className="sm:col-span-3 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-[#0F172A] dark:text-white"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setCwWords((prev) => prev.filter((_, i) => i !== idx))}
-                          className="sm:col-span-1 p-2 text-red-500 hover:bg-red-50 rounded-lg justify-self-end cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  <input
-                    type="text"
-                    value={cwFactNote}
-                    onChange={(e) => setCwFactNote(e.target.value)}
-                    placeholder="Completion fact note shown after solving crossword..."
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-[#0F172A] dark:text-white"
-                  />
-                </div>
-              )}
-
-              {/* PUZZLE VISUAL EDITOR */}
-              {draftType === 'puzzle' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-[#0F172A] dark:text-white">
-                      Sequence Steps in TRUE Order ({pzItems.length})
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPzItems((prev) => [
-                          ...prev,
-                          { id: `p_${Date.now()}`, label: '', sublabel: '', detail: '' },
-                        ])
-                      }
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Add Step
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    value={pzInstruction}
-                    onChange={(e) => setPzInstruction(e.target.value)}
-                    placeholder="Instruction (e.g., Arrange chronologically from earliest to latest)"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold text-[#0F172A] dark:text-white"
-                  />
-                  {pzItems.map((it, idx) => (
-                    <div key={it.id} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                      <span className="sm:col-span-1 font-mono text-xs font-bold text-slate-400">
-                        #{idx + 1}
-                      </span>
-                      <input
-                        type="text"
-                        value={it.label}
-                        onChange={(e) =>
-                          setPzItems((prev) =>
-                            prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x))
-                          )
-                        }
-                        placeholder="Step label"
-                        className="sm:col-span-4 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-[#0F172A] dark:text-white"
-                      />
-                      <input
-                        type="text"
-                        value={it.detail || ''}
-                        onChange={(e) =>
-                          setPzItems((prev) =>
-                            prev.map((x, i) => (i === idx ? { ...x, detail: e.target.value } : x))
-                          )
-                        }
-                        placeholder="Year / Explanation revealed after check"
-                        className="sm:col-span-6 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-[#0F172A] dark:text-white"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setPzItems((prev) => prev.filter((_, i) => i !== idx))}
-                        className="sm:col-span-1 p-2 text-red-500 justify-self-end cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                  <input
-                    type="text"
-                    value={pzExplanation}
-                    onChange={(e) => setPzExplanation(e.target.value)}
-                    placeholder="Overall summary explanation..."
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-[#0F172A] dark:text-white"
-                  />
-                </div>
-              )}
-
-              {/* MATCH PAIRS VISUAL EDITOR */}
-              {draftType === 'match_pairs' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-[#0F172A] dark:text-white">
-                      Match Pairs ({mpPairs.length})
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setMpPairs((prev) => [
-                          ...prev,
-                          { id: `m_${Date.now()}`, left: '', right: '', explanation: '' },
-                        ])
-                      }
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Add Pair
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      value={mpLeftLabel}
-                      onChange={(e) => setMpLeftLabel(e.target.value)}
-                      placeholder="Left column label"
-                      className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-[#0F172A] dark:text-white"
-                    />
-                    <input
-                      type="text"
-                      value={mpRightLabel}
-                      onChange={(e) => setMpRightLabel(e.target.value)}
-                      placeholder="Right column label"
-                      className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-[#0F172A] dark:text-white"
-                    />
-                  </div>
-                  {mpPairs.map((p, idx) => (
-                    <div key={p.id} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                      <input
-                        type="text"
-                        value={p.left}
-                        onChange={(e) =>
-                          setMpPairs((prev) =>
-                            prev.map((x, i) => (i === idx ? { ...x, left: e.target.value } : x))
-                          )
-                        }
-                        placeholder="Left term"
-                        className="sm:col-span-4 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-[#0F172A] dark:text-white"
-                      />
-                      <input
-                        type="text"
-                        value={p.right}
-                        onChange={(e) =>
-                          setMpPairs((prev) =>
-                            prev.map((x, i) => (i === idx ? { ...x, right: e.target.value } : x))
-                          )
-                        }
-                        placeholder="Right match"
-                        className="sm:col-span-4 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-[#0F172A] dark:text-white"
-                      />
-                      <input
-                        type="text"
-                        value={p.explanation || ''}
-                        onChange={(e) =>
-                          setMpPairs((prev) =>
-                            prev.map((x, i) =>
-                              i === idx ? { ...x, explanation: e.target.value } : x
-                            )
-                          )
-                        }
-                        placeholder="Short note"
-                        className="sm:col-span-3 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-[#0F172A] dark:text-white"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setMpPairs((prev) => prev.filter((_, i) => i !== idx))}
-                        className="sm:col-span-1 p-2 text-red-500 justify-self-end cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* FLASHCARDS VISUAL EDITOR */}
-              {draftType === 'flashcards' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-[#0F172A] dark:text-white">
-                      Flashcards ({fcCards.length})
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setFcCards((prev) => [
-                          ...prev,
-                          { id: `fc_${Date.now()}`, front: '', back: '', mnemonic: '', tag: '' },
-                        ])
-                      }
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Add Card
-                    </button>
-                  </div>
-                  {fcCards.map((c, idx) => (
-                    <div
-                      key={c.id}
-                      className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[11px] font-bold text-slate-400">
-                          Card #{idx + 1}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setFcCards((prev) => prev.filter((_, i) => i !== idx))}
-                          className="text-red-500 text-xs font-bold cursor-pointer"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                      <input
-                        type="text"
-                        value={c.front}
-                        onChange={(e) =>
-                          setFcCards((prev) =>
-                            prev.map((x, i) => (i === idx ? { ...x, front: e.target.value } : x))
-                          )
-                        }
-                        placeholder="Front question / prompt"
-                        className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-[#0F172A] dark:text-white"
-                      />
-                      <input
-                        type="text"
-                        value={c.back}
-                        onChange={(e) =>
-                          setFcCards((prev) =>
-                            prev.map((x, i) => (i === idx ? { ...x, back: e.target.value } : x))
-                          )
-                        }
-                        placeholder="Back answer"
-                        className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-[#0F172A] dark:text-white"
-                      />
-                      <input
-                        type="text"
-                        value={c.mnemonic || ''}
-                        onChange={(e) =>
-                          setFcCards((prev) =>
-                            prev.map((x, i) => (i === idx ? { ...x, mnemonic: e.target.value } : x))
-                          )
-                        }
-                        placeholder="Memory trick / Mnemonic (optional)"
-                        className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-amber-800 dark:text-[#FACC15]"
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* CLOZE VISUAL EDITOR */}
-              {draftType === 'cloze' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-[#0F172A] dark:text-white">
-                      Cloze Blanks ({clItems.length})
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setClItems((prev) => [
-                          ...prev,
-                          {
-                            id: `cl_${Date.now()}`,
-                            promptBefore: '',
-                            blankAnswer: '',
-                            promptAfter: '',
-                            options: ['', '', '', ''],
-                            explanation: '',
-                          },
-                        ])
-                      }
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Add Blank
-                    </button>
-                  </div>
-                  {clItems.map((it, idx) => (
-                    <div
-                      key={it.id}
-                      className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[11px] font-bold text-slate-400">
-                          Blank #{idx + 1}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setClItems((prev) => prev.filter((_, i) => i !== idx))}
-                          className="text-red-500 text-xs font-bold cursor-pointer"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <input
-                          type="text"
-                          value={it.promptBefore}
-                          onChange={(e) =>
-                            setClItems((prev) =>
-                              prev.map((x, i) =>
-                                i === idx ? { ...x, promptBefore: e.target.value } : x
-                              )
-                            )
-                          }
-                          placeholder="Sentence before blank..."
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-[#0F172A] dark:text-white"
-                        />
-                        <input
-                          type="text"
-                          value={it.blankAnswer}
-                          onChange={(e) =>
-                            setClItems((prev) =>
-                              prev.map((x, i) =>
-                                i === idx ? { ...x, blankAnswer: e.target.value } : x
-                              )
-                            )
-                          }
-                          placeholder="Exact blank answer"
-                          className="px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-[#FACC15]/50 bg-white dark:bg-slate-900 text-xs font-bold text-[#0F172A] dark:text-white"
-                        />
-                        <input
-                          type="text"
-                          value={it.promptAfter}
-                          onChange={(e) =>
-                            setClItems((prev) =>
-                              prev.map((x, i) =>
-                                i === idx ? { ...x, promptAfter: e.target.value } : x
-                              )
-                            )
-                          }
-                          placeholder="...sentence after blank"
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-[#0F172A] dark:text-white"
-                        />
-                      </div>
-                      <input
-                        type="text"
-                        value={(it.options || []).join(', ')}
-                        onChange={(e) =>
-                          setClItems((prev) =>
-                            prev.map((x, i) =>
-                              i === idx
-                                ? {
-                                    ...x,
-                                    options: e.target.value
-                                      .split(',')
-                                      .map((s) => s.trim())
-                                      .filter(Boolean),
-                                  }
-                                : x
-                            )
-                          )
-                        }
-                        placeholder="Comma-separated 4 choices (include answer)"
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-[#0F172A] dark:text-white"
-                      />
-                      <input
-                        type="text"
-                        value={it.explanation}
-                        onChange={(e) =>
-                          setClItems((prev) =>
-                            prev.map((x, i) =>
-                              i === idx ? { ...x, explanation: e.target.value } : x
-                            )
-                          )
-                        }
-                        placeholder="Explanation shown after answering"
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-[#0F172A] dark:text-white"
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </section>
+        </div>
       )}
 
-      {/* ==================================================================== */}
-      {/* SECTION 3: LIVE GAMES CATALOG                                        */}
-      {/* ==================================================================== */}
-      {section === 'catalog' && (
-        <section className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h3 className="font-display text-lg font-extrabold text-[#0F172A] dark:text-white">
-                Active Recall Games ({filteredGames.length})
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Edit, polish with Gemini AI Co-Pilot, toggle visibility, or reassign to any folder.
-              </p>
+      {/* MODAL 2: Add / Edit Folder (Exam -> Sub-Exam -> Section) */}
+      {modal?.kind === 'folder' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-[11px] font-bold text-amber-700 dark:text-[#FACC15]">
+                  Active Recall Tree · {modal.nodeType === 'exam' ? 'Exam' : modal.nodeType === 'sub_exam' ? 'Sub-Exam' : 'Section'}
+                </p>
+                <h3 className="text-base font-bold text-[#0F172A] dark:text-white">
+                  {modal.editing ? `Edit ${modal.editing.title}` : `Add ${modal.nodeType === 'exam' ? 'Exam' : modal.nodeType === 'sub_exam' ? 'Sub-Exam' : 'Section'}`}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModal(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={filterNodeId}
-                onChange={(e) => setFilterNodeId(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-bold max-w-[240px]"
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Name *
+                </label>
+                <input
+                  type="text"
+                  value={folderTitle}
+                  onChange={(e) => setFolderTitle(e.target.value)}
+                  placeholder="e.g., UPSC CSE, Indian Polity, Quant Speed"
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Short Note (optional)
+                </label>
+                <input
+                  type="text"
+                  value={folderDesc}
+                  onChange={(e) => setFolderDesc(e.target.value)}
+                  placeholder="Shown under the card for students"
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                />
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={folderPublished}
+                  onChange={(e) => setFolderPublished(e.target.checked)}
+                  className="h-4 w-4 accent-[#0F172A] rounded"
+                />
+                Visible to students immediately
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setModal(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
               >
-                <option value="all">All Folders</option>
-                {flatTreeOptions.map((opt) => (
-                  <option key={opt.node.id} value={opt.node.id}>
-                    {opt.pathLabel}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={filterType}
-                onChange={(e) => setFilterType(e.target.value as ActiveRecallGameType | 'all')}
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-bold"
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSaveFolder()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-50"
               >
-                <option value="all">All Formats</option>
-                {GAME_TYPE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                Confirm &amp; Save
+              </button>
             </div>
           </div>
+        </div>
+      )}
 
-          {filteredGames.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-2">
-              <p className="text-sm font-bold text-[#0F172A] dark:text-white">
-                No Active Recall games match this filter yet
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Click &ldquo;Seed Starter Tree &amp; Games&rdquo; above or generate one in Gemini AI Game Creator.
-              </p>
+      {/* MODAL 3: Crisp 3-Step AI Puzzle Generator Wizard */}
+      {modal?.kind === 'ai_game' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]">
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+            {/* Step Progress Header */}
+            <div className="px-5 py-4 bg-[#0F172A] text-white flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-[#FACC15] truncate">
+                  {getPathLabel(modal.parentNode.id)}
+                </p>
+                <h3 className="text-sm sm:text-base font-bold">
+                  AI Active Recall Builder · Step {aiStep} of 3
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModal(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-          ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {filteredGames.map((game) => {
-                const parsed = parseActiveRecallPayload(game);
-                const meta = GAME_TYPE_OPTIONS.find((o) => o.value === game.gameType);
-                const Icon = meta?.icon || Grid3X3;
-                const folderPath = game.nodeId ? getNodePathLabel(game.nodeId) : game.examTitle;
 
-                return (
-                  <div
-                    key={game.id}
-                    className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div className="flex items-start gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-[#0F172A] dark:text-[#FACC15] flex items-center justify-center shrink-0">
-                        <Icon className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                          <span className="font-bold text-amber-700 dark:text-[#FACC15]">
-                            {folderPath || game.examTitle}
-                          </span>
-                          <span className="text-slate-300 dark:text-slate-600">·</span>
-                          <span className="uppercase font-mono text-slate-500">
-                            {game.gameType.replace('_', ' ')}
-                          </span>
-                          {game.notesSummary && game.notesSummary.length > 0 && (
-                            <>
-                              <span className="text-slate-300 dark:text-slate-600">·</span>
-                              <span className="font-mono text-slate-500">
-                                {game.notesSummary.length} Notes
-                              </span>
-                            </>
-                          )}
-                          {game.createdByBot && (
-                            <>
-                              <span className="text-slate-300 dark:text-slate-600">·</span>
-                              <span className="font-bold text-indigo-600 dark:text-indigo-300">
-                                Gemini AI
-                              </span>
-                            </>
-                          )}
-                          {!parsed && (
-                            <span className="font-bold text-red-600">· Invalid JSON</span>
-                          )}
-                        </div>
-                        <h4 className="font-bold text-sm text-[#0F172A] dark:text-white truncate">
-                          {game.title}
-                        </h4>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-1">
-                          {game.description}
-                        </p>
-                      </div>
+            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+              {/* Step 1: Pick Game Format */}
+              {aiStep === 1 && (
+                <div className="space-y-4">
+                  <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                    1. Choose which interactive puzzle AI should build:
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {GAME_FORMATS.map((fmt) => {
+                      const Icon = fmt.icon;
+                      const active = aiGameType === fmt.id;
+                      return (
+                        <button
+                          key={fmt.id}
+                          type="button"
+                          onClick={() => setAiGameType(fmt.id)}
+                          className={`p-3 rounded-xl border text-left transition-colors cursor-pointer flex items-start gap-2.5 ${
+                            active
+                              ? 'border-[#0F172A] dark:border-[#FACC15] bg-amber-50/80 dark:bg-amber-500/15'
+                              : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4 text-amber-700 dark:text-[#FACC15] mt-0.5 shrink-0" />
+                          <div>
+                            <p className="text-xs font-bold text-slate-900 dark:text-white">{fmt.label}</p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">{fmt.desc}</p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 pt-1">
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Difficulty</label>
+                      <select
+                        value={aiDifficulty}
+                        onChange={(e) => setAiDifficulty(e.target.value as ActiveRecallDifficulty)}
+                        className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-bold text-slate-900 dark:text-white"
+                      >
+                        <option value="foundation">Foundation</option>
+                        <option value="moderate">Exam Moderate</option>
+                        <option value="advanced">Advanced</option>
+                      </select>
                     </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => void handleTogglePublished(game)}
-                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                          game.isPublished
-                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                            : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                        }`}
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Questions / Items</label>
+                      <select
+                        value={aiCount}
+                        onChange={(e) => setAiCount(Number(e.target.value))}
+                        className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-bold text-slate-900 dark:text-white"
                       >
-                        {game.isPublished ? (
-                          <Eye className="w-3.5 h-3.5" />
-                        ) : (
-                          <EyeOff className="w-3.5 h-3.5" />
-                        )}
-                        {game.isPublished ? 'Published' : 'Draft'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleOpenEditGame(game)}
-                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-[#0F172A] cursor-pointer"
-                        aria-label={`Edit ${game.title}`}
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteGame(game)}
-                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10 cursor-pointer"
-                        aria-label={`Delete ${game.title}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                        <option value={5}>5 items (Quick 2m)</option>
+                        <option value={6}>6 items (Standard 4m)</option>
+                        <option value={8}>8 items (Deep 6m)</option>
+                        <option value={10}>10 items (Full Drill)</option>
+                      </select>
                     </div>
                   </div>
-                );
-              })}
+
+                  <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setAiStep(2)}
+                      className="px-4 py-2 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold cursor-pointer"
+                    >
+                      Next: Enter Topic →
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Step 2: Topic & AI Generate */}
+              {aiStep === 2 && (
+                <div className="space-y-4">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                      Topic / Chapter *
+                    </label>
+                    <input
+                      type="text"
+                      value={aiTopic}
+                      onChange={(e) => setAiTopic(e.target.value)}
+                      placeholder="e.g., Fundamental Rights Articles 12–35, RBI Monetary Tools"
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                      Paste Study Notes (optional — AI turns your notes into the puzzle)
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={aiNotes}
+                      onChange={(e) => setAiNotes(e.target.value)}
+                      placeholder="Leave empty to let AI generate fresh exam-accurate questions automatically..."
+                      className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <button
+                      type="button"
+                      disabled={aiGenerating}
+                      onClick={() => setAiStep(1)}
+                      className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                    >
+                      ← Back
+                    </button>
+                    <button
+                      type="button"
+                      disabled={aiGenerating}
+                      onClick={() => void handleGenerateAiGame()}
+                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                    >
+                      {aiGenerating ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          Generating with AI...
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-3.5 h-3.5" />
+                          Generate Puzzle with AI
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Step 3: Preview & Confirm */}
+              {aiStep === 3 && aiDraft && (
+                <div className="space-y-4">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                      Game Title
+                    </label>
+                    <input
+                      type="text"
+                      value={draftTitle}
+                      onChange={(e) => setDraftTitle(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-bold text-slate-900 dark:text-white"
+                    />
+                  </div>
+
+                  {/* Clean Preview of AI Output */}
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3.5 space-y-2 text-xs">
+                    <p className="font-bold text-slate-900 dark:text-white">
+                      AI Preview · {GAME_FORMATS.find((f) => f.id === aiDraft.gameType)?.label}
+                    </p>
+                    <p className="text-slate-600 dark:text-slate-400">{aiDraft.description}</p>
+                    {parsedPreview?.kind === 'crossword' && (
+                      <ul className="space-y-1 pt-1 text-[11px] text-slate-700 dark:text-slate-300">
+                        {parsedPreview.entries.slice(0, 6).map((e) => (
+                          <li key={`${e.number}-${e.direction}`}>
+                            <strong className="font-mono">{e.answer}</strong> — {e.clue}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {parsedPreview?.kind === 'flashcards' && (
+                      <ul className="space-y-1 pt-1 text-[11px] text-slate-700 dark:text-slate-300">
+                        {parsedPreview.cards.slice(0, 5).map((c) => (
+                          <li key={c.id}>
+                            <strong>Q:</strong> {c.front} → {c.back}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {parsedPreview?.kind === 'match_pairs' && (
+                      <ul className="space-y-1 pt-1 text-[11px] text-slate-700 dark:text-slate-300">
+                        {parsedPreview.pairs.slice(0, 5).map((p) => (
+                          <li key={p.id}>
+                            <strong>{p.left}</strong> ↔ {p.right}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {parsedPreview?.kind === 'puzzle' && (
+                      <ol className="list-decimal list-inside space-y-1 pt-1 text-[11px] text-slate-700 dark:text-slate-300">
+                        {parsedPreview.items.slice(0, 6).map((it) => (
+                          <li key={it.id}>{it.label}</li>
+                        ))}
+                      </ol>
+                    )}
+                    {parsedPreview?.kind === 'cloze' && (
+                      <ul className="space-y-1 pt-1 text-[11px] text-slate-700 dark:text-slate-300">
+                        {parsedPreview.items.slice(0, 5).map((it) => (
+                          <li key={it.id}>
+                            {it.promptBefore} <strong>[{it.blankAnswer}]</strong> {it.promptAfter}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={draftPublished}
+                      onChange={(e) => setDraftPublished(e.target.checked)}
+                      className="h-4 w-4 accent-[#0F172A] rounded"
+                    />
+                    Publish live to students right away
+                  </label>
+
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => setAiStep(2)}
+                      className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Regenerate
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void handleConfirmPublishGame()}
+                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                    >
+                      {saving ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      )}
+                      Confirm &amp; Publish
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
-          )}
-        </section>
+          </div>
+        </div>
       )}
     </div>
   );

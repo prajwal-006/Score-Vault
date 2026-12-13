@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Award, Crown, Flame, Loader2, Medal, Trophy } from 'lucide-react';
+import { Award, Crown, Flame, Medal, Trophy } from 'lucide-react';
 import {
   fetchTestLeaderboardScores,
   type PublicBenchmarkScore,
 } from '../../lib/platformService';
 import type { GradedResult, MockTest } from '../../types/platform';
+import {
+  RollingNumber,
+  StaggerGridItem,
+  WarmSandSkeleton,
+} from '../MotionPrimitives';
 
 interface AutopsyLeaderboardTabProps {
   test: MockTest;
@@ -131,9 +136,11 @@ export default function AutopsyLeaderboardTab({
 
   if (loading) {
     return (
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 flex items-center justify-center gap-3 text-sm font-semibold text-slate-600 dark:text-slate-300">
-        <Loader2 className="w-5 h-5 animate-spin text-[#EAB308]" />
-        Loading rankings for {test.title}...
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+        <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+          Loading rankings for {test.title}...
+        </p>
+        <WarmSandSkeleton rows={4} />
       </div>
     );
   }
@@ -165,14 +172,19 @@ export default function AutopsyLeaderboardTab({
         <div className="rounded-2xl bg-[#0F172A] text-white border border-slate-800 p-5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
             <div className="w-12 h-12 rounded-xl bg-[#FACC15] text-[#0F172A] flex items-center justify-center font-mono text-xl font-black tabular-nums shrink-0">
-              #{myIndex + 1}
+              <RollingNumber value={myIndex + 1} prefix="#" />
             </div>
             <div>
               <p className="text-xs text-[#FACC15] font-bold uppercase tracking-wider">
                 Your Rank in This Test
               </p>
               <p className="text-base font-bold">
-                {myEntry.bestScore} / {myEntry.maxScore} ({myEntry.bestPct}%) ·{' '}
+                <RollingNumber
+                  value={myEntry.bestScore}
+                  decimals={Number.isInteger(myEntry.bestScore) ? 0 : 2}
+                />{' '}
+                / {myEntry.maxScore} (
+                <RollingNumber value={myEntry.bestPct} decimals={1} suffix="%" />) ·{' '}
                 {myEntry.attemptsCount} {myEntry.attemptsCount === 1 ? 'Attempt' : 'Attempts'}
               </p>
             </div>
@@ -230,34 +242,39 @@ export default function AutopsyLeaderboardTab({
                 : 'text-orange-500';
 
             return (
-              <div
-                key={entry.userId}
-                className={`border rounded-2xl p-5 space-y-3 ${ringStyle} ${
-                  entry.isCurrentUser ? 'ring-2 ring-[#EAB308]' : ''
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200">
-                    <Icon className={`w-4 h-4 ${iconColor}`} />
-                    Rank #{rank}
-                  </span>
-                  <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
-                    {entry.attemptsCount} {entry.attemptsCount === 1 ? 'try' : 'tries'}
-                  </span>
-                </div>
-                <p className="text-base font-bold text-[#0F172A] dark:text-white truncate">
-                  {entry.handle}
-                </p>
-                <div className="flex items-baseline justify-between pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
-                  <span className="text-xs text-slate-500 dark:text-slate-400">Best Score</span>
-                  <span className="font-mono text-lg font-extrabold text-[#0F172A] dark:text-[#FACC15] tabular-nums">
-                    {entry.bestScore}/{entry.maxScore}{' '}
-                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                      ({entry.bestPct}%)
+              <StaggerGridItem key={entry.userId} index={idx}>
+                <div
+                  className={`border rounded-2xl p-5 space-y-3 h-full ${ringStyle} ${
+                    entry.isCurrentUser ? 'ring-2 ring-[#EAB308]' : ''
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200">
+                      <Icon className={`w-4 h-4 ${iconColor}`} />
+                      Rank #{rank}
                     </span>
-                  </span>
+                    <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
+                      {entry.attemptsCount} {entry.attemptsCount === 1 ? 'try' : 'tries'}
+                    </span>
+                  </div>
+                  <p className="text-base font-bold text-[#0F172A] dark:text-white truncate">
+                    {entry.handle}
+                  </p>
+                  <div className="flex items-baseline justify-between pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">Best Score</span>
+                    <span className="font-mono text-lg font-extrabold text-[#0F172A] dark:text-[#FACC15] tabular-nums">
+                      <RollingNumber
+                        value={entry.bestScore}
+                        decimals={Number.isInteger(entry.bestScore) ? 0 : 2}
+                      />
+                      /{entry.maxScore}{' '}
+                      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        (<RollingNumber value={entry.bestPct} decimals={1} suffix="%" />)
+                      </span>
+                    </span>
+                  </div>
                 </div>
-              </div>
+              </StaggerGridItem>
             );
           })}
         </div>

@@ -1,4 +1,11 @@
 import type { Timestamp } from 'firebase/firestore';
+export type {
+  AccessScope,
+  ActiveUserPass,
+  PaymentReceipt,
+  PricingPlan,
+  PricingPlanType,
+} from '../lib/accessControl';
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'scorevault47@gmail.com';
 export const BOOTSTRAP_CO_OWNER_EMAIL = 'prajwal.gkvk@gmail.com';
@@ -103,6 +110,7 @@ export type AdminPermission =
   | 'manage_chatbot'
   | 'manage_appearance'
   | 'manage_gamification'
+  | 'view_user_locations'
   | 'manage_team';
 
 export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
@@ -118,7 +126,7 @@ export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
   'manage_push',
   'manage_chatbot',
   'manage_appearance',
-  'manage_gamification',
+  'view_user_locations',
   'manage_team',
 ];
 
@@ -259,6 +267,10 @@ export const ADMIN_PERMISSION_META: Record<
     label: 'Journey Track & Gamification',
     description: 'Control the moving track token, points per test, pass bonus, and level progression rules.',
   },
+  view_user_locations: {
+    label: 'User Locations & Live Map',
+    description: 'View users’ entered locations and exact Google GPS locations (only active when enabled by an Owner).',
+  },
   manage_team: {
     label: 'Delegate Admins & Hierarchy',
     description: 'Appoint and supervise lower-tier admins beneath their level with subset access.',
@@ -394,6 +406,7 @@ export interface SiteSettings {
   maxMonthlyCashoutInr?: number;
   requireMicPrePrompt?: boolean;
   voiceInputEnabled?: boolean;
+  allowAdminsViewUserLocations?: boolean;
   updatedAt?: Timestamp;
 }
 
@@ -498,6 +511,7 @@ export interface MockTest {
   id: string;
   examId: string;
   subjectId: string; // '' for full-length
+  category?: string;
   title: string;
   description: string;
   testType: TestType;
@@ -648,6 +662,7 @@ export interface UserProfile {
   dailyQuestProgress?: { date: string; solved: number; target: number };
   dailyDoubtUsage?: { date: string; count: number };
   lastSessionState?: UserLastSessionState;
+  totalStudySeconds?: number;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -1115,6 +1130,7 @@ export type AppRoute =
   | { view: 'faq' }
   | { view: 'revision' }
   | { view: 'passes' }
+  | { view: 'purchased_courses' }
   | { view: 'history' }
   | { view: 'refer' }
   | { view: 'planner' }
@@ -1123,7 +1139,15 @@ export type AppRoute =
   | { view: 'settings' }
   | { view: 'legal'; section?: LegalSectionId }
   | { view: 'admin' }
-  | { view: 'runner'; testId: string; mode: ExamMode; focusWrongOnly?: boolean; hallStyle?: ExamHallStyle; sessionKey?: string }
+  | {
+      view: 'runner';
+      testId: string;
+      mode: ExamMode;
+      focusWrongOnly?: boolean;
+      hallStyle?: ExamHallStyle;
+      examLanguage?: string;
+      sessionKey?: string;
+    }
   | { view: 'blitz'; testId: string; customQuestions?: TestQuestion[]; customTitle?: string }
   | { view: 'analysis'; testId: string; attemptId?: string };
 
@@ -1423,6 +1447,9 @@ export interface ScheduledTestEvent {
   scheduledStartIso: string;
   durationMinutes: number;
   reminderMinutes: number;
+  pushEnabled?: boolean;
+  pushLeadMinutes?: number;
+  pushSendAtIso?: string;
   audience: ScheduledTestAudience;
   invitedCount: number;
   googleCalendarEventId: string;
@@ -1433,4 +1460,116 @@ export interface ScheduledTestEvent {
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
+
+export type LocationPermissionStatus = 'granted' | 'denied' | 'dismissed' | 'unavailable';
+
+export interface UserLocationRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  username?: string;
+  enteredCity: string;
+  enteredState: string;
+  latestLat: number | null;
+  latestLng: number | null;
+  latestAccuracyMeters: number | null;
+  latestFormattedAddress: string;
+  latestLocality: string;
+  latestRegion: string;
+  latestCountry: string;
+  latestPlusCode: string;
+  permissionStatus: LocationPermissionStatus;
+  totalCheckIns: number;
+  lastCapturedAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface UserLocationVisit {
+  id: string;
+  uid: string;
+  lat: number;
+  lng: number;
+  accuracyMeters: number;
+  formattedAddress: string;
+  locality: string;
+  region: string;
+  country: string;
+  plusCode: string;
+  enteredCity: string;
+  enteredState: string;
+  deviceSummary: string;
+  capturedAt?: Timestamp;
+}
+
+export type AiStudioStage = 'prelims_mcq' | 'mains_qcab';
+export type AiStudioDifficultyProfile = 'foundation' | 'balanced_trend' | 'hard_elimination';
+export type AiStudioReasoningDepth = 'balanced' | 'deep';
+
+export interface AiStudioSectionPlan {
+  name: string;
+  questionCount: number;
+  durationMinutes: number;
+  topics: string[];
+  questionTypes: QuestionType[];
+}
+
+export interface AiStudioBlueprint {
+  examPresetId: string;
+  category: ExamCategory;
+  categoryLabel: string;
+  organizationTitle: string;
+  subExamTitle: string;
+  testTitle: string;
+  testType: TestType;
+  stage: AiStudioStage;
+  totalQuestions: number;
+  durationMinutes: number;
+  positiveMarks: number;
+  negativeMarks: number;
+  allowSectionSwitching: boolean;
+  isFreeSample: boolean;
+  useSearchGrounding: boolean;
+  difficultyProfile: AiStudioDifficultyProfile;
+  difficultyMix: string;
+  questionFormats: QuestionType[];
+  sections: AiStudioSectionPlan[];
+  trendNotes: string[];
+  rationale: string;
+  groundingSources?: Array<{ title: string; uri: string }>;
+}
+
+export interface AiStudioGeneratedQuestion {
+  id: string;
+  section: string;
+  topic: string;
+  questionType: QuestionType;
+  passageOrSetData?: string;
+  statements?: string[];
+  prompt: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+  explanation: string;
+  shortcutTip?: string;
+  difficulty: 1 | 2 | 3;
+  pyqTag?: string;
+  conceptTitle?: string;
+  sourceReference?: string;
+}
+
+export interface AiStudioAuditIssue {
+  questionIndex: number;
+  severity: 'high' | 'medium' | 'low';
+  issue: string;
+  suggestion: string;
+}
+
+export interface AiStudioAuditReport {
+  overallVerdict: string;
+  structureScore: number;
+  trendAlignmentScore: number;
+  factualIntegrityScore: number;
+  strengths: string[];
+  issues: AiStudioAuditIssue[];
+}
+
 

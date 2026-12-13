@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Bell,
+  Check,
   CheckCircle2,
   ClipboardCopy,
   HelpCircle,
@@ -42,7 +43,7 @@ const STATUS_META: Record<
     badgeCls: 'text-emerald-700 dark:text-emerald-400',
   },
   prompt: {
-    label: 'Ask Only When Used',
+    label: 'Not Set',
     badgeCls: 'text-amber-700 dark:text-[#FACC15]',
   },
   denied: {
@@ -50,7 +51,7 @@ const STATUS_META: Record<
     badgeCls: 'text-rose-600 dark:text-rose-400',
   },
   on_demand: {
-    label: 'On-Demand Only',
+    label: 'On-Demand',
     badgeCls: 'text-slate-600 dark:text-slate-400',
   },
   unsupported: {
@@ -104,7 +105,7 @@ export function PermissionsPreferencesModal({
 
   if (!open) return null;
 
-  const handleRequest = async (key: DevicePermissionKey) => {
+  const handleYesChoice = async (key: DevicePermissionKey) => {
     setBusyKey(key);
     setHelperMsg(null);
     try {
@@ -124,33 +125,33 @@ export function PermissionsPreferencesModal({
         const nextStates = await queryAllPermissionStates();
         setStates(nextStates);
         setSavedChoices(getAllSavedPermissionChoices(userId));
-        if (pushRes.ok) {
-          setHelperMsg(
-            'Phone & browser alerts enabled and remembered! You will receive updates even when logged out or offline.'
-          );
+        if (pushRes.ok || nextStates.notifications === 'granted') {
+          savePermissionChoice('notifications', 'allowed', userId);
+          setSavedChoices(getAllSavedPermissionChoices(userId));
+          setHelperMsg('Notifications allowed and remembered for future visits.');
         } else {
           setHelperMsg(
             pushRes.reason ||
               'Notifications are blocked in browser settings. Click the lock icon in your address bar to re-enable them.'
           );
         }
+      } else {
+        savePermissionChoice(key, 'allowed', userId);
+        setSavedChoices(getAllSavedPermissionChoices(userId));
+        setHelperMsg('Preference saved as Yes.');
       }
     } finally {
       setBusyKey(null);
     }
   };
 
-  const handleSaveChoice = (key: DevicePermissionKey, choice: SavedPermissionChoice) => {
-    savePermissionChoice(key, choice, userId);
+  const handleNoChoice = (key: DevicePermissionKey) => {
+    savePermissionChoice(key, 'declined', userId);
     setSavedChoices(getAllSavedPermissionChoices(userId));
-    if (key === 'notifications' && choice === 'declined') {
+    if (key === 'notifications') {
       void unsubscribeDeviceFromWebPush(userId);
     }
-    if (choice === 'declined') {
-      setHelperMsg('Preference saved — ScoreVault will not ask for this permission again.');
-    } else if (choice === 'ask_when_needed') {
-      setHelperMsg('Reset — ScoreVault will only ask when you directly use this feature.');
-    }
+    setHelperMsg('Preference saved as No — ScoreVault will not ask for this permission again.');
   };
 
   return (
@@ -170,7 +171,7 @@ export function PermissionsPreferencesModal({
             <div>
               <h2 className="text-base font-bold">Device Permissions Center</h2>
               <p className="text-xs text-slate-300 mt-0.5">
-                Your choices are remembered automatically — never asked on website entry
+                Choose Yes or No for each permission separately
               </p>
             </div>
           </div>
@@ -186,17 +187,16 @@ export function PermissionsPreferencesModal({
 
         {/* Body */}
         <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto">
-          {/* Zero-Nag Policy Banner */}
+          {/* Separate Permission Policy Banner */}
           <div className="rounded-xl border border-amber-200 dark:border-amber-800/50 bg-[#FEFCE8] dark:bg-amber-950/30 p-4 flex items-start gap-3 text-xs text-slate-700 dark:text-slate-300">
             <CheckCircle2 className="w-4 h-4 text-[#CA8A04] dark:text-[#FACC15] shrink-0 mt-0.5" />
             <div className="space-y-1">
               <p className="font-bold text-[#0F172A] dark:text-white">
-                Zero-Nag Permission Policy
+                Individual Yes / No Control
               </p>
               <p className="leading-relaxed">
-                ScoreVault <strong>never asks</strong> for permissions when you enter the website.
-                Permissions are requested strictly when you use a feature, and your Allow or Decline
-                decision is remembered permanently.
+                Each permission is asked and controlled separately. Pick <strong>Yes</strong> or{' '}
+                <strong>No</strong> below for each feature — you can change any preference anytime.
               </p>
             </div>
           </div>
@@ -214,7 +214,11 @@ export function PermissionsPreferencesModal({
               const saved = savedChoices[policy.key];
               const meta = STATUS_META[runtime];
               const disabledBySite = policy.key === 'microphone' && !voiceInputEnabled;
-              const isRememberedDeclined = saved === 'declined' && runtime !== 'granted';
+              const isYesActive =
+                runtime === 'granted' ||
+                ((policy.key === 'fullscreen' || policy.key === 'clipboard') &&
+                  saved === 'allowed');
+              const isNoActive = saved === 'declined' && !isYesActive;
 
               return (
                 <div
@@ -238,15 +242,19 @@ export function PermissionsPreferencesModal({
                             className={`text-xs font-semibold ${
                               disabledBySite
                                 ? 'text-slate-400'
-                                : isRememberedDeclined
+                                : isYesActive
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : isNoActive
                                 ? 'text-slate-500 dark:text-slate-400'
                                 : meta.badgeCls
                             }`}
                           >
                             {disabledBySite
                               ? 'Disabled by Site Admin'
-                              : isRememberedDeclined
-                              ? 'Off (Remembered)'
+                              : isYesActive
+                              ? 'Yes (Allowed)'
+                              : isNoActive
+                              ? 'No (Off)'
                               : meta.label}
                           </span>
                         </div>
@@ -256,38 +264,36 @@ export function PermissionsPreferencesModal({
                       </div>
                     </div>
 
-                    <div className="shrink-0 flex items-center gap-2">
-                      {(policy.key === 'microphone' || policy.key === 'notifications') &&
-                        !disabledBySite &&
-                        runtime === 'prompt' && (
-                          <>
-                            <button
-                              type="button"
-                              disabled={busyKey === policy.key}
-                              onClick={() => void handleRequest(policy.key)}
-                              className="px-3 py-1.5 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] disabled:opacity-60 rounded-lg cursor-pointer whitespace-nowrap"
-                            >
-                              {busyKey === policy.key ? 'Asking...' : 'Allow'}
-                            </button>
-                            {saved !== 'declined' ? (
-                              <button
-                                type="button"
-                                onClick={() => handleSaveChoice(policy.key, 'declined')}
-                                className="px-2.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
-                              >
-                                Don&apos;t Ask
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => handleSaveChoice(policy.key, 'ask_when_needed')}
-                                className="px-2.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
-                              >
-                                Reset
-                              </button>
-                            )}
-                          </>
-                        )}
+                    <div className="shrink-0 flex items-center gap-1.5">
+                      {!disabledBySite && runtime !== 'denied' && runtime !== 'unsupported' && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busyKey === policy.key}
+                            onClick={() => void handleYesChoice(policy.key)}
+                            className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap transition-colors disabled:opacity-60 ${
+                              isYesActive
+                                ? 'bg-emerald-600 text-white'
+                                : 'text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308]'
+                            }`}
+                          >
+                            {isYesActive && <Check className="w-3 h-3 stroke-[3]" />}
+                            {busyKey === policy.key ? 'Asking...' : 'Yes'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyKey === policy.key}
+                            onClick={() => handleNoChoice(policy.key)}
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer whitespace-nowrap transition-colors disabled:opacity-60 ${
+                              isNoActive
+                                ? 'bg-[#0F172A] text-white dark:bg-slate-700'
+                                : 'text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700'
+                            }`}
+                          >
+                            No
+                          </button>
+                        </>
+                      )}
                       {runtime === 'denied' && (
                         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
                           <Lock className="w-3.5 h-3.5" />

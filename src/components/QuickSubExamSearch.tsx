@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -9,6 +10,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { SOFT_EASE, TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
 import {
   buildSubExamSearchIndex,
   formatRecentSearchAge,
@@ -253,19 +255,31 @@ export function QuickSubExamSearch({
     >
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-3.5">
         <div ref={wrapperRef} className="relative">
-          {/* Big Architectural Command Search Surface */}
-          <div
-            className={`relative rounded-2xl bg-white dark:bg-slate-900 border transition-all duration-150 overflow-hidden ${
-              open
-                ? 'border-[#0F172A] dark:border-[#FACC15] ring-4 ring-[#FACC15]/25 shadow-xl'
-                : 'border-slate-200/90 dark:border-slate-700/90 hover:border-[#0F172A]/60 dark:hover:border-[#FACC15]/70 shadow-sm'
-            }`}
-          >
-            {/* Signature Marigold Accent Top Hairline */}
-            <div
+          {/* Big Architectural Command Search Surface with Animated Soft-Sage Focus Halo */}
+          <div className="relative">
+            <motion.div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-[#FACC15] to-transparent opacity-90"
+              initial={false}
+              animate={
+                open
+                  ? { opacity: 1, scale: 1 }
+                  : { opacity: 0, scale: 0.985 }
+              }
+              transition={{ duration: 0.22, ease: SOFT_EASE }}
+              className="pointer-events-none absolute -inset-[5px] rounded-[20px] border-2 border-[#6E9C87]/55 dark:border-emerald-400/45 bg-[#6E9C87]/10 dark:bg-emerald-500/8 will-change-transform"
             />
+            <div
+              className={`relative rounded-2xl bg-white dark:bg-slate-900 border transition-colors duration-150 overflow-hidden ${
+                open
+                  ? 'border-[#5C8D76] dark:border-emerald-400/80 shadow-xl'
+                  : 'border-slate-200/90 dark:border-slate-700/90 hover:border-[#5C8D76]/60 dark:hover:border-emerald-400/60 shadow-sm'
+              }`}
+            >
+              {/* Signature Sage-Marigold Accent Top Hairline */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-[#6E9C87] to-transparent opacity-90"
+              />
 
             <div className="flex items-center gap-3 px-3 sm:px-3.5 h-14 sm:h-[60px]">
               {/* Tactile Dark-Gold Search Emblem */}
@@ -332,6 +346,7 @@ export function QuickSubExamSearch({
                 )}
               </div>
             </div>
+            </div>
           </div>
 
           {/* Instant 1-Click Quick-Jump Strip (Recent 7-Day Memory + Suggested Sub-Exams) */}
@@ -346,16 +361,18 @@ export function QuickSubExamSearch({
                       Recent:
                     </span>
                     {inlineQuickButtons.recentItems.map(({ recent }) => (
-                      <button
+                      <motion.button
                         key={`inline_recent_${recent.id}`}
                         type="button"
+                        whileHover={TACTILE_HOVER}
+                        whileTap={TACTILE_TAP}
                         onClick={() => handleRecentClick(recent)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FEFCE8] dark:bg-amber-500/10 border border-amber-200/80 dark:border-[#FACC15]/30 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-xs font-bold text-[#0F172A] dark:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FEFCE8] dark:bg-amber-500/10 border border-amber-200/80 dark:border-[#FACC15]/30 hover:border-[#5C8D76] dark:hover:border-emerald-400 text-xs font-bold text-[#0F172A] dark:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
                       >
                         <span className="max-w-[160px] truncate">
                           {recent.subExamTitle || recent.query}
                         </span>
-                      </button>
+                      </motion.button>
                     ))}
                   </div>
                 )}
@@ -373,34 +390,42 @@ export function QuickSubExamSearch({
                 {inlineQuickButtons.suggestedItems.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-0.5">
-                      <Sparkles className="w-3 h-3 text-[#EAB308]" />
+                      <Sparkles className="w-3 h-3 text-[#6E9C87]" />
                       Try:
                     </span>
                     {inlineQuickButtons.suggestedItems.map(({ entry }) => (
-                      <button
+                      <motion.button
                         key={`inline_sug_${entry.id}`}
                         type="button"
+                        whileHover={TACTILE_HOVER}
+                        whileTap={TACTILE_TAP}
                         onClick={() => commitSubExamSelection(entry, entry.title)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-[#5C8D76] dark:hover:border-emerald-400 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-[#0F172A] dark:hover:text-emerald-300 transition-colors cursor-pointer whitespace-nowrap"
                       >
                         <span className="max-w-[170px] truncate">{entry.title}</span>
                         <ArrowUpRight className="w-3 h-3 text-slate-400 shrink-0" />
-                      </button>
+                      </motion.button>
                     ))}
                   </div>
                 )}
               </div>
             )}
 
-          {/* Spacious Floating Suggestion Command Panel */}
-          {open && (
-            <div
-              role="dialog"
-              aria-label="Sub-exam quick search suggestions"
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => e.stopPropagation()}
-              className="absolute left-0 right-0 top-full mt-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F172A] shadow-2xl overflow-hidden z-50 divide-y divide-slate-100 dark:divide-slate-800/90"
-            >
+          {/* Spacious Floating Suggestion Command Panel with 30ms Staggered Exam Results */}
+          <AnimatePresence>
+            {open && (
+              <motion.div
+                key="search-dropdown-panel"
+                role="dialog"
+                aria-label="Sub-exam quick search suggestions"
+                initial={{ opacity: 0, y: -6, scale: 0.99 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -4, scale: 0.99 }}
+                transition={{ duration: 0.18, ease: SOFT_EASE }}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                className="absolute left-0 right-0 top-full mt-2 rounded-2xl border border-[#6E9C87]/40 dark:border-slate-700 bg-white dark:bg-[#0F172A] shadow-2xl overflow-hidden z-50 divide-y divide-slate-100 dark:divide-slate-800/90"
+              >
               {/* 1. Recent Searches (Last 2 remembered for 7 days) */}
               {!queryText.trim() && recentSearches.length > 0 && (
                 <div className="p-3.5 space-y-2 bg-slate-50/70 dark:bg-slate-900/60">
@@ -539,9 +564,12 @@ export function QuickSubExamSearch({
                   rankedHits.map(({ entry }, idx) => {
                     const isSelected = idx === activeIndex;
                     return (
-                      <button
-                        key={entry.id}
+                      <motion.button
+                        key={`${entry.id}-${queryText}`}
                         type="button"
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.18, delay: idx * 0.03, ease: SOFT_EASE }}
                         onMouseEnter={() => setActiveIndex(idx)}
                         onMouseDown={(e) => {
                           e.preventDefault();
@@ -553,7 +581,7 @@ export function QuickSubExamSearch({
                         }}
                         className={`w-full px-3.5 py-2.5 rounded-xl text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                           isSelected
-                            ? 'bg-[#FEFCE8] dark:bg-slate-800 border border-[#EAB308]/60 dark:border-[#FACC15]/50'
+                            ? 'bg-[#F0F7F4] dark:bg-slate-800 border border-[#6E9C87]/60 dark:border-emerald-400/50'
                             : 'bg-transparent border border-transparent hover:bg-slate-50 dark:hover:bg-slate-800/60'
                         }`}
                       >
@@ -593,7 +621,7 @@ export function QuickSubExamSearch({
                               : 'text-slate-400'
                           }`}
                         />
-                      </button>
+                      </motion.button>
                     );
                   })
                 )}
@@ -604,8 +632,9 @@ export function QuickSubExamSearch({
                 <span>↑ ↓ navigate · Enter to open sub-exam</span>
                 <span className="font-mono">Esc to close</span>
               </div>
-            </div>
-          )}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
     </div>

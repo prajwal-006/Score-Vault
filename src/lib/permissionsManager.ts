@@ -54,6 +54,33 @@ export const PERMISSION_POLICIES: PermissionPolicyDescriptor[] = [
 
 const MIC_PREPROMPT_KEY = 'scorevault_mic_preprompt_ack_v1';
 const PERM_CHOICES_PREFIX = 'scorevault_perm_choices_v2:';
+const PERM_SESSION_PREFIX = 'sv_perm_asked_session_v1:';
+
+export function hasAskedPermissionThisSession(
+  key: DevicePermissionKey,
+  uid?: string | null
+): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const scope = uid || 'guest';
+    return window.sessionStorage.getItem(`${PERM_SESSION_PREFIX}${scope}:${key}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markPermissionAskedThisSession(
+  key: DevicePermissionKey,
+  uid?: string | null
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const scope = uid || 'guest';
+    window.sessionStorage.setItem(`${PERM_SESSION_PREFIX}${scope}:${key}`, '1');
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function readChoiceMap(storageKey: string): Partial<Record<DevicePermissionKey, SavedPermissionChoice>> {
   try {

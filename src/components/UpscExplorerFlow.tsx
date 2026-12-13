@@ -24,7 +24,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { ActiveRecallHub } from './active-recall/ActiveRecallHub';
+import { AnimatedPadlock, UnlockSheenOverlay } from './MotionPrimitives';
 import { ACTIVE_RECALL_ROOT_ID } from '../data/seedActiveRecall';
+import {
+  hasTestAccess,
+  normalizeCategoryTag,
+  type TestAccessDescriptor,
+} from '../lib/accessControl';
 import { DEFAULT_HUB_BUTTONS } from '../lib/hubButtonsService';
 import { UPSC_BOARD_ID } from '../lib/upscTreeService';
 import { listActiveExamDrafts, type ExamSessionDraft } from '../lib/studyVault';
@@ -32,6 +38,7 @@ import {
   hasActivePass,
   type ActiveRecallGame,
   type ActiveRecallTreeNode,
+  type ActiveUserPass,
   type AppRoute,
   type Exam,
   type ExamCategory,
@@ -61,6 +68,8 @@ interface UpscExplorerFlowProps {
   loading: boolean;
   userAttempts: TestAttempt[];
   userPasses: PassPurchase[];
+  activeUserPasses?: ActiveUserPass[];
+  justUnlockedAt?: number;
   profile: UserProfile | null;
   isAdmin: boolean;
   seeding: boolean;
@@ -83,6 +92,7 @@ interface UpscExplorerFlowProps {
   onEditHubButtons?: () => void;
   onSignIn?: () => void;
   onUnlockPass: (category?: ExamCategory) => void;
+  onUnlockTest?: (descriptor: TestAccessDescriptor) => void;
   onSeedUpscTree: () => void;
   onNotify?: (message: string, tone?: 'success' | 'error') => void;
 }
@@ -113,6 +123,8 @@ export function UpscExplorerFlow({
   loading,
   userAttempts,
   userPasses,
+  activeUserPasses = [],
+  justUnlockedAt = 0,
   profile,
   isAdmin,
   seeding,
@@ -134,9 +146,11 @@ export function UpscExplorerFlow({
   onEditHubButtons,
   onSignIn,
   onUnlockPass,
+  onUnlockTest,
   onSeedUpscTree,
   onNotify,
 }: UpscExplorerFlowProps) {
+  const [rattlingNodeId, setRattlingNodeId] = useState<string | null>(null);
   const [internalView, setInternalView] = useState<ExplorerScreenView>('portal');
   const [internalPathIds, setInternalPathIds] = useState<string[]>([]);
   const [internalHubButtonId, setInternalHubButtonId] = useState<string | null>(null);
@@ -507,22 +521,24 @@ export function UpscExplorerFlow({
   const heroCopy = useMemo(() => {
     const rawKicker = siteSettings?.heroKicker?.trim() || '';
     const kicker =
-      !rawKicker || rawKicker === 'One Vault · Every Competitive Exam' ? 'Score Vault' : rawKicker;
+      !rawKicker || rawKicker === 'One Vault · Every Competitive Exam'
+        ? 'Score Vault · Exam Arena'
+        : rawKicker;
 
     const rawHeadline = siteSettings?.heroHeadline?.trim() || '';
     const headline =
       !rawHeadline || rawHeadline === 'Every Exam. One Unstoppable Score.'
-        ? 'Practice Smart. Rank First.'
+        ? 'Train Like a Contender. Rank Like a Champion.'
         : rawHeadline;
 
     const rawSub = siteSettings?.heroSubtitle?.trim() || '';
     const subtitle =
       !rawSub || rawSub.startsWith('From UPSC, Banking')
-        ? 'Mocks. Active Recall. Every Exam.'
+        ? 'Real Exam Simulation. Sharp Active Recall. Proven Results.'
         : rawSub;
 
     const rawCta = siteSettings?.heroCtaLabel?.trim() || '';
-    const ctaLabel = !rawCta || rawCta === 'Explore All Exams' ? 'Enter Vault' : rawCta;
+    const ctaLabel = !rawCta || rawCta === 'Explore All Exams' ? 'Enter the Arena' : rawCta;
 
     return { kicker, headline, subtitle, ctaLabel };
   }, [siteSettings]);
@@ -562,7 +578,24 @@ export function UpscExplorerFlow({
               : Math.round(qCount * pos * 100) / 100);
           const duration = testNode.durationMinutes ?? 60;
           const isFree = testNode.isFree !== false;
-          const unlocked = isFree || hasPass;
+          const parentCat = nodesById.get(testNode.parentId);
+          const rootExamAncestorId = pathIds[0] || parentCat?.parentId || testNode.parentId;
+          const rootExamNode = nodesById.get(rootExamAncestorId);
+          const inferredCat = normalizeCategoryTag(
+            rootExamNode?.title || parentCat?.title || testNode.title
+          );
+          const nodeDescriptor: TestAccessDescriptor = {
+            examId: rootExamAncestorId,
+            category: inferredCat,
+            isFree,
+            title: testNode.title,
+          };
+          const unlocked =
+            isAdmin ||
+            isFree ||
+            (activeUserPasses.length > 0
+              ? hasTestAccess(activeUserPasses, nodeDescriptor)
+              : hasPass);
           const best = bestAttemptByTestId.get(testNode.id);
           const activeDraft = draftByTestId.get(testNode.id);
           const draftAnswered = activeDraft ? Object.keys(activeDraft.answers || {}).length : 0;
@@ -570,14 +603,14 @@ export function UpscExplorerFlow({
           const draftMinsLeft = activeDraft
             ? Math.max(1, Math.ceil((activeDraft.secondsLeft || 0) / 60))
             : 0;
-          const parentCat = nodesById.get(testNode.parentId);
           const testNumLabel = String(idx + 1).padStart(2, '0');
 
           return (
             <div
               key={testNode.id}
-              className="p-5 sm:p-6 hover:bg-[#FFFDF7] dark:hover:bg-slate-800/50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              className="relative overflow-hidden p-5 sm:p-6 hover:bg-[#FFFDF7] dark:hover:bg-slate-800/50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4"
             >
+              <UnlockSheenOverlay active={unlocked && justUnlockedAt > 0} />
               <div className="flex items-start gap-4 min-w-0">
                 <div
                   aria-label={`Test ${testNumLabel}`}
@@ -701,18 +734,32 @@ export function UpscExplorerFlow({
                         : isMainsTest
                         ? 'Open QCAB'
                         : best
-                        ? 'Re-Attempt Fresh'
+                        ? 'Retake Test'
                         : 'Start Test'}
                     </span>
                   </button>
                 ) : (
                   <button
                     type="button"
-                    onClick={() => onUnlockPass()}
+                    onClick={() => {
+                      setRattlingNodeId(testNode.id);
+                      window.setTimeout(() => {
+                        setRattlingNodeId((cur) => (cur === testNode.id ? null : cur));
+                        if (onUnlockTest) {
+                          onUnlockTest(nodeDescriptor);
+                        } else {
+                          onUnlockPass();
+                        }
+                      }, 260);
+                    }}
                     className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-[#FACC15] font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    <Lock className="w-4 h-4" />
-                    <span>Unlock Pro Pass</span>
+                    <AnimatedPadlock
+                      state={rattlingNodeId === testNode.id ? 'rattle' : 'locked'}
+                      size={16}
+                      className="text-[#FACC15]"
+                    />
+                    <span>Unlock Pass</span>
                   </button>
                 )}
               </div>
@@ -922,7 +969,7 @@ export function UpscExplorerFlow({
                     <Timer className="w-4 h-4 text-[#CA8A04] dark:text-[#FACC15] shrink-0" />
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                        Paused Test · {Object.keys(topResumableEntry.draft.answers || {}).length}/
+                        Test In Progress · {Object.keys(topResumableEntry.draft.answers || {}).length}/
                         {topResumableEntry.draft.totalQuestions ||
                           topResumableEntry.node.questions?.length ||
                           0}{' '}
@@ -939,7 +986,7 @@ export function UpscExplorerFlow({
                     className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>Resume</span>
+                    <span>Resume Test</span>
                   </button>
                 </div>
               )}
@@ -959,7 +1006,7 @@ export function UpscExplorerFlow({
                   Pick Your Arena
                 </h2>
                 <p className="text-sm text-slate-600 dark:text-slate-400">
-                  Choose a mode to continue.
+                  Step into timed exam simulations or sharpen your memory reflexes.
                 </p>
               </div>
 
@@ -1058,10 +1105,10 @@ export function UpscExplorerFlow({
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
                 <div className="space-y-1">
                   <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#0F172A] dark:text-white">
-                    {activeHubButton?.title || 'Select Your Exam'}
+                    {activeHubButton?.title || 'Choose Your Exam'}
                   </h2>
                   <p className="text-sm text-slate-600 dark:text-slate-400">
-                    Choose an exam to open its sub-exams and test series.
+                    Select an exam to view stage-wise mock tests and previous year papers.
                   </p>
                 </div>
                 <p className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">

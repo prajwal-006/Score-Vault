@@ -120,19 +120,19 @@ export function PermissionPromptModal({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={handleDecline}
-                className="px-3.5 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white rounded-lg cursor-pointer"
-              >
-                Don&apos;t Allow
-              </button>
-              <button
-                type="button"
                 disabled={busy}
                 onClick={onAllow}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] disabled:opacity-60 rounded-lg cursor-pointer"
               >
                 <Mic className="w-3.5 h-3.5" />
-                {isBlocked ? 'Check Again' : busy ? 'Requesting...' : 'Allow Mic'}
+                {isBlocked ? 'Retry' : busy ? 'Asking...' : 'Yes'}
+              </button>
+              <button
+                type="button"
+                onClick={handleDecline}
+                className="px-3.5 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white bg-slate-100 dark:bg-slate-800 rounded-lg cursor-pointer"
+              >
+                No
               </button>
             </div>
           </div>

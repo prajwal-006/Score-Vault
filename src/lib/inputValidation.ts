@@ -7,7 +7,7 @@
 
 export const NAME_RULE_HINT = 'Letters only — numbers are not allowed';
 export const CITY_RULE_HINT = 'Letters only — numbers are not allowed';
-export const PHONE_RULE_HINT = 'Digits only (10 digits) — letters are not allowed';
+export const PHONE_RULE_HINT = 'Digits only (6–15 digits) — letters are not allowed';
 export const SUPPORT_PHONE_RULE_HINT = 'Digits only — letters are not allowed';
 
 /**
@@ -54,9 +54,9 @@ export function isValidCityName(value: string): boolean {
 
 /**
  * Strips all non-digit characters (blocks all alphabets & symbols).
- * Defaults to 10 digits for Indian mobile numbers.
+ * Defaults to 15 digits for international phone numbers.
  */
-export function sanitizePhoneInput(value: string, maxDigits = 10): string {
+export function sanitizePhoneInput(value: string, maxDigits = 15): string {
   return value.replace(/\D/g, '').slice(0, maxDigits);
 }
 
@@ -71,15 +71,15 @@ export function sanitizeSupportPhoneInput(value: string, maxLength = 18): string
 }
 
 /**
- * Validates a 10-digit Indian mobile number (starts with 6-9) or any 10-digit number
- * when strictIndianPrefix is false.
+ * Validates a 10-digit Indian mobile number (starts with 6-9) or any 6-15 digit
+ * international phone number when strictIndianPrefix is false.
  */
 export function isValidPhoneDigits(digits: string, strictIndianPrefix = true): boolean {
   const clean = digits.replace(/\D/g, '');
   if (strictIndianPrefix) {
     return /^[6-9]\d{9}$/.test(clean);
   }
-  return /^\d{10,15}$/.test(clean);
+  return /^\d{6,15}$/.test(clean);
 }
 
 /**

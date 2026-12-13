@@ -1,8 +1,10 @@
 import type { User } from 'firebase/auth';
+import type { TestAccessDescriptor } from '../lib/accessControl';
 import type { ResolvedResumeTarget } from '../lib/sessionRestore';
 import type {
   ActiveRecallGame,
   ActiveRecallTreeNode,
+  ActiveUserPass,
   AppRoute,
   Exam,
   ExamCategory,
@@ -29,6 +31,8 @@ interface HomePageProps {
   activeRecallGames?: ActiveRecallGame[];
   userAttempts: TestAttempt[];
   userPasses: PassPurchase[];
+  activeUserPasses?: ActiveUserPass[];
+  justUnlockedAt?: number;
   resumeTarget?: ResolvedResumeTarget | null;
   loading: boolean;
   user: User | null;
@@ -56,6 +60,7 @@ interface HomePageProps {
   onDismissResumeTarget?: () => void;
   onSignIn?: () => void;
   onNavigatePasses: (category?: ExamCategory) => void;
+  onUnlockTest?: (descriptor: TestAccessDescriptor) => void;
   onSeedUpscTree: () => void;
   onNotify?: (message: string, tone?: 'success' | 'error') => void;
 }
@@ -71,6 +76,8 @@ export function HomePage({
   activeRecallGames = [],
   userAttempts,
   userPasses,
+  activeUserPasses = [],
+  justUnlockedAt = 0,
   loading,
   user,
   profile,
@@ -95,6 +102,7 @@ export function HomePage({
   onEditHubButtons,
   onSignIn,
   onNavigatePasses,
+  onUnlockTest,
   onSeedUpscTree,
   onNotify,
 }: HomePageProps) {
@@ -113,6 +121,8 @@ export function HomePage({
         loading={loading}
         userAttempts={userAttempts}
         userPasses={userPasses}
+        activeUserPasses={activeUserPasses}
+        justUnlockedAt={justUnlockedAt}
         profile={profile}
         isAdmin={isAdmin}
         seeding={seeding}
@@ -135,6 +145,7 @@ export function HomePage({
         onEditHubButtons={onEditHubButtons}
         onSignIn={onSignIn}
         onUnlockPass={(category) => onNavigatePasses(category)}
+        onUnlockTest={onUnlockTest}
         onSeedUpscTree={onSeedUpscTree}
         onNotify={onNotify}
       />

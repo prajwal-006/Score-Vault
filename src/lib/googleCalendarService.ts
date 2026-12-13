@@ -103,6 +103,22 @@ export async function connectGoogleCalendar(): Promise<{
     notifyCalendarAuthListeners();
 
     return { accessToken, email: cachedCalendarEmail };
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: string }).code)
+        : '';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      throw new Error(
+        'Google sign-in popup was closed before finishing. Click "Connect Google Calendar" again and allow Calendar access.'
+      );
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error(
+        'Your browser blocked the Google sign-in popup. Please allow popups for this site and try again.'
+      );
+    }
+    throw err;
   } finally {
     isConnectingCalendar = false;
   }
@@ -225,10 +241,11 @@ export async function createTestCalendarEvent(
   const startIso = new Date(startMs).toISOString();
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
 
-  const reminderMins = Math.min(10080, Math.max(5, Math.round(input.reminderMinutes ?? 30)));
+  // Google Calendar API allows popup reminders between 0 and 40320 minutes (4 weeks)
+  const reminderMins = Math.min(40320, Math.max(0, Math.round(input.reminderMinutes ?? 30)));
   const reminderOverrides =
-    reminderMins === 10
-      ? [{ method: 'popup', minutes: 10 }]
+    reminderMins <= 10
+      ? [{ method: 'popup', minutes: reminderMins }]
       : [
           { method: 'popup', minutes: reminderMins },
           { method: 'popup', minutes: 10 },
@@ -307,7 +324,7 @@ export async function updateTestCalendarEvent(
     body.summary = updates.title.trim().slice(0, 160);
   }
   if (typeof updates.reminderMinutes === 'number') {
-    const mins = Math.min(10080, Math.max(5, Math.round(updates.reminderMinutes)));
+    const mins = Math.min(40320, Math.max(0, Math.round(updates.reminderMinutes)));
     body.reminders = {
       useDefault: false,
       overrides: [{ method: 'popup', minutes: mins }],
@@ -375,6 +392,9 @@ export async function createScheduledTestDoc(params: {
   scheduledStartIso: string;
   durationMinutes: number;
   reminderMinutes: number;
+  pushEnabled?: boolean;
+  pushLeadMinutes?: number;
+  pushSendAtIso?: string;
   audience: ScheduledTestAudience;
   invitedCount: number;
   googleCalendarEventId: string;
@@ -396,7 +416,12 @@ export async function createScheduledTestDoc(params: {
       description: params.description.trim().slice(0, 400),
       scheduledStartIso: params.scheduledStartIso.slice(0, 40),
       durationMinutes: Math.min(360, Math.max(5, Math.round(params.durationMinutes || 60))),
-      reminderMinutes: Math.min(10080, Math.max(5, Math.round(params.reminderMinutes || 30))),
+      reminderMinutes: Math.min(44640, Math.max(0, Math.round(params.reminderMinutes ?? 30))),
+      ...(typeof params.pushEnabled === 'boolean' ? { pushEnabled: params.pushEnabled } : {}),
+      ...(typeof params.pushLeadMinutes === 'number'
+        ? { pushLeadMinutes: Math.min(44640, Math.max(0, Math.round(params.pushLeadMinutes))) }
+        : {}),
+      ...(params.pushSendAtIso ? { pushSendAtIso: params.pushSendAtIso.slice(0, 40) } : {}),
       audience: params.audience,
       invitedCount: Math.max(0, Math.min(10000, Math.round(params.invitedCount || 0))),
       googleCalendarEventId: params.googleCalendarEventId.trim().slice(0, 200),
@@ -426,6 +451,9 @@ export async function updateScheduledTestDoc(
     scheduledStartIso: string;
     durationMinutes: number;
     reminderMinutes: number;
+    pushEnabled?: boolean;
+    pushLeadMinutes?: number;
+    pushSendAtIso?: string;
     audience?: ScheduledTestAudience;
   }
 ): Promise<void> {
@@ -438,7 +466,14 @@ export async function updateScheduledTestDoc(
       description: params.description.trim().slice(0, 400),
       scheduledStartIso: params.scheduledStartIso.slice(0, 40),
       durationMinutes: Math.min(360, Math.max(5, Math.round(params.durationMinutes || 60))),
-      reminderMinutes: Math.min(10080, Math.max(5, Math.round(params.reminderMinutes || 30))),
+      reminderMinutes: Math.min(44640, Math.max(0, Math.round(params.reminderMinutes ?? 30))),
+      ...(typeof params.pushEnabled === 'boolean' ? { pushEnabled: params.pushEnabled } : {}),
+      ...(typeof params.pushLeadMinutes === 'number'
+        ? { pushLeadMinutes: Math.min(44640, Math.max(0, Math.round(params.pushLeadMinutes))) }
+        : {}),
+      ...(typeof params.pushSendAtIso === 'string'
+        ? { pushSendAtIso: params.pushSendAtIso.slice(0, 40) }
+        : {}),
       ...(params.audience ? { audience: params.audience } : {}),
       updatedAt: serverTimestamp(),
     });

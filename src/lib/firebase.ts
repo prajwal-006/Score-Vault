@@ -52,11 +52,15 @@ export const auth = getAuth(app);
 auth.useDeviceLanguage();
 
 // Resilient persistence chain so iOS Safari private mode & strict mobile WebViews still sign in cleanly
+export let authPersistenceSettled = false;
 export const authPersistenceReady: Promise<void> = setPersistence(auth, browserLocalPersistence)
   .catch(() => setPersistence(auth, browserSessionPersistence))
   .catch(() => setPersistence(auth, inMemoryPersistence))
   .catch((err) => {
     console.warn('Auth persistence fallback:', err);
+  })
+  .finally(() => {
+    authPersistenceSettled = true;
   });
 
 let appCheckInstance: AppCheck | null = null;

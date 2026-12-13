@@ -1,13 +1,64 @@
 import { createRoot } from 'react-dom/client';
+import { MotionConfig } from 'motion/react';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { initSavedSiteLanguage } from './lib/siteTranslation.ts';
+import { applyFontScaleToDocument, loadUserPreferences } from './lib/userPreferences.ts';
 import './index.css';
+
+if (typeof document !== 'undefined') {
+  applyFontScaleToDocument(loadUserPreferences().fontScale);
+}
+
+// React-safe DOM reconciliation guard so browser/Google Translate <font> wrappers
+// never cause NotFoundError crashes when navigating between React views.
+if (typeof Node === 'function' && Node.prototype) {
+  const origRemoveChild = Node.prototype.removeChild;
+  Node.prototype.removeChild = function <T extends Node>(child: T): T {
+    if (child && child.parentNode !== this) {
+      return child;
+    }
+    return origRemoveChild.call(this, child) as T;
+  };
+
+  const origInsertBefore = Node.prototype.insertBefore;
+  Node.prototype.insertBefore = function <T extends Node>(
+    newNode: T,
+    referenceNode: Node | null
+  ): T {
+    if (referenceNode && referenceNode.parentNode !== this) {
+      return newNode;
+    }
+    return origInsertBefore.call(this, newNode, referenceNode) as T;
+  };
+}
+
+// Tier-1 Google Maps Platform quota defense (Demo Key)
+if (typeof window !== 'undefined') {
+  (window as unknown as Record<string, unknown>).gm_authFailure = () => {
+    window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+  };
+  const origConsoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    origConsoleError.apply(console, args);
+    const msg = args.map((a) => String(a)).join(' ');
+    if (msg.includes('OverQuotaMapError') || msg.includes('QuotaExceededError')) {
+      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+    }
+  };
+}
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
-    <App />
+    <MotionConfig reducedMotion="user">
+      <App />
+    </MotionConfig>
   </ErrorBoundary>
 );
+
+if (typeof window !== 'undefined') {
+  initSavedSiteLanguage();
+}
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {

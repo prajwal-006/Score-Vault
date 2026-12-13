@@ -1,13 +1,14 @@
 import type { User } from 'firebase/auth';
 import {
-  Bell,
   BookOpen,
+  GraduationCap,
   Menu,
-  Ticket,
+  ShoppingBag,
   TrendingUp,
 } from 'lucide-react';
 import {
   getActivePassScopes,
+  type ActiveUserPass,
   type AppRoute,
   type PassPurchase,
   type SiteSettings,
@@ -20,6 +21,7 @@ interface MobileBottomNavProps {
   user?: User | null;
   profile: UserProfile | null;
   userPasses?: PassPurchase[];
+  activeUserPasses?: ActiveUserPass[];
   isAdmin: boolean;
   unreadNotificationsCount: number;
   onNavigate: (route: AppRoute) => void;
@@ -27,8 +29,8 @@ interface MobileBottomNavProps {
 }
 
 /**
- * Thumb-zone Bottom Navigation Bar for Phone & Tablet (< lg).
- * Respects 3 user tiers (Guest, Signed-in Unpaid, Course Pass Holder) without duplicating drawer items.
+ * Clean Thumb-zone Bottom Navigation Bar for Phone & Tablet (< lg).
+ * Notifications remain strictly in the top-right Bell button.
  */
 export function MobileBottomNav({
   siteSettings,
@@ -36,26 +38,30 @@ export function MobileBottomNav({
   user = null,
   profile,
   userPasses = [],
+  activeUserPasses = [],
   isAdmin,
-  unreadNotificationsCount,
   onNavigate,
   onOpenDrawer,
 }: MobileBottomNavProps) {
+  const nowMs = Date.now();
+  const hasDirectPass = activeUserPasses.some((p) => {
+    if (p.status !== 'active' || !p.expiresAt) return false;
+    const ms = typeof p.expiresAt === 'number' ? p.expiresAt : p.expiresAt.toMillis();
+    return ms > nowMs;
+  });
   const hasCourseAccess =
-    isAdmin || (Boolean(user) && getActivePassScopes(profile, userPasses).hasAnyActive);
+    isAdmin || (Boolean(user) && (hasDirectPass || getActivePassScopes(profile, userPasses).hasAnyActive));
   const passesEnabled = siteSettings.passesEnabled !== false;
 
   const isExamsActive =
     route.view === 'home' || route.view === 'exam' || route.view === 'analysis';
   const isProgressActive = route.view === 'progress' || route.view === 'history';
-  const isNotifActive = route.view === 'notifications';
 
   const items: Array<{
     id: string;
     label: string;
     icon: typeof BookOpen;
     active: boolean;
-    badge?: string;
     onClick: () => void;
   }> = [
     {
@@ -67,6 +73,24 @@ export function MobileBottomNav({
     },
   ];
 
+  if (user && hasCourseAccess) {
+    items.push({
+      id: 'purchased_courses',
+      label: 'Courses',
+      icon: GraduationCap,
+      active: route.view === 'purchased_courses',
+      onClick: () => onNavigate({ view: 'purchased_courses' }),
+    });
+  } else if (passesEnabled) {
+    items.push({
+      id: 'store',
+      label: 'Store',
+      icon: ShoppingBag,
+      active: route.view === 'passes',
+      onClick: () => onNavigate({ view: 'passes' }),
+    });
+  }
+
   if (user) {
     items.push({
       id: 'progress',
@@ -74,30 +98,6 @@ export function MobileBottomNav({
       icon: TrendingUp,
       active: isProgressActive,
       onClick: () => onNavigate({ view: 'progress' }),
-    });
-  }
-
-  if (!hasCourseAccess && passesEnabled) {
-    items.push({
-      id: 'passes',
-      label: 'Passes',
-      icon: Ticket,
-      active: route.view === 'passes',
-      onClick: () => onNavigate({ view: 'passes' }),
-    });
-  } else if (user && hasCourseAccess) {
-    items.push({
-      id: 'notifications',
-      label: 'Alerts',
-      icon: Bell,
-      active: isNotifActive,
-      badge:
-        unreadNotificationsCount > 0
-          ? unreadNotificationsCount > 9
-            ? '9+'
-            : String(unreadNotificationsCount)
-          : undefined,
-      onClick: () => onNavigate({ view: 'notifications' }),
     });
   }
 
@@ -137,14 +137,7 @@ export function MobileBottomNav({
                   className="absolute top-0 inset-x-4 h-[2.5px] rounded-b-full bg-[#EAB308]"
                 />
               )}
-              <span className="relative inline-flex items-center justify-center">
-                <Icon className="w-5 h-5" />
-                {item.badge && (
-                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white font-mono text-[9px] font-extrabold tabular-nums flex items-center justify-center">
-                    {item.badge}
-                  </span>
-                )}
-              </span>
+              <Icon className="w-5 h-5" />
               <span className={`text-[10px] leading-none whitespace-nowrap ${item.active ? 'font-bold' : 'font-medium'}`}>
                 {item.label}
               </span>

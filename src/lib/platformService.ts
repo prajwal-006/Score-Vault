@@ -589,6 +589,68 @@ export async function updateStudentProfile(
   }
 }
 
+const LOCAL_STUDY_SECONDS_PREFIX = 'sv_total_study_seconds_v1_';
+
+export function loadLocalStudySeconds(uid: string | null | undefined): number {
+  if (typeof window === 'undefined' || !uid) return 0;
+  try {
+    const raw = window.localStorage.getItem(`${LOCAL_STUDY_SECONDS_PREFIX}${uid}`);
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveLocalStudySeconds(uid: string | null | undefined, totalSeconds: number): void {
+  if (typeof window === 'undefined' || !uid) return;
+  try {
+    const clean = Math.max(0, Math.floor(totalSeconds));
+    window.localStorage.setItem(`${LOCAL_STUDY_SECONDS_PREFIX}${uid}`, String(clean));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function formatStudyDuration(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds || 0));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  if (mins > 0) return `${mins}m ${secs > 0 ? `${secs}s` : ''}`.trim();
+  return `${secs}s`;
+}
+
+/**
+ * Permanently accumulates focused study seconds onto the signed-in user's profile.
+ * Never decrements and always keeps adding for the lifetime of the account/username.
+ */
+export async function addUserStudySeconds(
+  uid: string | null | undefined,
+  deltaSeconds: number,
+  currentProfileSeconds = 0
+): Promise<number> {
+  const delta = Math.max(0, Math.min(86400, Math.floor(deltaSeconds)));
+  const localPrev = loadLocalStudySeconds(uid);
+  const base = Math.max(localPrev, Math.max(0, Math.floor(currentProfileSeconds || 0)));
+  if (delta <= 0) return base;
+
+  const nextTotal = base + delta;
+  if (uid) {
+    saveLocalStudySeconds(uid, nextTotal);
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        totalStudySeconds: nextTotal,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Local mirror already saved; retry silently on next flush
+    }
+  }
+  return nextTotal;
+}
+
 /**
  * Converts a student's earned Gamification Points into real Wallet Cash (₹)
  * according to the live Admin-configured exchange rate (default: 100 pts = ₹10).
@@ -614,9 +676,9 @@ export async function convertPointsToWalletCash(params: {
       ? (settingsSnap.data() as Partial<SiteSettings>)
       : DEFAULT_SITE_SETTINGS;
 
-    const enabled = rawSettings.pointsToCashEnabled !== false;
+    const enabled = false;
     if (!enabled) {
-      throw new Error('Points-to-Rupees conversion is currently paused by the administrator.');
+      throw new Error('Points-to-cash conversion is disabled.');
     }
 
     const pointsPerUnit = Math.max(
@@ -1721,7 +1783,7 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       advanceWithoutPassing: settings.advanceWithoutPassing !== false,
       pointsPerLevel: Math.max(50, Math.min(5000, Math.floor(settings.pointsPerLevel ?? 150))),
       totalTrackLevels: Math.max(5, Math.min(20, Math.floor(settings.totalTrackLevels ?? 10))),
-      pointsToCashEnabled: settings.pointsToCashEnabled !== false,
+      pointsToCashEnabled: false,
       pointsPerCashUnit: Math.max(
         10,
         Math.min(10000, Math.floor(settings.pointsPerCashUnit ?? 100))
@@ -1740,6 +1802,7 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       ),
       requireMicPrePrompt: settings.requireMicPrePrompt !== false,
       voiceInputEnabled: settings.voiceInputEnabled !== false,
+      allowAdminsViewUserLocations: Boolean(settings.allowAdminsViewUserLocations),
       updatedAt: serverTimestamp(),
     });
     void logAdminActivity({

@@ -1,11 +1,11 @@
 import { lazy, Suspense, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Activity,
   ArrowRight,
   BookMarked,
   Clock,
   Flame,
-  Loader2,
   RotateCcw,
   Sparkles,
   Target,
@@ -21,6 +21,13 @@ import type {
   TestQuestion,
   UserProfile,
 } from '../types/platform';
+import {
+  BreathingVaultLoader,
+  RollingNumber,
+  TAB_SPRING,
+  TACTILE_HOVER,
+  TACTILE_TAP,
+} from './MotionPrimitives';
 
 const AutopsyScoreTab = lazy(() => import('./analytics/AutopsyScoreTab'));
 const AutopsyTimeTrapsTab = lazy(() => import('./analytics/AutopsyTimeTrapsTab'));
@@ -144,14 +151,17 @@ export function ResultAnalysisDashboard({
           </div>
         </div>
 
-        {/* Compact Score Highlight Bar */}
+        {/* Compact Score Highlight Bar with Slot-Drum Rolling Digits */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-800">
           <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4">
             <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
               Final Score
             </p>
             <p className="mt-1 font-mono text-2xl font-black text-[#FACC15] tabular-nums">
-              {result.score}
+              <RollingNumber
+                value={result.score}
+                decimals={Number.isInteger(result.score) ? 0 : 2}
+              />
               <span className="text-sm font-semibold text-slate-400"> / {result.maxScore}</span>
             </p>
           </div>
@@ -160,7 +170,7 @@ export function ResultAnalysisDashboard({
               Accuracy
             </p>
             <p className="mt-1 font-mono text-2xl font-black text-emerald-400 tabular-nums">
-              {result.accuracyPct}%
+              <RollingNumber value={result.accuracyPct} suffix="%" />
             </p>
           </div>
           <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4">
@@ -168,7 +178,7 @@ export function ResultAnalysisDashboard({
               Percentile
             </p>
             <p className="mt-1 font-mono text-2xl font-black text-white tabular-nums">
-              {result.percentile}%
+              <RollingNumber value={result.percentile} suffix="%" />
             </p>
           </div>
           <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4">
@@ -176,7 +186,13 @@ export function ResultAnalysisDashboard({
               Guess Leakage
             </p>
             <p className="mt-1 font-mono text-2xl font-black text-red-400 tabular-nums">
-              -{result.negativeLeakage ?? Number((guessWrongCount * result.negativeMarks).toFixed(2))}
+              <RollingNumber
+                value={
+                  result.negativeLeakage ?? Number((guessWrongCount * result.negativeMarks).toFixed(2))
+                }
+                prefix="-"
+                decimals={2}
+              />
             </p>
           </div>
         </div>
@@ -197,77 +213,56 @@ export function ResultAnalysisDashboard({
         )}
       </section>
 
-      {/* 4 Focused Lazy-Loaded Performance Autopsy Tabs */}
+      {/* 4 Focused Lazy-Loaded Performance Autopsy Tabs with Sliding Spring Pill */}
       <nav
         aria-label="Performance Autopsy Tabs"
-        className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
       >
-        <button
-          type="button"
-          onClick={() => setActiveTab('score')}
-          className={`flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
-            activeTab === 'score'
-              ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] shadow-sm'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-          }`}
-        >
-          <Activity className="w-4 h-4 shrink-0" />
-          <span>1. Score &amp; Leakage</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('traps')}
-          className={`flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
-            activeTab === 'traps'
-              ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] shadow-sm'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-          }`}
-        >
-          <Clock className="w-4 h-4 shrink-0" />
-          <span>2. Time &amp; Traps</span>
-          {timeSinkCount > 0 && (
-            <span className="px-1.5 py-0.5 rounded-md bg-red-500 text-white text-[10px] font-mono">
-              {timeSinkCount}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('solutions')}
-          className={`flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
-            activeTab === 'solutions'
-              ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] shadow-sm'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-          }`}
-        >
-          <Sparkles className="w-4 h-4 shrink-0" />
-          <span>3. Solutions &amp; Mistake Twins</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('leaderboard')}
-          className={`flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
-            activeTab === 'leaderboard'
-              ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] shadow-sm'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-          }`}
-        >
-          <Trophy className="w-4 h-4 shrink-0" />
-          <span>4. Test Leaderboard</span>
-        </button>
+        {(
+          [
+            { id: 'score' as const, label: '1. Score & Leakage', icon: Activity },
+            { id: 'traps' as const, label: '2. Time & Traps', icon: Clock, badge: timeSinkCount },
+            { id: 'solutions' as const, label: '3. Solutions & Twins', icon: Sparkles },
+            { id: 'leaderboard' as const, label: '4. Test Leaderboard', icon: Trophy },
+          ]
+        ).map((tab) => {
+          const isActive = activeTab === tab.id;
+          const Icon = tab.icon;
+          return (
+            <motion.button
+              key={tab.id}
+              type="button"
+              whileHover={TACTILE_HOVER}
+              whileTap={TACTILE_TAP}
+              onClick={() => setActiveTab(tab.id)}
+              className={`relative flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-xs sm:text-sm font-extrabold transition-colors cursor-pointer ${
+                isActive
+                  ? 'text-[#FACC15] dark:text-[#0F172A]'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+              }`}
+            >
+              {isActive && (
+                <motion.span
+                  layoutId="autopsy-tab-pill"
+                  transition={TAB_SPRING}
+                  className="absolute inset-0 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] shadow-sm"
+                />
+              )}
+              <Icon className="relative z-10 w-4 h-4 shrink-0" />
+              <span className="relative z-10 truncate">{tab.label}</span>
+              {tab.badge && tab.badge > 0 ? (
+                <span className="relative z-10 px-1.5 py-0.5 rounded-md bg-red-500 text-white text-[10px] font-mono">
+                  {tab.badge}
+                </span>
+              ) : null}
+            </motion.button>
+          );
+        })}
       </nav>
 
       {/* Active Tab Content (Lazy-Loaded) */}
       <Suspense
-        fallback={
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 flex items-center justify-center gap-3 text-sm font-semibold text-slate-600 dark:text-slate-300">
-            <Loader2 className="w-5 h-5 animate-spin text-[#EAB308]" />
-            Loading Performance Autopsy module...
-          </div>
-        }
+        fallback={<BreathingVaultLoader compact label="Loading Performance Autopsy module..." />}
       >
         {activeTab === 'score' && (
           <AutopsyScoreTab test={test} result={result} domain={domain} />

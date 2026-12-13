@@ -618,6 +618,63 @@ export async function sendAdminPushNotification(params: {
   };
 }
 
+export async function scheduleAdminPushNotification(params: {
+  scheduleId: string;
+  title: string;
+  body: string;
+  actionUrl: string;
+  actionLabel?: string;
+  examCategory?: ExamCategory;
+  audience: PushAudience;
+  priority: 'normal' | 'urgent';
+  sendAtIso: string;
+  sendNowCopy?: boolean;
+}): Promise<{
+  ok: boolean;
+  scheduledJobId: string;
+  sendAtIso: string;
+  targetCount: number;
+  sentImmediately: boolean;
+  deliveredCount: number;
+}> {
+  const token = auth.currentUser ? await auth.currentUser.getIdToken() : '';
+  if (!token) {
+    throw new Error('Admin authentication required.');
+  }
+
+  const res = await fetch('/api/admin/push/schedule', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(params),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    ok?: boolean;
+    scheduledJobId?: string;
+    sendAtIso?: string;
+    targetCount?: number;
+    sentImmediately?: boolean;
+    deliveredCount?: number;
+  };
+
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Could not schedule push notification.');
+  }
+
+  return {
+    ok: true,
+    scheduledJobId: data.scheduledJobId || '',
+    sendAtIso: data.sendAtIso || params.sendAtIso,
+    targetCount: data.targetCount || 0,
+    sentImmediately: Boolean(data.sentImmediately),
+    deliveredCount: data.deliveredCount || 0,
+  };
+}
+
 export async function deleteAdminPushNotification(notifId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'push_notifications', notifId));

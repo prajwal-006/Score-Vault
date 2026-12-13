@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ArrowRight,
-  ArrowRightLeft,
   CheckCircle2,
   KeyRound,
   Loader2,
@@ -11,7 +10,7 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { auth, sendPasswordResetEmail, updateProfile } from '../lib/firebase';
-import { computeGamificationProfile, computePointsCashSummary } from '../lib/gamification';
+import { computeGamificationProfile } from '../lib/gamification';
 import {
   blockDigitsKeyDown,
   blockLettersKeyDown,
@@ -26,7 +25,11 @@ import {
   sanitizePhoneInput,
 } from '../lib/inputValidation';
 import { getEffectiveUsername } from '../lib/officialIdentity';
-import { convertPointsToWalletCash, updateStudentProfile } from '../lib/platformService';
+import {
+  formatStudyDuration,
+  loadLocalStudySeconds,
+  updateStudentProfile,
+} from '../lib/platformService';
 import {
   formatDateShort,
   getDaysRemaining,
@@ -83,7 +86,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [city, setCity] = useState('');
   const [saving, setSaving] = useState(false);
   const [sendingReset, setSendingReset] = useState(false);
-  const [convertingPoints, setConvertingPoints] = useState(false);
 
   const effectiveHandle = getEffectiveUsername({
     email: profile?.email || user?.email,
@@ -115,46 +117,12 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     [userAttempts, siteSettings]
   );
 
-  const pointsCash = useMemo(
-    () =>
-      computePointsCashSummary(
-        gameProfile.totalXp,
-        profile?.pointsRedeemed ?? 0,
-        profile?.pointsCashEarnedInr ?? 0,
-        siteSettings
-      ),
-    [gameProfile.totalXp, profile?.pointsRedeemed, profile?.pointsCashEarnedInr, siteSettings]
-  );
-
   const activePass = hasActivePass(profile);
   const daysLeft = getDaysRemaining(profile);
   const expiryShort = formatDateShort(profile?.validUntil);
   const isPasswordAccount = Boolean(
     user?.providerData?.some((p) => p.providerId === 'password') || profile?.authMethod === 'email'
   );
-
-  const handleConvertPointsToCash = async () => {
-    if (!user || !pointsCash.canConvertNow) return;
-    setConvertingPoints(true);
-    try {
-      const res = await convertPointsToWalletCash({
-        uid: user.uid,
-        totalEarnedPoints: gameProfile.totalXp,
-        pointsToConvert: pointsCash.convertiblePoints,
-      });
-      onNotify(
-        `Converted ${res.convertedPoints} points into ₹${res.creditedRupees} wallet cash.`,
-        'success'
-      );
-    } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : 'Unable to convert points right now.',
-        'error'
-      );
-    } finally {
-      setConvertingPoints(false);
-    }
-  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -420,7 +388,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-3 divide-x divide-slate-200 dark:divide-slate-800 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+            <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
               <div className="p-4 sm:p-5 text-center">
                 <p className="text-xs text-slate-500 dark:text-slate-400">Tests Taken</p>
                 <p className="mt-1 text-xl sm:text-2xl font-mono font-bold text-slate-900 dark:text-white tabular-nums">
@@ -439,6 +407,14 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                   {gameProfile.currentStreakDays}d
                 </p>
               </div>
+              <div className="p-4 sm:p-5 text-center">
+                <p className="text-xs text-slate-500 dark:text-slate-400">Total Study Time</p>
+                <p className="mt-1 text-xl sm:text-2xl font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  {formatStudyDuration(
+                    Math.max(profile?.totalStudySeconds || 0, loadLocalStudySeconds(user?.uid))
+                  )}
+                </p>
+              </div>
             </div>
           )}
 
@@ -447,6 +423,14 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               <span className="text-slate-500 dark:text-slate-400">Full Name</span>
               <span className="font-semibold text-slate-900 dark:text-white text-right">
                 {displayName}
+              </span>
+            </div>
+            <div className="px-5 py-3.5 flex items-center justify-between gap-4 text-sm">
+              <span className="text-slate-500 dark:text-slate-400">Total Study Time</span>
+              <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 text-right tabular-nums">
+                {formatStudyDuration(
+                  Math.max(profile?.totalStudySeconds || 0, loadLocalStudySeconds(user?.uid))
+                )}
               </span>
             </div>
             <div className="px-5 py-3.5 flex items-center justify-between gap-4 text-sm">
@@ -651,43 +635,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               </div>
             </div>
           </div>
-
-          {pointsCash.enabled && (
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Study Points to Wallet Cash
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    {pointsCash.pointsPerCashUnit} points = ₹{pointsCash.rupeesPerCashUnit} wallet
-                    cash
-                  </p>
-                </div>
-                <span className="font-mono text-sm font-bold text-[#CA8A04] dark:text-[#FACC15] tabular-nums">
-                  {pointsCash.availablePoints} pts
-                </span>
-              </div>
-
-              <button
-                type="button"
-                disabled={!pointsCash.canConvertNow || convertingPoints}
-                onClick={() => void handleConvertPointsToCash()}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] disabled:bg-slate-100 dark:disabled:bg-slate-800 disabled:text-slate-400 rounded-xl transition-colors cursor-pointer disabled:cursor-not-allowed"
-              >
-                {convertingPoints ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <ArrowRightLeft className="w-4 h-4" />
-                )}
-                {convertingPoints
-                  ? 'Converting...'
-                  : pointsCash.canConvertNow
-                  ? `Convert ${pointsCash.convertiblePoints} Points to ₹${pointsCash.convertibleRupees}`
-                  : `Earn ${Math.max(0, pointsCash.minPointsToConvert - pointsCash.availablePoints)} more points to convert`}
-              </button>
-            </div>
-          )}
         </div>
       )}
     </div>
