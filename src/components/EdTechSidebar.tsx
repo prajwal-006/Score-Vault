@@ -6,16 +6,16 @@ import {
   CalendarCheck,
   ChevronLeft,
   ChevronRight,
-  Flame,
   GraduationCap,
-  HeartHandshake,
-  LogIn,
   Settings,
   ShieldCheck,
   ShoppingBag,
+  Timer,
   TrendingUp,
   User as UserIcon,
+  Users,
   X,
+  Zap,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { TAB_SPRING, TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
@@ -52,7 +52,7 @@ interface EdTechSidebarProps {
   onLaunchDailyQuiz: () => void;
   onOpenSearch?: () => void;
   onOpenPermissions?: () => void;
-  onOpenDonate?: () => void;
+  onOpenFuelVault?: () => void;
 }
 
 interface SidebarActionItem {
@@ -70,7 +70,7 @@ interface SidebarActionItem {
  * Left Slide-Bar (Desktop) + Phone/Tablet Slide-Over Drawer.
  * - Notifications live strictly in the top-right Bell button.
  * - "Settings" is permanently locked to English (`notranslate`) so learners can always find it.
- * - Includes the dedicated Education Revolution Donate action.
+ * - Includes the dedicated "Fuel the Vault ⚡" Patron support trigger.
  */
 export function EdTechSidebar({
   siteSettings,
@@ -87,7 +87,7 @@ export function EdTechSidebar({
   onCloseMobile,
   onNavigate,
   onSignIn,
-  onOpenDonate,
+  onOpenFuelVault,
 }: EdTechSidebarProps) {
   const calendarEnabled = siteSettings.calendarEnabled !== false;
   const passesEnabled = siteSettings.passesEnabled !== false;
@@ -157,6 +157,20 @@ export function EdTechSidebar({
 
     list.push(
       {
+        id: 'focus',
+        label: 'Focus Study Vault',
+        icon: Timer,
+        active: route.view === 'focus',
+        onClick: () => go({ view: 'focus' }),
+      },
+      {
+        id: 'rivals',
+        label: 'Rivals & Friends',
+        icon: Users,
+        active: route.view === 'rivals',
+        onClick: () => go({ view: 'rivals' }),
+      },
+      {
         id: 'revision',
         label: 'Revision Vault',
         icon: BookMarked,
@@ -197,20 +211,6 @@ export function EdTechSidebar({
 
   const accountItems: SidebarActionItem[] = !user
     ? [
-        ...(onSignIn
-          ? [
-              {
-                id: 'signin',
-                label: 'Sign In',
-                icon: LogIn,
-                active: false,
-                onClick: () => {
-                  onCloseMobile();
-                  onSignIn();
-                },
-              },
-            ]
-          : []),
         {
           id: 'settings',
           label: 'Settings',
@@ -305,8 +305,8 @@ export function EdTechSidebar({
     );
   };
 
-  const renderDonateCard = (compact: boolean) => {
-    if (!onOpenDonate) return null;
+  const renderFuelVaultCard = (compact: boolean) => {
+    if (!user || !onOpenFuelVault) return null;
     if (compact) {
       return (
         <motion.button
@@ -315,13 +315,13 @@ export function EdTechSidebar({
           whileTap={TACTILE_TAP}
           onClick={() => {
             onCloseMobile();
-            onOpenDonate();
+            onOpenFuelVault();
           }}
-          title="Donate · Fuel the Education Revolution"
-          aria-label="Donate for the Education Revolution"
-          className="w-10 h-10 mx-auto rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shadow-xs hover:opacity-95 transition-opacity cursor-pointer"
+          title="Fuel the Vault ⚡ · Unlock Patron Perks"
+          aria-label="Fuel the Vault"
+          className="w-10 h-10 mx-auto rounded-xl bg-[#4A7C59] text-white flex items-center justify-center shadow-xs hover:bg-[#3d674a] transition-colors cursor-pointer"
         >
-          <HeartHandshake className="w-[18px] h-[18px]" />
+          <Zap className="w-[18px] h-[18px] fill-current" />
         </motion.button>
       );
     }
@@ -333,22 +333,22 @@ export function EdTechSidebar({
         whileTap={TACTILE_TAP}
         onClick={() => {
           onCloseMobile();
-          onOpenDonate();
+          onOpenFuelVault();
         }}
-        className="w-full text-left rounded-2xl bg-[#0F172A] dark:bg-slate-900 border border-slate-800 dark:border-[#FACC15]/35 p-3.5 text-white hover:border-[#FACC15] transition-colors cursor-pointer group space-y-2 shadow-xs"
+        className="w-full text-left rounded-2xl bg-[#0F172A] dark:bg-slate-900 border border-[#4A7C59]/45 p-3.5 text-white hover:border-[#4A7C59] transition-colors cursor-pointer group space-y-2 shadow-xs"
       >
         <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#FACC15]">
-            <Flame className="w-3.5 h-3.5 shrink-0" />
-            <span>Education Revolution</span>
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-300">
+            <Zap className="w-3.5 h-3.5 fill-current shrink-0" />
+            <span>Vault Patron</span>
           </span>
-          <HeartHandshake className="w-4 h-4 text-[#FACC15] shrink-0 transition-transform group-hover:scale-110" />
+          <span className="text-xs">⚡</span>
         </div>
         <p className="text-xs font-extrabold text-white leading-snug">
-          Donate for Education Revolution
+          Fuel the Vault ⚡
         </p>
         <p className="text-[11px] text-slate-300 leading-snug">
-          Support accessible exam preparation for every learner.
+          Voluntary server support — unlock badges, Rainy Library &amp; themes.
         </p>
       </motion.button>
     );
@@ -389,7 +389,7 @@ export function EdTechSidebar({
         </div>
 
         <div className="space-y-3">
-          {renderDonateCard(compact)}
+          {renderFuelVaultCard(compact)}
 
           {accountItems.length > 0 && (
             <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-1">

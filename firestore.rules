@@ -407,7 +407,7 @@ service cloud.firestore {
           'id', 'examId', 'subjectId', 'category', 'title', 'description', 'testType',
           'sectionLabel', 'topicLabel', 'durationMinutes', 'positiveMarks', 'negativeMarks',
           'questionCount', 'isFreeSample', 'freePreviewCount', 'isDailyDose', 'isPublished',
-          'allowSectionSwitching', 'xpReward',
+          'singlePriceINR', 'allowSectionSwitching', 'xpReward',
           'expectedCutoff', 'sectionalTimers',
           'benchmarkAvgScore', 'benchmarkTopperScore', 'createdAt', 'updatedAt'
         ]) &&
@@ -428,6 +428,7 @@ service cloud.firestore {
         (!('freePreviewCount' in data) || (data.freePreviewCount is int && data.freePreviewCount >= 0 && data.freePreviewCount <= 2000)) &&
         (!('isDailyDose' in data) || data.isDailyDose is bool) &&
         data.isPublished is bool &&
+        (!('singlePriceINR' in data) || (data.singlePriceINR is int && data.singlePriceINR >= 0 && data.singlePriceINR <= 50000)) &&
         (!('allowSectionSwitching' in data) || data.allowSectionSwitching is bool) &&
         (!('xpReward' in data) || (data.xpReward is int && data.xpReward >= 0 && data.xpReward <= 5000)) &&
         (!('expectedCutoff' in data) || (data.expectedCutoff is number && data.expectedCutoff >= 0 && data.expectedCutoff <= 10000)) &&
@@ -741,17 +742,18 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'scopeType', 'scopeId', 'scopeTitle', 'authorUid', 'authorName',
-          'category', 'body', 'helpfulCount', 'isPinned', 'facultyReply',
+          'category', 'body', 'rating', 'helpfulCount', 'isPinned', 'facultyReply',
           'facultyRepliedAt', 'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id == commentId && isValidId(data.id) &&
-        data.scopeType in ['exam', 'test'] &&
+        data.scopeType in ['site', 'exam', 'test'] &&
         data.scopeId is string && isValidId(data.scopeId) &&
         data.scopeTitle is string && data.scopeTitle.size() >= 1 && data.scopeTitle.size() <= 160 &&
         data.authorUid is string && isValidId(data.authorUid) &&
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
-        data.category in ['doubt', 'tip', 'question_issue', 'feedback'] &&
+        data.category in ['feedback', 'tip', 'question_issue', 'site_feedback', 'doubt'] &&
         data.body is string && data.body.size() >= 2 && data.body.size() <= 1000 &&
+        (!('rating' in data) || data.rating == null || (data.rating is int && data.rating >= 1 && data.rating <= 5)) &&
         data.helpfulCount is int && data.helpfulCount >= 0 && data.helpfulCount <= 1000000 &&
         data.isPinned is bool &&
         data.facultyReply is string && data.facultyReply.size() <= 1000 &&
@@ -768,7 +770,7 @@ service cloud.firestore {
           'id', 'nodeType', 'parentId', 'title', 'shortCode', 'description',
           'categoryType', 'sectionTag', 'testStage', 'isLiveWindow', 'defaultMarking',
           'durationMinutes', 'totalMarks', 'marksPerCorrect', 'negativeMarks', 'isFree',
-          'isPublished', 'sortOrder', 'questions', 'mainsPrompts', 'createdAt', 'updatedAt'
+          'singlePriceINR', 'isPublished', 'sortOrder', 'questions', 'mainsPrompts', 'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id == nodeId && isValidId(data.id) &&
         data.nodeType in ['board', 'exam', 'sub_exam', 'category', 'test'] &&
@@ -791,6 +793,7 @@ service cloud.firestore {
         (!('marksPerCorrect' in data) || (data.marksPerCorrect is number && data.marksPerCorrect >= 0.25 && data.marksPerCorrect <= 20)) &&
         (!('negativeMarks' in data) || (data.negativeMarks is number && data.negativeMarks >= 0 && data.negativeMarks <= 10)) &&
         (!('isFree' in data) || data.isFree is bool) &&
+        (!('singlePriceINR' in data) || (data.singlePriceINR is int && data.singlePriceINR >= 0 && data.singlePriceINR <= 50000)) &&
         (!('isPublished' in data) || data.isPublished is bool) &&
         data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
         (!('questions' in data) || (data.questions is list && data.questions.size() <= 150)) &&
@@ -1485,23 +1488,25 @@ service cloud.firestore {
 
       // Subcollection: /users/{userId}/active_passes/{passId} (Idempotent Union Access Entitlements)
       match /active_passes/{passId} {
-        allow get, list: if isVerifiedSignedIn() && isValidId(userId) && (
+        allow get, list: if isSignedIn() && isValidId(userId) && (
           request.auth.uid == userId ||
+          hasAdminPerm('manage_plans') ||
           hasAdminPerm('manage_users') ||
           hasAdminPerm('view_overview')
         );
 
-        allow create: if isVerifiedSignedIn() &&
+        allow create: if isSignedIn() &&
           isNotDisposableEmail() &&
           isValidId(userId) &&
           isValidId(passId) &&
           isValidActiveUserPass(incoming(), passId) &&
-          incoming().purchasedAt == request.time &&
           incoming().expiresAt > request.time && (
             (
               request.auth.uid == userId &&
+              incoming().purchasedAt == request.time &&
               incoming().status == 'active' &&
               (
+                incoming().planId in ['monthly_starter', 'monthly_pro', 'quarterly_pro'] ||
                 exists(/databases/$(database)/documents/pricing_plans/$(incoming().planId)) ||
                 exists(/databases/$(database)/documents/pass_plans/$(incoming().planId))
               ) &&
@@ -1509,7 +1514,9 @@ service cloud.firestore {
               getAfter(/databases/$(database)/documents/payments/$(passId)).data.uid == userId &&
               getAfter(/databases/$(database)/documents/payments/$(passId)).data.planId == incoming().planId
             ) ||
-            hasAdminPerm('manage_users')
+            hasAdminPerm('manage_plans') ||
+            hasAdminPerm('manage_users') ||
+            hasAdminPerm('view_overview')
           );
 
         allow update: if isVerifiedSignedIn() &&
@@ -1523,6 +1530,73 @@ service cloud.firestore {
           isValidId(userId) &&
           isValidId(passId) &&
           hasAdminPerm('manage_users');
+      }
+
+      // Subcollection: /users/{userId}/unlocked_items/{itemId} (Single Mock Test / PYQ Pack & Duel Flair Unlocks)
+      match /unlocked_items/{itemId} {
+        allow get, list: if isVerifiedSignedIn() && isValidId(userId) && (
+          request.auth.uid == userId ||
+          hasAdminPerm('manage_users') ||
+          hasAdminPerm('view_overview')
+        );
+
+        allow create: if isVerifiedSignedIn() &&
+          isNotDisposableEmail() &&
+          isValidId(userId) &&
+          isValidId(itemId) &&
+          request.auth.uid == userId &&
+          isValidUnlockedItem(incoming(), itemId) &&
+          incoming().unlockedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/payments/$(incoming().paymentId)) &&
+          getAfter(/databases/$(database)/documents/payments/$(incoming().paymentId)).data.uid == userId;
+
+        allow update: if false;
+        allow delete: if isVerifiedSignedIn() && isValidId(userId) && isValidId(itemId) && hasAdminPerm('manage_users');
+      }
+
+      // Subcollection: /users/{userId}/patron_perks/{docId} (Fuel the Vault Patron Perks & Cosmetic Duel Frames)
+      match /patron_perks/{docId} {
+        allow get: if isVerifiedSignedIn() && isValidId(userId) && docId == 'current' && (
+          request.auth.uid == userId ||
+          hasAdminPerm('manage_users') ||
+          hasAdminPerm('view_overview')
+        );
+        allow list: if false;
+
+        allow create: if isVerifiedSignedIn() &&
+          isNotDisposableEmail() &&
+          isValidId(userId) &&
+          docId == 'current' &&
+          request.auth.uid == userId &&
+          isValidPatronPerks(incoming(), userId) &&
+          incoming().updatedAt == request.time &&
+          'lastPaymentId' in incoming() &&
+          isValidId(incoming().lastPaymentId) &&
+          existsAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)) &&
+          getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.uid == userId;
+
+        allow update: if isVerifiedSignedIn() &&
+          isNotDisposableEmail() &&
+          isValidId(userId) &&
+          docId == 'current' &&
+          request.auth.uid == userId &&
+          isValidPatronPerks(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time && (
+            (
+              'lastPaymentId' in incoming() &&
+              isValidId(incoming().lastPaymentId) &&
+              existsAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)) &&
+              getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.uid == userId
+            ) ||
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['goldenDuelFrames', 'updatedAt']) &&
+              incoming().goldenDuelFrames == existing().goldenDuelFrames - 1 &&
+              incoming().goldenDuelFrames >= 0
+            )
+          );
+
+        allow delete: if false;
       }
     }
 
@@ -2268,7 +2342,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'uid', 'username', 'usernameLower', 'displayName', 'avatarInitials',
           'targetExam', 'isPublic', 'allowChallenges', 'rating', 'tier',
-          'stats', 'lastChallengeId',
+          'stats', 'lastChallengeId', 'patronTier',
           'isOfficialAdmin', 'adminTierLevel', 'isPrimaryFounder', 'adminRoleTitle',
           'updatedAt'
         ]) &&
@@ -2284,6 +2358,7 @@ service cloud.firestore {
         data.tier in ['Bronze', 'Silver', 'Gold', 'Platinum', 'Scholar'] &&
         isValidPublicProfileStats(data.stats) &&
         (!('lastChallengeId' in data) || (data.lastChallengeId is string && (data.lastChallengeId == '' || isValidId(data.lastChallengeId)))) &&
+        (!('patronTier' in data) || data.patronTier in ['none', 'vault_backer', 'server_booster', 'mock_patron', 'vault_guardian']) &&
         (!('isOfficialAdmin' in data) || data.isOfficialAdmin is bool) &&
         (!('adminTierLevel' in data) || (data.adminTierLevel is int && data.adminTierLevel >= 0 && data.adminTierLevel <= 3)) &&
         (!('isPrimaryFounder' in data) || data.isPrimaryFounder is bool) &&
@@ -2719,27 +2794,195 @@ service cloud.firestore {
         data.status in ['active', 'expired', 'revoked'];
     }
 
-    function isValidPaymentReceipt(data, paymentId) {
+    function isValidUnlockedItem(data, itemId) {
       return data.keys().hasAll([
-          'id', 'paymentId', 'orderId', 'uid', 'planId', 'planTitle',
-          'amountINR', 'currency', 'provider', 'accessScope', 'status', 'createdAt'
+          'id', 'itemId', 'paymentId', 'title', 'amountINR', 'itemType', 'unlockedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'paymentId', 'orderId', 'uid', 'planId', 'planTitle',
-          'amountINR', 'currency', 'provider', 'accessScope', 'status', 'createdAt'
+          'id', 'itemId', 'paymentId', 'title', 'amountINR', 'itemType', 'unlockedAt'
+        ]) &&
+        data.id is string && data.id == itemId && isValidId(data.id) &&
+        data.itemId is string && isValidId(data.itemId) &&
+        data.paymentId is string && isValidId(data.paymentId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.amountINR is int && data.amountINR >= 1 && data.amountINR <= 100000 &&
+        data.itemType in ['single_unlock', 'duel_flair'] &&
+        data.unlockedAt is timestamp;
+    }
+
+    function isValidPatronPerks(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'tierId', 'tierLabel', 'totalFuelINR', 'contributionsCount',
+          'hasBackerBadge', 'hasSageAvatarRing', 'hasRainyLibraryAudio',
+          'hasGuardianThemes', 'isWallOfGuardians', 'goldenDuelFrames', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'tierId', 'tierLabel', 'totalFuelINR', 'contributionsCount',
+          'hasBackerBadge', 'hasSageAvatarRing', 'hasRainyLibraryAudio',
+          'hasGuardianThemes', 'isWallOfGuardians', 'goldenDuelFrames',
+          'lastPaymentId', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == userId && isValidId(data.uid) &&
+        data.tierId in ['none', 'vault_backer', 'server_booster', 'mock_patron', 'vault_guardian'] &&
+        data.tierLabel is string && data.tierLabel.size() >= 1 && data.tierLabel.size() <= 60 &&
+        data.totalFuelINR is int && data.totalFuelINR >= 0 && data.totalFuelINR <= 10000000 &&
+        data.contributionsCount is int && data.contributionsCount >= 0 && data.contributionsCount <= 10000 &&
+        data.hasBackerBadge is bool &&
+        data.hasSageAvatarRing is bool &&
+        data.hasRainyLibraryAudio is bool &&
+        data.hasGuardianThemes is bool &&
+        data.isWallOfGuardians is bool &&
+        data.goldenDuelFrames is int && data.goldenDuelFrames >= 0 && data.goldenDuelFrames <= 1000 &&
+        (!('lastPaymentId' in data) || (data.lastPaymentId is string && isValidId(data.lastPaymentId))) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVaultPatron(data, paymentId) {
+      return data.keys().hasAll([
+          'id', 'paymentId', 'uid', 'username', 'displayName', 'tierId', 'tierLabel', 'amountINR', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'paymentId', 'uid', 'username', 'displayName', 'tierId', 'tierLabel', 'amountINR', 'createdAt'
         ]) &&
         data.id is string && data.id == paymentId && isValidId(data.id) &&
         data.paymentId is string && data.paymentId == paymentId && isValidId(data.paymentId) &&
-        data.orderId is string && data.orderId.size() >= 2 && data.orderId.size() <= 128 &&
         data.uid is string && isValidId(data.uid) &&
-        data.planId is string && isValidId(data.planId) &&
-        data.planTitle is string && data.planTitle.size() >= 2 && data.planTitle.size() <= 100 &&
-        data.amountINR is int && data.amountINR >= 0 && data.amountINR <= 100000 &&
-        data.currency == 'INR' &&
-        data.provider in ['razorpay', 'demo', 'free_coupon'] &&
-        isValidAccessScope(data.accessScope) &&
-        data.status in ['captured', 'demo', 'free_coupon'] &&
+        data.username is string && data.username.size() <= 40 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.tierId in ['vault_backer', 'server_booster', 'mock_patron', 'vault_guardian'] &&
+        data.tierLabel is string && data.tierLabel.size() >= 1 && data.tierLabel.size() <= 60 &&
+        data.amountINR is int && data.amountINR >= 10 && data.amountINR <= 100000 &&
         data.createdAt is timestamp;
+    }
+
+    function isValidPaymentReceipt(data, paymentId) {
+      return data.keys().hasAll([
+          'id', 'paymentId', 'uid', 'amountINR', 'currency', 'provider', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'paymentId', 'razorpayPaymentId', 'razorpaySubscriptionId',
+          'orderId', 'uid', 'userId', 'username', 'userEmail',
+          'paymentType', 'billingType', 'itemId', 'title',
+          'planId', 'planTitle', 'accessScope',
+          'tierId', 'tierLabel', 'metadata',
+          'amountINR', 'amountPaise', 'currency', 'provider', 'status',
+          'refundId', 'refundedAmountPaise', 'webhookEventId',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == paymentId && isValidId(data.id) &&
+        data.paymentId is string && data.paymentId == paymentId && isValidId(data.paymentId) &&
+        (!('razorpayPaymentId' in data) || (data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 128)) &&
+        (!('razorpaySubscriptionId' in data) || (data.razorpaySubscriptionId is string && data.razorpaySubscriptionId.size() <= 128)) &&
+        (!('orderId' in data) || (data.orderId is string && data.orderId.size() >= 2 && data.orderId.size() <= 128)) &&
+        data.uid is string && isValidId(data.uid) &&
+        (!('userId' in data) || (data.userId is string && data.userId == data.uid)) &&
+        (!('username' in data) || (data.username is string && data.username.size() <= 40)) &&
+        (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 200)) &&
+        (!('paymentType' in data) || data.paymentType in ['exam_pass', 'subscription', 'single_unlock', 'vault_fuel', 'duel_flair', 'manual_grant']) &&
+        (!('billingType' in data) || data.billingType in ['autopay', 'one_time']) &&
+        (!('itemId' in data) || (data.itemId is string && isValidId(data.itemId))) &&
+        (!('title' in data) || (data.title is string && data.title.size() >= 1 && data.title.size() <= 140)) &&
+        (!('planId' in data) || (data.planId is string && isValidId(data.planId))) &&
+        (!('planTitle' in data) || (data.planTitle is string && data.planTitle.size() >= 2 && data.planTitle.size() <= 100)) &&
+        (!('accessScope' in data) || isValidAccessScope(data.accessScope)) &&
+        (!('tierId' in data) || data.tierId in ['none', 'vault_backer', 'server_booster', 'mock_patron', 'vault_guardian']) &&
+        (!('tierLabel' in data) || (data.tierLabel is string && data.tierLabel.size() <= 60)) &&
+        (!('metadata' in data) || (data.metadata is map && data.metadata.size() <= 20)) &&
+        data.amountINR is int && data.amountINR >= 0 && data.amountINR <= 250000 &&
+        (!('amountPaise' in data) || (data.amountPaise is int && data.amountPaise >= 0 && data.amountPaise <= 25000000)) &&
+        data.currency == 'INR' &&
+        data.provider in ['razorpay', 'demo', 'free_coupon', 'admin_grant'] &&
+        data.status in ['test_captured', 'captured', 'demo', 'free_coupon', 'refunded', 'partially_refunded'] &&
+        (!('refundId' in data) || (data.refundId is string && data.refundId.size() <= 128)) &&
+        (!('refundedAmountPaise' in data) || (data.refundedAmountPaise is int && data.refundedAmountPaise >= 0 && data.refundedAmountPaise <= 25000000)) &&
+        (!('webhookEventId' in data) || (data.webhookEventId is string && data.webhookEventId.size() <= 160)) &&
+        (data.createdAt is timestamp || data.createdAt is int) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp || data.updatedAt is int);
+    }
+
+    function isValidSubscriptionRecord(data, subId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'razorpaySubscriptionId', 'planId', 'planName',
+          'billingType', 'status', 'currentPeriodEnd', 'amountPaise', 'amountINR'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'uid', 'userEmail', 'userName',
+          'razorpaySubscriptionId', 'razorpayPaymentId', 'razorpayPlanId',
+          'planId', 'planName', 'billingType', 'status',
+          'currentPeriodEnd', 'graceUntil', 'cancelAtCycleEnd',
+          'amountPaise', 'amountINR', 'interval', 'webhookEventId',
+          'manualAccessNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == subId && isValidId(data.id) &&
+        data.userId is string && isValidId(data.userId) &&
+        (!('uid' in data) || data.uid == data.userId) &&
+        (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 200)) &&
+        (!('userName' in data) || (data.userName is string && data.userName.size() <= 100)) &&
+        data.razorpaySubscriptionId is string && data.razorpaySubscriptionId.size() >= 2 && data.razorpaySubscriptionId.size() <= 128 &&
+        (!('razorpayPaymentId' in data) || (data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 128)) &&
+        (!('razorpayPlanId' in data) || (data.razorpayPlanId is string && data.razorpayPlanId.size() <= 128)) &&
+        data.planId is string && isValidId(data.planId) &&
+        data.planName is string && data.planName.size() >= 2 && data.planName.size() <= 100 &&
+        data.billingType in ['autopay', 'one_time'] &&
+        data.status in ['created', 'authenticated', 'active', 'pending', 'paused', 'halted', 'cancelled', 'completed'] &&
+        data.currentPeriodEnd is int && data.currentPeriodEnd >= 0 &&
+        (!('graceUntil' in data) || data.graceUntil == null || data.graceUntil is int) &&
+        (!('cancelAtCycleEnd' in data) || data.cancelAtCycleEnd is bool) &&
+        data.amountPaise is int && data.amountPaise >= 0 && data.amountPaise <= 25000000 &&
+        data.amountINR is int && data.amountINR >= 0 && data.amountINR <= 250000 &&
+        (!('interval' in data) || data.interval in ['monthly', 'quarterly', 'one_time']) &&
+        (!('webhookEventId' in data) || (data.webhookEventId is string && data.webhookEventId.size() <= 160)) &&
+        (!('manualAccessNote' in data) || (data.manualAccessNote is string && data.manualAccessNote.size() <= 200)) &&
+        (!('createdAt' in data) || data.createdAt is timestamp || data.createdAt is int) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp || data.updatedAt is int);
+    }
+
+    match /plans/{planId} {
+      allow get: if isValidId(planId) && (existing().isActive == true || isAdmin());
+      allow list: if existing().isActive == true || isAdmin();
+      allow create, update: if isVerifiedSignedIn() && isValidId(planId) && hasAdminPerm('manage_plans');
+      allow delete: if isVerifiedSignedIn() && isValidId(planId) && hasAdminPerm('manage_plans');
+    }
+
+    match /subscriptions/{subscriptionId} {
+      allow get: if isSignedIn() && isValidId(subscriptionId) && (
+        existing().userId == request.auth.uid ||
+        hasAdminPerm('manage_plans') ||
+        hasAdminPerm('manage_users') ||
+        hasAdminPerm('view_overview')
+      );
+      allow list: if isSignedIn() && (
+        existing().userId == request.auth.uid ||
+        hasAdminPerm('manage_plans') ||
+        hasAdminPerm('manage_users') ||
+        hasAdminPerm('view_overview')
+      );
+      allow create: if isSignedIn() &&
+        isNotDisposableEmail() &&
+        isValidId(subscriptionId) &&
+        isValidSubscriptionRecord(incoming(), subscriptionId) &&
+        (
+          incoming().userId == request.auth.uid ||
+          hasAdminPerm('manage_plans') ||
+          hasAdminPerm('manage_users') ||
+          hasAdminPerm('view_overview')
+        );
+      allow update: if isSignedIn() &&
+        isValidId(subscriptionId) &&
+        isValidSubscriptionRecord(incoming(), subscriptionId) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        (
+          existing().userId == request.auth.uid ||
+          hasAdminPerm('manage_plans') ||
+          hasAdminPerm('manage_users') ||
+          hasAdminPerm('view_overview')
+        );
+      allow delete: if false;
+    }
+
+    match /webhook_events/{eventId} {
+      allow read, write: if false;
     }
 
     match /pricing_plans/{planId} {
@@ -2765,26 +3008,325 @@ service cloud.firestore {
     }
 
     match /payments/{paymentId} {
-      allow get: if isVerifiedSignedIn() && isValidId(paymentId) && (
+      allow get: if isSignedIn() && isValidId(paymentId) && (
         existing().uid == request.auth.uid ||
+        hasAdminPerm('manage_plans') ||
+        hasAdminPerm('manage_users') ||
+        hasAdminPerm('view_overview')
+      );
+      allow list: if isSignedIn() && (
+        existing().uid == request.auth.uid ||
+        hasAdminPerm('manage_plans') ||
+        hasAdminPerm('manage_users') ||
+        hasAdminPerm('view_overview')
+      );
+      allow create: if isSignedIn() &&
+        isNotDisposableEmail() &&
+        isValidId(paymentId) &&
+        isValidPaymentReceipt(incoming(), paymentId) &&
+        (
+          (
+            incoming().uid == request.auth.uid &&
+            (
+              (
+                (!('paymentType' in incoming()) || incoming().paymentType == 'exam_pass') &&
+                'planId' in incoming() &&
+                (
+                  exists(/databases/$(database)/documents/pricing_plans/$(incoming().planId)) ||
+                  exists(/databases/$(database)/documents/pass_plans/$(incoming().planId))
+                )
+              ) ||
+              (
+                'paymentType' in incoming() &&
+                incoming().paymentType == 'subscription' &&
+                incoming().amountINR >= 1
+              ) ||
+              (
+                'paymentType' in incoming() &&
+                incoming().paymentType == 'single_unlock' &&
+                incoming().amountINR >= 1
+              ) ||
+              (
+                'paymentType' in incoming() &&
+                incoming().paymentType == 'vault_fuel' &&
+                incoming().amountINR >= 10
+              ) ||
+              (
+                'paymentType' in incoming() &&
+                incoming().paymentType == 'duel_flair' &&
+                incoming().amountINR >= 1
+              )
+            )
+          ) ||
+          (
+            'paymentType' in incoming() &&
+            incoming().paymentType == 'manual_grant' &&
+            (hasAdminPerm('manage_plans') || hasAdminPerm('manage_users') || hasAdminPerm('view_overview'))
+          )
+        );
+      allow update: if isVerifiedSignedIn() &&
+        isValidId(paymentId) &&
+        isValidPaymentReceipt(incoming(), paymentId) &&
+        incoming().id == existing().id &&
+        incoming().uid == existing().uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'refundId', 'refundedAmountPaise', 'webhookEventId', 'updatedAt'
+        ]) &&
+        (hasAdminPerm('manage_plans') || hasAdminPerm('manage_users') || hasAdminPerm('view_overview'));
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Collection: /vault_patrons/{paymentId} (Public Wall of Vault Guardians — Zero PII)
+    // =========================================================================
+    match /vault_patrons/{paymentId} {
+      allow get: if isValidId(paymentId);
+      allow list: if request.query.limit != null && request.query.limit <= 60;
+      allow create: if isVerifiedSignedIn() &&
+        isNotDisposableEmail() &&
+        isValidId(paymentId) &&
+        isValidVaultPatron(incoming(), paymentId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/payments/$(paymentId)) &&
+        getAfter(/databases/$(database)/documents/payments/$(paymentId)).data.uid == request.auth.uid;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Focus Study Vault & Connect/Friends Collections
+    // =========================================================================
+    function isValidFriendRequest(data, requestId) {
+      return data.keys().hasAll([
+          'id', 'fromUid', 'fromUsername', 'fromDisplayName', 'fromRating', 'fromTier',
+          'toUid', 'toUsername', 'toDisplayName', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'fromUid', 'fromUsername', 'fromDisplayName', 'fromRating', 'fromTier',
+          'fromPatronTier', 'toUid', 'toUsername', 'toDisplayName',
+          'hasGoldenFrame', 'challengeNote', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == requestId && isValidId(data.id) &&
+        data.fromUid is string && isValidId(data.fromUid) &&
+        data.fromUsername is string && data.fromUsername.size() >= 1 && data.fromUsername.size() <= 40 &&
+        data.fromDisplayName is string && data.fromDisplayName.size() >= 1 && data.fromDisplayName.size() <= 100 &&
+        data.fromRating is int && data.fromRating >= 0 && data.fromRating <= 5000 &&
+        data.fromTier in ['Bronze', 'Silver', 'Gold', 'Platinum', 'Scholar'] &&
+        (!('fromPatronTier' in data) || data.fromPatronTier in ['none', 'vault_backer', 'server_booster', 'mock_patron', 'vault_guardian']) &&
+        data.toUid is string && isValidId(data.toUid) && data.toUid != data.fromUid &&
+        data.toUsername is string && data.toUsername.size() >= 1 && data.toUsername.size() <= 40 &&
+        data.toDisplayName is string && data.toDisplayName.size() >= 1 && data.toDisplayName.size() <= 100 &&
+        (!('hasGoldenFrame' in data) || data.hasGoldenFrame is bool) &&
+        (!('challengeNote' in data) || (data.challengeNote is string && data.challengeNote.size() <= 180)) &&
+        data.status in ['pending', 'accepted', 'rejected'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFriendship(data, pairId) {
+      return data.keys().hasAll([
+          'id', 'users', 'requestId', 'usernames', 'displayNames', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'users', 'requestId', 'usernames', 'displayNames', 'createdAt'
+        ]) &&
+        data.id is string && data.id == pairId && isValidId(data.id) &&
+        data.users is list && data.users.size() == 2 &&
+        data.users[0] is string && data.users[1] is string &&
+        data.users[0] < data.users[1] &&
+        data.id == data.users[0] + '_' + data.users[1] &&
+        data.requestId is string && isValidId(data.requestId) &&
+        data.usernames is map && data.usernames.size() == 2 &&
+        data.displayNames is map && data.displayNames.size() == 2 &&
+        data.createdAt is timestamp;
+    }
+
+    function isFriendsWith(targetUid) {
+      return isSignedIn() && (
+        (request.auth.uid < targetUid && exists(/databases/$(database)/documents/friendships/$(request.auth.uid + '_' + targetUid))) ||
+        (targetUid < request.auth.uid && exists(/databases/$(database)/documents/friendships/$(targetUid + '_' + request.auth.uid)))
+      );
+    }
+
+    function isValidUserStudyStats(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'usernameLower', 'todayDateKey', 'todayMinutes', 'weekKey',
+          'weeklyMinutes', 'totalFocusMinutes', 'totalFocusXp', 'focusStreak',
+          'lastFocusDateKey', 'currentFocusSubject', 'isFocusingNow', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'usernameLower', 'todayDateKey', 'todayMinutes', 'weekKey',
+          'weeklyMinutes', 'totalFocusMinutes', 'totalFocusXp', 'focusStreak',
+          'lastFocusDateKey', 'currentFocusSubject', 'isFocusingNow', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == userId && isValidId(data.uid) &&
+        data.usernameLower is string && data.usernameLower.size() <= 40 &&
+        data.todayDateKey is string && data.todayDateKey.size() <= 20 &&
+        data.todayMinutes is int && data.todayMinutes >= 0 && data.todayMinutes <= 1440 &&
+        data.weekKey is string && data.weekKey.size() <= 20 &&
+        data.weeklyMinutes is int && data.weeklyMinutes >= 0 && data.weeklyMinutes <= 10080 &&
+        data.totalFocusMinutes is int && data.totalFocusMinutes >= 0 && data.totalFocusMinutes <= 1000000 &&
+        data.totalFocusXp is int && data.totalFocusXp >= 0 && data.totalFocusXp <= 1000000 &&
+        data.focusStreak is int && data.focusStreak >= 0 && data.focusStreak <= 5000 &&
+        data.lastFocusDateKey is string && data.lastFocusDateKey.size() <= 20 &&
+        data.currentFocusSubject is string && data.currentFocusSubject.size() <= 40 &&
+        data.isFocusingNow is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFocusRoom(data, roomCode) {
+      return data.keys().hasAll([
+          'id', 'roomCode', 'hostUid', 'hostUsername', 'hostSubject', 'hostGoal',
+          'durationMinutes', 'strictMode', 'status', 'startedAtMs',
+          'guestUid', 'guestUsername', 'guestSubject', 'guestStatus',
+          'participantUids', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'roomCode', 'hostUid', 'hostUsername', 'hostSubject', 'hostGoal',
+          'durationMinutes', 'strictMode', 'status', 'startedAtMs',
+          'guestUid', 'guestUsername', 'guestSubject', 'guestStatus',
+          'participantUids', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == roomCode && isValidId(data.id) &&
+        data.roomCode is string && data.roomCode == roomCode &&
+        data.hostUid is string && isValidId(data.hostUid) &&
+        data.hostUsername is string && data.hostUsername.size() >= 1 && data.hostUsername.size() <= 40 &&
+        data.hostSubject is string && data.hostSubject.size() >= 1 && data.hostSubject.size() <= 40 &&
+        data.hostGoal is string && data.hostGoal.size() <= 160 &&
+        data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 240 &&
+        data.strictMode is bool &&
+        data.status in ['waiting', 'focusing', 'completed', 'interrupted'] &&
+        data.startedAtMs is int && data.startedAtMs >= 0 &&
+        data.guestUid is string && data.guestUid.size() <= 128 &&
+        data.guestUsername is string && data.guestUsername.size() <= 40 &&
+        data.guestSubject is string && data.guestSubject.size() <= 40 &&
+        data.guestStatus in ['idle', 'focusing', 'completed', 'interrupted'] &&
+        data.participantUids is list && data.participantUids.size() >= 1 && data.participantUids.size() <= 2 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /friend_requests/{requestId} {
+      allow get, list: if isSignedIn() && (
+        existing().fromUid == request.auth.uid ||
+        existing().toUid == request.auth.uid
+      );
+      allow create: if isVerifiedSignedIn() &&
+        isValidId(requestId) &&
+        isValidFriendRequest(incoming(), requestId) &&
+        incoming().fromUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedSignedIn() &&
+        isValidId(requestId) &&
+        isValidFriendRequest(incoming(), requestId) &&
+        existing().toUid == request.auth.uid &&
+        existing().status == 'pending' &&
+        incoming().status in ['accepted', 'rejected'] &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isVerifiedSignedIn() &&
+        isValidId(requestId) &&
+        existing().fromUid == request.auth.uid &&
+        existing().status == 'pending';
+    }
+
+    match /friendships/{pairId} {
+      allow get, list: if isSignedIn() && request.auth.uid in existing().users;
+      allow create: if isVerifiedSignedIn() &&
+        isValidId(pairId) &&
+        isValidFriendship(incoming(), pairId) &&
+        request.auth.uid in incoming().users &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/friend_requests/$(incoming().requestId)) &&
+        getAfter(/databases/$(database)/documents/friend_requests/$(incoming().requestId)).data.toUid == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/friend_requests/$(incoming().requestId)).data.status == 'accepted';
+      allow update: if false;
+      allow delete: if isVerifiedSignedIn() && isValidId(pairId) && request.auth.uid in existing().users;
+    }
+
+    match /user_study_stats/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (
+        request.auth.uid == userId ||
+        isFriendsWith(userId) ||
+        isAdmin()
+      );
+      allow list: if false;
+      allow create, update: if isVerifiedSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserStudyStats(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /focus_rooms/{roomCode} {
+      allow get: if isSignedIn() && isValidId(roomCode);
+      allow list: if false;
+      allow create: if isVerifiedSignedIn() &&
+        isValidId(roomCode) &&
+        isValidFocusRoom(incoming(), roomCode) &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedSignedIn() &&
+        isValidId(roomCode) &&
+        isValidFocusRoom(incoming(), roomCode) &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          existing().hostUid == request.auth.uid ||
+          existing().guestUid == request.auth.uid ||
+          (existing().guestUid == '' && incoming().guestUid == request.auth.uid)
+        );
+      allow delete: if isVerifiedSignedIn() && isValidId(roomCode) && existing().hostUid == request.auth.uid;
+    }
+
+    function isValidDonation(data, donationId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'donorName', 'donorEmail', 'amountInr',
+          'message', 'receiptId', 'provider', 'orderId', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'donorName', 'donorEmail', 'amountInr',
+          'message', 'receiptId', 'provider', 'orderId', 'paymentId', 'emailSent', 'createdAt'
+        ]) &&
+        data.id is string && data.id == donationId && isValidId(data.id) &&
+        data.userId is string && isValidId(data.userId) &&
+        data.donorName is string && data.donorName.size() >= 1 && data.donorName.size() <= 100 &&
+        data.donorEmail is string && data.donorEmail.size() <= 200 &&
+        data.amountInr is int && data.amountInr >= 1 && data.amountInr <= 100000 &&
+        data.message is string && data.message.size() <= 240 &&
+        data.receiptId is string && data.receiptId.size() >= 4 && data.receiptId.size() <= 64 &&
+        data.provider in ['razorpay', 'demo'] &&
+        data.orderId is string && data.orderId.size() >= 4 && data.orderId.size() <= 128 &&
+        (!('paymentId' in data) || (data.paymentId is string && data.paymentId.size() <= 128)) &&
+        (!('emailSent' in data) || data.emailSent is bool) &&
+        data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection: /donations/{donationId} (Immutable User Donation Receipts)
+    // =========================================================================
+    match /donations/{donationId} {
+      allow get: if isVerifiedSignedIn() && isValidId(donationId) && (
+        existing().userId == request.auth.uid ||
         hasAdminPerm('manage_users') ||
         hasAdminPerm('view_overview')
       );
       allow list: if isVerifiedSignedIn() && (
-        existing().uid == request.auth.uid ||
+        existing().userId == request.auth.uid ||
         hasAdminPerm('manage_users') ||
         hasAdminPerm('view_overview')
       );
       allow create: if isVerifiedSignedIn() &&
         isNotDisposableEmail() &&
-        isValidId(paymentId) &&
-        isValidPaymentReceipt(incoming(), paymentId) &&
-        incoming().uid == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        (
-          exists(/databases/$(database)/documents/pricing_plans/$(incoming().planId)) ||
-          exists(/databases/$(database)/documents/pass_plans/$(incoming().planId))
-        );
+        isValidId(donationId) &&
+        isValidDonation(incoming(), donationId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if false;
     }

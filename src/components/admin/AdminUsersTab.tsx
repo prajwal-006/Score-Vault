@@ -9,6 +9,7 @@ import {
   Globe,
   Loader2,
   Lock,
+  Mail,
   MapPin,
   Phone,
   Search,
@@ -46,6 +47,7 @@ import {
   hasActivePass,
   type AdminAccessContext,
   type AdminHierarchyMember,
+  type DonationRecord,
   type OfficialAdminIdentity,
   type PassPlan,
   type PassPurchase,
@@ -68,7 +70,9 @@ interface AdminUsersTabProps {
   users: UserProfile[];
   plans: PassPlan[];
   passes: PassPurchase[];
+  payments?: import('../../types/platform').ScoreVaultPaymentRecord[];
   attempts: TestAttempt[];
+  donations?: DonationRecord[];
   hierarchyMembers?: AdminHierarchyMember[];
   siteSettings?: SiteSettings;
   adminAccess: AdminAccessContext;
@@ -102,11 +106,30 @@ function toIsoDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+function formatDateTimeFull(ts?: { toDate?: () => Date } | null): string {
+  if (!ts || typeof ts.toDate !== 'function') return 'Recorded';
+  try {
+    return ts.toDate().toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+    });
+  } catch {
+    return 'Recorded';
+  }
+}
+
 export function AdminUsersTab({
   users,
   plans,
   passes,
+  payments = [],
   attempts,
+  donations = [],
   hierarchyMembers = [],
   siteSettings,
   adminAccess,
@@ -1015,6 +1038,43 @@ export function AdminUsersTab({
               const daysLeft = getDaysRemaining(u);
               const userAttempts = attempts.filter((a) => a.userId === u.uid);
               const userPasses = passes.filter((p) => p.userId === u.uid);
+              const normalizedEmail = (u.email || '').trim().toLowerCase();
+              const userFuelFromLedger = payments
+                .filter(
+                  (p) =>
+                    p.paymentType === 'vault_fuel' &&
+                    (p.uid === u.uid ||
+                      (normalizedEmail && (p.userEmail || '').trim().toLowerCase() === normalizedEmail))
+                )
+                .map((p) => ({
+                  id: p.id,
+                  amountInr: Number(p.amountINR) || 0,
+                  createdAt: p.createdAt,
+                  provider: p.provider || 'razorpay',
+                  label: p.tierLabel || p.title,
+                  emailSent: false,
+                  message: '',
+                }));
+              const userLegacyFuel = donations
+                .filter(
+                  (d) =>
+                    d.userId === u.uid ||
+                    (normalizedEmail && (d.donorEmail || '').trim().toLowerCase() === normalizedEmail)
+                )
+                .map((d) => ({
+                  id: d.id,
+                  amountInr: Number(d.amountInr) || 0,
+                  createdAt: d.createdAt,
+                  provider: d.provider || 'razorpay',
+                  label: 'Vault Fuel',
+                  emailSent: Boolean(d.emailSent),
+                  message: d.message || '',
+                }));
+              const userFuelEntries = [...userFuelFromLedger, ...userLegacyFuel];
+              const userFuelTotal = userFuelEntries.reduce(
+                (sum, d) => sum + (Number(d.amountInr) || 0),
+                0
+              );
               const isExpanded = expandedUid === u.uid;
               const effectiveHandle = getEffectiveUsername(u);
               const officialIdentity = resolveTargetOfficialIdentity(u);
@@ -1067,7 +1127,12 @@ export function AdminUsersTab({
               return (
                 <div key={u.uid} className="p-4 sm:p-5">
                   <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-                    <div className="flex items-center gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedUid(isExpanded ? null : u.uid)}
+                      title="Click to inspect attempts, passes, location, and Vault Fuel history"
+                      className="flex items-center gap-3 min-w-0 text-left group cursor-pointer"
+                    >
                       {officialIdentity && officialTheme ? (
                         <span
                           className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${officialTheme.avatarBoxClass}`}
@@ -1088,7 +1153,7 @@ export function AdminUsersTab({
                       )}
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-semibold text-slate-900 truncate">
+                          <p className="text-sm font-semibold text-slate-900 group-hover:text-[#1D4ED8] transition-colors truncate">
                             {u.displayName}
                           </p>
                           {effectiveHandle ? (
@@ -1118,6 +1183,11 @@ export function AdminUsersTab({
                               unclaimed
                             </span>
                           )}
+                          {userFuelTotal > 0 && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#4A7C59]/10 border border-[#4A7C59]/30 text-[#2E553A] font-mono text-[10px] font-bold shrink-0">
+                              ⚡ ₹{userFuelTotal.toLocaleString('en-IN')} Vault Fuel
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs text-slate-500 truncate mt-0.5">
                           {u.email}
@@ -1140,7 +1210,7 @@ export function AdminUsersTab({
                           )}
                         </p>
                       </div>
-                    </div>
+                    </button>
 
                     <div className="flex flex-wrap items-center gap-2.5">
                       <div className="text-xs mr-1">
@@ -1366,6 +1436,66 @@ export function AdminUsersTab({
                             </ul>
                           )}
                         </div>
+                      </div>
+
+                      {/* Vault Fuel & Patron Support History with Exact Date & Timestamp */}
+                      <div className="bg-[#F4FAF6] border border-[#4A7C59]/25 rounded-lg p-3.5 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="font-semibold text-slate-900 inline-flex items-center gap-1.5">
+                            <span>⚡</span>
+                            Vault Fuel History ({userFuelEntries.length})
+                          </p>
+                          <span className="font-mono font-bold text-[#2E553A] tabular-nums">
+                            Total: ₹{userFuelTotal.toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        {userFuelEntries.length === 0 ? (
+                          <p className="text-slate-500">No Vault Fuel boosts recorded for this user yet.</p>
+                        ) : (
+                          <ul className="divide-y divide-[#4A7C59]/15">
+                            {userFuelEntries.map((d) => (
+                              <li
+                                key={d.id}
+                                className="py-2 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-mono font-extrabold text-slate-900 tabular-nums">
+                                      ₹{d.amountInr.toLocaleString('en-IN')}
+                                    </span>
+                                    <span className="text-[11px] font-semibold text-[#2E553A]">
+                                      {d.label}
+                                    </span>
+                                    <span className="font-mono text-[11px] text-slate-600">
+                                      {formatDateTimeFull(
+                                        typeof d.createdAt === 'number'
+                                          ? { toDate: () => new Date(d.createdAt as number) }
+                                          : d.createdAt
+                                      )}
+                                    </span>
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px] font-semibold">
+                                      {d.provider === 'razorpay' ? 'Razorpay' : 'Test'}
+                                    </span>
+                                    {d.emailSent && (
+                                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
+                                        <Mail className="w-3 h-3" />
+                                        Email Sent
+                                      </span>
+                                    )}
+                                  </div>
+                                  {d.message && (
+                                    <p className="text-[11px] text-slate-600 italic truncate">
+                                      &ldquo;{d.message}&rdquo;
+                                    </p>
+                                  )}
+                                </div>
+                                <span className="font-mono text-[10px] text-slate-500 shrink-0">
+                                  ID: {d.id}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                       </div>
                     </div>
                   )}

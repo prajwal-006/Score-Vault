@@ -1,8 +1,8 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { AlertTriangle, CheckCircle2, Loader2, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Loader2, MessageSquare, XCircle, Zap } from 'lucide-react';
 import type { AdminTabId } from './components/AdminControlPanel';
-import { DonateModal } from './components/DonateModal';
+import { FuelVaultModal } from './components/FuelVaultModal';
 import { EdTechSidebar } from './components/EdTechSidebar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import type { ExamSubmissionPayload } from './components/ExamRunner';
@@ -11,6 +11,7 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { BreathingVaultLoader, RouteProgressBar } from './components/MotionPrimitives';
 import { Navbar } from './components/Navbar';
 import { QuickSubExamSearch } from './components/QuickSubExamSearch';
+import { SiteFeedbackModal } from './components/SiteFeedbackModal';
 import type { ExplorerScreenView } from './components/UpscExplorerFlow';
 import { DEFAULT_SITE_SETTINGS } from './data/seedPlatform';
 import { usePWAInstall } from './hooks/usePWAInstall';
@@ -28,6 +29,29 @@ import {
   subscribeToPricingPlans,
   subscribeToUserActivePasses,
 } from './lib/pricingService';
+import {
+  subscribeToIncomingFriendRequests,
+  subscribeToMyFriendships,
+  subscribeToOutgoingFriendRequests,
+} from './lib/friendsService';
+import {
+  launchScoreVaultCheckout,
+  subscribeToAllPaymentsAdmin,
+  subscribeToPatronPerks,
+  subscribeToUnlockedItems,
+  subscribeToVaultPatrons,
+} from './utils/razorpayEngine';
+import {
+  isSubscriptionEntitled,
+  SUBSCRIPTION_PLANS,
+} from './data/subscriptionPlans';
+import {
+  launchSubscriptionCheckout,
+  subscribeToAllSubscriptionsAdmin,
+  subscribeToBillingPlans,
+  subscribeToUserPayments,
+  subscribeToUserSubscriptions,
+} from './lib/billingService';
 import {
   cleanupExpiredNotificationsViaApi,
   getNotificationsLastReadMs,
@@ -57,6 +81,7 @@ import {
   subscribeToAdminHierarchyTree,
   subscribeToAllAttemptsAdmin,
   subscribeToAllCommentsAdmin,
+  subscribeToAllDonationsAdmin,
   subscribeToAllPassesAdmin,
   subscribeToAllReferralsAdmin,
   subscribeToAllUsersAdmin,
@@ -121,28 +146,37 @@ import {
   type BannerCtaAction,
   type BroadcastBanner,
   type CouponCode,
+  type DonationRecord,
   type Exam,
   type ExamCategory,
   type ExamHallStyle,
   type ExamMode,
+  type FriendRequestRecord,
+  type FriendshipRecord,
   type GradedResult,
   type HubButtonConfig,
   type LegalSectionId,
   type MockTest,
   type PassPlan,
   type PassPurchase,
+  type PatronPerksRecord,
   type PricingPlan,
   type PushNotificationRecord,
   type ReferralRecord,
   type SanitizedQuestion,
   type ScheduledTestEvent,
+  type ScoreVaultPaymentRecord,
   type SiteSettings,
   type Subject,
+  type SubscriptionPlanConfig,
   type TestAttempt,
   type TestComment,
   type TestQuestion,
+  type UnlockedItemRecord,
   type UpscTreeNode,
   type UserProfile,
+  type UserSubscriptionRecord,
+  type VaultPatronEntry,
 } from './types/platform';
 
 const SettingsPage = lazyWithRetry(() => import('./components/SettingsPage'));
@@ -224,6 +258,12 @@ const LocationConsentModal = lazyWithRetry(() =>
 );
 const PWAInstallBanner = lazyWithRetry(() =>
   import('./components/PWAInstallBanner').then((m) => ({ default: m.PWAInstallBanner }))
+);
+const FocusStudyVaultPage = lazyWithRetry(() =>
+  import('./components/FocusStudyVaultPage').then((m) => ({ default: m.FocusStudyVaultPage }))
+);
+const RivalsFriendsPage = lazyWithRetry(() =>
+  import('./components/RivalsFriendsPage').then((m) => ({ default: m.RivalsFriendsPage }))
 );
 
 const FALLBACK_DAILY_SPRINT_QUESTIONS: TestQuestion[] = [
@@ -350,7 +390,7 @@ function getInitialActiveRecallState(pathname: string): {
 
 function parsePathToRoute(pathname: string): AppRoute {
   const clean = pathname.replace(/\/+$/, '') || '/';
-  if (clean === '/admin') return { view: 'admin' };
+  if (clean === '/admin' || clean === '/admin/payments') return { view: 'admin' };
   if (clean === '/progress') return { view: 'progress' };
   if (clean === '/active-recall' || clean.startsWith('/active-recall/')) return { view: 'home' };
   if (clean === '/faq') return { view: 'faq' };
@@ -360,6 +400,14 @@ function parsePathToRoute(pathname: string): AppRoute {
   if (clean === '/history') return { view: 'history' };
   if (clean === '/refer') return { view: 'refer' };
   if (clean === '/planner') return { view: 'planner' };
+  if (clean === '/focus') {
+    const roomCode =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('room')?.trim().toUpperCase() || undefined
+        : undefined;
+    return { view: 'focus', roomCode };
+  }
+  if (clean === '/rivals') return { view: 'rivals' };
   if (clean === '/notifications') return { view: 'notifications' };
   if (clean === '/profile') return { view: 'profile' };
   if (clean === '/settings') return { view: 'settings' };
@@ -408,6 +456,10 @@ function routeToPath(route: AppRoute): string | null {
       return '/refer';
     case 'planner':
       return '/planner';
+    case 'focus':
+      return route.roomCode ? `/focus?room=${encodeURIComponent(route.roomCode)}` : '/focus';
+    case 'rivals':
+      return '/rivals';
     case 'notifications':
       return '/notifications';
     case 'profile':
@@ -448,7 +500,8 @@ export default function App() {
     }
   });
 
-  const [donateModalOpen, setDonateModalOpen] = useState(false);
+  const [fuelVaultModalOpen, setFuelVaultModalOpen] = useState(false);
+  const [siteFeedbackOpen, setSiteFeedbackOpen] = useState(false);
 
   useEffect(() => {
     applyThemeToDocument(userPrefs.theme);
@@ -535,6 +588,15 @@ export default function App() {
   const [allAttempts, setAllAttempts] = useState<TestAttempt[]>([]);
   const [allReferrals, setAllReferrals] = useState<ReferralRecord[]>([]);
   const [allComments, setAllComments] = useState<TestComment[]>([]);
+  const [allDonations, setAllDonations] = useState<DonationRecord[]>([]);
+  const [allPayments, setAllPayments] = useState<ScoreVaultPaymentRecord[]>([]);
+  const [unlockedItems, setUnlockedItems] = useState<UnlockedItemRecord[]>([]);
+  const [patronPerks, setPatronPerks] = useState<PatronPerksRecord | null>(null);
+  const [vaultPatrons, setVaultPatrons] = useState<VaultPatronEntry[]>([]);
+  const [singleUnlockBusy, setSingleUnlockBusy] = useState(false);
+  const [incomingFriendRequests, setIncomingFriendRequests] = useState<FriendRequestRecord[]>([]);
+  const [outgoingFriendRequests, setOutgoingFriendRequests] = useState<FriendRequestRecord[]>([]);
+  const [friendships, setFriendships] = useState<FriendshipRecord[]>([]);
   const [hierarchyMembers, setHierarchyMembers] = useState<AdminHierarchyMember[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [seeding, setSeeding] = useState(false);
@@ -564,8 +626,24 @@ export default function App() {
   const [notifLastReadMs, setNotifLastReadMs] = useState<number>(() =>
     getNotificationsLastReadMs()
   );
+  const [allSubscriptions, setAllSubscriptions] = useState<UserSubscriptionRecord[]>([]);
+  const [userSubscriptions, setUserSubscriptions] = useState<UserSubscriptionRecord[]>([]);
+  const [userPayments, setUserPayments] = useState<ScoreVaultPaymentRecord[]>([]);
+  const [subscriptionPlans, setSubscriptionPlans] =
+    useState<SubscriptionPlanConfig[]>(SUBSCRIPTION_PLANS);
+  const [subscriptionBusyPlanId, setSubscriptionBusyPlanId] = useState<string | null>(null);
+  const [authPromptReason, setAuthPromptReason] = useState<string | null>(null);
+  const pendingTestActionRef = useRef<
+    { type: 'legacy'; test: MockTest } | { type: 'upsc'; node: UpscTreeNode } | null
+  >(null);
+
   const wasSignedInRef = useRef(false);
-  const [adminInitialTab, setAdminInitialTab] = useState<AdminTabId | undefined>(undefined);
+  const [adminInitialTab, setAdminInitialTab] = useState<AdminTabId | undefined>(() =>
+    typeof window !== 'undefined' &&
+    window.location.pathname.replace(/\/+$/, '') === '/admin/payments'
+      ? 'payments_ledger'
+      : undefined
+  );
   const [permissionsModalOpen, setPermissionsModalOpen] = useState(false);
   const [preTestTarget, setPreTestTarget] = useState<MockTest | null>(null);
   const [activeSessionId, setActiveSessionId] = useState<string>('');
@@ -595,7 +673,7 @@ export default function App() {
 
   // Unified Email & Password + Google Auth & Profile Modal
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authModalMode, setAuthModalMode] = useState<'login' | 'register' | 'complete_profile'>('register');
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'register' | 'complete_profile'>('login');
   const [profilePromptDismissed, setProfilePromptDismissed] = useState(false);
 
   // Global notice banner / toast
@@ -905,14 +983,6 @@ export default function App() {
         return;
       }
 
-      const isVerifiedAuth = Boolean(nextUser.emailVerified || nextUser.phoneNumber);
-      if (!isVerifiedAuth) {
-        setUser(null);
-        setProfile(null);
-        setAuthLoading(false);
-        return;
-      }
-
       wasSignedInRef.current = true;
       setUser(nextUser);
 
@@ -1059,9 +1129,11 @@ export default function App() {
     if (!needPassPlans) return;
     const unsubLegacy = subscribeToPassPlans(canSeeInactivePlans, setPassPlans);
     const unsubDynamic = subscribeToPricingPlans(canSeeInactivePlans, setPricingPlans);
+    const unsubBillingPlans = subscribeToBillingPlans(setSubscriptionPlans);
     return () => {
       unsubLegacy();
       unsubDynamic();
+      unsubBillingPlans();
     };
   }, [needPassPlans, canSeeInactivePlans]);
 
@@ -1108,6 +1180,13 @@ export default function App() {
       setUserAttempts([]);
       setUserPasses([]);
       setDirectActivePasses([]);
+      setUserSubscriptions([]);
+      setUserPayments([]);
+      setUnlockedItems([]);
+      setPatronPerks(null);
+      setIncomingFriendRequests([]);
+      setOutgoingFriendRequests([]);
+      setFriendships([]);
       setReferralSummary({ referredFriends: [], claimedByMe: null, totalEarnedInr: 0 });
       return;
     }
@@ -1118,16 +1197,47 @@ export default function App() {
     const unsubAttempts = subscribeToUserAttempts(user.uid, setUserAttempts);
     const unsubPasses = subscribeToUserPasses(user.uid, setUserPasses);
     const unsubActivePasses = subscribeToUserActivePasses(user.uid, setDirectActivePasses);
+    const unsubUserSubs = subscribeToUserSubscriptions(user.uid, setUserSubscriptions);
+    const unsubUserPayments = subscribeToUserPayments(user.uid, setUserPayments);
+    const unsubUnlocked = subscribeToUnlockedItems(user.uid, setUnlockedItems);
+    const unsubPatronPerks = subscribeToPatronPerks(user.uid, setPatronPerks);
     const unsubReferrals = subscribeToUserReferrals(user.uid, setReferralSummary);
+    const unsubIncomingReq = subscribeToIncomingFriendRequests(
+      user.uid,
+      setIncomingFriendRequests
+    );
+    const unsubOutgoingReq = subscribeToOutgoingFriendRequests(
+      user.uid,
+      setOutgoingFriendRequests
+    );
+    const unsubFriendships = subscribeToMyFriendships(user.uid, setFriendships);
 
     return () => {
       unsubProfile();
       unsubAttempts();
       unsubPasses();
       unsubActivePasses();
+      unsubUserSubs();
+      unsubUserPayments();
+      unsubUnlocked();
+      unsubPatronPerks();
       unsubReferrals();
+      unsubIncomingReq();
+      unsubOutgoingReq();
+      unsubFriendships();
     };
   }, [user]);
+
+  const unlockedItemIdSet = useMemo(
+    () => new Set(unlockedItems.map((item) => item.itemId)),
+    [unlockedItems]
+  );
+
+  // Public Wall of Vault Guardians (loaded when Fuel the Vault modal opens)
+  useEffect(() => {
+    if (!fuelVaultModalOpen) return;
+    return subscribeToVaultPatrons(setVaultPatrons);
+  }, [fuelVaultModalOpen]);
 
   const effectivePricingPlans = useMemo<PricingPlan[]>(
     () =>
@@ -1179,15 +1289,24 @@ export default function App() {
       setAllUsers([]);
       setAllPasses([]);
       setAllAttempts([]);
+      setAllDonations([]);
+      setAllPayments([]);
+      setAllSubscriptions([]);
       return;
     }
     const unsubUsers = subscribeToAllUsersAdmin(setAllUsers);
     const unsubPasses = subscribeToAllPassesAdmin(setAllPasses);
     const unsubAttempts = subscribeToAllAttemptsAdmin(setAllAttempts);
+    const unsubDonations = subscribeToAllDonationsAdmin(setAllDonations);
+    const unsubPayments = subscribeToAllPaymentsAdmin(setAllPayments);
+    const unsubSubscriptions = subscribeToAllSubscriptionsAdmin(setAllSubscriptions);
     return () => {
       unsubUsers();
       unsubPasses();
       unsubAttempts();
+      unsubDonations();
+      unsubPayments();
+      unsubSubscriptions();
     };
   }, [inAdminView, canReadAdminUsers]);
 
@@ -1372,69 +1491,136 @@ export default function App() {
     [user, showNotice, openAuthModal]
   );
 
-  // Access-gated Test Launch (enforces dynamic union passes + legacy category pass + free preview)
+  // Razorpay Subscription AutoPay Checkout Launcher
+  const handleStartSubscriptionCheckout = useCallback(
+    async (plan: SubscriptionPlanConfig) => {
+      if (!user) {
+        setAuthPromptReason(`Sign in to activate ${plan.name}`);
+        openAuthModal('login');
+        return;
+      }
+      setSubscriptionBusyPlanId(plan.id);
+      try {
+        await launchSubscriptionCheckout({
+          plan,
+          profile,
+          onRequireAuth: () => {
+            setSubscriptionBusyPlanId(null);
+            setAuthPromptReason(`Sign in to activate ${plan.name}`);
+            openAuthModal('login');
+          },
+          onDismiss: () => {
+            setSubscriptionBusyPlanId(null);
+          },
+          onFailure: (reason) => {
+            setSubscriptionBusyPlanId(null);
+            showNotice(reason, 'error');
+          },
+          onSuccess: (result) => {
+            setSubscriptionBusyPlanId(null);
+            setUnlockTarget(null);
+            setJustUnlockedPlanId(plan.id);
+            setJustUnlockedAt(Date.now());
+            window.setTimeout(() => {
+              setJustUnlockedPlanId((cur) => (cur === plan.id ? null : cur));
+            }, 4800);
+            showNotice(
+              `${result.planName} activated! All test series & Active Recall sheets are now unlocked.`
+            );
+          },
+        });
+      } catch (err) {
+        setSubscriptionBusyPlanId(null);
+        showNotice(
+          err instanceof Error ? err.message : 'Unable to start Razorpay subscription.',
+          'error'
+        );
+      }
+    },
+    [user, profile, openAuthModal, showNotice]
+  );
+
+  // Access-gated Test Launch:
+  // Step 1 -> Require login on ANY test click when signed out (and resume automatically after login)
+  // Step 2 -> After login, if unpurchased, open the unique 2-Step Course Activation & Purchase Gate
   const handleRequestStartTest = useCallback(
     (test: MockTest) => {
+      if (!user) {
+        pendingTestActionRef.current = { type: 'legacy', test };
+        setAuthPromptReason(`Sign in to activate & start "${test.title}"`);
+        openAuthModal('login');
+        return;
+      }
+
       const testExam = exams.find((e) => e.id === test.examId);
       const testCategory = resolveExamCategory(testExam, exams);
       const descriptor: TestAccessDescriptor = {
+        id: test.id,
         examId: test.examId,
         category: normalizeCategoryTag(test.category || testCategory),
-        isFreeSample: test.isFreeSample,
+        isFreeSample: false,
+        isFree: false,
         title: test.title,
+        singlePriceINR: test.singlePriceINR,
       };
-      const fullAccess =
-        test.isFreeSample ||
+      const hasPurchasedAccess =
         Boolean(test.isDailyDose) ||
         isAdmin ||
-        hasTestAccess(unionActivePasses, descriptor) ||
-        hasPassAccessForExam(profile, userPasses, testExam, exams);
-      const previewCount = !fullAccess
-        ? Math.max(0, Math.floor(test.freePreviewCount ?? 0))
-        : 0;
-      if (!fullAccess && previewCount === 0) {
-        if (!user) {
-          showNotice(
-            `Register or login to enroll in ${EXAM_CATEGORY_LABELS[testCategory]} and unlock this test.`,
-            'error'
-          );
-          openAuthModal('register');
-          return;
-        }
+        hasTestAccess(unionActivePasses, descriptor, Date.now(), unlockedItemIdSet, userSubscriptions) ||
+        hasPassAccessForExam(profile, userPasses, testExam, exams) ||
+        userSubscriptions.some((s) => isSubscriptionEntitled(s));
+
+      if (!hasPurchasedAccess) {
         setUnlockTarget(descriptor);
         return;
       }
       setPreTestTarget(test);
     },
-    [exams, isAdmin, profile, userPasses, unionActivePasses, user, showNotice, openAuthModal]
+    [
+      exams,
+      isAdmin,
+      profile,
+      userPasses,
+      unionActivePasses,
+      unlockedItemIdSet,
+      userSubscriptions,
+      user,
+      openAuthModal,
+    ]
   );
 
-  // Direct launch handler for Level-4 UPSC Tree tests
+  // Direct launch handler for Level-4 UPSC / Test Series Tree tests
   const handleStartUpscTest = useCallback(
     (testNode: UpscTreeNode) => {
+      if (!user) {
+        pendingTestActionRef.current = { type: 'upsc', node: testNode };
+        setAuthPromptReason(`Sign in to activate & start "${testNode.title}"`);
+        openAuthModal('login');
+        return;
+      }
+
       const parentCat = upscNodes.find((n) => n.id === testNode.parentId);
       const rootExamId = parentCat?.parentId || testNode.parentId;
       const rootExamNode = upscNodes.find((n) => n.id === rootExamId);
       const descriptor: TestAccessDescriptor = {
+        id: testNode.id,
         examId: rootExamId,
         category: normalizeCategoryTag(rootExamNode?.title || parentCat?.title || testNode.title),
-        isFree: testNode.isFree !== false,
+        isFree: false,
+        isFreeSample: false,
         title: testNode.title,
+        singlePriceINR: testNode.singlePriceINR,
       };
-      const hasPass =
-        testNode.isFree !== false ||
+      const hasPurchasedAccess =
         isAdmin ||
-        hasTestAccess(unionActivePasses, descriptor) ||
+        hasTestAccess(unionActivePasses, descriptor, Date.now(), unlockedItemIdSet, userSubscriptions) ||
         hasActivePass(profile) ||
         userPasses.some(
           (p) => p.status === 'active' && p.validUntil && p.validUntil.toMillis() > Date.now()
-        );
-      if (!hasPass) {
-        if (!user) {
-          showNotice('Sign in to unlock this exam test.', 'error');
-          openAuthModal('login');
-          return;
-        }
+        ) ||
+        userSubscriptions.some((s) => isSubscriptionEntitled(s));
+
+      if (!hasPurchasedAccess) {
         setUnlockTarget(descriptor);
         return;
       }
@@ -1443,13 +1629,92 @@ export default function App() {
         bundle.mockTest.testStage === 'mains_qcab' &&
         (bundle.mockTest.mainsPrompts?.length ?? 0) > 0;
       if (!isMains && bundle.questions.length === 0) {
-        showNotice('This UPSC test has no questions published yet.', 'error');
+        showNotice('This test has no questions published yet.', 'error');
         return;
       }
       setActiveUpscBundle(bundle);
       setPreTestTarget(bundle.mockTest);
     },
-    [isAdmin, profile, userPasses, unionActivePasses, user, upscNodes, showNotice, openAuthModal]
+    [
+      isAdmin,
+      profile,
+      userPasses,
+      unionActivePasses,
+      unlockedItemIdSet,
+      userSubscriptions,
+      user,
+      upscNodes,
+      showNotice,
+      openAuthModal,
+    ]
+  );
+
+  // Single Mock Test / PYQ Pack Unlock via Unified Razorpay Checkout Engine
+  const handleUnlockSingleTest = useCallback(
+    async (descriptor: TestAccessDescriptor) => {
+      if (!descriptor.id || !descriptor.singlePriceINR || descriptor.singlePriceINR <= 0) {
+        return;
+      }
+      if (!user) {
+        setUnlockTarget(null);
+        openAuthModal('login');
+        return;
+      }
+      setSingleUnlockBusy(true);
+      try {
+        await launchScoreVaultCheckout({
+          paymentType: 'single_unlock',
+          itemId: descriptor.id,
+          title: descriptor.title || 'Single Mock Test Unlock',
+          description: `Instant single-test unlock: ${descriptor.title || 'ScoreVault Mock Test'}`,
+          amountINR: descriptor.singlePriceINR,
+          profile,
+          metadata: {
+            examId: descriptor.examId || '',
+            category: descriptor.category || '',
+          },
+          onRequireAuth: () => {
+            setSingleUnlockBusy(false);
+            setUnlockTarget(null);
+            openAuthModal('login');
+          },
+          onDismiss: () => {
+            setSingleUnlockBusy(false);
+          },
+          onFailure: (reason) => {
+            setSingleUnlockBusy(false);
+            showNotice(reason, 'error');
+          },
+          onSuccess: () => {
+            setSingleUnlockBusy(false);
+            setUnlockTarget(null);
+            setJustUnlockedAt(Date.now());
+            showNotice(`"${descriptor.title || 'Test'}" unlocked! Launching your exam hall.`);
+            // Immediately launch the unlocked test
+            const upscNode = upscNodes.find(
+              (n) => n.id === descriptor.id && n.nodeType === 'test'
+            );
+            if (upscNode) {
+              const bundle = adaptUpscTestNodeToMockTest(upscNode, upscNodes);
+              setActiveUpscBundle(bundle);
+              setPreTestTarget(bundle.mockTest);
+              return;
+            }
+            const legacy = tests.find((t) => t.id === descriptor.id);
+            if (legacy) {
+              setPreTestTarget(legacy);
+            }
+          },
+        });
+      } catch (err) {
+        setSingleUnlockBusy(false);
+        showNotice(
+          err instanceof Error ? err.message : 'Unable to start Razorpay checkout.',
+          'error'
+        );
+      }
+    },
+    [user, profile, upscNodes, tests, openAuthModal, showNotice]
   );
 
   // Begin Test after choosing Timed vs Practice Mode, Paper Hall Style & Official Exam Language
@@ -1974,9 +2239,17 @@ export default function App() {
 
   useEffect(() => {
     const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    const onRequireAuth = () => {
+      showNotice('Sign in to complete checkout on ScoreVault.', 'error');
+      openAuthModal('login');
+    };
     window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
-    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
-  }, []);
+    window.addEventListener('scorevault:require-auth', onRequireAuth);
+    return () => {
+      window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+      window.removeEventListener('scorevault:require-auth', onRequireAuth);
+    };
+  }, [openAuthModal, showNotice]);
 
   return (
     <ErrorBoundary>
@@ -2017,6 +2290,8 @@ export default function App() {
             }}
             effectiveTheme={effectiveTheme}
             onToggleTheme={handleToggleTheme}
+            patronPerks={patronPerks}
+            onOpenFuelVault={() => setFuelVaultModalOpen(true)}
           />
         )}
 
@@ -2076,7 +2351,7 @@ export default function App() {
               onSignIn={() => void handleSignIn()}
               onLaunchDailyQuiz={handleLaunchDailySprint}
               onOpenPermissions={() => setPermissionsModalOpen(true)}
-              onOpenDonate={() => setDonateModalOpen(true)}
+              onOpenFuelVault={() => setFuelVaultModalOpen(true)}
             />
           )}
 
@@ -2129,6 +2404,7 @@ export default function App() {
                   userAttempts={userAttempts}
                   userPasses={userPasses}
                   activeUserPasses={unionActivePasses}
+                  unlockedItemIds={unlockedItemIdSet}
                   justUnlockedAt={justUnlockedAt}
                   resumeTarget={resumeTarget}
                   loading={!upscLoaded}
@@ -2204,6 +2480,7 @@ export default function App() {
                     userAttempts={userAttempts}
                     userPasses={userPasses}
                     activeUserPasses={unionActivePasses}
+                    unlockedItemIds={unlockedItemIdSet}
                     justUnlockedAt={justUnlockedAt}
                     attemptCountsByTest={attemptCountsByTest}
                     user={user}
@@ -2384,6 +2661,8 @@ export default function App() {
                   siteSettings={siteSettings}
                   plans={passPlans}
                   pricingPlans={effectivePricingPlans}
+                  subscriptionPlans={subscriptionPlans}
+                  userSubscriptions={userSubscriptions}
                   exams={exams}
                   upscNodes={upscNodes}
                   profile={profile}
@@ -2391,8 +2670,11 @@ export default function App() {
                   activeUserPasses={unionActivePasses}
                   walletBalanceInr={walletBalanceInr}
                   justUnlockedPlanId={justUnlockedPlanId}
+                  subscriptionBusyPlanId={subscriptionBusyPlanId}
                   onSelectPlan={openCheckoutForPlanId}
+                  onSelectSubscriptionPlan={(plan) => void handleStartSubscriptionCheckout(plan)}
                   onOpenPurchasedCourses={() => navigate({ view: 'purchased_courses' })}
+                  onOpenManageSubscription={() => navigate({ view: 'profile' })}
                   onOpenRefer={() => navigate({ view: 'refer' })}
                 />
               )}
@@ -2489,6 +2771,45 @@ export default function App() {
                 />
               )}
 
+              {route.view === 'focus' && (
+                <FocusStudyVaultPage
+                  user={user}
+                  profile={profile}
+                  patronPerks={patronPerks}
+                  initialRoomCode={route.roomCode}
+                  upscNodes={upscNodes}
+                  onBack={() => navigate({ view: 'home' })}
+                  onOpenAuth={() => openAuthModal('login')}
+                  onOpenRivals={() => navigate({ view: 'rivals' })}
+                  onOpenFuelVault={() => setFuelVaultModalOpen(true)}
+                  onStartQuickRecall={(subject, questions) => {
+                    setRoute({
+                      view: 'blitz',
+                      testId: `focus_recall_${subject.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+                      customTitle: `${subject} · 5-Question Quick Recall`,
+                      customQuestions: questions,
+                    });
+                  }}
+                />
+              )}
+
+              {route.view === 'rivals' && (
+                <RivalsFriendsPage
+                  user={user}
+                  profile={profile}
+                  patronPerks={patronPerks}
+                  attempts={userAttempts}
+                  incomingRequests={incomingFriendRequests}
+                  outgoingRequests={outgoingFriendRequests}
+                  friendships={friendships}
+                  initialQuery={route.query}
+                  onBack={() => navigate({ view: 'home' })}
+                  onOpenAuth={() => openAuthModal('login')}
+                  onOpenFocusVault={() => navigate({ view: 'focus' })}
+                  onOpenRequestsTab={() => navigate({ view: 'notifications' })}
+                />
+              )}
+
               {route.view === 'notifications' && (
                 <NotificationsPage
                   userId={user?.uid}
@@ -2505,11 +2826,15 @@ export default function App() {
                   profile={profile}
                   siteSettings={siteSettings}
                   userAttempts={userAttempts}
+                  userSubscriptions={userSubscriptions}
+                  userPayments={userPayments}
                   walletBalanceInr={walletBalanceInr}
+                  patronPerks={patronPerks}
                   isAdmin={isAdmin}
                   adminAccess={adminAccess}
                   onNavigate={navigate}
                   onOpenPermissions={() => setPermissionsModalOpen(true)}
+                  onOpenFuelVault={() => setFuelVaultModalOpen(true)}
                   onSignIn={() => void handleSignIn()}
                   onSignOut={() => void handleSignOut()}
                   onNotify={showNotice}
@@ -2566,6 +2891,9 @@ export default function App() {
                   users={allUsers}
                   passes={allPasses}
                   attempts={allAttempts}
+                  donations={allDonations}
+                  payments={allPayments}
+                  subscriptions={allSubscriptions}
                   seeding={seeding}
                   onExitAdmin={() => navigate({ view: 'home' })}
                   onSeedDemoData={() => void handleSeedDemoData()}
@@ -2637,6 +2965,24 @@ export default function App() {
                       className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
                     >
                       Disclaimer
+                    </button>
+                    {user && (
+                      <button
+                        type="button"
+                        onClick={() => setFuelVaultModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#4A7C59] text-white font-bold hover:bg-[#3B6447] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Zap className="w-3.5 h-3.5" />
+                        Fuel the Vault
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSiteFeedbackOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] font-bold hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      Leave Feedback
                     </button>
                   </nav>
                 </div>
@@ -2720,7 +3066,7 @@ export default function App() {
           </Suspense>
         )}
 
-        {/* Unified Phone OTP + Google Registration & Login Modal — lazy mounted only when open */}
+        {/* Unified Email & Password + Google Auth & Profile Modal — lazy mounted only when open */}
         {authModalOpen && (
           <Suspense fallback={null}>
             <AuthModal
@@ -2728,20 +3074,72 @@ export default function App() {
               initialMode={authModalMode}
               siteTitle={siteSettings.siteTitle || 'Score Vault'}
               siteSettings={siteSettings}
+              promptReason={authPromptReason}
               pendingProfileUser={user}
               pendingProfile={profile}
               onClose={() => {
                 if (authModalMode === 'complete_profile') {
                   setProfilePromptDismissed(true);
                 }
+                pendingTestActionRef.current = null;
+                setAuthPromptReason(null);
                 setAuthModalOpen(false);
               }}
               onAuthComplete={(authedUser, updatedProfile, msg) => {
                 setUser(authedUser);
                 setProfile(updatedProfile);
                 setAuthModalOpen(false);
+                setAuthPromptReason(null);
                 setProfilePromptDismissed(false);
                 if (msg) showNotice(msg);
+
+                const queued = pendingTestActionRef.current;
+                pendingTestActionRef.current = null;
+                if (queued) {
+                  window.setTimeout(() => {
+                    const hasProfileActive = hasActivePass(updatedProfile);
+                    if (queued.type === 'legacy') {
+                      const testExam = exams.find((e) => e.id === queued.test.examId);
+                      const testCategory = resolveExamCategory(testExam, exams);
+                      const descriptor: TestAccessDescriptor = {
+                        id: queued.test.id,
+                        examId: queued.test.examId,
+                        category: normalizeCategoryTag(queued.test.category || testCategory),
+                        isFree: false,
+                        isFreeSample: false,
+                        title: queued.test.title,
+                        singlePriceINR: queued.test.singlePriceINR,
+                      };
+                      if (hasProfileActive || queued.test.isDailyDose) {
+                        setPreTestTarget(queued.test);
+                      } else {
+                        setUnlockTarget(descriptor);
+                      }
+                    } else {
+                      const parentCat = upscNodes.find((n) => n.id === queued.node.parentId);
+                      const rootExamId = parentCat?.parentId || queued.node.parentId;
+                      const rootExamNode = upscNodes.find((n) => n.id === rootExamId);
+                      const descriptor: TestAccessDescriptor = {
+                        id: queued.node.id,
+                        examId: rootExamId,
+                        category: normalizeCategoryTag(
+                          rootExamNode?.title || parentCat?.title || queued.node.title
+                        ),
+                        isFree: false,
+                        isFreeSample: false,
+                        title: queued.node.title,
+                        singlePriceINR: queued.node.singlePriceINR,
+                      };
+                      if (hasProfileActive) {
+                        const bundle = adaptUpscTestNodeToMockTest(queued.node, upscNodes);
+                        setActiveUpscBundle(bundle);
+                        setPreTestTarget(bundle.mockTest);
+                      } else {
+                        setUnlockTarget(descriptor);
+                      }
+                    }
+                  }, 120);
+                }
               }}
             />
           </Suspense>
@@ -2765,15 +3163,20 @@ export default function App() {
           </Suspense>
         )}
 
-        {/* Contextual Locked Exam Unlock Modal — lazy mounted only when a locked test is clicked */}
+        {/* Unique 2-Step Course Activation & Purchase Gate — shown when an unpurchased student clicks a test */}
         {unlockTarget && (
           <Suspense fallback={null}>
             <UnlockExamModal
               open={Boolean(unlockTarget)}
               testDescriptor={unlockTarget}
               pricingPlans={effectivePricingPlans}
+              subscriptionPlans={subscriptionPlans}
               exams={exams}
               upscNodes={upscNodes}
+              singleUnlockBusy={singleUnlockBusy}
+              subscriptionBusyPlanId={subscriptionBusyPlanId}
+              onUnlockSingleTest={(desc) => void handleUnlockSingleTest(desc)}
+              onSelectSubscriptionPlan={(plan) => void handleStartSubscriptionCheckout(plan)}
               onClose={() => setUnlockTarget(null)}
               onSelectPlan={openCheckoutForPlanId}
               onBrowseStore={() => navigate({ view: 'passes' })}
@@ -2865,12 +3268,28 @@ export default function App() {
           </Suspense>
         )}
 
-        {/* Education Revolution Donation Modal */}
-        <DonateModal
-          isOpen={donateModalOpen}
+        {/* Gamified "Fuel the Vault" Patron Supporter Modal */}
+        <FuelVaultModal
+          isOpen={fuelVaultModalOpen}
+          profile={profile}
+          patronPerks={patronPerks}
+          vaultPatrons={vaultPatrons}
+          onClose={() => setFuelVaultModalOpen(false)}
+          onRequireAuth={() => {
+            setFuelVaultModalOpen(false);
+            openAuthModal('login');
+          }}
+          onSuccessToast={(msg) => showNotice(msg)}
+        />
+
+        {/* Website Feedback & Comments Modal */}
+        <SiteFeedbackModal
+          isOpen={siteFeedbackOpen}
+          user={user}
           profile={profile}
           siteTitle={siteSettings.siteTitle || 'Score Vault'}
-          onClose={() => setDonateModalOpen(false)}
+          onClose={() => setSiteFeedbackOpen(false)}
+          onSignIn={() => void handleSignIn()}
           onNotify={(msg, tone) => showNotice(msg, tone)}
         />
 

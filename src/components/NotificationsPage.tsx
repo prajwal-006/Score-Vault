@@ -8,13 +8,21 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Crown,
   Loader2,
   Search,
   Smartphone,
+  Sparkles,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
+import {
+  acceptConnectRequest,
+  rejectConnectRequest,
+  subscribeToIncomingFriendRequests,
+} from '../lib/friendsService';
+import { PatronTierBadge } from './PatronBadge';
 import {
   formatNotificationDateTime,
   getCurrentPushSubscriptionStatus,
@@ -25,6 +33,7 @@ import {
 } from '../lib/pushNotificationService';
 import {
   EXAM_CATEGORY_LABELS,
+  type FriendRequestRecord,
   type PushNotificationRecord,
 } from '../types/platform';
 import {
@@ -138,6 +147,17 @@ export function NotificationsPage({
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushFeedback, setPushFeedback] = useState<string | null>(null);
+  const [liveFriendRequests, setLiveFriendRequests] = useState<FriendRequestRecord[]>([]);
+  const [liveReqBusyId, setLiveReqBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!userId) {
+      setLiveFriendRequests([]);
+      return;
+    }
+    const unsub = subscribeToIncomingFriendRequests(userId, setLiveFriendRequests);
+    return () => unsub();
+  }, [userId]);
 
   // Study Partner Requests state persisted cleanly per user
   const reqStorageKey = `sv_partner_requests_v1_${userId || 'guest'}`;
@@ -215,9 +235,33 @@ export function NotificationsPage({
   );
 
   const pendingRequestCount = useMemo(
-    () => incomingRequests.filter((r) => r.status === 'pending').length,
-    [incomingRequests]
+    () =>
+      liveFriendRequests.length +
+      incomingRequests.filter((r) => r.status === 'pending').length,
+    [liveFriendRequests, incomingRequests]
   );
+
+  const handleAcceptLiveRequest = async (req: FriendRequestRecord) => {
+    setLiveReqBusyId(req.id);
+    try {
+      await acceptConnectRequest(req);
+    } catch {
+      // handled gracefully by snapshot listener
+    } finally {
+      setLiveReqBusyId(null);
+    }
+  };
+
+  const handleRejectLiveRequest = async (reqId: string) => {
+    setLiveReqBusyId(reqId);
+    try {
+      await rejectConnectRequest(reqId);
+    } catch {
+      // handled gracefully by snapshot listener
+    } finally {
+      setLiveReqBusyId(null);
+    }
+  };
 
   const filteredNotifications = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -597,6 +641,94 @@ export function NotificationsPage({
               </div>
 
               <div className="space-y-3">
+                {/* Live Firestore Rival Connect & Golden Challenge Frame Requests */}
+                {liveFriendRequests.map((req) => {
+                  const isGolden = Boolean(req.hasGoldenFrame);
+                  const isBusy = liveReqBusyId === req.id;
+                  return (
+                    <motion.div
+                      key={`live_${req.id}`}
+                      layout
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={TAB_SPRING}
+                      className={`rounded-2xl p-4 sm:p-5 overflow-hidden transition-all ${
+                        isGolden
+                          ? 'border-2 border-amber-400 bg-gradient-to-br from-amber-50/90 via-white to-yellow-50/70 dark:from-amber-500/15 dark:via-slate-900 dark:to-yellow-500/10 shadow-md shadow-amber-500/10'
+                          : 'border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="space-y-1.5 min-w-0">
+                          {isGolden && (
+                            <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-amber-800 dark:text-amber-300">
+                              <Crown className="w-3.5 h-3.5 text-amber-500" />
+                              <span>Golden Challenge Frame</span>
+                              <Sparkles className="w-3 h-3 text-amber-500" />
+                            </div>
+                          )}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-extrabold text-[#0F172A] dark:text-white">
+                              {req.fromDisplayName}
+                            </span>
+                            <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
+                              @{req.fromUsername}
+                            </span>
+                            {req.fromPatronTier && req.fromPatronTier !== 'none' && (
+                              <PatronTierBadge tierId={req.fromPatronTier} compact />
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {req.challengeNote ||
+                              'Sent a Connect & 1v1 Study Duel request. Accept to unlock mutual Focus Study Hours.'}
+                          </p>
+                          <div className="flex items-center gap-4 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                            <span>
+                              Duel Elo:{' '}
+                              <strong className="text-amber-700 dark:text-[#FACC15]">
+                                {req.fromRating || 1000}
+                              </strong>
+                            </span>
+                            <span>
+                              Tier:{' '}
+                              <strong className="text-slate-800 dark:text-slate-200">
+                                {req.fromTier || 'Bronze'}
+                              </strong>
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <motion.button
+                            type="button"
+                            disabled={isBusy}
+                            whileHover={TACTILE_HOVER}
+                            whileTap={TACTILE_TAP}
+                            onClick={() => void handleAcceptLiveRequest(req)}
+                            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-60 ${
+                              isGolden
+                                ? 'bg-amber-400 hover:bg-amber-500 text-[#0F172A]'
+                                : 'bg-[#4A7C59] hover:bg-[#3d674a] text-white'
+                            }`}
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Accept</span>
+                          </motion.button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleRejectLiveRequest(req.id)}
+                            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Decline</span>
+                          </button>
+                        </div>
+                      </div>
+                    </motion.div>
+                  );
+                })}
+
                 <AnimatePresence initial={false}>
                   {incomingRequests.map((req) => (
                     <motion.div

@@ -44,6 +44,7 @@ import {
   type ChatbotFaqItem,
   type CouponCode,
   type CouponDiscountType,
+  type DonationRecord,
   type Exam,
   type ExamCategory,
   type ExamMode,
@@ -4041,7 +4042,7 @@ export async function seedDefaultBroadcastBanners(): Promise<number> {
 // Learner Discussions & Comments (Exam & Mock Test Community + Faculty Replies)
 // ============================================================================
 export function subscribeToScopeComments(
-  scopeType: 'exam' | 'test',
+  scopeType: 'site' | 'exam' | 'test',
   scopeId: string,
   onData: (comments: TestComment[]) => void
 ): Unsubscribe {
@@ -4076,7 +4077,7 @@ export function subscribeToScopeComments(
 export function subscribeToAllCommentsAdmin(
   onData: (comments: TestComment[]) => void
 ): Unsubscribe {
-  const q = query(collection(db, 'test_comments'), limit(200));
+  const q = query(collection(db, 'test_comments'), limit(300));
   return onSnapshot(
     q,
     (snap) => {
@@ -4093,25 +4094,34 @@ export function subscribeToAllCommentsAdmin(
 }
 
 export async function createTestComment(params: {
-  scopeType: 'exam' | 'test';
+  scopeType: 'site' | 'exam' | 'test';
   scopeId: string;
   scopeTitle: string;
   authorUid: string;
   authorName: string;
   category: CommentCategory;
   body: string;
+  rating?: number | null;
 }): Promise<string> {
   const cleanBody = params.body.trim().slice(0, 1000);
   if (cleanBody.length < 2) {
     throw new Error('Please write at least 2 characters before posting.');
   }
   const commentId = makeUniqueId('cmt');
+  const safeRating =
+    typeof params.rating === 'number' &&
+    Number.isInteger(params.rating) &&
+    params.rating >= 1 &&
+    params.rating <= 5
+      ? params.rating
+      : null;
+
   try {
-    await setDoc(doc(db, 'test_comments', commentId), {
+    const payload: Record<string, unknown> = {
       id: commentId,
       scopeType: params.scopeType,
       scopeId: params.scopeId,
-      scopeTitle: (params.scopeTitle || 'Mock Test').trim().slice(0, 160),
+      scopeTitle: (params.scopeTitle || 'Score Vault').trim().slice(0, 160),
       authorUid: params.authorUid,
       authorName: (params.authorName || 'Learner').trim().slice(0, 80),
       category: params.category,
@@ -4122,11 +4132,74 @@ export async function createTestComment(params: {
       facultyRepliedAt: null,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (safeRating !== null) {
+      payload.rating = safeRating;
+    }
+    await setDoc(doc(db, 'test_comments', commentId), payload);
     return commentId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `test_comments/${commentId}`);
   }
+}
+
+// ============================================================================
+// Education Revolution Donations (Immutable User Records & Admin History)
+// ============================================================================
+export async function recordDonation(params: {
+  userId: string;
+  donorName: string;
+  donorEmail: string;
+  amountInr: number;
+  message: string;
+  receiptId: string;
+  provider: 'razorpay' | 'demo';
+  orderId: string;
+  paymentId?: string;
+  emailSent?: boolean;
+}): Promise<string> {
+  const cleanId = params.receiptId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || makeUniqueId('don');
+  try {
+    const docData: Record<string, unknown> = {
+      id: cleanId,
+      userId: params.userId,
+      donorName: (params.donorName || 'Score Vault Supporter').trim().slice(0, 100),
+      donorEmail: (params.donorEmail || '').trim().toLowerCase().slice(0, 200),
+      amountInr: Math.max(1, Math.min(100000, Math.floor(params.amountInr))),
+      message: (params.message || '').trim().slice(0, 240),
+      receiptId: params.receiptId.trim().slice(0, 64),
+      provider: params.provider,
+      orderId: params.orderId.trim().slice(0, 128),
+      emailSent: Boolean(params.emailSent),
+      createdAt: serverTimestamp(),
+    };
+    if (params.paymentId && params.paymentId.trim()) {
+      docData.paymentId = params.paymentId.trim().slice(0, 128);
+    }
+    await setDoc(doc(db, 'donations', cleanId), docData);
+    return cleanId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `donations/${cleanId}`);
+  }
+}
+
+export function subscribeToAllDonationsAdmin(
+  onData: (donations: DonationRecord[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'donations'), limit(500));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as DonationRecord)
+        .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+      onData(list);
+    },
+    (error) => {
+      console.warn('Admin donations subscription notice:', error.message);
+      onData([]);
+    }
+  );
 }
 
 export async function updateOwnTestComment(

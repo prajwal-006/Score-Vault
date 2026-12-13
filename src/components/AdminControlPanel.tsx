@@ -17,12 +17,12 @@ import {
   Palette,
   Search,
   ShieldCheck,
-  Sparkles,
   Tag,
   Ticket,
   Users,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -35,6 +35,7 @@ import {
   AdminPermission,
   BroadcastBanner,
   CouponCode,
+  type DonationRecord,
   Exam,
   type HubButtonConfig,
   MockTest,
@@ -42,15 +43,16 @@ import {
   PassPurchase,
   PricingPlan,
   ReferralRecord,
+  type ScoreVaultPaymentRecord,
   SiteSettings,
   Subject,
   TestAttempt,
   TestComment,
   UpscTreeNode,
   UserProfile,
+  type UserSubscriptionRecord,
 } from '../types/platform';
 import { AdminActiveRecallTab } from './admin/AdminActiveRecallTab';
-import { AdminAiArchitectTab } from './admin/AdminAiArchitectTab';
 import { AdminAppearanceTab } from './admin/AdminAppearanceTab';
 import { AdminBannersTab } from './admin/AdminBannersTab';
 import { AdminCalendarScheduleTab } from './admin/AdminCalendarScheduleTab';
@@ -60,8 +62,8 @@ import { AdminHierarchyTab } from './admin/AdminHierarchyTab';
 import { AdminLocationsTab } from './admin/AdminLocationsTab';
 import { AdminOverviewTab } from './admin/AdminOverviewTab';
 import { AdminPassPlansTab } from './admin/AdminPassPlansTab';
+import { AdminPaymentsTab } from './admin/AdminPaymentsTab';
 import { AdminPushNotificationsTab } from './admin/AdminPushNotificationsTab';
-import { AdminQuestionBankTab } from './admin/AdminQuestionBankTab';
 import { AdminUpscTreeTab } from './admin/AdminUpscTreeTab';
 import { AdminUsersTab } from './admin/AdminUsersTab';
 
@@ -78,6 +80,7 @@ export type AdminTabId =
   | 'questions'
   | 'ai_factory'
   | 'plans'
+  | 'payments_ledger'
   | 'coupons'
   | 'referrals'
   | 'push_alerts'
@@ -122,7 +125,10 @@ interface AdminControlPanelProps {
   activeRecallGames?: ActiveRecallGame[];
   users: UserProfile[];
   passes: PassPurchase[];
+  payments?: ScoreVaultPaymentRecord[];
+  subscriptions?: UserSubscriptionRecord[];
   attempts: TestAttempt[];
+  donations?: DonationRecord[];
   seeding: boolean;
   onExitAdmin: () => void;
   onSeedDemoData: () => void;
@@ -155,7 +161,12 @@ function normalizeInitialTab(tab?: AdminTabId): AdminTabId | undefined {
   if (tab === 'active_recall_create' || tab === 'active_recall_tree' || tab === 'hub_buttons') {
     return 'active_recall';
   }
-  if (tab === 'curriculum' || tab === 'ai_factory') {
+  if (
+    tab === 'curriculum' ||
+    tab === 'ai_factory' ||
+    tab === 'questions' ||
+    tab === 'ai_architect'
+  ) {
     return 'upsc_tree';
   }
   if (tab === 'referrals') {
@@ -187,41 +198,19 @@ const ADMIN_WORKSPACES: WorkspaceDef[] = [
   {
     id: 'test_series',
     title: 'Test Series',
-    subtitle: 'Exam tree, AI builder & calendar',
+    subtitle: 'Exam tree, test creator & calendar',
     icon: Layers,
     tabs: [
       {
         id: 'upsc_tree',
-        label: 'Exam Tree',
+        label: 'Exam Tree & Test Creator',
         shortLabel: 'Exam Tree',
         whereItShows: 'Student Test Series & Page 2 Hub',
         plainSummary:
-          'Add exams, sub-exams, section tabs, and mock tests in one visual tree.',
+          'Manage exams, sub-exams, sections, and create tests using AI Generator, CSV upload (with sample CSV), or manual entry.',
         icon: Layers,
         requiredPerms: ['manage_curriculum', 'manage_questions'],
-        keywords: 'test series upsc banking ssc exams sub exams sections tabs tests tree order',
-      },
-      {
-        id: 'ai_architect',
-        label: 'AI Test Builder',
-        shortLabel: 'AI Builder',
-        whereItShows: 'Adds new mock tests directly into Exam Tree',
-        plainSummary:
-          'Describe the test you want and let AI draft exam-ready MCQ questions.',
-        icon: Sparkles,
-        requiredPerms: ['manage_curriculum', 'manage_questions'],
-        keywords: 'ai test builder draft generate questions gemini mock',
-      },
-      {
-        id: 'questions',
-        label: 'Question Bank',
-        shortLabel: 'Questions',
-        whereItShows: 'Inside each mock test paper',
-        plainSummary:
-          'Edit individual MCQ questions, answers, solutions, and marking rules.',
-        icon: Search,
-        requiredPerms: ['manage_questions'],
-        keywords: 'question bank mcq options answers solutions edit delete',
+        keywords: 'test series upsc banking ssc exams sub exams sections tabs tests tree order ai csv upload manual',
       },
       {
         id: 'test_calendar',
@@ -271,6 +260,17 @@ const ADMIN_WORKSPACES: WorkspaceDef[] = [
         icon: Ticket,
         requiredPerms: ['manage_plans'],
         keywords: 'pricing subscription pass checkout plans price grant revoke student unlock',
+      },
+      {
+        id: 'payments_ledger',
+        label: 'Payments & Vault Fuel',
+        shortLabel: 'Payments & Fuel',
+        whereItShows: 'Live Razorpay Ledger (Passes, Single Unlocks, Vault Fuel & Duel Flair)',
+        plainSummary:
+          'Filter all Razorpay transactions across Exam Passes, Single Unlocks, Vault Fuel Patron tiers, and Golden Challenge Frames.',
+        icon: Zap,
+        requiredPerms: ['view_overview', 'manage_users', 'manage_plans'],
+        keywords: 'payments razorpay revenue ledger vault fuel patron single unlock duel flair passes',
       },
       {
         id: 'coupons',
@@ -359,14 +359,14 @@ const ADMIN_WORKSPACES: WorkspaceDef[] = [
       },
       {
         id: 'comments',
-        label: 'Doubts',
-        shortLabel: 'Doubts',
-        whereItShows: 'Student discussion replies under tests',
+        label: 'Comments & Feedback',
+        shortLabel: 'Comments',
+        whereItShows: 'Website footer feedback, post-test feedback & exam comments',
         plainSummary:
-          'Read student questions posted on tests and post official answers.',
+          'Read all learner feedback and comments across the website and post official team replies.',
         icon: MessageCircle,
         requiredPerms: ['manage_curriculum', 'manage_questions', 'manage_users'],
-        keywords: 'student discussions replies moderation doubts comments',
+        keywords: 'student discussions replies moderation feedback reviews comments',
       },
     ],
   },
@@ -392,7 +392,10 @@ export function AdminControlPanel({
   activeRecallGames = [],
   users,
   passes,
+  payments = [],
+  subscriptions = [],
   attempts,
+  donations = [],
   seeding,
   onExitAdmin,
   onSeedDemoData,
@@ -449,8 +452,6 @@ export function AdminControlPanel({
   const [lastTabByWorkspace, setLastTabByWorkspace] = useState<
     Partial<Record<AdminWorkspaceId, AdminTabId>>
   >({});
-  const [focusedTestId, setFocusedTestId] = useState<string | undefined>(undefined);
-  const [architectCommandSeed, setArchitectCommandSeed] = useState<string>('');
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   useEffect(() => {
@@ -541,19 +542,32 @@ export function AdminControlPanel({
     return users.filter((u) => u.validUntil && u.validUntil.toMillis() > now).length;
   }, [users]);
 
-  const totalRevenueInr = useMemo(
-    () => passes.reduce((sum, p) => sum + (Number(p.amountInr) || 0), 0),
-    [passes]
+  const totalRevenueInr = useMemo(() => {
+    const ledgerTotal = payments.reduce((sum, p) => sum + (Number(p.amountINR) || 0), 0);
+    if (ledgerTotal > 0) return ledgerTotal;
+    return passes.reduce((sum, p) => sum + (Number(p.amountInr) || 0), 0);
+  }, [payments, passes]);
+
+  const vaultFuelPayments = useMemo(
+    () => payments.filter((p) => p.paymentType === 'vault_fuel'),
+    [payments]
+  );
+
+  const totalVaultFuelInr = useMemo(
+    () =>
+      vaultFuelPayments.reduce((sum, p) => sum + (Number(p.amountINR) || 0), 0) +
+      donations.reduce((sum, d) => sum + (Number(d.amountInr) || 0), 0),
+    [vaultFuelPayments, donations]
   );
 
   const tabCountMap: Partial<Record<AdminTabId, number>> = useMemo(
     () => ({
       upsc_tree: upscTestsCount,
-      questions: tests.length,
       active_recall: activeRecallGames.length,
       comments: unrepliedCommentsCount || comments.length,
       banners: banners.filter((b) => b.isActive).length,
       plans: activePlansCount,
+      payments_ledger: payments.length,
       coupons: coupons.filter((c) => c.isActive).length,
       users: users.length,
       hierarchy: hierarchyMembers.length,
@@ -561,11 +575,11 @@ export function AdminControlPanel({
     [
       upscTestsCount,
       activeRecallGames.length,
-      tests.length,
       unrepliedCommentsCount,
       comments.length,
       banners,
       activePlansCount,
+      payments.length,
       coupons,
       users.length,
       hierarchyMembers.length,
@@ -593,16 +607,6 @@ export function AdminControlPanel({
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3600);
   }, []);
-
-  const handleOpenQuestionBankForTest = (testId: string) => {
-    if (!isOwnerLevel && !permSet.has('manage_questions') && !permSet.has('manage_curriculum')) {
-      notify('You do not have permission to edit questions.', 'error');
-      return;
-    }
-    setFocusedTestId(testId);
-    setActiveTab('questions');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
 
   // Branches shown in the Home Decision Tree (all workspaces except 'overview' itself)
   const treeBranches = useMemo(
@@ -909,7 +913,7 @@ export function AdminControlPanel({
                     onClick={() => selectTab('comments')}
                     className="text-amber-700 dark:text-[#FACC15] hover:underline font-sans font-bold cursor-pointer"
                   >
-                    {unrepliedCommentsCount} Doubt{unrepliedCommentsCount === 1 ? '' : 's'}
+                    {unrepliedCommentsCount} New Comment{unrepliedCommentsCount === 1 ? '' : 's'}
                   </button>
                 </>
               )}
@@ -972,8 +976,8 @@ export function AdminControlPanel({
               {/* INTERACTIVE HOME DECISION TREE (Click Branch -> See Exact Actions -> Open) */}
               {activeTab === 'overview' && (
                 <div className="space-y-6">
-                  {/* 4 Crisp Headline KPIs */}
-                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  {/* 5 Crisp Headline KPIs */}
+                  <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
                     <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
                       <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                         Total Students
@@ -1000,10 +1004,18 @@ export function AdminControlPanel({
                     </div>
                     <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
                       <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                        Pass Earnings
+                        Total Revenue
                       </p>
                       <p className="font-mono text-2xl font-extrabold text-slate-950 dark:text-white tabular-nums mt-1">
                         ₹{totalRevenueInr.toLocaleString('en-IN')}
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 col-span-2 lg:col-span-1">
+                      <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        Vault Fuel ({vaultFuelPayments.length + donations.length})
+                      </p>
+                      <p className="font-mono text-2xl font-extrabold text-[#4A7C59] dark:text-emerald-400 tabular-nums mt-1">
+                        ₹{totalVaultFuelInr.toLocaleString('en-IN')}
                       </p>
                     </div>
                   </div>
@@ -1153,32 +1165,11 @@ export function AdminControlPanel({
                 />
               )}
 
-              {activeTab === 'ai_architect' && (
-                <AdminAiArchitectTab
-                  exams={exams}
-                  tests={tests}
-                  initialCommand={architectCommandSeed}
-                  onClearInitialCommand={() => setArchitectCommandSeed('')}
-                  onOpenQuestionBankForTest={handleOpenQuestionBankForTest}
-                  onNotify={notify}
-                />
-              )}
-
               {activeTab === 'test_calendar' && canEditCalendar && (
                 <AdminCalendarScheduleTab
                   canEditCalendar={canEditCalendar}
                   upscNodes={upscNodes}
                   users={users}
-                  onNotify={notify}
-                />
-              )}
-
-              {activeTab === 'questions' && (
-                <AdminQuestionBankTab
-                  exams={exams}
-                  subjects={subjects}
-                  tests={tests}
-                  initialTestId={focusedTestId}
                   onNotify={notify}
                 />
               )}
@@ -1206,6 +1197,15 @@ export function AdminControlPanel({
                 />
               )}
 
+              {activeTab === 'payments_ledger' && (
+                <AdminPaymentsTab
+                  payments={payments}
+                  subscriptions={subscriptions}
+                  users={users}
+                  onNotify={notify}
+                />
+              )}
+
               {activeTab === 'coupons' && (
                 <AdminCouponsTab
                   coupons={coupons}
@@ -1222,7 +1222,9 @@ export function AdminControlPanel({
                   users={users}
                   plans={passPlans}
                   passes={passes}
+                  payments={payments}
                   attempts={attempts}
+                  donations={donations}
                   hierarchyMembers={hierarchyMembers}
                   onNotify={notify}
                 />

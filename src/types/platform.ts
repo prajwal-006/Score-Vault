@@ -522,6 +522,7 @@ export interface MockTest {
   negativeMarks: number;
   questionCount: number;
   isFreeSample: boolean;
+  singlePriceINR?: number;
   freePreviewCount?: number; // 0 = full lock unless isFreeSample; N > 0 = first N questions free, rest locked until payment
   isDailyDose?: boolean;
   isPublished: boolean;
@@ -610,6 +611,7 @@ export interface UpscTreeNode {
   marksPerCorrect?: number;
   negativeMarks?: number;
   isFree?: boolean;
+  singlePriceINR?: number;
   isPublished?: boolean;
   sortOrder: number;
   questions?: UpscTreeQuestion[];
@@ -922,23 +924,39 @@ export interface GeneratedDraftQuestion {
 
 export type LegalSectionId = 'terms' | 'privacy' | 'refund' | 'grievance' | 'disclaimer';
 
-export type CommentCategory = 'doubt' | 'tip' | 'question_issue' | 'feedback';
+export type CommentCategory = 'feedback' | 'tip' | 'question_issue' | 'site_feedback' | 'doubt';
 
 export interface TestComment {
   id: string;
-  scopeType: 'exam' | 'test';
+  scopeType: 'site' | 'exam' | 'test';
   scopeId: string;
   scopeTitle: string;
   authorUid: string;
   authorName: string;
   category: CommentCategory;
   body: string;
+  rating?: number | null;
   helpfulCount: number;
   isPinned: boolean;
   facultyReply: string;
   facultyRepliedAt?: Timestamp | null;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
+}
+
+export interface DonationRecord {
+  id: string;
+  userId: string;
+  donorName: string;
+  donorEmail: string;
+  amountInr: number;
+  message: string;
+  receiptId: string;
+  provider: 'razorpay' | 'demo';
+  orderId: string;
+  paymentId?: string;
+  emailSent?: boolean;
+  createdAt?: Timestamp;
 }
 
 export interface OfficialAdminIdentity {
@@ -1134,6 +1152,8 @@ export type AppRoute =
   | { view: 'history' }
   | { view: 'refer' }
   | { view: 'planner' }
+  | { view: 'focus'; roomCode?: string }
+  | { view: 'rivals'; query?: string }
   | { view: 'notifications' }
   | { view: 'profile' }
   | { view: 'settings' }
@@ -1571,5 +1591,262 @@ export interface AiStudioAuditReport {
   strengths: string[];
   issues: AiStudioAuditIssue[];
 }
+
+export const FOCUS_SUBJECT_TAGS = [
+  'Polity',
+  'Economy',
+  'History',
+  'Geography',
+  'Sci-Tech',
+  'Current Affairs',
+  'CSAT',
+  'Optional',
+] as const;
+
+export type FocusSubjectTag = (typeof FOCUS_SUBJECT_TAGS)[number];
+
+export interface UserStudyStats {
+  uid: string;
+  usernameLower: string;
+  todayDateKey: string;
+  todayMinutes: number;
+  weekKey: string;
+  weeklyMinutes: number;
+  totalFocusMinutes: number;
+  totalFocusXp: number;
+  focusStreak: number;
+  lastFocusDateKey: string;
+  currentFocusSubject: string;
+  isFocusingNow: boolean;
+  updatedAt?: Timestamp;
+}
+
+export interface FocusRoomRecord {
+  id: string;
+  roomCode: string;
+  hostUid: string;
+  hostUsername: string;
+  hostSubject: string;
+  hostGoal: string;
+  durationMinutes: number;
+  strictMode: boolean;
+  status: 'waiting' | 'focusing' | 'completed';
+  startedAtMs: number;
+  guestUid: string;
+  guestUsername: string;
+  guestSubject: string;
+  guestStatus: 'idle' | 'focusing' | 'completed' | 'interrupted';
+  participantUids: string[];
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type CompetitiveTier = 'Bronze' | 'Silver' | 'Gold' | 'Platinum' | 'Scholar';
+
+export interface PublicCompetitiveProfile {
+  uid: string;
+  username: string;
+  usernameLower: string;
+  displayName: string;
+  avatarInitials: string;
+  targetExam: string;
+  isPublic: boolean;
+  allowChallenges: boolean;
+  rating: number;
+  tier: CompetitiveTier;
+  patronTier?: PatronTierId;
+  stats: {
+    totalMocks: number;
+    avgMarks: number;
+    bestMarks: number;
+    overallAccuracy: number;
+    duelsPlayed: number;
+    duelsWon: number;
+    currentStreak: number;
+    strongSubject: string;
+    recentScores?: number[];
+  };
+  updatedAt?: Timestamp;
+}
+
+export interface FriendRequestRecord {
+  id: string;
+  fromUid: string;
+  fromUsername: string;
+  fromDisplayName: string;
+  fromRating?: number;
+  fromTier?: CompetitiveTier;
+  fromPatronTier?: PatronTierId;
+  toUid: string;
+  toUsername: string;
+  toDisplayName: string;
+  hasGoldenFrame?: boolean;
+  challengeNote?: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface FriendshipRecord {
+  id: string;
+  users: [string, string];
+  requestId?: string;
+  usernames?: Record<string, string>;
+  displayNames?: Record<string, string>;
+  createdAt?: Timestamp;
+}
+
+// =========================================================================
+// Unified Razorpay Commerce & Gamified Patron Types
+// =========================================================================
+export type ScoreVaultPaymentType =
+  | 'exam_pass'
+  | 'subscription'
+  | 'single_unlock'
+  | 'vault_fuel'
+  | 'duel_flair'
+  | 'manual_grant';
+
+export type BillingType = 'autopay' | 'one_time';
+
+export type SubscriptionStatus =
+  | 'created'
+  | 'authenticated'
+  | 'active'
+  | 'pending'
+  | 'paused'
+  | 'halted'
+  | 'cancelled'
+  | 'completed';
+
+export interface SubscriptionPlanConfig {
+  id: string;
+  name: string;
+  tagline: string;
+  description: string;
+  billingType: BillingType;
+  interval: 'monthly' | 'quarterly' | 'one_time';
+  intervalCount: number; // 1 for monthly, 3 for quarterly
+  validityDays: number;
+  amountINR: number;
+  amountPaise: number;
+  badgeText?: string;
+  isPopular?: boolean;
+  isActive: boolean;
+  razorpayPlanId?: string;
+  highlights: string[];
+  accessScope: {
+    isAllAccess: boolean;
+    allowedCategories: string[];
+    allowedExams: string[];
+  };
+}
+
+export interface UserSubscriptionRecord {
+  id: string;
+  userId: string;
+  uid?: string;
+  userEmail?: string;
+  userName?: string;
+  razorpaySubscriptionId: string;
+  razorpayPaymentId?: string;
+  razorpayPlanId?: string;
+  planId: string;
+  planName: string;
+  billingType: BillingType;
+  status: SubscriptionStatus;
+  currentPeriodEnd: number; // epoch ms
+  graceUntil?: number | null; // epoch ms (3-day grace window when status === 'pending')
+  cancelAtCycleEnd?: boolean;
+  amountPaise: number;
+  amountINR: number;
+  interval?: 'monthly' | 'quarterly' | 'one_time';
+  webhookEventId?: string;
+  manualAccessNote?: string;
+  createdAt?: Timestamp | number;
+  updatedAt?: Timestamp | number;
+}
+
+export type PatronTierId =
+  | 'none'
+  | 'vault_backer'
+  | 'server_booster'
+  | 'mock_patron'
+  | 'vault_guardian';
+
+export interface ScoreVaultPaymentRecord {
+  id: string;
+  paymentId: string;
+  razorpayPaymentId?: string;
+  razorpaySubscriptionId?: string;
+  orderId?: string;
+  uid: string;
+  userId?: string;
+  username?: string;
+  userEmail?: string;
+  paymentType: ScoreVaultPaymentType;
+  billingType?: BillingType;
+  itemId: string;
+  title: string;
+  amountINR: number;
+  amountPaise?: number;
+  currency?: 'INR';
+  provider?: string;
+  status:
+    | 'test_captured'
+    | 'captured'
+    | 'free_coupon'
+    | 'demo'
+    | 'refunded'
+    | 'partially_refunded';
+  planId?: string;
+  planTitle?: string;
+  refundId?: string;
+  refundedAmountPaise?: number;
+  webhookEventId?: string;
+  tierId?: PatronTierId;
+  tierLabel?: string;
+  metadata?: Record<string, string | number | boolean>;
+  createdAt?: Timestamp | number;
+}
+
+export interface UnlockedItemRecord {
+  id: string;
+  itemId: string;
+  paymentId: string;
+  title: string;
+  amountINR?: number;
+  itemType?: 'single_unlock' | 'duel_flair';
+  unlockedAt?: Timestamp;
+}
+
+export interface PatronPerksRecord {
+  uid: string;
+  tierId: PatronTierId;
+  tierLabel: string;
+  totalFuelINR: number;
+  contributionsCount: number;
+  hasBackerBadge: boolean;
+  hasSageAvatarRing: boolean;
+  hasRainyLibraryAudio: boolean;
+  hasGuardianThemes: boolean;
+  isWallOfGuardians: boolean;
+  goldenDuelFrames: number;
+  lastPaymentId?: string;
+  updatedAt?: Timestamp;
+}
+
+export interface VaultPatronEntry {
+  id: string;
+  paymentId: string;
+  uid: string;
+  username: string;
+  displayName: string;
+  tierId: PatronTierId;
+  tierLabel: string;
+  amountINR: number;
+  createdAt?: Timestamp;
+}
+
 
 

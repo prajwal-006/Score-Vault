@@ -11,6 +11,9 @@ import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAppCheck } from 'firebase-admin/app-check';
 import { getAuth } from 'firebase-admin/auth';
 import * as webPush from 'web-push';
+import nodemailer from 'nodemailer';
+import Razorpay from 'razorpay';
+import { getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -621,6 +624,140 @@ const verifiedWebhookPayments = new Map<
   { orderId: string; paymentId: string; planId?: string; verifiedAt: number }
 >();
 
+// ===========================================================================
+// Razorpay Subscriptions SDK & Authoritative Billing Plans Config
+// ===========================================================================
+interface ServerBillingPlan {
+  id: string;
+  name: string;
+  description: string;
+  billingType: 'autopay';
+  period: 'monthly';
+  interval: number; // 1 = monthly, 3 = quarterly
+  validityDays: number;
+  amountINR: number;
+  amountPaise: number;
+  envPlanIdKey: string;
+}
+
+const SERVER_BILLING_PLANS: Record<string, ServerBillingPlan> = {
+  monthly_starter: {
+    id: 'monthly_starter',
+    name: 'Monthly Starter',
+    description: 'ScoreVault Monthly Starter Subscription (AutoPay)',
+    billingType: 'autopay',
+    period: 'monthly',
+    interval: 1,
+    validityDays: 30,
+    amountINR: 149,
+    amountPaise: 14900,
+    envPlanIdKey: 'RAZORPAY_PLAN_MONTHLY_STARTER',
+  },
+  monthly_pro: {
+    id: 'monthly_pro',
+    name: 'Monthly Pro',
+    description: 'ScoreVault Monthly Pro All-Access Subscription (AutoPay)',
+    billingType: 'autopay',
+    period: 'monthly',
+    interval: 1,
+    validityDays: 30,
+    amountINR: 299,
+    amountPaise: 29900,
+    envPlanIdKey: 'RAZORPAY_PLAN_MONTHLY_PRO',
+  },
+  quarterly_pro: {
+    id: 'quarterly_pro',
+    name: 'Quarterly Pro',
+    description: 'ScoreVault Quarterly Pro All-Access Subscription (Every 3 Months)',
+    billingType: 'autopay',
+    period: 'monthly',
+    interval: 3,
+    validityDays: 90,
+    amountINR: 699,
+    amountPaise: 69900,
+    envPlanIdKey: 'RAZORPAY_PLAN_QUARTERLY_PRO',
+  },
+};
+
+const cachedRazorpayPlanIds = new Map<string, string>();
+const processedWebhookEventIds = new Map<string, number>();
+const GRACE_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+
+let cachedRazorpayClient: Razorpay | null = null;
+function getRazorpayClient(): Razorpay | null {
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  if (!keyId || !keySecret) return null;
+  if (!cachedRazorpayClient) {
+    cachedRazorpayClient = new Razorpay({
+      key_id: keyId,
+      key_secret: keySecret,
+    });
+  }
+  return cachedRazorpayClient;
+}
+
+function getPublicRazorpayKeyId(): string {
+  return (
+    process.env.RAZORPAY_KEY_ID?.trim() ||
+    process.env.VITE_RAZORPAY_KEY_ID?.trim() ||
+    'rzp_test_UBbWfdYGiOeu8N'
+  );
+}
+
+async function resolveOrCreateRazorpayPlanId(
+  rzp: Razorpay,
+  plan: ServerBillingPlan
+): Promise<string> {
+  const envId = process.env[plan.envPlanIdKey]?.trim();
+  if (envId) return envId;
+  const cached = cachedRazorpayPlanIds.get(plan.id);
+  if (cached) return cached;
+
+  const created = await rzp.plans.create({
+    period: plan.period,
+    interval: plan.interval,
+    item: {
+      name: `ScoreVault ${plan.name}`,
+      amount: plan.amountPaise,
+      currency: 'INR',
+      description: plan.description,
+    },
+    notes: {
+      planId: plan.id,
+    },
+  });
+  const createdId = String((created as { id?: string })?.id || '');
+  if (!createdId) {
+    throw new Error(`Failed to create Razorpay plan for ${plan.id}.`);
+  }
+  cachedRazorpayPlanIds.set(plan.id, createdId);
+  return createdId;
+}
+
+function sanitizeIdForFirestore(raw: string, prefix: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+  return cleaned.length >= 2 ? cleaned : `${prefix}_${Date.now()}`;
+}
+
+function encodeDocumentFields(obj: Record<string, unknown>): Record<string, FirestoreRestValue> {
+  const fields: Record<string, FirestoreRestValue> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      fields[k] = encodeFirestoreValue(v);
+    }
+  }
+  return fields;
+}
+
+function getSafeAdminFirestore() {
+  try {
+    return getAdminFirestore(adminApp, FIRESTORE_DB_ID);
+  } catch {
+    return null;
+  }
+}
+
 const SESSION_TTL_MS = 4 * 60 * 60 * 1000;
 
 function prunePendingOrders() {
@@ -714,9 +851,10 @@ async function startServer() {
 
   // ---------------------------------------------------------------------------
   // 1. Razorpay Raw-Body Webhook (MUST be mounted BEFORE express.json())
-  // Mounted on both /api/webhooks/razorpay and /api/payments/webhook
+  // Verifies X-Razorpay-Signature via HMAC-SHA256 on raw body, deduplicates
+  // by event ID, and processes all subscription & refund lifecycle events.
   // ---------------------------------------------------------------------------
-  const handleRazorpayWebhook = (req: Request, res: Response) => {
+  const handleRazorpayWebhook = async (req: Request, res: Response) => {
     const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET?.trim();
     if (!webhookSecret) {
       res.status(503).json({ error: 'Razorpay webhook secret is not configured.' });
@@ -743,33 +881,280 @@ async function startServer() {
     try {
       const payload = JSON.parse(rawBody.toString('utf8')) as {
         event?: string;
+        created_at?: number;
         payload?: {
           payment?: {
             entity?: {
               id?: string;
               order_id?: string;
-              notes?: { planId?: string };
+              amount?: number;
+              status?: string;
+              notes?: Record<string, string>;
+            };
+          };
+          subscription?: {
+            entity?: {
+              id?: string;
+              plan_id?: string;
+              status?: string;
+              current_end?: number;
+              charge_at?: number;
+              notes?: Record<string, string>;
+            };
+          };
+          refund?: {
+            entity?: {
+              id?: string;
+              payment_id?: string;
+              amount?: number;
+              status?: string;
             };
           };
         };
       };
 
       const eventName = payload.event ?? 'unknown';
-      const entity = payload.payload?.payment?.entity;
+      const headerEventId =
+        typeof req.headers['x-razorpay-event-id'] === 'string'
+          ? req.headers['x-razorpay-event-id'].trim()
+          : '';
+      const subEntity = payload.payload?.subscription?.entity;
+      const payEntity = payload.payload?.payment?.entity;
+      const refundEntity = payload.payload?.refund?.entity;
+
+      const eventId =
+        headerEventId ||
+        `${eventName}:${subEntity?.id || payEntity?.id || refundEntity?.id || 'evt'}:${payload.created_at || Date.now()}`;
+
+      // Prune stale in-memory dedupe entries older than 7 days
+      const nowMs = Date.now();
+      for (const [k, ts] of processedWebhookEventIds.entries()) {
+        if (nowMs - ts > 7 * 24 * 60 * 60 * 1000) processedWebhookEventIds.delete(k);
+      }
+
+      if (processedWebhookEventIds.has(eventId)) {
+        res.status(200).json({ received: true, verified: true, duplicate: true, eventId });
+        return;
+      }
+
+      const adminDb = getSafeAdminFirestore();
+      if (adminDb) {
+        try {
+          const evtRef = adminDb.collection('webhook_events').doc(sanitizeIdForFirestore(eventId, 'evt'));
+          const evtSnap = await evtRef.get();
+          if (evtSnap.exists) {
+            processedWebhookEventIds.set(eventId, nowMs);
+            res.status(200).json({ received: true, verified: true, duplicate: true, eventId });
+            return;
+          }
+          await evtRef.set({
+            eventId,
+            event: eventName,
+            processedAt: nowMs,
+          });
+        } catch {
+          // Non-fatal on environments without Admin IAM; in-memory dedupe still guards replays
+        }
+      }
+      processedWebhookEventIds.set(eventId, nowMs);
+
+      // 1A. Legacy order/payment capture tracking
       if (
         (eventName === 'payment.captured' || eventName === 'order.paid') &&
-        entity?.order_id &&
-        entity?.id
+        payEntity?.order_id &&
+        payEntity?.id
       ) {
-        verifiedWebhookPayments.set(entity.order_id, {
-          orderId: entity.order_id,
-          paymentId: entity.id,
-          planId: entity.notes?.planId,
-          verifiedAt: Date.now(),
+        verifiedWebhookPayments.set(payEntity.order_id, {
+          orderId: payEntity.order_id,
+          paymentId: payEntity.id,
+          planId: payEntity.notes?.planId,
+          verifiedAt: nowMs,
         });
       }
 
-      res.status(200).json({ received: true, verified: true, event: eventName });
+      // 1B. Subscription activation / renewal events -> status: 'active', extend currentPeriodEnd & unlock premium
+      if (
+        (eventName === 'subscription.authenticated' ||
+          eventName === 'subscription.activated' ||
+          eventName === 'subscription.charged') &&
+        subEntity?.id
+      ) {
+        const subId = sanitizeIdForFirestore(subEntity.id, 'sub');
+        const planId = subEntity.notes?.planId || 'monthly_pro';
+        const planMeta = SERVER_BILLING_PLANS[planId] || SERVER_BILLING_PLANS.monthly_pro;
+        const userId = subEntity.notes?.userId || payEntity?.notes?.userId || '';
+        const periodEndMs =
+          subEntity.current_end && subEntity.current_end > 0
+            ? subEntity.current_end * 1000
+            : nowMs + planMeta.validityDays * 24 * 60 * 60 * 1000;
+
+        if (adminDb) {
+          try {
+            const subRef = adminDb.collection('subscriptions').doc(subId);
+            const existingSub = await subRef.get();
+            const resolvedUserId =
+              userId || String(existingSub.data()?.userId || existingSub.data()?.uid || '');
+
+            await subRef.set(
+              {
+                id: subId,
+                ...(resolvedUserId ? { userId: resolvedUserId, uid: resolvedUserId } : {}),
+                razorpaySubscriptionId: subEntity.id,
+                ...(payEntity?.id ? { razorpayPaymentId: payEntity.id } : {}),
+                ...(subEntity.plan_id ? { razorpayPlanId: subEntity.plan_id } : {}),
+                planId: planMeta.id,
+                planName: planMeta.name,
+                billingType: 'autopay',
+                status: 'active',
+                currentPeriodEnd: periodEndMs,
+                graceUntil: null,
+                cancelAtCycleEnd: false,
+                amountPaise: payEntity?.amount || planMeta.amountPaise,
+                amountINR: Math.round((payEntity?.amount || planMeta.amountPaise) / 100),
+                webhookEventId: eventId,
+                updatedAt: nowMs,
+              },
+              { merge: true }
+            );
+
+            if (resolvedUserId) {
+              await adminDb
+                .collection('users')
+                .doc(resolvedUserId)
+                .set(
+                  {
+                    activePassPlanId: planMeta.id,
+                    activePassName: planMeta.name,
+                    validUntil: new Date(periodEndMs),
+                    hasAllAccessPass: true,
+                    updatedAt: new Date(nowMs),
+                  },
+                  { merge: true }
+                );
+            }
+
+            if (payEntity?.id) {
+              const payDocId = sanitizeIdForFirestore(payEntity.id, 'pay');
+              const amountPaise = Number(payEntity.amount) || planMeta.amountPaise;
+              await adminDb.collection('payments').doc(payDocId).set(
+                {
+                  id: payDocId,
+                  paymentId: payDocId,
+                  razorpayPaymentId: payEntity.id,
+                  razorpaySubscriptionId: subEntity.id,
+                  uid: resolvedUserId,
+                  userId: resolvedUserId,
+                  paymentType: 'subscription',
+                  billingType: 'autopay',
+                  itemId: planMeta.id,
+                  planId: planMeta.id,
+                  planTitle: planMeta.name,
+                  title: `${planMeta.name} (AutoPay Renewal)`,
+                  amountPaise,
+                  amountINR: Math.round(amountPaise / 100),
+                  currency: 'INR',
+                  provider: 'razorpay',
+                  status: 'captured',
+                  webhookEventId: eventId,
+                  createdAt: new Date(nowMs),
+                },
+                { merge: true }
+              );
+            }
+          } catch (err) {
+            console.warn('Webhook Firestore sync skipped (no IAM):', err instanceof Error ? err.message : err);
+          }
+        }
+      }
+
+      // 1C. subscription.pending -> mark pending with a 3-day grace window
+      if (eventName === 'subscription.pending' && subEntity?.id) {
+        const subId = sanitizeIdForFirestore(subEntity.id, 'sub');
+        const graceUntil = nowMs + GRACE_WINDOW_MS;
+        if (adminDb) {
+          try {
+            await adminDb.collection('subscriptions').doc(subId).set(
+              {
+                status: 'pending',
+                graceUntil,
+                webhookEventId: eventId,
+                updatedAt: nowMs,
+              },
+              { merge: true }
+            );
+          } catch {
+            // Non-fatal
+          }
+        }
+      }
+
+      // 1D. subscription.paused / halted / cancelled / completed -> update status; access ends once currentPeriodEnd passes
+      if (
+        (eventName === 'subscription.paused' ||
+          eventName === 'subscription.halted' ||
+          eventName === 'subscription.cancelled' ||
+          eventName === 'subscription.completed') &&
+        subEntity?.id
+      ) {
+        const subId = sanitizeIdForFirestore(subEntity.id, 'sub');
+        const mappedStatus = eventName.split('.')[1] as
+          | 'paused'
+          | 'halted'
+          | 'cancelled'
+          | 'completed';
+        const periodEndMs =
+          subEntity.current_end && subEntity.current_end > 0
+            ? subEntity.current_end * 1000
+            : undefined;
+        if (adminDb) {
+          try {
+            await adminDb.collection('subscriptions').doc(subId).set(
+              {
+                status: mappedStatus,
+                ...(periodEndMs ? { currentPeriodEnd: periodEndMs } : {}),
+                graceUntil: null,
+                webhookEventId: eventId,
+                updatedAt: nowMs,
+              },
+              { merge: true }
+            );
+          } catch {
+            // Non-fatal
+          }
+        }
+      }
+
+      // 1E. payment.refunded -> mark payment refunded and log refund ID
+      if (eventName === 'payment.refunded' && (refundEntity?.payment_id || payEntity?.id)) {
+        const targetPaymentId = sanitizeIdForFirestore(
+          refundEntity?.payment_id || payEntity?.id || '',
+          'pay'
+        );
+        const refundId = refundEntity?.id || `rfnd_wh_${nowMs}`;
+        const refundAmountPaise = Number(refundEntity?.amount || payEntity?.amount || 0);
+        const totalPaymentPaise = Number(payEntity?.amount || refundAmountPaise || 0);
+        const isPartial =
+          totalPaymentPaise > 0 && refundAmountPaise > 0 && refundAmountPaise < totalPaymentPaise;
+
+        if (adminDb) {
+          try {
+            await adminDb.collection('payments').doc(targetPaymentId).set(
+              {
+                status: isPartial ? 'partially_refunded' : 'refunded',
+                refundId,
+                refundedAmountPaise: refundAmountPaise,
+                webhookEventId: eventId,
+                updatedAt: nowMs,
+              },
+              { merge: true }
+            );
+          } catch {
+            // Non-fatal
+          }
+        }
+      }
+
+      res.status(200).json({ received: true, verified: true, event: eventName, eventId });
     } catch {
       res.status(400).json({ error: 'Malformed webhook payload.' });
     }
@@ -778,15 +1163,785 @@ async function startServer() {
   app.post(
     '/api/webhooks/razorpay',
     express.raw({ type: 'application/json', limit: '1mb' }),
-    handleRazorpayWebhook
+    (req, res) => {
+      void handleRazorpayWebhook(req, res);
+    }
   );
   app.post(
     '/api/payments/webhook',
     express.raw({ type: 'application/json', limit: '1mb' }),
-    handleRazorpayWebhook
+    (req, res) => {
+      void handleRazorpayWebhook(req, res);
+    }
   );
 
   app.use(express.json({ limit: '10mb' }));
+
+  // ---------------------------------------------------------------------------
+  // 1B. Razorpay Subscriptions & Billing APIs (/api/billing/*)
+  // ---------------------------------------------------------------------------
+  app.post(
+    '/api/billing/create-subscription',
+    paymentOrderRateLimiter,
+    async (req: Request, res: Response) => {
+      const user = await verifyOptionalBearer(req);
+      if (!user) {
+        res.status(401).json({ error: 'Please sign in to start a subscription.' });
+        return;
+      }
+      if (isDisposableEmailServer(user.email)) {
+        res.status(403).json({ error: 'Disposable email addresses cannot be used for checkout.' });
+        return;
+      }
+
+      const { planId } = req.body as { planId?: string };
+      const plan = typeof planId === 'string' ? SERVER_BILLING_PLANS[planId.trim()] : undefined;
+      if (!plan) {
+        res.status(400).json({ error: 'Invalid subscription plan selected.' });
+        return;
+      }
+
+      const keyId = getPublicRazorpayKeyId();
+      const rzp = getRazorpayClient();
+      const nowMs = Date.now();
+
+      try {
+        let subscriptionId = '';
+        let razorpayPlanId = '';
+        let mode: 'razorpay_subscription' | 'razorpay_test_direct' = 'razorpay_test_direct';
+
+        if (rzp) {
+          razorpayPlanId = await resolveOrCreateRazorpayPlanId(rzp, plan);
+          const createdSub = await rzp.subscriptions.create({
+            plan_id: razorpayPlanId,
+            total_count: 12,
+            customer_notify: 1,
+            notes: {
+              userId: user.uid,
+              planId: plan.id,
+              userEmail: user.email || '',
+              billingType: 'autopay',
+            },
+          });
+          subscriptionId = String((createdSub as { id?: string })?.id || '');
+          if (!subscriptionId) {
+            throw new Error('Razorpay did not return a subscription_id.');
+          }
+          mode = 'razorpay_subscription';
+        } else {
+          subscriptionId = `sub_test_${plan.id}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+          mode = 'razorpay_test_direct';
+        }
+
+        // Persist initial 'created' subscription doc via caller's verified Firebase ID token
+        const safeSubId = sanitizeIdForFirestore(subscriptionId, 'sub');
+        await commitFirestoreWritesAsCaller(
+          [
+            {
+              update: {
+                name: getFirestoreDocResourceName(`subscriptions/${safeSubId}`),
+                fields: encodeDocumentFields({
+                  id: safeSubId,
+                  userId: user.uid,
+                  uid: user.uid,
+                  userEmail: (user.email || '').slice(0, 200),
+                  razorpaySubscriptionId: subscriptionId,
+                  razorpayPlanId,
+                  planId: plan.id,
+                  planName: plan.name,
+                  billingType: 'autopay',
+                  status: 'created',
+                  currentPeriodEnd: 0,
+                  graceUntil: null,
+                  cancelAtCycleEnd: false,
+                  amountPaise: plan.amountPaise,
+                  amountINR: plan.amountINR,
+                  interval: plan.interval === 3 ? 'quarterly' : 'monthly',
+                  webhookEventId: '',
+                  createdAt: nowMs,
+                  updatedAt: nowMs,
+                }),
+              },
+            },
+          ],
+          user.rawToken
+        ).catch(() => {});
+
+        res.json({
+          subscription_id: subscriptionId,
+          key_id: keyId,
+          planId: plan.id,
+          planName: plan.name,
+          amountPaise: plan.amountPaise,
+          amountINR: plan.amountINR,
+          validityDays: plan.validityDays,
+          mode,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to create Razorpay subscription.';
+        res.status(502).json({ error: msg });
+      }
+    }
+  );
+
+  app.post(
+    '/api/billing/verify-subscription',
+    paymentOrderRateLimiter,
+    async (req: Request, res: Response) => {
+      const user = await verifyOptionalBearer(req);
+      if (!user) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+
+      const {
+        planId,
+        razorpaySubscriptionId,
+        razorpayPaymentId,
+        razorpaySignature,
+      } = req.body as {
+        planId?: string;
+        razorpaySubscriptionId?: string;
+        razorpayPaymentId?: string;
+        razorpaySignature?: string;
+      };
+
+      const plan = typeof planId === 'string' ? SERVER_BILLING_PLANS[planId.trim()] : undefined;
+      if (!plan || !razorpaySubscriptionId || !razorpayPaymentId) {
+        res.status(400).json({ error: 'Missing required subscription verification fields.' });
+        return;
+      }
+
+      // Cryptographically verify Razorpay Subscription Checkout signature when secret is configured
+      const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+      if (keySecret && razorpaySignature && !razorpaySubscriptionId.startsWith('sub_test_')) {
+        const expected = crypto
+          .createHmac('sha256', keySecret)
+          .update(`${razorpayPaymentId}|${razorpaySubscriptionId}`)
+          .digest('hex');
+        if (!timingSafeHexEqual(expected, razorpaySignature)) {
+          res.status(401).json({ error: 'Invalid Razorpay subscription signature.' });
+          return;
+        }
+      }
+
+      const nowMs = Date.now();
+      const periodEndMs = nowMs + plan.validityDays * 24 * 60 * 60 * 1000;
+      const safeSubId = sanitizeIdForFirestore(razorpaySubscriptionId, 'sub');
+      const safePayId = sanitizeIdForFirestore(razorpayPaymentId, 'pay');
+
+      const commitResult = await commitFirestoreWritesAsCaller(
+        [
+          {
+            update: {
+              name: getFirestoreDocResourceName(`subscriptions/${safeSubId}`),
+              fields: encodeDocumentFields({
+                id: safeSubId,
+                userId: user.uid,
+                uid: user.uid,
+                userEmail: (user.email || '').slice(0, 200),
+                razorpaySubscriptionId,
+                razorpayPaymentId,
+                planId: plan.id,
+                planName: plan.name,
+                billingType: 'autopay',
+                status: 'active',
+                currentPeriodEnd: periodEndMs,
+                graceUntil: null,
+                cancelAtCycleEnd: false,
+                amountPaise: plan.amountPaise,
+                amountINR: plan.amountINR,
+                interval: plan.interval === 3 ? 'quarterly' : 'monthly',
+                webhookEventId: '',
+                updatedAt: nowMs,
+              }),
+            },
+          },
+          {
+            update: {
+              name: getFirestoreDocResourceName(`payments/${safePayId}`),
+              fields: encodeDocumentFields({
+                id: safePayId,
+                paymentId: safePayId,
+                razorpayPaymentId,
+                razorpaySubscriptionId,
+                orderId: safeSubId,
+                uid: user.uid,
+                userId: user.uid,
+                userEmail: (user.email || '').slice(0, 200),
+                paymentType: 'subscription',
+                billingType: 'autopay',
+                itemId: plan.id,
+                planId: plan.id,
+                planTitle: plan.name,
+                title: `${plan.name} (AutoPay)`,
+                amountINR: plan.amountINR,
+                amountPaise: plan.amountPaise,
+                currency: 'INR',
+                provider: 'razorpay',
+                status: 'captured',
+                webhookEventId: '',
+                createdAt: nowMs,
+              }),
+            },
+          },
+        ],
+        user.rawToken
+      );
+
+      if (!commitResult.ok) {
+        res.status(500).json({ error: commitResult.error || 'Could not persist verified subscription.' });
+        return;
+      }
+
+      res.json({
+        verified: true,
+        subscriptionId: razorpaySubscriptionId,
+        paymentId: razorpayPaymentId,
+        currentPeriodEnd: periodEndMs,
+      });
+    }
+  );
+
+  app.post(
+    '/api/billing/create-order',
+    paymentOrderRateLimiter,
+    async (req: Request, res: Response) => {
+      const user = await verifyOptionalBearer(req);
+      if (!user) {
+        res.status(401).json({ error: 'Please sign in to purchase an exam pack.' });
+        return;
+      }
+      const { planId, planTitle, amountINR } = req.body as {
+        planId?: string;
+        planTitle?: string;
+        amountINR?: number;
+      };
+      const cleanAmountINR = Math.max(1, Math.min(250000, Math.round(Number(amountINR) || 0)));
+      if (!planId || cleanAmountINR <= 0) {
+        res.status(400).json({ error: 'Invalid exam pack or amount.' });
+        return;
+      }
+
+      const amountPaise = cleanAmountINR * 100;
+      const keyId = getPublicRazorpayKeyId();
+      const rzp = getRazorpayClient();
+
+      try {
+        if (rzp) {
+          const order = await rzp.orders.create({
+            amount: amountPaise,
+            currency: 'INR',
+            receipt: `sv_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+            notes: {
+              userId: user.uid,
+              planId: String(planId).slice(0, 80),
+              planTitle: String(planTitle || 'Exam Pack').slice(0, 80),
+              billingType: 'one_time',
+            },
+          });
+          res.json({
+            order_id: String((order as { id?: string })?.id || ''),
+            key_id: keyId,
+            amountPaise,
+            currency: 'INR',
+            mode: 'razorpay_order',
+          });
+          return;
+        }
+
+        res.json({
+          order_id: '',
+          key_id: keyId,
+          amountPaise,
+          currency: 'INR',
+          mode: 'razorpay_test_direct',
+        });
+      } catch (err) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Unable to create Razorpay order.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/billing/cancel-subscription',
+    async (req: Request, res: Response) => {
+      const user = await verifyOptionalBearer(req);
+      if (!user) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const { subscriptionId } = req.body as { subscriptionId?: string };
+      if (!subscriptionId || typeof subscriptionId !== 'string') {
+        res.status(400).json({ error: 'Subscription ID is required.' });
+        return;
+      }
+
+      const safeSubId = sanitizeIdForFirestore(subscriptionId, 'sub');
+      const existing = await fetchFirestoreDocAsCaller('subscriptions', safeSubId, user.rawToken);
+      if (!existing) {
+        res.status(404).json({ error: 'Subscription not found.' });
+        return;
+      }
+      if (String(existing.userId || existing.uid || '') !== user.uid) {
+        res.status(403).json({ error: 'You can only cancel your own subscription.' });
+        return;
+      }
+
+      const rzp = getRazorpayClient();
+      const rzpSubId = String(existing.razorpaySubscriptionId || subscriptionId);
+      if (rzp && rzpSubId.startsWith('sub_') && !rzpSubId.startsWith('sub_test_')) {
+        try {
+          await rzp.subscriptions.cancel(rzpSubId, true);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Razorpay cancellation failed.';
+          res.status(502).json({ error: msg });
+          return;
+        }
+      }
+
+      const nowMs = Date.now();
+      const currentPeriodEnd = Number(existing.currentPeriodEnd) || nowMs;
+      const commitRes = await commitFirestoreWritesAsCaller(
+        [
+          {
+            update: {
+              name: getFirestoreDocResourceName(`subscriptions/${safeSubId}`),
+              fields: encodeDocumentFields({
+                ...existing,
+                status: 'cancelled',
+                cancelAtCycleEnd: true,
+                updatedAt: nowMs,
+              }),
+            },
+          },
+        ],
+        user.rawToken
+      );
+
+      if (!commitRes.ok) {
+        res.status(500).json({ error: commitRes.error || 'Could not update subscription status.' });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        subscriptionId: safeSubId,
+        currentPeriodEnd,
+        message: 'AutoPay cancelled. Your access stays active until the current billing cycle ends.',
+      });
+    }
+  );
+
+  // ---------------------------------------------------------------------------
+  // 1C. Admin Payments Control Panel APIs (/api/admin/payments/*)
+  // Strictly role-protected via verifyAdminBearer.
+  // ---------------------------------------------------------------------------
+  app.post(
+    '/api/admin/payments/subscriptions/:subscriptionId/pause',
+    async (req: Request, res: Response) => {
+      const admin = await verifyAdminBearer(req, ['manage_plans', 'manage_users', 'view_overview']);
+      if (!admin) {
+        res.status(403).json({ error: 'Admin permission required.' });
+        return;
+      }
+      const safeSubId = sanitizeIdForFirestore(String(req.params.subscriptionId || ''), 'sub');
+      const existing = await fetchFirestoreDocAsCaller('subscriptions', safeSubId, admin.rawToken);
+      if (!existing) {
+        res.status(404).json({ error: 'Subscription not found.' });
+        return;
+      }
+
+      const rzp = getRazorpayClient();
+      const rzpSubId = String(existing.razorpaySubscriptionId || safeSubId);
+      if (rzp && rzpSubId.startsWith('sub_') && !rzpSubId.startsWith('sub_test_')) {
+        try {
+          await rzp.subscriptions.pause(rzpSubId, { pause_at: 'now' });
+        } catch (err) {
+          res.status(502).json({
+            error: err instanceof Error ? err.message : 'Razorpay pause call failed.',
+          });
+          return;
+        }
+      }
+
+      const commitRes = await commitFirestoreWritesAsCaller(
+        [
+          {
+            update: {
+              name: getFirestoreDocResourceName(`subscriptions/${safeSubId}`),
+              fields: encodeDocumentFields({
+                ...existing,
+                status: 'paused',
+                updatedAt: Date.now(),
+              }),
+            },
+          },
+        ],
+        admin.rawToken
+      );
+      if (!commitRes.ok) {
+        res.status(500).json({ error: commitRes.error || 'Failed to save paused state.' });
+        return;
+      }
+      res.json({ ok: true, status: 'paused', message: 'Subscription paused successfully.' });
+    }
+  );
+
+  app.post(
+    '/api/admin/payments/subscriptions/:subscriptionId/resume',
+    async (req: Request, res: Response) => {
+      const admin = await verifyAdminBearer(req, ['manage_plans', 'manage_users', 'view_overview']);
+      if (!admin) {
+        res.status(403).json({ error: 'Admin permission required.' });
+        return;
+      }
+      const safeSubId = sanitizeIdForFirestore(String(req.params.subscriptionId || ''), 'sub');
+      const existing = await fetchFirestoreDocAsCaller('subscriptions', safeSubId, admin.rawToken);
+      if (!existing) {
+        res.status(404).json({ error: 'Subscription not found.' });
+        return;
+      }
+
+      const rzp = getRazorpayClient();
+      const rzpSubId = String(existing.razorpaySubscriptionId || safeSubId);
+      if (rzp && rzpSubId.startsWith('sub_') && !rzpSubId.startsWith('sub_test_')) {
+        try {
+          await rzp.subscriptions.resume(rzpSubId, { resume_at: 'now' });
+        } catch (err) {
+          res.status(502).json({
+            error: err instanceof Error ? err.message : 'Razorpay resume call failed.',
+          });
+          return;
+        }
+      }
+
+      const nowMs = Date.now();
+      const currentEnd = Number(existing.currentPeriodEnd) || 0;
+      const nextPeriodEnd = currentEnd > nowMs ? currentEnd : nowMs + 30 * 24 * 60 * 60 * 1000;
+
+      const commitRes = await commitFirestoreWritesAsCaller(
+        [
+          {
+            update: {
+              name: getFirestoreDocResourceName(`subscriptions/${safeSubId}`),
+              fields: encodeDocumentFields({
+                ...existing,
+                status: 'active',
+                cancelAtCycleEnd: false,
+                currentPeriodEnd: nextPeriodEnd,
+                updatedAt: nowMs,
+              }),
+            },
+          },
+        ],
+        admin.rawToken
+      );
+      if (!commitRes.ok) {
+        res.status(500).json({ error: commitRes.error || 'Failed to save active state.' });
+        return;
+      }
+      res.json({ ok: true, status: 'active', message: 'Subscription resumed successfully.' });
+    }
+  );
+
+  app.post(
+    '/api/admin/payments/subscriptions/:subscriptionId/cancel',
+    async (req: Request, res: Response) => {
+      const admin = await verifyAdminBearer(req, ['manage_plans', 'manage_users', 'view_overview']);
+      if (!admin) {
+        res.status(403).json({ error: 'Admin permission required.' });
+        return;
+      }
+      const safeSubId = sanitizeIdForFirestore(String(req.params.subscriptionId || ''), 'sub');
+      const cancelAtCycleEnd = Boolean((req.body as { cancelAtCycleEnd?: boolean })?.cancelAtCycleEnd);
+      const existing = await fetchFirestoreDocAsCaller('subscriptions', safeSubId, admin.rawToken);
+      if (!existing) {
+        res.status(404).json({ error: 'Subscription not found.' });
+        return;
+      }
+
+      const rzp = getRazorpayClient();
+      const rzpSubId = String(existing.razorpaySubscriptionId || safeSubId);
+      if (rzp && rzpSubId.startsWith('sub_') && !rzpSubId.startsWith('sub_test_')) {
+        try {
+          await rzp.subscriptions.cancel(rzpSubId, cancelAtCycleEnd);
+        } catch (err) {
+          res.status(502).json({
+            error: err instanceof Error ? err.message : 'Razorpay cancel call failed.',
+          });
+          return;
+        }
+      }
+
+      const nowMs = Date.now();
+      const nextPeriodEnd = cancelAtCycleEnd
+        ? Number(existing.currentPeriodEnd) || nowMs
+        : nowMs;
+
+      const commitRes = await commitFirestoreWritesAsCaller(
+        [
+          {
+            update: {
+              name: getFirestoreDocResourceName(`subscriptions/${safeSubId}`),
+              fields: encodeDocumentFields({
+                ...existing,
+                status: 'cancelled',
+                cancelAtCycleEnd,
+                currentPeriodEnd: nextPeriodEnd,
+                graceUntil: null,
+                updatedAt: nowMs,
+              }),
+            },
+          },
+        ],
+        admin.rawToken
+      );
+      if (!commitRes.ok) {
+        res.status(500).json({ error: commitRes.error || 'Failed to cancel subscription.' });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        status: 'cancelled',
+        cancelAtCycleEnd,
+        message: cancelAtCycleEnd
+          ? 'Subscription will cancel at the end of the current cycle.'
+          : 'Subscription cancelled immediately and access revoked.',
+      });
+    }
+  );
+
+  app.post('/api/admin/payments/refund', async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_plans', 'manage_users', 'view_overview']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin permission required.' });
+      return;
+    }
+
+    const { paymentId, amountPaise, reason } = req.body as {
+      paymentId?: string;
+      amountPaise?: number;
+      reason?: string;
+    };
+    if (!paymentId || typeof paymentId !== 'string') {
+      res.status(400).json({ error: 'Payment ID is required.' });
+      return;
+    }
+
+    const safePayId = sanitizeIdForFirestore(paymentId, 'pay');
+    const existing = await fetchFirestoreDocAsCaller('payments', safePayId, admin.rawToken);
+    if (!existing) {
+      res.status(404).json({ error: 'Payment record not found.' });
+      return;
+    }
+
+    const totalPaise =
+      Number(existing.amountPaise) || Math.round((Number(existing.amountINR) || 0) * 100);
+    if (totalPaise <= 0) {
+      res.status(400).json({ error: 'Cannot refund a zero-value transaction.' });
+      return;
+    }
+
+    const requestedPaise =
+      amountPaise !== undefined && Number.isFinite(Number(amountPaise)) && Number(amountPaise) > 0
+        ? Math.round(Number(amountPaise))
+        : totalPaise;
+
+    if (requestedPaise < 100 || requestedPaise > totalPaise) {
+      res.status(400).json({
+        error: `Refund amount must be between ₹1 and ₹${Math.round(totalPaise / 100)}.`,
+      });
+      return;
+    }
+
+    const rzp = getRazorpayClient();
+    const rzpPayId = String(existing.razorpayPaymentId || existing.paymentId || safePayId);
+    let refundId = `rfnd_admin_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
+
+    if (rzp && rzpPayId.startsWith('pay_') && !rzpPayId.startsWith('pay_sv_')) {
+      try {
+        const refundResp = await rzp.payments.refund(rzpPayId, {
+          amount: requestedPaise,
+          notes: {
+            refundedBy: admin.email,
+            reason: String(reason || 'Admin refund').slice(0, 120),
+          },
+        });
+        if ((refundResp as { id?: string })?.id) {
+          refundId = String((refundResp as { id?: string }).id);
+        }
+      } catch (err) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Razorpay refund API failed.',
+        });
+        return;
+      }
+    }
+
+    const prevRefunded = Number(existing.refundedAmountPaise) || 0;
+    const totalRefundedPaise = Math.min(totalPaise, prevRefunded + requestedPaise);
+    const nextStatus = totalRefundedPaise >= totalPaise ? 'refunded' : 'partially_refunded';
+
+    const commitRes = await commitFirestoreWritesAsCaller(
+      [
+        {
+          update: {
+            name: getFirestoreDocResourceName(`payments/${safePayId}`),
+            fields: encodeDocumentFields({
+              ...existing,
+              status: nextStatus,
+              refundId,
+              refundedAmountPaise: totalRefundedPaise,
+              updatedAt: Date.now(),
+            }),
+          },
+        },
+      ],
+      admin.rawToken
+    );
+
+    if (!commitRes.ok) {
+      res.status(500).json({ error: commitRes.error || 'Could not record refund.' });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      refundId,
+      refundedAmountPaise: totalRefundedPaise,
+      status: nextStatus,
+      message:
+        nextStatus === 'refunded'
+          ? `Full refund of ₹${Math.round(requestedPaise / 100)} issued (${refundId}).`
+          : `Partial refund of ₹${Math.round(requestedPaise / 100)} issued (${refundId}).`,
+    });
+  });
+
+  app.post('/api/admin/payments/grant-access', async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_plans', 'manage_users', 'view_overview']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin permission required.' });
+      return;
+    }
+
+    const { userId, userEmail, userName, days, planTitle, reason } = req.body as {
+      userId?: string;
+      userEmail?: string;
+      userName?: string;
+      days?: number;
+      planTitle?: string;
+      reason?: string;
+    };
+
+    const cleanUid = typeof userId === 'string' ? userId.trim() : '';
+    const cleanDays = Math.floor(Number(days) || 0);
+    if (!cleanUid || cleanUid.includes('/') || cleanDays < 1 || cleanDays > 3650) {
+      res.status(400).json({ error: 'Valid student ID and duration (1–3650 days) are required.' });
+      return;
+    }
+
+    const nowMs = Date.now();
+    const expiresAtMs = nowMs + cleanDays * 24 * 60 * 60 * 1000;
+    const grantId = `grant_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
+    const safeTitle = String(planTitle || `Admin Complimentary Access (${cleanDays}d)`).slice(0, 100);
+    const safeNote = String(reason || `Granted by ${admin.email}`).slice(0, 160);
+
+    const commitRes = await commitFirestoreWritesAsCaller(
+      [
+        {
+          update: {
+            name: getFirestoreDocResourceName(`subscriptions/${grantId}`),
+            fields: encodeDocumentFields({
+              id: grantId,
+              userId: cleanUid,
+              uid: cleanUid,
+              userEmail: String(userEmail || '').slice(0, 200),
+              userName: String(userName || '').slice(0, 100),
+              razorpaySubscriptionId: grantId,
+              planId: 'manual_grant',
+              planName: safeTitle,
+              billingType: 'one_time',
+              status: 'active',
+              currentPeriodEnd: expiresAtMs,
+              graceUntil: null,
+              cancelAtCycleEnd: false,
+              amountPaise: 0,
+              amountINR: 0,
+              interval: 'one_time',
+              manualAccessNote: safeNote,
+              createdAt: nowMs,
+              updatedAt: nowMs,
+            }),
+          },
+        },
+        {
+          update: {
+            name: getFirestoreDocResourceName(`users/${cleanUid}/active_passes/${grantId}`),
+            fields: {
+              ...encodeDocumentFields({
+                id: grantId,
+                paymentId: grantId,
+                orderId: grantId,
+                planId: 'manual_grant',
+                planTitle: safeTitle,
+                accessScope: {
+                  isAllAccess: true,
+                  allowedCategories: [],
+                  allowedExams: [],
+                },
+                amountINR: 0,
+                status: 'active',
+              }),
+              purchasedAt: { timestampValue: new Date(nowMs).toISOString() },
+              expiresAt: { timestampValue: new Date(expiresAtMs).toISOString() },
+            },
+          },
+        },
+        {
+          update: {
+            name: getFirestoreDocResourceName(`payments/${grantId}`),
+            fields: encodeDocumentFields({
+              id: grantId,
+              paymentId: grantId,
+              orderId: grantId,
+              uid: cleanUid,
+              userId: cleanUid,
+              userEmail: String(userEmail || '').slice(0, 200),
+              paymentType: 'manual_grant',
+              billingType: 'one_time',
+              itemId: 'manual_grant',
+              planId: 'manual_grant',
+              planTitle: safeTitle,
+              title: `${safeTitle} — ${safeNote}`.slice(0, 140),
+              amountINR: 0,
+              amountPaise: 0,
+              currency: 'INR',
+              provider: 'admin_grant',
+              status: 'captured',
+              createdAt: nowMs,
+            }),
+          },
+        },
+      ],
+      admin.rawToken
+    );
+
+    if (!commitRes.ok) {
+      res.status(500).json({ error: commitRes.error || 'Could not grant manual access.' });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      grantId,
+      expiresAt: expiresAtMs,
+      message: `Granted ${cleanDays} days of All-Access without charge.`,
+    });
+  });
 
   // ---------------------------------------------------------------------------
   // 2. Payment Config, Razorpay Order Creation & Cryptographic Verification
@@ -1207,12 +2362,243 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // 2b. Education Revolution Donation Orders & Verification
   // ---------------------------------------------------------------------------
+  function escapeHtmlServer(raw: string): string {
+    return raw
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  async function verifySignedInDonationUser(
+    req: Request
+  ): Promise<{ uid: string; email: string; displayName: string } | null> {
+    const authHeader = req.headers.authorization || '';
+    if (!authHeader.startsWith('Bearer ')) return null;
+    const idToken = authHeader.slice(7).trim();
+    if (!idToken || idToken.length > 4096) return null;
+    try {
+      const decoded = await adminAuth.verifyIdToken(idToken);
+      const email = (decoded.email || '').trim().toLowerCase();
+      if (email && isDisposableEmailServer(email)) return null;
+      return {
+        uid: decoded.uid,
+        email,
+        displayName: (decoded.name || '').trim(),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function sendDonationConfirmationEmail(params: {
+    to: string;
+    donorName: string;
+    amountInr: number;
+    receiptId: string;
+    orderId: string;
+    paymentId?: string;
+    provider: 'razorpay' | 'demo';
+    message: string;
+    createdAtIso: string;
+  }): Promise<{ sent: boolean; channel: string; note?: string }> {
+    const recipient = params.to.trim();
+    if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+      return {
+        sent: false,
+        channel: 'none',
+        note: 'No verified Gmail/email address found on your account.',
+      };
+    }
+
+    const formattedTimestamp = new Date(params.createdAtIso).toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+    });
+
+    const safeName = escapeHtmlServer(params.donorName);
+    const safeReceipt = escapeHtmlServer(params.receiptId);
+    const safeOrder = escapeHtmlServer(params.orderId);
+    const safeMessage = escapeHtmlServer(params.message);
+    const formattedAmount = `₹${params.amountInr.toLocaleString('en-IN')}`;
+    const subject = `Thank you for your ${formattedAmount} donation — Receipt ${params.receiptId}`;
+
+    const textBody = [
+      `Dear ${params.donorName},`,
+      '',
+      `Thank you for contributing ${formattedAmount} towards the Score Vault Education Revolution.`,
+      '',
+      `Receipt ID: ${params.receiptId}`,
+      `Order ID: ${params.orderId}`,
+      ...(params.paymentId ? [`Payment ID: ${params.paymentId}`] : []),
+      `Amount: ${formattedAmount}`,
+      `Date & Time (IST): ${formattedTimestamp}`,
+      `Mode: ${params.provider === 'razorpay' ? 'Razorpay' : 'Demo Mode'}`,
+      ...(params.message ? [`Your Note: ${params.message}`] : []),
+      '',
+      'Your generosity directly supports free mock tests and scholarship passes for deserving aspirants.',
+      '',
+      'Warm regards,',
+      'Score Vault Team',
+    ].join('\n');
+
+    const htmlBody = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #0F172A; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 16px;">
+        <div style="background: #0F172A; color: #FFFFFF; padding: 20px 24px; border-radius: 12px; margin-bottom: 20px;">
+          <p style="margin: 0; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: #FACC15; font-weight: 700;">Score Vault · Donation Confirmation</p>
+          <h1 style="margin: 8px 0 0; font-size: 22px; line-height: 1.3;">Thank you, ${safeName}!</h1>
+        </div>
+        <p style="font-size: 14px; line-height: 1.6; color: #334155;">
+          We have received your generous contribution of <strong>${formattedAmount}</strong> for the <strong>Education Revolution</strong>. Your support helps provide free competitive exam mock tests and scholarships to aspirants across India.
+        </p>
+        <table style="width: 100%; border-collapse: collapse; margin: 20px 0; font-size: 13px; background: #F8FAFC; border-radius: 10px; overflow: hidden;">
+          <tr>
+            <td style="padding: 10px 14px; color: #64748B; border-bottom: 1px solid #E2E8F0;">Receipt ID</td>
+            <td style="padding: 10px 14px; font-weight: 700; text-align: right; border-bottom: 1px solid #E2E8F0; font-family: monospace;">${safeReceipt}</td>
+          </tr>
+          <tr>
+            <td style="padding: 10px 14px; color: #64748B; border-bottom: 1px solid #E2E8F0;">Amount Paid</td>
+            <td style="padding: 10px 14px; font-weight: 800; color: #059669; text-align: right; border-bottom: 1px solid #E2E8F0;">${formattedAmount}</td>
+          </tr>
+          <tr>
+            <td style="padding: 10px 14px; color: #64748B; border-bottom: 1px solid #E2E8F0;">Date &amp; Time (IST)</td>
+            <td style="padding: 10px 14px; font-weight: 600; text-align: right; border-bottom: 1px solid #E2E8F0;">${escapeHtmlServer(formattedTimestamp)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 10px 14px; color: #64748B; border-bottom: 1px solid #E2E8F0;">Order Reference</td>
+            <td style="padding: 10px 14px; text-align: right; border-bottom: 1px solid #E2E8F0; font-family: monospace;">${safeOrder}</td>
+          </tr>
+          ${
+            params.message
+              ? `<tr><td style="padding: 10px 14px; color: #64748B;">Your Note</td><td style="padding: 10px 14px; text-align: right;">${safeMessage}</td></tr>`
+              : ''
+          }
+        </table>
+        <p style="font-size: 12px; color: #64748B; margin-top: 20px;">
+          Please keep this email as your official donation confirmation receipt.
+        </p>
+      </div>
+    `;
+
+    // Option 1: Gmail SMTP (GMAIL_USER + GMAIL_APP_PASSWORD)
+    const gmailUser = process.env.GMAIL_USER?.trim();
+    const gmailPass = process.env.GMAIL_APP_PASSWORD?.trim();
+    if (gmailUser && gmailPass) {
+      try {
+        const transporter = nodemailer.createTransport({
+          service: 'gmail',
+          auth: { user: gmailUser, pass: gmailPass },
+        });
+        await transporter.sendMail({
+          from: process.env.SMTP_FROM?.trim() || `"Score Vault" <${gmailUser}>`,
+          to: recipient,
+          subject,
+          text: textBody,
+          html: htmlBody,
+        });
+        return { sent: true, channel: 'gmail_smtp' };
+      } catch (err) {
+        console.warn('Gmail confirmation email failed:', err instanceof Error ? err.message : err);
+        return {
+          sent: false,
+          channel: 'gmail_smtp',
+          note: 'Receipt saved, but Gmail SMTP delivery failed. Please verify GMAIL_USER and GMAIL_APP_PASSWORD.',
+        };
+      }
+    }
+
+    // Option 2: Generic SMTP (SMTP_HOST + SMTP_USER + SMTP_PASS)
+    const smtpHost = process.env.SMTP_HOST?.trim();
+    const smtpUser = process.env.SMTP_USER?.trim();
+    const smtpPass = process.env.SMTP_PASS?.trim();
+    if (smtpHost && smtpUser && smtpPass) {
+      try {
+        const port = Number(process.env.SMTP_PORT) || 587;
+        const transporter = nodemailer.createTransport({
+          host: smtpHost,
+          port,
+          secure: port === 465,
+          auth: { user: smtpUser, pass: smtpPass },
+        });
+        await transporter.sendMail({
+          from: process.env.SMTP_FROM?.trim() || `"Score Vault" <${smtpUser}>`,
+          to: recipient,
+          subject,
+          text: textBody,
+          html: htmlBody,
+        });
+        return { sent: true, channel: 'smtp' };
+      } catch (err) {
+        console.warn('SMTP confirmation email failed:', err instanceof Error ? err.message : err);
+        return {
+          sent: false,
+          channel: 'smtp',
+          note: 'Receipt saved, but SMTP email delivery failed.',
+        };
+      }
+    }
+
+    // Option 3: Resend HTTPS API (RESEND_API_KEY)
+    const resendKey = process.env.RESEND_API_KEY?.trim();
+    if (resendKey) {
+      try {
+        const resendRes = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${resendKey}`,
+          },
+          body: JSON.stringify({
+            from: process.env.SMTP_FROM?.trim() || 'Score Vault <onboarding@resend.dev>',
+            to: [recipient],
+            subject,
+            text: textBody,
+            html: htmlBody,
+          }),
+        });
+        if (resendRes.ok) {
+          return { sent: true, channel: 'resend' };
+        }
+      } catch (err) {
+        console.warn('Resend confirmation email failed:', err instanceof Error ? err.message : err);
+      }
+    }
+
+    return {
+      sent: false,
+      channel: 'unconfigured',
+      note: 'Donation recorded! Add GMAIL_USER and GMAIL_APP_PASSWORD in server environment variables to dispatch live Gmail receipts.',
+    };
+  }
+
   const pendingDonationOrders = new Map<
     string,
-    { orderId: string; amountInr: number; donorName: string; message: string; mode: 'razorpay' | 'demo'; createdAt: number }
+    {
+      orderId: string;
+      uid: string;
+      donorEmail: string;
+      amountInr: number;
+      donorName: string;
+      message: string;
+      mode: 'razorpay' | 'demo';
+      createdAt: number;
+    }
   >();
 
   app.post('/api/donations/create-order', paymentOrderRateLimiter, async (req: Request, res: Response) => {
+    const authed = await verifySignedInDonationUser(req);
+    if (!authed) {
+      res.status(401).json({ error: 'Please sign in before making a donation.' });
+      return;
+    }
+
     const now = Date.now();
     for (const [k, v] of pendingDonationOrders.entries()) {
       if (now - v.createdAt > 60 * 60 * 1000) pendingDonationOrders.delete(k);
@@ -1233,7 +2619,7 @@ async function startServer() {
     const safeName =
       typeof donorName === 'string' && donorName.trim()
         ? donorName.trim().slice(0, 80)
-        : 'Education Champion';
+        : authed.displayName || 'Education Champion';
     const safeMessage =
       typeof message === 'string' && message.trim() ? message.trim().slice(0, 220) : '';
     const amountPaise = safeAmountInr * 100;
@@ -1243,6 +2629,8 @@ async function startServer() {
       const demoOrderId = `donate_demo_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
       pendingDonationOrders.set(demoOrderId, {
         orderId: demoOrderId,
+        uid: authed.uid,
+        donorEmail: authed.email,
         amountInr: safeAmountInr,
         donorName: safeName,
         message: safeMessage,
@@ -1277,6 +2665,8 @@ async function startServer() {
           receipt,
           notes: {
             purpose: 'Education Revolution Donation',
+            userId: authed.uid,
+            donorEmail: authed.email,
             donorName: safeName,
             message: safeMessage.slice(0, 120),
           },
@@ -1297,6 +2687,8 @@ async function startServer() {
 
       pendingDonationOrders.set(order.id, {
         orderId: order.id,
+        uid: authed.uid,
+        donorEmail: authed.email,
         amountInr: safeAmountInr,
         donorName: safeName,
         message: safeMessage,
@@ -1319,7 +2711,13 @@ async function startServer() {
     }
   });
 
-  app.post('/api/donations/verify', (req: Request, res: Response) => {
+  app.post('/api/donations/verify', async (req: Request, res: Response) => {
+    const authed = await verifySignedInDonationUser(req);
+    if (!authed) {
+      res.status(401).json({ error: 'Please sign in to verify your donation.' });
+      return;
+    }
+
     const { mode, orderId, paymentId, signature } = req.body as {
       mode?: 'razorpay' | 'demo';
       orderId?: string;
@@ -1338,19 +2736,42 @@ async function startServer() {
       return;
     }
 
+    if (pending.uid !== authed.uid) {
+      res.status(403).json({ error: 'This donation order belongs to a different account.' });
+      return;
+    }
+
+    const createdAtIso = new Date().toISOString();
+
     if (mode === 'demo') {
       if (isRazorpayConfigured() || pending.mode !== 'demo') {
         res.status(403).json({ error: 'Demo donation verification is disabled.' });
         return;
       }
       pendingDonationOrders.delete(orderId);
+      const receiptId = `SV-REV-${Date.now().toString(36).toUpperCase()}`;
+      const emailResult = await sendDonationConfirmationEmail({
+        to: pending.donorEmail || authed.email,
+        donorName: pending.donorName,
+        amountInr: pending.amountInr,
+        receiptId,
+        orderId,
+        provider: 'demo',
+        message: pending.message,
+        createdAtIso,
+      });
       res.json({
         verified: true,
         provider: 'demo',
-        receiptId: `SV-REV-${Date.now().toString(36).toUpperCase()}`,
+        receiptId,
+        orderId,
         amountInr: pending.amountInr,
         donorName: pending.donorName,
+        donorEmail: pending.donorEmail || authed.email,
         message: pending.message,
+        createdAtIso,
+        emailSent: emailResult.sent,
+        emailNote: emailResult.note || '',
       });
       return;
     }
@@ -1376,14 +2797,31 @@ async function startServer() {
     }
 
     pendingDonationOrders.delete(orderId);
+    const receiptId = `SV-REV-${paymentId.slice(-8).toUpperCase()}`;
+    const emailResult = await sendDonationConfirmationEmail({
+      to: pending.donorEmail || authed.email,
+      donorName: pending.donorName,
+      amountInr: pending.amountInr,
+      receiptId,
+      orderId,
+      paymentId,
+      provider: 'razorpay',
+      message: pending.message,
+      createdAtIso,
+    });
     res.json({
       verified: true,
       provider: 'razorpay',
-      receiptId: `SV-REV-${paymentId.slice(-8).toUpperCase()}`,
+      receiptId,
+      orderId,
       paymentId,
       amountInr: pending.amountInr,
       donorName: pending.donorName,
+      donorEmail: pending.donorEmail || authed.email,
       message: pending.message,
+      createdAtIso,
+      emailSent: emailResult.sent,
+      emailNote: emailResult.note || '',
     });
   });
 

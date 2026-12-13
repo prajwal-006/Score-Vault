@@ -365,8 +365,7 @@ export function AdminOverviewTab({
     const all: Array<{ id: AdminTabId; label: string; icon: typeof Layers }> = [
       { id: 'upsc_tree', label: 'Test Series Tree', icon: Layers },
       { id: 'active_recall', label: 'Active Recall Games', icon: Sparkles },
-      { id: 'ai_architect', label: 'AI Test Builder', icon: Sparkles },
-      { id: 'users', label: 'Students & Passes', icon: Users },
+      { id: 'users', label: 'Students & Vault Fuel', icon: Users },
       { id: 'locations', label: 'Live Locations Map', icon: MapPin },
       { id: 'plans', label: 'Pass Plans', icon: Ticket },
       { id: 'push_alerts', label: 'Send Push Alert', icon: BellRing },
@@ -413,16 +412,6 @@ export function AdminOverviewTab({
               Orders &amp; Top Lists
             </button>
           </div>
-
-          <button
-            type="button"
-            disabled={seeding}
-            onClick={onSeedDemoData}
-            className="h-9 inline-flex items-center gap-1.5 px-3.5 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-lg transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
-          >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>{seeding ? 'Setting up...' : 'Load Sample UPSC'}</span>
-          </button>
         </div>
       </div>
 

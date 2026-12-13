@@ -69,6 +69,7 @@ interface UpscExplorerFlowProps {
   userAttempts: TestAttempt[];
   userPasses: PassPurchase[];
   activeUserPasses?: ActiveUserPass[];
+  unlockedItemIds?: Set<string>;
   justUnlockedAt?: number;
   profile: UserProfile | null;
   isAdmin: boolean;
@@ -124,6 +125,7 @@ export function UpscExplorerFlow({
   userAttempts,
   userPasses,
   activeUserPasses = [],
+  unlockedItemIds,
   justUnlockedAt = 0,
   profile,
   isAdmin,
@@ -585,16 +587,19 @@ export function UpscExplorerFlow({
             rootExamNode?.title || parentCat?.title || testNode.title
           );
           const nodeDescriptor: TestAccessDescriptor = {
+            id: testNode.id,
             examId: rootExamAncestorId,
             category: inferredCat,
             isFree,
             title: testNode.title,
+            singlePriceINR: testNode.singlePriceINR,
           };
           const unlocked =
             isAdmin ||
             isFree ||
+            Boolean(unlockedItemIds?.has(testNode.id)) ||
             (activeUserPasses.length > 0
-              ? hasTestAccess(activeUserPasses, nodeDescriptor)
+              ? hasTestAccess(activeUserPasses, nodeDescriptor, Date.now(), unlockedItemIds)
               : hasPass);
           const best = bestAttemptByTestId.get(testNode.id);
           const activeDraft = draftByTestId.get(testNode.id);

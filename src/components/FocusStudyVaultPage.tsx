@@ -3,13 +3,17 @@ import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
   ArrowLeft,
+  BookOpen,
   Check,
   CheckCircle2,
   CloudRain,
   Copy,
+  Crown,
   Flame,
+  Lock,
   Maximize2,
   Minimize2,
+  Palette,
   ShieldCheck,
   Sparkles,
   Users,
@@ -35,6 +39,7 @@ import {
   FOCUS_SUBJECT_TAGS,
   type FocusRoomRecord,
   type FocusSubjectTag,
+  type PatronPerksRecord,
   type TestQuestion,
   type UpscTreeNode,
   type UserProfile,
@@ -44,15 +49,77 @@ import {
 interface FocusStudyVaultPageProps {
   user: User | null;
   profile: UserProfile | null;
+  patronPerks?: PatronPerksRecord | null;
   initialRoomCode?: string;
   upscNodes: UpscTreeNode[];
   onBack: () => void;
   onOpenAuth: () => void;
   onOpenRivals: () => void;
+  onOpenFuelVault?: () => void;
   onStartQuickRecall: (subject: FocusSubjectTag, questions: TestQuestion[]) => void;
 }
 
 type VaultPhase = 'setup' | 'focusing' | 'completed' | 'interrupted';
+type FocusThemeId = 'classic_dark' | 'warm_sepia' | 'sage_sanctuary' | 'midnight_gold';
+
+interface FocusThemePalette {
+  id: FocusThemeId;
+  label: string;
+  patronOnly: boolean;
+  bgClass: string;
+  textClass: string;
+  mutedTextClass: string;
+  cardBgClass: string;
+  ringTrack: string;
+  ringStroke: string;
+}
+
+const FOCUS_VAULT_THEMES: FocusThemePalette[] = [
+  {
+    id: 'classic_dark',
+    label: 'Classic Dark',
+    patronOnly: false,
+    bgClass: 'bg-[#1E2022]',
+    textClass: 'text-[#F3F1EC]',
+    mutedTextClass: 'text-[#A5A198]',
+    cardBgClass: 'bg-[#272A2D] border-[#35393D]',
+    ringTrack: '#2E3236',
+    ringStroke: '#6FA680',
+  },
+  {
+    id: 'warm_sepia',
+    label: 'Warm Sepia',
+    patronOnly: false,
+    bgClass: 'bg-[#26211C]',
+    textClass: 'text-[#F6EFE2]',
+    mutedTextClass: 'text-[#C2B6A3]',
+    cardBgClass: 'bg-[#322B24] border-[#463C32]',
+    ringTrack: '#3D342C',
+    ringStroke: '#D99B66',
+  },
+  {
+    id: 'sage_sanctuary',
+    label: 'Sage Sanctuary',
+    patronOnly: true,
+    bgClass: 'bg-[#14231B]',
+    textClass: 'text-[#ECF5EF]',
+    mutedTextClass: 'text-[#9CB8A6]',
+    cardBgClass: 'bg-[#1D3126] border-[#2E4D3B]',
+    ringTrack: '#233B2E',
+    ringStroke: '#6FCF97',
+  },
+  {
+    id: 'midnight_gold',
+    label: 'Midnight Gold',
+    patronOnly: true,
+    bgClass: 'bg-[#111524]',
+    textClass: 'text-[#FAF5E4]',
+    mutedTextClass: 'text-[#C8B98D]',
+    cardBgClass: 'bg-[#1A2036] border-[#3B3321]',
+    ringTrack: '#242C47',
+    ringStroke: '#FACC15',
+  },
+];
 
 const PRESET_DURATIONS = [25, 50, 90] as const;
 const STRICT_AWAY_GRACE_SECONDS = 10;
@@ -71,13 +138,17 @@ function formatTimerMMSS(totalSeconds: number): string {
 export function FocusStudyVaultPage({
   user,
   profile,
+  patronPerks,
   initialRoomCode,
   upscNodes,
   onBack,
   onOpenAuth,
   onOpenRivals,
+  onOpenFuelVault,
   onStartQuickRecall,
 }: FocusStudyVaultPageProps) {
+  const hasRainyLibraryPerk = Boolean(patronPerks?.hasRainyLibraryAudio);
+  const hasGuardianThemesPerk = Boolean(patronPerks?.hasGuardianThemes);
   const myUsername =
     (profile?.username || user?.displayName || user?.email?.split('@')[0] || 'aspirant')
       .replace(/^@/, '')
@@ -93,6 +164,10 @@ export function FocusStudyVaultPage({
   const [strictMode, setStrictMode] = useState<boolean>(true);
   const [ambientMode, setAmbientMode] = useState<AmbientSoundMode>('off');
   const [ambientVolume, setAmbientVolume] = useState<number>(0.35);
+  const [focusThemeId, setFocusThemeId] = useState<FocusThemeId>('classic_dark');
+
+  const activeTheme =
+    FOCUS_VAULT_THEMES.find((t) => t.id === focusThemeId) || FOCUS_VAULT_THEMES[0];
 
   // Vault runtime state
   const [phase, setPhase] = useState<VaultPhase>('setup');
@@ -202,11 +277,26 @@ export function FocusStudyVaultPage({
 
   const handleToggleAmbient = useCallback(
     (next: AmbientSoundMode) => {
+      if (next === 'rainy_library' && !hasRainyLibraryPerk) {
+        onOpenFuelVault?.();
+        return;
+      }
       const target = ambientMode === next ? 'off' : next;
       setAmbientMode(target);
       focusAudioEngine.setAmbientMode(target, ambientVolume);
     },
-    [ambientMode, ambientVolume]
+    [ambientMode, ambientVolume, hasRainyLibraryPerk, onOpenFuelVault]
+  );
+
+  const handleSelectFocusTheme = useCallback(
+    (theme: FocusThemePalette) => {
+      if (theme.patronOnly && !hasGuardianThemesPerk) {
+        onOpenFuelVault?.();
+        return;
+      }
+      setFocusThemeId(theme.id);
+    },
+    [hasGuardianThemesPerk, onOpenFuelVault]
   );
 
   const handleVolumeChange = useCallback((vol: number) => {
@@ -508,16 +598,18 @@ export function FocusStudyVaultPage({
   // =========================================================================
   if (phase === 'focusing') {
     return (
-      <div className="fixed inset-0 z-50 flex flex-col items-center justify-between px-6 py-8 bg-[#1E2022] text-[#E8E6E1] select-none overflow-y-auto">
+      <div
+        className={`fixed inset-0 z-50 flex flex-col items-center justify-between px-6 py-8 ${activeTheme.bgClass} ${activeTheme.textClass} select-none overflow-y-auto transition-colors duration-300`}
+      >
         {/* Subtle Top Bar: Subject Pill + Silent Co-Study Partner Status + Exit */}
         <div className="w-full max-w-3xl flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="inline-flex items-center gap-2 rounded-full bg-[#272A2D] border border-[#35393D] px-4 py-1.5 text-xs font-semibold text-[#C8DEC9]">
+            <span className={`inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-xs font-semibold text-[#C8DEC9] ${activeTheme.cardBgClass}`}>
               <span className="w-2 h-2 rounded-full bg-[#6FA680] animate-pulse" />
               {subject}
             </span>
             {strictMode && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#272A2D] border border-[#35393D] px-3.5 py-1.5 text-xs font-medium text-[#D98A6C]">
+              <span className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium text-[#D98A6C] ${activeTheme.cardBgClass}`}>
                 <ShieldCheck className="w-3.5 h-3.5" />
                 Strict Mode
               </span>
@@ -528,7 +620,7 @@ export function FocusStudyVaultPage({
             <button
               type="button"
               onClick={toggleFullscreen}
-              className="w-9 h-9 rounded-full bg-[#272A2D] border border-[#35393D] text-[#B8B4AC] hover:text-[#E8E6E1] flex items-center justify-center transition-colors cursor-pointer"
+              className={`w-9 h-9 rounded-full border text-[#B8B4AC] hover:text-white flex items-center justify-center transition-colors cursor-pointer ${activeTheme.cardBgClass}`}
               title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
             >
               {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
@@ -536,7 +628,7 @@ export function FocusStudyVaultPage({
             <button
               type="button"
               onClick={handleExitEarly}
-              className="rounded-full bg-[#272A2D] border border-[#35393D] px-4 py-2 text-xs font-medium text-[#B8B4AC] hover:text-[#E8E6E1] hover:border-[#4A7C59] transition-colors cursor-pointer"
+              className={`rounded-full border px-4 py-2 text-xs font-medium text-[#B8B4AC] hover:text-white hover:border-[#4A7C59] transition-colors cursor-pointer ${activeTheme.cardBgClass}`}
             >
               Leave Vault
             </button>
@@ -547,14 +639,14 @@ export function FocusStudyVaultPage({
         <div className="flex flex-col items-center text-center my-auto py-6 max-w-xl w-full">
           {/* Silent Co-Study Side-by-Side Status (Strictly NO chat box) */}
           {partnerInfo && (
-            <div className="mb-6 inline-flex items-center gap-3 rounded-full bg-[#272A2D] border border-[#35393D] px-5 py-2 text-xs">
+            <div className={`mb-6 inline-flex items-center gap-3 rounded-full border px-5 py-2 text-xs ${activeTheme.cardBgClass}`}>
               <Users className="w-3.5 h-3.5 text-[#87B596]" />
               {partnerInfo.waiting ? (
-                <span className="text-[#A8A49B]">
-                  Co-Study Room <strong className="text-[#E8E6E1]">{activeRoomCode}</strong> · Waiting for partner
+                <span className={activeTheme.mutedTextClass}>
+                  Co-Study Room <strong className={activeTheme.textClass}>{activeRoomCode}</strong> · Waiting for partner
                 </span>
               ) : (
-                <span className="flex items-center gap-2 text-[#E8E6E1]">
+                <span className={`flex items-center gap-2 ${activeTheme.textClass}`}>
                   <span className="font-semibold">@{partnerInfo.username}</span>
                   <span className="text-[#6E737A]">·</span>
                   <span className="text-[#A6BDD0]">{partnerInfo.subject}</span>
@@ -576,7 +668,7 @@ export function FocusStudyVaultPage({
                 cy="144"
                 r={ringRadius}
                 fill="none"
-                stroke="#2E3236"
+                stroke={activeTheme.ringTrack}
                 strokeWidth="8"
               />
               <circle
@@ -584,7 +676,7 @@ export function FocusStudyVaultPage({
                 cy="144"
                 r={ringRadius}
                 fill="none"
-                stroke="#6FA680"
+                stroke={activeTheme.ringStroke}
                 strokeWidth="8"
                 strokeLinecap="round"
                 strokeDasharray={ringCircumference}
@@ -593,10 +685,10 @@ export function FocusStudyVaultPage({
               />
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center px-6">
-              <span className="font-mono text-5xl sm:text-6xl font-semibold tracking-tight text-[#F3F1EC] tabular-nums">
+              <span className={`font-mono text-5xl sm:text-6xl font-semibold tracking-tight tabular-nums ${activeTheme.textClass}`}>
                 {formatTimerMMSS(secondsLeft)}
               </span>
-              <span className="mt-2.5 text-xs uppercase tracking-[0.2em] text-[#9B978E]">
+              <span className={`mt-2.5 text-xs uppercase tracking-[0.2em] ${activeTheme.mutedTextClass}`}>
                 Deep Reading
               </span>
             </div>
@@ -648,6 +740,30 @@ export function FocusStudyVaultPage({
           >
             <CloudRain className="w-3.5 h-3.5" />
             Soft Rain
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleToggleAmbient('rainy_library')}
+            title={
+              hasRainyLibraryPerk
+                ? 'Exclusive Mock Patron Soundscape'
+                : 'Unlock Rainy Library via Fuel the Vault (₹99+ Mock Patron)'
+            }
+            className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-medium transition-all duration-200 cursor-pointer ${
+              ambientMode === 'rainy_library'
+                ? 'bg-[#4A7C59] text-white ring-1 ring-amber-300/60 shadow-sm'
+                : hasRainyLibraryPerk
+                  ? 'bg-[#272A2D] text-[#E8E6E1] border border-[#4A7C59]/60 hover:border-[#6FA680]'
+                  : 'bg-[#272A2D]/70 text-[#8B8780] border border-[#35393D] hover:border-amber-400/60'
+            }`}
+          >
+            {hasRainyLibraryPerk ? (
+              <BookOpen className="w-3.5 h-3.5 text-amber-300" />
+            ) : (
+              <Lock className="w-3 h-3 text-amber-400" />
+            )}
+            Rainy Library
           </button>
 
           {ambientMode !== 'off' ? (
@@ -990,11 +1106,22 @@ export function FocusStudyVaultPage({
               </p>
             </button>
 
-            <div className="rounded-2xl bg-[#FAF9F6] dark:bg-[#1E2022] border border-[#E6E2D8] dark:border-[#35393D] p-4">
-              <div className="text-sm font-semibold text-[#2A2D34] dark:text-[#E8E6E1] mb-2">
-                Ambient Soundscape
+            <div className="rounded-2xl bg-[#FAF9F6] dark:bg-[#1E2022] border border-[#E6E2D8] dark:border-[#35393D] p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-[#2A2D34] dark:text-[#E8E6E1]">
+                  Ambient Soundscape
+                </span>
+                {!hasRainyLibraryPerk && onOpenFuelVault && (
+                  <button
+                    type="button"
+                    onClick={onOpenFuelVault}
+                    className="text-[11px] font-bold text-[#4A7C59] dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    Unlock Patron Audio ⚡
+                  </button>
+                )}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => handleToggleAmbient('brown_noise')}
@@ -1019,7 +1146,82 @@ export function FocusStudyVaultPage({
                   <CloudRain className="w-3.5 h-3.5" />
                   Rain
                 </button>
+                <button
+                  type="button"
+                  onClick={() => handleToggleAmbient('rainy_library')}
+                  title={
+                    hasRainyLibraryPerk
+                      ? 'Mock Patron Exclusive: Rainy Library'
+                      : 'Fuel ₹99+ (Mock Patron) to unlock Rainy Library'
+                  }
+                  className={`w-full inline-flex items-center justify-center gap-1.5 rounded-full py-2 px-3 text-xs font-semibold transition-all duration-200 cursor-pointer ${
+                    ambientMode === 'rainy_library'
+                      ? 'bg-[#4A7C59] text-white ring-1 ring-amber-400/70'
+                      : hasRainyLibraryPerk
+                        ? 'bg-white dark:bg-[#272A2D] text-[#2E553A] dark:text-emerald-300 border border-[#4A7C59]/45'
+                        : 'bg-white/70 dark:bg-[#272A2D]/60 text-[#646A73] dark:text-[#9B978E] border border-dashed border-[#D6D2C8] dark:border-[#42474C] hover:border-[#4A7C59]'
+                  }`}
+                >
+                  {hasRainyLibraryPerk ? (
+                    <BookOpen className="w-3.5 h-3.5 text-[#4A7C59] dark:text-emerald-400" />
+                  ) : (
+                    <Lock className="w-3 h-3 text-amber-500" />
+                  )}
+                  <span>Rainy Library</span>
+                  {!hasRainyLibraryPerk && (
+                    <span className="text-[10px] font-bold text-amber-600 dark:text-amber-300">
+                      · ₹99 Patron
+                    </span>
+                  )}
+                </button>
               </div>
+            </div>
+          </div>
+
+          {/* 5. Focus Vault Theme Selector (Guardian Patron Themes at ₹199+) */}
+          <div className="rounded-2xl bg-[#FAF9F6] dark:bg-[#1E2022] border border-[#E6E2D8] dark:border-[#35393D] p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#646A73] dark:text-[#9B978E]">
+                <Palette className="w-3.5 h-3.5 text-[#4A7C59]" />
+                Vault Screen Theme
+              </span>
+              {!hasGuardianThemesPerk && onOpenFuelVault && (
+                <button
+                  type="button"
+                  onClick={onOpenFuelVault}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                >
+                  <Crown className="w-3 h-3" />
+                  Unlock Guardian Themes (₹199+)
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {FOCUS_VAULT_THEMES.map((t) => {
+                const locked = t.patronOnly && !hasGuardianThemesPerk;
+                const active = focusThemeId === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => handleSelectFocusTheme(t)}
+                    className={`rounded-xl px-3 py-2 text-xs font-semibold border text-left transition-all cursor-pointer flex items-center justify-between gap-1.5 ${
+                      active
+                        ? 'border-[#4A7C59] bg-[#4A7C59]/12 text-[#2E553A] dark:text-emerald-300 ring-1 ring-[#4A7C59]/40'
+                        : locked
+                          ? 'border-dashed border-[#D6D2C8] dark:border-[#3D4247] bg-white/60 dark:bg-[#272A2D]/60 text-[#7A7E85] hover:border-amber-400'
+                          : 'border-[#E6E2D8] dark:border-[#35393D] bg-white dark:bg-[#272A2D] text-[#2A2D34] dark:text-[#E8E6E1]'
+                    }`}
+                  >
+                    <span className="truncate">{t.label}</span>
+                    {locked ? (
+                      <Lock className="w-3 h-3 text-amber-500 shrink-0" />
+                    ) : t.patronOnly ? (
+                      <Crown className="w-3 h-3 text-amber-500 shrink-0" />
+                    ) : null}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

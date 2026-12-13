@@ -1403,7 +1403,7 @@ export function RevisionVaultPage({
                         <div className="p-3.5 rounded-xl bg-[#0F172A]/[0.03] dark:bg-slate-950/70 border border-amber-300/70 dark:border-[#FACC15]/30 text-xs text-slate-700 dark:text-slate-200 space-y-1">
                           <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-800 dark:text-[#FACC15] flex items-center gap-1.5">
                             <HelpCircle className="w-3.5 h-3.5" />
-                            Saved Doubt Clarifications
+                            Saved Notes &amp; Clarifications
                           </p>
                           <p className="whitespace-pre-line leading-relaxed">{item.doubtNotes}</p>
                         </div>

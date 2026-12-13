@@ -519,17 +519,18 @@
     },
     "TestComment": {
       "title": "TestComment",
-      "description": "Learner discussion comment, doubt, exam tip, or verified educator reply linked to an exam or mock test (zero PII).",
+      "description": "Learner feedback, website comment, exam tip, question report, or official team reply (zero PII).",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
-        "scopeType": { "type": "string", "enum": ["exam", "test"] },
+        "scopeType": { "type": "string", "enum": ["site", "exam", "test"] },
         "scopeId": { "type": "string", "maxLength": 128 },
         "scopeTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
         "authorUid": { "type": "string", "maxLength": 128 },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "category": { "type": "string", "enum": ["doubt", "tip", "question_issue", "feedback"] },
+        "category": { "type": "string", "enum": ["feedback", "tip", "question_issue", "site_feedback", "doubt"] },
         "body": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "rating": { "type": "number" },
         "helpfulCount": { "type": "number" },
         "isPinned": { "type": "boolean" },
         "facultyReply": { "type": "string", "maxLength": 1000 },
@@ -863,23 +864,236 @@
     },
     "PaymentReceipt": {
       "title": "PaymentReceipt",
-      "description": "Immutable payment transaction receipt linked to a purchased pass.",
+      "description": "Immutable unified ScoreVault payment ledger entry covering Exam Passes, Single Test Unlocks, Fuel the Vault Patron tiers, and cosmetic Duel Flair.",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
         "paymentId": { "type": "string" },
         "orderId": { "type": "string" },
         "uid": { "type": "string" },
+        "username": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "paymentType": { "type": "string", "enum": ["exam_pass", "single_unlock", "vault_fuel", "duel_flair"] },
+        "itemId": { "type": "string" },
+        "title": { "type": "string" },
         "planId": { "type": "string" },
         "planTitle": { "type": "string" },
         "amountINR": { "type": "number" },
         "currency": { "type": "string", "enum": ["INR"] },
         "provider": { "type": "string", "enum": ["razorpay", "demo", "free_coupon"] },
         "accessScope": { "type": "object" },
-        "status": { "type": "string", "enum": ["captured", "demo", "free_coupon"] },
+        "tierId": { "type": "string", "enum": ["none", "vault_backer", "server_booster", "mock_patron", "vault_guardian"] },
+        "tierLabel": { "type": "string" },
+        "metadata": { "type": "object" },
+        "status": { "type": "string", "enum": ["test_captured", "captured", "demo", "free_coupon"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "paymentId", "orderId", "uid", "planId", "planTitle", "amountINR", "currency", "provider", "accessScope", "status", "createdAt"]
+      "required": ["id", "paymentId", "uid", "amountINR", "currency", "provider", "status", "createdAt"]
+    },
+    "UnlockedItem": {
+      "title": "UnlockedItem",
+      "description": "Permanent single mock test / PYQ pack unlock or cosmetic duel flair receipt under users/{userId}/unlocked_items/{itemId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "itemId": { "type": "string" },
+        "paymentId": { "type": "string" },
+        "title": { "type": "string" },
+        "amountINR": { "type": "number" },
+        "itemType": { "type": "string", "enum": ["single_unlock", "duel_flair"] },
+        "unlockedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "itemId", "paymentId", "title", "amountINR", "itemType", "unlockedAt"]
+    },
+    "PatronPerks": {
+      "title": "PatronPerks",
+      "description": "Gamified Fuel the Vault patron tier perks (badges, sage/gold avatar rings, Rainy Library audio, Focus Vault themes, cosmetic Golden Duel frames).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "tierId": { "type": "string", "enum": ["none", "vault_backer", "server_booster", "mock_patron", "vault_guardian"] },
+        "tierLabel": { "type": "string" },
+        "totalFuelINR": { "type": "number" },
+        "contributionsCount": { "type": "number" },
+        "hasBackerBadge": { "type": "boolean" },
+        "hasSageAvatarRing": { "type": "boolean" },
+        "hasRainyLibraryAudio": { "type": "boolean" },
+        "hasGuardianThemes": { "type": "boolean" },
+        "isWallOfGuardians": { "type": "boolean" },
+        "goldenDuelFrames": { "type": "number" },
+        "lastPaymentId": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "tierId", "tierLabel", "totalFuelINR", "contributionsCount", "hasBackerBadge", "hasSageAvatarRing", "hasRainyLibraryAudio", "hasGuardianThemes", "isWallOfGuardians", "goldenDuelFrames", "updatedAt"]
+    },
+    "VaultPatron": {
+      "title": "VaultPatron",
+      "description": "Public zero-PII supporter entry displayed on the Wall of Vault Guardians.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "paymentId": { "type": "string" },
+        "uid": { "type": "string" },
+        "username": { "type": "string" },
+        "displayName": { "type": "string" },
+        "tierId": { "type": "string", "enum": ["vault_backer", "server_booster", "mock_patron", "vault_guardian"] },
+        "tierLabel": { "type": "string" },
+        "amountINR": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "paymentId", "uid", "username", "displayName", "tierId", "tierLabel", "amountINR", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Connect / Friend request between two aspirants, optionally styled with a purely cosmetic Golden Challenge Frame.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "fromUid": { "type": "string" },
+        "fromUsername": { "type": "string" },
+        "fromDisplayName": { "type": "string" },
+        "fromRating": { "type": "number" },
+        "fromTier": { "type": "string" },
+        "fromPatronTier": { "type": "string" },
+        "toUid": { "type": "string" },
+        "toUsername": { "type": "string" },
+        "toDisplayName": { "type": "string" },
+        "hasGoldenFrame": { "type": "boolean" },
+        "challengeNote": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fromUid", "fromUsername", "fromDisplayName", "fromRating", "fromTier", "toUid", "toUsername", "toDisplayName", "status", "createdAt", "updatedAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Mutually accepted friendship document unlocking friend-only Study Hours visibility.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "users": { "type": "array" },
+        "requestId": { "type": "string" },
+        "usernames": { "type": "object" },
+        "displayNames": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "users", "requestId", "usernames", "displayNames", "createdAt"]
+    },
+    "UserStudyStats": {
+      "title": "UserStudyStats",
+      "description": "Daily/weekly Focus Study Vault hours & streak visible strictly to the owner and mutually accepted friends.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "usernameLower": { "type": "string" },
+        "todayDateKey": { "type": "string" },
+        "todayMinutes": { "type": "number" },
+        "weekKey": { "type": "string" },
+        "weeklyMinutes": { "type": "number" },
+        "totalFocusMinutes": { "type": "number" },
+        "totalFocusXp": { "type": "number" },
+        "focusStreak": { "type": "number" },
+        "lastFocusDateKey": { "type": "string" },
+        "currentFocusSubject": { "type": "string" },
+        "isFocusingNow": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "usernameLower", "todayDateKey", "todayMinutes", "weekKey", "weeklyMinutes", "totalFocusMinutes", "totalFocusXp", "focusStreak", "lastFocusDateKey", "currentFocusSubject", "isFocusingNow", "updatedAt"]
+    },
+    "FocusRoom": {
+      "title": "FocusRoom",
+      "description": "Synchronized silent co-study room (/focus?room=CODE) with zero chat.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "roomCode": { "type": "string" },
+        "hostUid": { "type": "string" },
+        "hostUsername": { "type": "string" },
+        "hostSubject": { "type": "string" },
+        "hostGoal": { "type": "string" },
+        "durationMinutes": { "type": "number" },
+        "strictMode": { "type": "boolean" },
+        "status": { "type": "string" },
+        "startedAtMs": { "type": "number" },
+        "guestUid": { "type": "string" },
+        "guestUsername": { "type": "string" },
+        "guestSubject": { "type": "string" },
+        "guestStatus": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomCode", "hostUid", "hostUsername", "hostSubject", "hostGoal", "durationMinutes", "strictMode", "status", "startedAtMs", "guestUid", "guestUsername", "guestSubject", "guestStatus", "participantUids", "createdAt", "updatedAt"]
+    },
+    "Donation": {
+      "title": "Donation",
+      "description": "Immutable Education Revolution donation record linked to an authenticated donor, readable by the donor and authorized admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "donorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "donorEmail": { "type": "string", "maxLength": 200 },
+        "amountInr": { "type": "number" },
+        "message": { "type": "string", "maxLength": 240 },
+        "receiptId": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "provider": { "type": "string", "enum": ["razorpay", "demo"] },
+        "orderId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "paymentId": { "type": "string", "maxLength": 128 },
+        "emailSent": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "donorName", "donorEmail", "amountInr", "message", "receiptId", "provider", "orderId", "createdAt"]
+    },
+    "BillingPlan": {
+      "title": "BillingPlan",
+      "description": "Razorpay AutoPay subscription and one-time plan catalog configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "billingType": { "type": "string", "enum": ["autopay", "one_time"] },
+        "interval": { "type": "string", "enum": ["monthly", "quarterly", "one_time"] },
+        "validityDays": { "type": "number" },
+        "amountINR": { "type": "number" },
+        "amountPaise": { "type": "number" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "name", "billingType", "amountINR", "amountPaise", "isActive"]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Razorpay AutoPay subscription and manual access period records with grace-window and webhook idempotency tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "razorpaySubscriptionId": { "type": "string" },
+        "razorpayPaymentId": { "type": "string" },
+        "planId": { "type": "string" },
+        "planName": { "type": "string" },
+        "billingType": { "type": "string", "enum": ["autopay", "one_time"] },
+        "status": { "type": "string", "enum": ["created", "authenticated", "active", "pending", "paused", "halted", "cancelled", "completed"] },
+        "currentPeriodEnd": { "type": "number" },
+        "graceUntil": { "type": "number" },
+        "cancelAtCycleEnd": { "type": "boolean" },
+        "amountPaise": { "type": "number" },
+        "amountINR": { "type": "number" },
+        "webhookEventId": { "type": "string" }
+      },
+      "required": ["id", "userId", "razorpaySubscriptionId", "planId", "planName", "billingType", "status", "currentPeriodEnd", "amountPaise", "amountINR"]
+    },
+    "WebhookEvent": {
+      "title": "WebhookEvent",
+      "description": "Server-only Razorpay webhook event idempotency log.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string" },
+        "event": { "type": "string" },
+        "processedAt": { "type": "number" }
+      },
+      "required": ["eventId", "event", "processedAt"]
     }
   },
   "firestore": {
@@ -939,13 +1153,41 @@
       "schema": { "$ref": "#/entities/ActiveUserPass" },
       "description": "Owner-readable idempotent active pass entitlements with exact accessScope snapshots for union access."
     },
+    "/users/{userId}/unlocked_items/{itemId}": {
+      "schema": { "$ref": "#/entities/UnlockedItem" },
+      "description": "Owner-readable single mock test / PYQ pack unlocks and cosmetic duel flair receipts verified against atomic payment records."
+    },
+    "/users/{userId}/patron_perks/{docId}": {
+      "schema": { "$ref": "#/entities/PatronPerks" },
+      "description": "Owner-readable Fuel the Vault patron tier perks (badges, avatar rings, Rainy Library audio, Focus Vault themes, Golden Duel frames)."
+    },
     "/users/{userId}/errorNotebook/{questionId}": {
       "schema": { "$ref": "#/entities/ErrorNotebookEntry" },
       "description": "Owner-only auto-captured UPSC Error Notebook storing incorrect and Guess-tagged questions for targeted revision."
     },
     "/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/PaymentReceipt" },
-      "description": "Immutable payment receipts readable by the owner and authorized admins."
+      "description": "Immutable unified ScoreVault payment receipts readable by the owner and authorized admins."
+    },
+    "/vault_patrons/{paymentId}": {
+      "schema": { "$ref": "#/entities/VaultPatron" },
+      "description": "Public zero-PII Wall of Vault Guardians supporter feed verified against atomic payment receipts."
+    },
+    "/friend_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Peer connect requests between aspirants, optionally styled with cosmetic Golden Challenge Frames."
+    },
+    "/friendships/{pairId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "Mutually accepted friendships unlocking friend-only Study Hours visibility."
+    },
+    "/user_study_stats/{userId}": {
+      "schema": { "$ref": "#/entities/UserStudyStats" },
+      "description": "Daily/weekly Focus Study Vault hours & streaks readable only by the owner, mutually accepted friends, or admins."
+    },
+    "/focus_rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/FocusRoom" },
+      "description": "Synchronized silent co-study rooms with zero chat."
     },
     "/passes/{passId}": {
       "schema": { "$ref": "#/entities/PassPurchase" },
@@ -1010,6 +1252,22 @@
     "/user_locations/{userId}/history/{visitId}": {
       "schema": { "$ref": "#/entities/UserLocationVisit" },
       "description": "Append-only live location visit history readable only by Owners or permitted Admins when enabled."
+    },
+    "/donations/{donationId}": {
+      "schema": { "$ref": "#/entities/Donation" },
+      "description": "Immutable verified donation records with date & timestamp, readable by the donor and authorized admins."
+    },
+    "/plans/{planId}": {
+      "schema": { "$ref": "#/entities/BillingPlan" },
+      "description": "Publicly readable subscription and billing plans (Monthly Starter, Monthly Pro, Quarterly Pro, One-Time Packs); writable only by manage_plans admins."
+    },
+    "/subscriptions/{subscriptionId}": {
+      "schema": { "$ref": "#/entities/Subscription" },
+      "description": "Razorpay AutoPay subscriptions and manual admin access grants; readable by owner and authorized admins."
+    },
+    "/webhook_events/{eventId}": {
+      "schema": { "$ref": "#/entities/WebhookEvent" },
+      "description": "Server-only Razorpay webhook deduplication records (denied to all client access)."
     }
   }
 }

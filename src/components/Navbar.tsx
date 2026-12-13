@@ -14,7 +14,9 @@ import {
   Ticket,
   Wallet,
   X,
+  Zap,
 } from 'lucide-react';
+import { getPatronAvatarRingClass, PatronTierBadge } from './PatronBadge';
 import { TAB_SPRING, TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
 import { NotificationBellMenu } from './NotificationBellMenu';
 import { getEffectiveUsername } from '../lib/officialIdentity';
@@ -33,6 +35,7 @@ import {
   type AdminAccessContext,
   type AppRoute,
   type PassPurchase,
+  type PatronPerksRecord,
   type PushNotificationRecord,
   type SiteSettings,
   type UserProfile,
@@ -60,6 +63,8 @@ interface NavbarProps {
   onInstallApp?: () => void;
   effectiveTheme?: 'light' | 'dark';
   onToggleTheme?: () => void;
+  patronPerks?: PatronPerksRecord | null;
+  onOpenFuelVault?: () => void;
 }
 
 export function Navbar({
@@ -84,6 +89,8 @@ export function Navbar({
   onInstallApp,
   effectiveTheme = 'light',
   onToggleTheme,
+  patronPerks,
+  onOpenFuelVault,
 }: NavbarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
@@ -256,6 +263,17 @@ export function Navbar({
 
           {/* Zone 3: Symmetrical Utility Buttons + Always-Visible @username Account Menu */}
           <div className="flex items-center justify-end justify-self-end gap-2 shrink-0" ref={menuRef}>
+            {Boolean(user) && onOpenFuelVault && (
+              <button
+                type="button"
+                onClick={onOpenFuelVault}
+                title="Fuel the Vault — voluntary platform & server support"
+                className="hidden sm:inline-flex h-9 items-center gap-1.5 px-3 rounded-xl border border-[#4A7C59]/35 bg-[#4A7C59]/10 hover:bg-[#4A7C59]/20 text-[#2E553A] dark:text-emerald-300 text-xs font-extrabold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Zap className="w-3.5 h-3.5 text-[#4A7C59] dark:text-emerald-400 fill-current shrink-0" />
+                <span>Fuel the Vault</span>
+              </button>
+            )}
             {Boolean(user) && (
               <NotificationBellMenu
                 userId={user?.uid}
@@ -330,10 +348,16 @@ export function Navbar({
                       src={user.photoURL}
                       alt={firstName}
                       referrerPolicy="no-referrer"
-                      className="w-5 h-5 rounded-full object-cover shrink-0"
+                      className={`w-5 h-5 rounded-full object-cover shrink-0 ${getPatronAvatarRingClass(
+                        patronPerks?.tierId
+                      )}`}
                     />
                   ) : (
-                    <span className="w-5 h-5 rounded-full bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-[11px] font-bold flex items-center justify-center shrink-0">
+                    <span
+                      className={`w-5 h-5 rounded-full bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-[11px] font-bold flex items-center justify-center shrink-0 ${getPatronAvatarRingClass(
+                        patronPerks?.tierId
+                      )}`}
+                    >
                       {firstName.charAt(0).toUpperCase()}
                     </span>
                   )}
@@ -368,9 +392,14 @@ export function Navbar({
                 {menuOpen && (
                   <div className="absolute right-0 mt-2 w-72 bg-white dark:bg-slate-900 border border-amber-200 dark:border-slate-700 rounded-xl shadow-xl p-4 z-50">
                     <div className="pb-3 border-b border-slate-100 dark:border-slate-800 space-y-1.5">
-                      <p className="text-sm font-bold text-slate-950 dark:text-white truncate">
-                        {profile?.displayName || user.displayName || 'Learner'}
-                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-bold text-slate-950 dark:text-white truncate">
+                          {profile?.displayName || user.displayName || 'Learner'}
+                        </p>
+                        {patronPerks && patronPerks.tierId !== 'none' && (
+                          <PatronTierBadge tierId={patronPerks.tierId} compact />
+                        )}
+                      </div>
                       {effectiveHandle &&
                         (officialIdentity ? (
                           <OfficialHandlePill

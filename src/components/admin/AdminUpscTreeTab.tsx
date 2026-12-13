@@ -1,10 +1,12 @@
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   BookOpen,
   CheckCircle2,
+  Download,
   Edit3,
+  FileSpreadsheet,
   FileText,
   FolderPlus,
   GitBranch,
@@ -15,6 +17,7 @@ import {
   Shield,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -41,8 +44,6 @@ import {
   type VisualTreeNode,
 } from './VisualDataTree';
 
-const AdminUpscAiGeneratorModal = lazy(() => import('./AdminUpscAiGeneratorModal'));
-
 interface AdminUpscTreeTabProps {
   nodes: UpscTreeNode[];
   hubButtons?: HubButtonConfig[];
@@ -56,6 +57,71 @@ type ModalScreen =
   | { type: 'exam'; parentId: string; isSubExam: boolean; editing?: UpscTreeNode }
   | { type: 'category'; parentExamId: string; editing?: UpscTreeNode }
   | { type: 'test'; parentCategoryId: string; editing?: UpscTreeNode };
+
+type QuestionCreatorMode = 'ai' | 'csv' | 'manual';
+
+const SAMPLE_QUESTIONS_CSV = [
+  'topic,prompt,optionA,optionB,optionC,optionD,correctIndex,explanation,shortcutTip',
+  '"Indian Polity","Which Article of the Constitution of India deals with the Right to Constitutional Remedies?","Article 14","Article 19","Article 21","Article 32","D","Article 32 empowers citizens to move the Supreme Court directly for enforcement of Fundamental Rights.","Dr. B.R. Ambedkar called Article 32 the heart and soul of the Constitution."',
+  '"Indian Economy","Which institution regulates the Repo Rate in India?","SEBI","Reserve Bank of India (RBI)","NITI Aayog","Ministry of Finance","B","The Monetary Policy Committee (MPC) of the RBI determines the policy repo rate.","Repo = RBI lends to banks against government securities."',
+  '"Modern History","The Dandi March (Salt Satyagraha) was launched in which year?","1920","1928","1930","1942","C","Mahatma Gandhi began the 24-day Dandi March from Sabarmati Ashram on 12 March 1930.","1930 marks the launch of the Civil Disobedience Movement."',
+].join('\n');
+
+function parseCsvRows(csvText: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+  const text = csvText.replace(/^\uFEFF/, '');
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\r') {
+      if (text[i + 1] === '\n') i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((r) => r.some((v) => v.trim().length > 0));
+}
+
+function parseCorrectOptionIndex(raw: string): number {
+  const v = raw.trim().toUpperCase();
+  if (v === 'A' || v === '0') return 0;
+  if (v === 'B' || v === '1') return 1;
+  if (v === 'C' || v === '2') return 2;
+  if (v === 'D' || v === '3') return 3;
+  return 0;
+}
 
 export function AdminUpscTreeTab({
   nodes,
@@ -87,8 +153,10 @@ export function AdminUpscTreeTab({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [reordering, setReordering] = useState(false);
   const [modal, setModal] = useState<ModalScreen>(null);
-  const [aiGeneratorCategory, setAiGeneratorCategory] = useState<UpscTreeNode | null>(null);
   const [saving, setSaving] = useState(false);
+  const [questionMode, setQuestionMode] = useState<QuestionCreatorMode>('ai');
+  const [csvImportSummary, setCsvImportSummary] = useState<string | null>(null);
+  const csvFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Screen 1 — Exam / Sub-Exam Node form state
   const [examParentId, setExamParentId] = useState(UPSC_BOARD_ID);
@@ -118,6 +186,7 @@ export function AdminUpscTreeTab({
   const [testNeg, setTestNeg] = useState('0.66');
   const [testPosition, setTestPosition] = useState('1');
   const [testIsFree, setTestIsFree] = useState(true);
+  const [testSinglePriceINR, setTestSinglePriceINR] = useState('');
   const [testPublished, setTestPublished] = useState(true);
   const [testQuestions, setTestQuestions] = useState<UpscTreeQuestion[]>([]);
 
@@ -130,7 +199,6 @@ export function AdminUpscTreeTab({
   const [aiGenerating, setAiGenerating] = useState(false);
 
   // Quick Manual MCQ composer inside Screen 3
-  const [manualOpen, setManualOpen] = useState(false);
   const [manualType, setManualType] = useState<QuestionType>('single_mcq');
   const [manualTopic, setManualTopic] = useState('Indian Polity');
   const [manualStatements, setManualStatements] = useState('');
@@ -310,10 +378,101 @@ export function AdminUpscTreeTab({
     setTestNeg(String(editing?.negativeMarks ?? parentExam?.defaultMarking?.negative ?? 0.66));
     setTestPosition(String(currentPos));
     setTestIsFree(editing?.isFree !== false);
+    setTestSinglePriceINR(
+      editing?.singlePriceINR && editing.singlePriceINR > 0
+        ? String(editing.singlePriceINR)
+        : ''
+    );
     setTestPublished(editing?.isPublished !== false);
     setTestQuestions(Array.isArray(editing?.questions) ? [...editing.questions] : []);
-    setManualOpen(false);
+    setQuestionMode('ai');
+    setCsvImportSummary(null);
     setModal({ type: 'test', parentCategoryId: resolvedCatId, editing });
+  };
+
+  const handleDownloadSampleCsv = () => {
+    const blob = new Blob([SAMPLE_QUESTIONS_CSV], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'scorevault_sample_questions.csv';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    onNotify('Sample CSV downloaded (scorevault_sample_questions.csv).');
+  };
+
+  const handleCsvFileUpload = async (file: File | null) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const rows = parseCsvRows(text);
+      if (rows.length < 2) {
+        onNotify('CSV must include a header row and at least 1 question row.', 'error');
+        return;
+      }
+
+      const headers = rows[0].map((h) => h.trim().toLowerCase());
+      const col = (names: string[], fallbackIdx: number): number => {
+        const found = headers.findIndex((h) => names.includes(h));
+        return found >= 0 ? found : fallbackIdx;
+      };
+
+      const idxTopic = col(['topic', 'subject', 'tag'], 0);
+      const idxPrompt = col(['prompt', 'question', 'question_text'], 1);
+      const idxA = col(['optiona', 'option_a', 'a', 'opt_a'], 2);
+      const idxB = col(['optionb', 'option_b', 'b', 'opt_b'], 3);
+      const idxC = col(['optionc', 'option_c', 'c', 'opt_c'], 4);
+      const idxD = col(['optiond', 'option_d', 'd', 'opt_d'], 5);
+      const idxCorrect = col(['correctindex', 'correct_index', 'answer', 'correct'], 6);
+      const idxExpl = col(['explanation', 'solution'], 7);
+      const idxTip = col(['shortcuttip', 'shortcut_tip', 'tip'], 8);
+
+      const imported: UpscTreeQuestion[] = [];
+      let skipped = 0;
+
+      for (let r = 1; r < rows.length; r++) {
+        const cells = rows[r];
+        const prompt = (cells[idxPrompt] || '').trim();
+        const optA = (cells[idxA] || '').trim();
+        const optB = (cells[idxB] || '').trim();
+        const optC = (cells[idxC] || '').trim();
+        const optD = (cells[idxD] || '').trim();
+
+        if (!prompt || !optA || !optB || !optC || !optD) {
+          skipped++;
+          continue;
+        }
+
+        imported.push({
+          id: `csv_q_${Date.now()}_${r}`,
+          questionType: 'single_mcq',
+          topic: (cells[idxTopic] || testSectionTag || 'General Studies').trim(),
+          prompt,
+          options: [optA, optB, optC, optD],
+          correctIndex: parseCorrectOptionIndex(cells[idxCorrect] || 'A'),
+          explanation: (cells[idxExpl] || 'Verified solution.').trim(),
+          shortcutTip: (cells[idxTip] || '').trim() || undefined,
+        });
+      }
+
+      if (imported.length === 0) {
+        onNotify('No valid question rows found. Download the sample CSV to check columns.', 'error');
+        return;
+      }
+
+      setTestQuestions((prev) => [...prev, ...imported]);
+      const summary = `Imported ${imported.length} question${imported.length === 1 ? '' : 's'} from ${file.name}${skipped > 0 ? ` (${skipped} incomplete row${skipped === 1 ? '' : 's'} skipped)` : ''}.`;
+      setCsvImportSummary(summary);
+      onNotify(summary);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not read CSV file.', 'error');
+    } finally {
+      if (csvFileInputRef.current) {
+        csvFileInputRef.current.value = '';
+      }
+    }
   };
 
   // Swap a node with its previous or next sibling and sync immediately to Firestore & website
@@ -469,6 +628,10 @@ export function AdminUpscTreeTab({
         marksPerCorrect: Number(testPos) || 2,
         negativeMarks: Number(testNeg) || 0.66,
         isFree: testIsFree,
+        singlePriceINR:
+          !testIsFree && Number(testSinglePriceINR) > 0
+            ? Math.round(Number(testSinglePriceINR))
+            : undefined,
         isPublished: testPublished,
         sortOrder: desiredPosition,
         questions: testQuestions,
@@ -574,7 +737,6 @@ export function AdminUpscTreeTab({
     setManualOptD('');
     setManualExplanation('');
     setManualTip('');
-    setManualOpen(false);
     onNotify('Question added to test draft.');
   };
 
@@ -762,20 +924,12 @@ export function AdminUpscTreeTab({
           reorderControls: buildReorderControls(node, categorySiblings, 'section'),
           actions: [
             {
-              id: `gen-ai-test-${node.id}`,
-              label: 'Generate AI Test',
-              tone: 'primary',
-              icon: <Sparkles className="w-3 h-3" />,
-              onClick: () => setAiGeneratorCategory(node),
-              title: `Generate a 2026 UPSC Prelims or Mains AI test inside ${node.title}`,
-            },
-            {
               id: `add-test-${node.id}`,
-              label: 'Add Test',
-              tone: 'dark',
+              label: 'Create Test',
+              tone: 'primary',
               icon: <Plus className="w-3 h-3" />,
               onClick: () => openTestScreen(node.id),
-              title: `Add a manual playable test inside ${node.title}`,
+              title: `Create a test inside ${node.title} using AI Generator, CSV upload, or manual entry`,
             },
           ],
           iconActions: [
@@ -935,19 +1089,21 @@ export function AdminUpscTreeTab({
               ))}
             </select>
           )}
-          <button
-            type="button"
-            disabled={seeding}
-            onClick={onSeedUpscTree}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
-          >
-            {seeding ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="w-3.5 h-3.5 text-[#FACC15]" />
-            )}
-            <span>Load Sample UPSC Setup</span>
-          </button>
+          {topExamNodes.length === 0 && (
+            <button
+              type="button"
+              disabled={seeding}
+              onClick={onSeedUpscTree}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            >
+              {seeding ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 text-[#FACC15]" />
+              )}
+              <span>Load Sample UPSC Setup</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1473,98 +1629,213 @@ export function AdminUpscTreeTab({
                     </div>
                   </div>
 
-                  {/* BUILT-IN AI QUESTION GENERATOR */}
-                  <div className="rounded-2xl bg-[#0F172A] text-white p-4 space-y-3 border border-[#FACC15]/40">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#FACC15]">
-                        <Sparkles className="w-4 h-4" />
-                        Generate Authentic MCQs with AI
-                      </span>
-                      <span className="text-[10px] text-slate-400">
-                        Multi-Statement · Pair-Matching · Assertion-Reason
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                  {!testIsFree && (
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-[#4A7C59]/8 dark:bg-[#4A7C59]/15 border border-[#4A7C59]/30">
+                      <div>
+                        <label className="block text-xs font-bold text-[#2E553A] dark:text-emerald-300">
+                          Single-Test Unlock Price (₹, optional)
+                        </label>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                          Set a price (e.g. ₹29) so students can unlock just this mock test via Razorpay alongside Exam Passes. Leave blank for Pass-only.
+                        </p>
+                      </div>
                       <input
-                        type="text"
-                        value={aiTopic}
-                        onChange={(e) => setAiTopic(e.target.value)}
-                        placeholder="Topic (e.g. Fundamental Rights, Monetary Policy, Ecology)"
-                        className="sm:col-span-6 px-3 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-[#FACC15]"
+                        type="number"
+                        min="0"
+                        max="50000"
+                        step="1"
+                        placeholder="e.g. 29"
+                        value={testSinglePriceINR}
+                        onChange={(e) => setTestSinglePriceINR(e.target.value)}
+                        className="w-full sm:w-32 px-3 py-2 text-sm font-mono font-bold border border-[#4A7C59]/40 bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white rounded-xl shrink-0"
                       />
-                      <select
-                        value={aiCount}
-                        onChange={(e) => setAiCount(e.target.value)}
-                        className="sm:col-span-2 px-2.5 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white"
-                      >
-                        <option value="5" className="text-slate-900">
-                          5 Qs
-                        </option>
-                        <option value="10" className="text-slate-900">
-                          10 Qs
-                        </option>
-                        <option value="15" className="text-slate-900">
-                          15 Qs
-                        </option>
-                        <option value="20" className="text-slate-900">
-                          20 Qs
-                        </option>
-                      </select>
-                      <select
-                        value={aiDifficulty}
-                        onChange={(e) =>
-                          setAiDifficulty(
-                            e.target.value as 'moderate' | 'upsc_prelims' | 'hard'
-                          )
-                        }
-                        className="sm:col-span-4 px-2.5 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white"
-                      >
-                        <option value="upsc_prelims" className="text-slate-900">
-                          UPSC Prelims Standard
-                        </option>
-                        <option value="moderate" className="text-slate-900">
-                          Moderate (NCERT)
-                        </option>
-                        <option value="hard" className="text-slate-900">
-                          Hard Elimination
-                        </option>
-                      </select>
                     </div>
+                  )}
 
-                    <button
-                      type="button"
-                      disabled={aiGenerating}
-                      onClick={() => void handleGenerateAiQuestions()}
-                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-60"
-                    >
-                      {aiGenerating ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Sparkles className="w-3.5 h-3.5" />
-                      )}
-                      {aiGenerating ? 'Generating MCQs...' : 'Generate with AI & Append'}
-                    </button>
-                  </div>
-
-                  {/* QUESTIONS LIST + MANUAL ADD */}
+                  {/* SIMPLE 3-MODE QUESTION BUILDER: AI GENERATOR | CSV UPLOAD | MANUAL */}
                   <div className="space-y-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-extrabold text-[#0F172A] dark:text-white inline-flex items-center gap-1.5">
                         <BookOpen className="w-4 h-4 text-[#CA8A04]" />
-                        Questions in Test ({testQuestions.length})
+                        Add Questions ({testQuestions.length} in test)
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setManualOpen((p) => !p)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-xs font-bold text-[#0F172A] dark:text-white cursor-pointer"
+
+                      <div
+                        className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                        role="tablist"
+                        aria-label="Question creation modes"
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                        {manualOpen ? 'Hide Manual Form' : 'Add Manual MCQ'}
-                      </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={questionMode === 'ai'}
+                          onClick={() => setQuestionMode('ai')}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                            questionMode === 'ai'
+                              ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
+                          }`}
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          AI Generator
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={questionMode === 'csv'}
+                          onClick={() => setQuestionMode('csv')}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                            questionMode === 'csv'
+                              ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
+                          }`}
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5" />
+                          CSV Upload
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={questionMode === 'manual'}
+                          onClick={() => setQuestionMode('manual')}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                            questionMode === 'manual'
+                              ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
+                          }`}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Manual Entry
+                        </button>
+                      </div>
                     </div>
 
-                    {manualOpen && (
+                    {/* MODE 1: AI GENERATOR */}
+                    {questionMode === 'ai' && (
+                      <div className="rounded-2xl bg-[#0F172A] text-white p-4 space-y-3 border border-[#FACC15]/40">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#FACC15]">
+                            <Sparkles className="w-4 h-4" />
+                            Generate Exam MCQs with AI
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            Multi-Statement · Pair-Matching · Assertion-Reason
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                          <input
+                            type="text"
+                            value={aiTopic}
+                            onChange={(e) => setAiTopic(e.target.value)}
+                            placeholder="Topic (e.g. Fundamental Rights, Monetary Policy, Ecology)"
+                            className="sm:col-span-6 px-3 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-[#FACC15]"
+                          />
+                          <select
+                            value={aiCount}
+                            onChange={(e) => setAiCount(e.target.value)}
+                            className="sm:col-span-2 px-2.5 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white"
+                          >
+                            <option value="5" className="text-slate-900">
+                              5 Qs
+                            </option>
+                            <option value="10" className="text-slate-900">
+                              10 Qs
+                            </option>
+                            <option value="15" className="text-slate-900">
+                              15 Qs
+                            </option>
+                            <option value="20" className="text-slate-900">
+                              20 Qs
+                            </option>
+                          </select>
+                          <select
+                            value={aiDifficulty}
+                            onChange={(e) =>
+                              setAiDifficulty(
+                                e.target.value as 'moderate' | 'upsc_prelims' | 'hard'
+                              )
+                            }
+                            className="sm:col-span-4 px-2.5 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white"
+                          >
+                            <option value="upsc_prelims" className="text-slate-900">
+                              UPSC Prelims Standard
+                            </option>
+                            <option value="moderate" className="text-slate-900">
+                              Moderate (NCERT)
+                            </option>
+                            <option value="hard" className="text-slate-900">
+                              Hard Elimination
+                            </option>
+                          </select>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={aiGenerating}
+                          onClick={() => void handleGenerateAiQuestions()}
+                          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                        >
+                          {aiGenerating ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Sparkles className="w-3.5 h-3.5" />
+                          )}
+                          {aiGenerating ? 'Generating MCQs...' : 'Generate with AI & Append'}
+                        </button>
+                      </div>
+                    )}
+
+                    {/* MODE 2: CSV UPLOAD + SAMPLE CSV */}
+                    {questionMode === 'csv' && (
+                      <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 p-4 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-extrabold text-[#0F172A] dark:text-white">
+                              Bulk Upload Questions via CSV
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              Columns: <span className="font-mono">topic, prompt, optionA, optionB, optionC, optionD, correctIndex (A–D or 0–3), explanation, shortcutTip</span>
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleDownloadSampleCsv}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-xs font-bold text-[#0F172A] dark:text-white cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <Download className="w-3.5 h-3.5 text-[#CA8A04]" />
+                            Download Sample CSV
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-3">
+                          <input
+                            ref={csvFileInputRef}
+                            type="file"
+                            accept=".csv,text/csv"
+                            onChange={(e) => void handleCsvFileUpload(e.target.files?.[0] || null)}
+                            className="hidden"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => csvFileInputRef.current?.click()}
+                            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] hover:opacity-90 text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold cursor-pointer"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            Choose CSV File &amp; Import
+                          </button>
+                          {csvImportSummary && (
+                            <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1.5">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              {csvImportSummary}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* MODE 3: MANUAL ENTRY */}
+                    {questionMode === 'manual' && (
                       <div className="rounded-2xl border border-amber-200 dark:border-amber-800/60 bg-[#FFFDF7] dark:bg-slate-800/70 p-4 space-y-3">
                         <div className="grid grid-cols-2 gap-2.5">
                           <select
@@ -1758,26 +2029,6 @@ export function AdminUpscTreeTab({
           </motion.div>
         )}
       </AnimatePresence>
-
-      {/* Lazy-Loaded Dedicated AI UPSC Test Generator Modal (Prelims MCQ & Mains QCAB) */}
-      {aiGeneratorCategory && (
-        <Suspense fallback={null}>
-          <AdminUpscAiGeneratorModal
-            open={Boolean(aiGeneratorCategory)}
-            categoryNode={aiGeneratorCategory}
-            allNodes={nodes}
-            onClose={() => setAiGeneratorCategory(null)}
-            onPublished={(title, count, stage) => {
-              onNotify(
-                `Published "${title}" (${count} ${
-                  stage === 'mains_qcab' ? 'Mains QCAB prompts' : 'Prelims MCQs'
-                }) live to ${aiGeneratorCategory.title}!`
-              );
-            }}
-            onNotify={onNotify}
-          />
-        </Suspense>
-      )}
     </div>
   );
 }

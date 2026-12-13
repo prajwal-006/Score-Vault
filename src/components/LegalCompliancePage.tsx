@@ -171,7 +171,7 @@ export function LegalCompliancePage({
               <p>
                 In compliance with Rule 3(1)(b) of the{' '}
                 <strong>IT (Intermediary Guidelines) Rules, 2021</strong>, learners posting comments
-                or doubts must not publish content that is abusive, defamatory, obscene, infringes
+                or feedback must not publish content that is abusive, defamatory, obscene, infringes
                 third-party copyright, impersonates another person, spreads misinformation, or
                 violates any applicable Indian law. {brand} reserves the right to moderate or remove
                 non-compliant comments promptly.

@@ -8,7 +8,9 @@ import {
   type PassPurchase,
   type UpscTreeNode,
   type UserProfile,
+  type UserSubscriptionRecord,
 } from '../types/platform';
+import { isSubscriptionEntitled } from '../data/subscriptionPlans';
 
 // ---------------------------------------------------------------------------
 // 1. Exact Tag-Based Access Control Schemas
@@ -73,6 +75,7 @@ export interface TestAccessDescriptor {
   isFree?: boolean;
   isFreeSample?: boolean;
   isDailyDose?: boolean;
+  singlePriceINR?: number;
 }
 
 export interface ExamOptionDescriptor {
@@ -169,9 +172,23 @@ export function toMillisSafe(value?: Timestamp | number | Date | null): number {
 export function hasTestAccess(
   userPasses: ActiveUserPass[],
   test: TestAccessDescriptor,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  unlockedItemIds?: Set<string> | string[],
+  userSubscriptions?: UserSubscriptionRecord[]
 ): boolean {
   if (test.isFree === true || test.isFreeSample === true || test.isDailyDose === true) {
+    return true;
+  }
+
+  if (test.id && unlockedItemIds) {
+    if (unlockedItemIds instanceof Set) {
+      if (unlockedItemIds.has(test.id)) return true;
+    } else if (Array.isArray(unlockedItemIds) && unlockedItemIds.includes(test.id)) {
+      return true;
+    }
+  }
+
+  if (Array.isArray(userSubscriptions) && userSubscriptions.some((s) => isSubscriptionEntitled(s, nowMs))) {
     return true;
   }
 

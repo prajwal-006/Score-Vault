@@ -4,7 +4,7 @@
  * completely client-side with zero external audio files.
  */
 
-export type AmbientSoundMode = 'off' | 'brown_noise' | 'soft_rain';
+export type AmbientSoundMode = 'off' | 'brown_noise' | 'soft_rain' | 'rainy_library';
 
 class FocusAudioEngine {
   private ctx: AudioContext | null = null;
@@ -89,6 +89,8 @@ class FocusAudioEngine {
       this.startBrownNoise(ctx, master);
     } else if (nextMode === 'soft_rain') {
       this.startSoftRain(ctx, master);
+    } else if (nextMode === 'rainy_library') {
+      this.startRainyLibrary(ctx, master);
     }
   }
 
@@ -202,6 +204,102 @@ class FocusAudioEngine {
         osc.start(now);
         osc.stop(now + 0.1);
       }, 280);
+    }
+  }
+
+  /**
+   * Exclusive Patron soundscape ("Rainy Library"):
+   * Layers gentle window-pane rain with warm muffled wooden-library room tone
+   * and occasional soft paper/fireplace warmth — 100% Web Audio API.
+   */
+  private startRainyLibrary(ctx: AudioContext, dest: GainNode): void {
+    // Layer 1: Warm library room hush (low-passed brown noise)
+    const brownSize = ctx.sampleRate * 4;
+    const brownBuf = ctx.createBuffer(2, brownSize, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const out = brownBuf.getChannelData(ch);
+      let last = 0;
+      for (let i = 0; i < brownSize; i++) {
+        const white = Math.random() * 2 - 1;
+        out[i] = ((last + 0.018 * white) / 1.018) * 2.1;
+        last = out[i] / 2.1;
+      }
+    }
+    const roomSrc = ctx.createBufferSource();
+    roomSrc.buffer = brownBuf;
+    roomSrc.loop = true;
+
+    const roomLowpass = ctx.createBiquadFilter();
+    roomLowpass.type = 'lowpass';
+    roomLowpass.frequency.setValueAtTime(220, ctx.currentTime);
+
+    const roomGain = ctx.createGain();
+    roomGain.gain.setValueAtTime(0.65, ctx.currentTime);
+
+    roomSrc.connect(roomLowpass);
+    roomLowpass.connect(roomGain);
+    roomGain.connect(dest);
+    roomSrc.start();
+
+    // Layer 2: Distant rain against tall library windows (muffled pink noise)
+    const rainSize = ctx.sampleRate * 4;
+    const rainBuf = ctx.createBuffer(2, rainSize, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const out = rainBuf.getChannelData(ch);
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < rainSize; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + w * 0.0555179;
+        b1 = 0.99332 * b1 + w * 0.0750759;
+        b2 = 0.969 * b2 + w * 0.153852;
+        b3 = 0.8665 * b3 + w * 0.3104856;
+        b4 = 0.55 * b4 + w * 0.5329522;
+        b5 = -0.7616 * b5 - w * 0.016898;
+        out[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.065;
+        b6 = w * 0.115926;
+      }
+    }
+    const rainSrc = ctx.createBufferSource();
+    rainSrc.buffer = rainBuf;
+    rainSrc.loop = true;
+
+    const windowFilter = ctx.createBiquadFilter();
+    windowFilter.type = 'bandpass';
+    windowFilter.frequency.setValueAtTime(680, ctx.currentTime);
+    windowFilter.Q.setValueAtTime(0.65, ctx.currentTime);
+
+    const rainGain = ctx.createGain();
+    rainGain.gain.setValueAtTime(0.75, ctx.currentTime);
+
+    rainSrc.connect(windowFilter);
+    windowFilter.connect(rainGain);
+    rainGain.connect(dest);
+    rainSrc.start();
+
+    this.activeNodes.push(roomSrc, roomLowpass, roomGain, rainSrc, windowFilter, rainGain);
+
+    // Layer 3: Subtle muted raindrop taps on glass pane
+    if (typeof window !== 'undefined') {
+      this.dropletTimer = window.setInterval(() => {
+        if (!this.ctx || !this.masterGain || this.mode !== 'rainy_library') return;
+        if (Math.random() > 0.4) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        const freq = 520 + Math.random() * 680;
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.72, now + 0.09);
+
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(0.02 + Math.random() * 0.018, now + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+
+        osc.connect(g);
+        g.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + 0.12);
+      }, 420);
     }
   }
 

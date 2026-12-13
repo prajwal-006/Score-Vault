@@ -269,6 +269,8 @@ export async function searchPublicRivals(searchTerm: string): Promise<PublicComp
 export async function sendConnectRequest(params: {
   fromProfile: PublicCompetitiveProfile;
   toProfile: PublicCompetitiveProfile;
+  hasGoldenFrame?: boolean;
+  challengeNote?: string;
 }): Promise<FriendRequestRecord> {
   if (params.fromProfile.uid === params.toProfile.uid) {
     throw new Error('You cannot send a connect request to yourself.');
@@ -276,7 +278,7 @@ export async function sendConnectRequest(params: {
 
   // Deterministic request ID prevents duplicate pending spam between the same directional pair
   const requestId = `fr_${params.fromProfile.uid.slice(0, 14)}_${params.toProfile.uid.slice(0, 14)}_${Date.now().toString(36)}`;
-  const payload = {
+  const payload: Record<string, unknown> = {
     id: requestId,
     fromUid: params.fromProfile.uid,
     fromUsername: params.fromProfile.usernameLower,
@@ -291,9 +293,31 @@ export async function sendConnectRequest(params: {
     updatedAt: serverTimestamp(),
   };
 
+  if (params.fromProfile.patronTier && params.fromProfile.patronTier !== 'none') {
+    payload.fromPatronTier = params.fromProfile.patronTier;
+  }
+  if (params.hasGoldenFrame) {
+    payload.hasGoldenFrame = true;
+  }
+  if (params.challengeNote && params.challengeNote.trim()) {
+    payload.challengeNote = params.challengeNote.trim().slice(0, 180);
+  }
+
   await setDoc(doc(db, 'friend_requests', requestId), payload);
   return {
-    ...payload,
+    id: requestId,
+    fromUid: params.fromProfile.uid,
+    fromUsername: params.fromProfile.usernameLower,
+    fromDisplayName: params.fromProfile.displayName.slice(0, 100),
+    fromRating: Math.max(0, Math.min(5000, Math.round(params.fromProfile.rating || 1000))),
+    fromTier: params.fromProfile.tier || 'Bronze',
+    fromPatronTier: params.fromProfile.patronTier,
+    toUid: params.toProfile.uid,
+    toUsername: params.toProfile.usernameLower,
+    toDisplayName: params.toProfile.displayName.slice(0, 100),
+    hasGoldenFrame: Boolean(params.hasGoldenFrame),
+    challengeNote: params.challengeNote?.trim().slice(0, 180),
+    status: 'pending',
     createdAt: undefined,
     updatedAt: undefined,
   };

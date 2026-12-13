@@ -4,7 +4,6 @@ import {
   Flame,
   LayoutTemplate,
   Megaphone,
-  Mic,
   Save,
   Sliders,
 } from 'lucide-react';
@@ -559,49 +558,7 @@ export function AdminAppearanceTab({
           </div>
         </div>
 
-        {/* 6. Student Permission Switches */}
-        <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
-          <div className="flex items-center gap-2">
-            <Mic className="w-4 h-4 text-[#CA8A04] dark:text-[#FACC15]" />
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Microphone &amp; Voice Rules
-            </h3>
-          </div>
-
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                Allow Voice Typing in Support Chat
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Lets students speak their doubt instead of typing. Permission is never asked on
-                website entry.
-              </p>
-            </div>
-            {renderToggle(form.voiceInputEnabled, 'Allow Voice Typing in Support Chat', () =>
-              setForm({ ...form, voiceInputEnabled: !form.voiceInputEnabled })
-            )}
-          </div>
-
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                Explain Before Asking for Microphone Access
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Shows a short note only when a student taps the mic button, and remembers their
-                choice.
-              </p>
-            </div>
-            {renderToggle(
-              form.requireMicPrePrompt,
-              'Explain Before Asking for Microphone Access',
-              () => setForm({ ...form, requireMicPrePrompt: !form.requireMicPrePrompt })
-            )}
-          </div>
-        </div>
-
-        {/* 7. Maintenance Mode */}
+        {/* 6. Maintenance Mode */}
         <div className="pt-5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />

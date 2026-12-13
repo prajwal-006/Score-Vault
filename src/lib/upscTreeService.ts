@@ -161,6 +161,7 @@ export async function saveUpscTestNode(input: {
   marksPerCorrect: number;
   negativeMarks: number;
   isFree: boolean;
+  singlePriceINR?: number;
   isPublished?: boolean;
   sortOrder?: number;
   questions: UpscTreeQuestion[];
@@ -249,6 +250,9 @@ export async function saveUpscTestNode(input: {
     marksPerCorrect,
     negativeMarks,
     isFree: Boolean(input.isFree),
+    ...(!input.isFree && typeof input.singlePriceINR === 'number' && input.singlePriceINR > 0
+      ? { singlePriceINR: Math.min(50000, Math.round(input.singlePriceINR)) }
+      : {}),
     isPublished: input.isPublished !== false,
     sortOrder: Math.max(0, Math.floor(Number(input.sortOrder) || 0)),
     questions: cleanedQuestions,
@@ -417,6 +421,9 @@ export function adaptUpscTestNodeToMockTest(
     negativeMarks,
     questionCount: testStage === 'mains_qcab' ? rawMainsPrompts.length : rawQuestions.length,
     isFreeSample: testNode.isFree !== false,
+    ...(typeof testNode.singlePriceINR === 'number' && testNode.singlePriceINR > 0
+      ? { singlePriceINR: Math.round(testNode.singlePriceINR) }
+      : {}),
     isPublished: testNode.isPublished !== false,
     allowSectionSwitching: true,
     expectedCutoff: Math.round(maxScore * 0.52 * 100) / 100,

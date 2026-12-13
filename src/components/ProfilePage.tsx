@@ -1,14 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  CreditCard,
   KeyRound,
   Loader2,
   LogOut,
+  Repeat,
   Save,
   User as UserIcon,
+  Zap,
 } from 'lucide-react';
+import {
+  formatShortDate,
+  formatSubscriptionStatusLabel,
+  getPrimaryActiveSubscription,
+  isSubscriptionEntitled,
+} from '../data/subscriptionPlans';
+import { cancelOwnSubscriptionAtCycleEnd } from '../lib/billingService';
+import { getPatronAvatarRingClass, PatronTierBadge } from './PatronBadge';
 import { auth, sendPasswordResetEmail, updateProfile } from '../lib/firebase';
 import { computeGamificationProfile } from '../lib/gamification';
 import {
@@ -37,9 +49,12 @@ import {
   hasActivePass,
   type AdminAccessContext,
   type AppRoute,
+  type PatronPerksRecord,
+  type ScoreVaultPaymentRecord,
   type SiteSettings,
   type TestAttempt,
   type UserProfile,
+  type UserSubscriptionRecord,
 } from '../types/platform';
 import { INDIAN_STATES } from './AuthModal';
 import {
@@ -54,11 +69,15 @@ interface ProfilePageProps {
   profile: UserProfile | null;
   siteSettings: SiteSettings;
   userAttempts: TestAttempt[];
+  userSubscriptions?: UserSubscriptionRecord[];
+  userPayments?: ScoreVaultPaymentRecord[];
   walletBalanceInr: number;
+  patronPerks?: PatronPerksRecord | null;
   isAdmin: boolean;
   adminAccess: AdminAccessContext;
   onNavigate: (route: AppRoute) => void;
   onOpenPermissions: () => void;
+  onOpenFuelVault?: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
   onNotify: (message: string, tone?: 'success' | 'error') => void;
@@ -71,10 +90,14 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   profile,
   siteSettings,
   userAttempts,
+  userSubscriptions = [],
+  userPayments = [],
   walletBalanceInr,
+  patronPerks,
   isAdmin,
   adminAccess,
   onNavigate,
+  onOpenFuelVault,
   onSignIn,
   onSignOut,
   onNotify,
@@ -86,6 +109,27 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [city, setCity] = useState('');
   const [saving, setSaving] = useState(false);
   const [sendingReset, setSendingReset] = useState(false);
+  const [confirmCancelSubId, setConfirmCancelSubId] = useState<string | null>(null);
+  const [cancellingSub, setCancellingSub] = useState(false);
+
+  const primarySubscription = useMemo(
+    () => getPrimaryActiveSubscription(userSubscriptions),
+    [userSubscriptions]
+  );
+  const subEntitled = isSubscriptionEntitled(primarySubscription);
+
+  const handleCancelAutoPay = async (subId: string) => {
+    setCancellingSub(true);
+    try {
+      const res = await cancelOwnSubscriptionAtCycleEnd(subId);
+      setConfirmCancelSubId(null);
+      onNotify(res.message);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to cancel AutoPay right now.', 'error');
+    } finally {
+      setCancellingSub(false);
+    }
+  };
 
   const effectiveHandle = getEffectiveUsername({
     email: profile?.email || user?.email,
@@ -240,7 +284,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               className={`w-14 h-14 rounded-xl flex items-center justify-center text-xl font-bold overflow-hidden shrink-0 ${
                 myOfficialTheme
                   ? myOfficialTheme.avatarBoxClass
-                  : 'bg-[#0F172A] text-[#FACC15]'
+                  : `bg-[#0F172A] text-[#FACC15] ${getPatronAvatarRingClass(patronPerks?.tierId)}`
               }`}
             >
               {myOfficialIdentity ? (
@@ -266,6 +310,9 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 >
                   {displayName}
                 </h1>
+                {patronPerks && patronPerks.tierId !== 'none' && (
+                  <PatronTierBadge tierId={patronPerks.tierId} />
+                )}
               </div>
 
               {myOfficialIdentity && effectiveHandle && (
@@ -315,18 +362,30 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onSignOut}
-            className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl transition-colors cursor-pointer shrink-0 self-start sm:self-center whitespace-nowrap ${
-              myOfficialTheme
-                ? 'text-white border border-white/25 hover:bg-white/10'
-                : 'text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-            }`}
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Sign Out
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
+            {onOpenFuelVault && (
+              <button
+                type="button"
+                onClick={onOpenFuelVault}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-extrabold rounded-xl bg-[#4A7C59] hover:bg-[#3d674a] text-white transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+              >
+                <Zap className="w-3.5 h-3.5 fill-current" />
+                <span>Fuel the Vault ⚡</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onSignOut}
+              className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap ${
+                myOfficialTheme
+                  ? 'text-white border border-white/25 hover:bg-white/10'
+                  : 'text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Sign Out
+            </button>
+          </div>
         </div>
       </section>
 
@@ -345,7 +404,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             : ([
                 { id: 'overview', label: 'Overview' },
                 { id: 'edit', label: 'Edit Details' },
-                { id: 'pass', label: 'Pass & Wallet' },
+                { id: 'pass', label: 'My Subscription' },
               ] as const)
         ).map((tab) => {
           const active = activeSection === tab.id;
@@ -602,24 +661,104 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
         </form>
       )}
 
-      {/* PASS & WALLET */}
+      {/* MY SUBSCRIPTION & BILLING */}
       {activeSection === 'pass' && (
         <div className="space-y-5">
+          {/* Active Subscription Card */}
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  {primarySubscription?.billingType === 'autopay' ? (
+                    <Repeat className="w-3.5 h-3.5 text-[#4A7C59] dark:text-emerald-400" />
+                  ) : (
+                    <CreditCard className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
+                  )}
+                  <span>
+                    {primarySubscription
+                      ? primarySubscription.billingType === 'autopay'
+                        ? 'Razorpay AutoPay Subscription'
+                        : 'One-Time / Manual Pass'
+                      : 'Plan & Billing'}
+                  </span>
+                </div>
+                <h2 className="font-display text-lg font-bold text-slate-950 dark:text-white">
+                  {primarySubscription && subEntitled
+                    ? primarySubscription.planName
+                    : activePass
+                    ? profile?.activePassName || 'Active Exam Pass'
+                    : 'Free Plan'}
+                </h2>
+              </div>
+
+              {!primarySubscription && !activePass && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ view: 'passes' })}
+                  className="h-9 px-4 rounded-xl bg-[#4A7C59] hover:bg-[#3d674a] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer self-start"
+                >
+                  <span>Explore Plans</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {primarySubscription?.status === 'pending' && primarySubscription.graceUntil && (
+              <div className="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <p>
+                  AutoPay renewal is retrying. Your 3-day grace access stays unlocked through{' '}
+                  <strong className="font-mono tabular-nums">
+                    {formatShortDate(primarySubscription.graceUntil)}
+                  </strong>
+                  .
+                </p>
+              </div>
+            )}
+
             <div className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
               <div className="pb-3.5 flex items-center justify-between gap-4">
-                <span className="text-slate-500 dark:text-slate-400">Current Pass</span>
+                <span className="text-slate-500 dark:text-slate-400">Billing Status</span>
                 <span
                   className={`font-bold ${
-                    activePass
+                    primarySubscription
+                      ? primarySubscription.status === 'active' ||
+                        primarySubscription.status === 'authenticated'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : primarySubscription.status === 'pending'
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : 'text-slate-700 dark:text-slate-300'
+                      : activePass
                       ? 'text-emerald-700 dark:text-emerald-400'
-                      : 'text-slate-900 dark:text-white'
+                      : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
-                  {activePass ? profile?.activePassName || 'Active Pass' : 'Free Plan'}
+                  {primarySubscription
+                    ? `${formatSubscriptionStatusLabel(primarySubscription.status)}${
+                        primarySubscription.cancelAtCycleEnd ? ' · Ends at Cycle End' : ''
+                      }`
+                    : activePass
+                    ? 'Active'
+                    : 'No Active Subscription'}
                 </span>
               </div>
-              {activePass && (
+
+              {primarySubscription && primarySubscription.currentPeriodEnd > 0 && (
+                <div className="py-3.5 flex items-center justify-between gap-4">
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {primarySubscription.billingType === 'autopay' &&
+                    primarySubscription.status === 'active' &&
+                    !primarySubscription.cancelAtCycleEnd
+                      ? 'Next Billing Date'
+                      : 'Access Valid Through'}
+                  </span>
+                  <span className="font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
+                    {formatShortDate(primarySubscription.currentPeriodEnd)}
+                  </span>
+                </div>
+              )}
+
+              {!primarySubscription && activePass && (
                 <div className="py-3.5 flex items-center justify-between gap-4">
                   <span className="text-slate-500 dark:text-slate-400">Valid Until</span>
                   <span className="font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
@@ -627,6 +766,17 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                   </span>
                 </div>
               )}
+
+              {primarySubscription && primarySubscription.amountINR > 0 && (
+                <div className="py-3.5 flex items-center justify-between gap-4">
+                  <span className="text-slate-500 dark:text-slate-400">Recurring Amount</span>
+                  <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                    ₹{primarySubscription.amountINR}
+                    {primarySubscription.interval === 'quarterly' ? ' / 3 mo' : ' / mo'}
+                  </span>
+                </div>
+              )}
+
               <div className="pt-3.5 flex items-center justify-between gap-4">
                 <span className="text-slate-500 dark:text-slate-400">Wallet Balance</span>
                 <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
@@ -634,6 +784,137 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 </span>
               </div>
             </div>
+
+            {/* Self-Serve Cancel AutoPay at Cycle End */}
+            {primarySubscription &&
+              primarySubscription.billingType === 'autopay' &&
+              (primarySubscription.status === 'active' ||
+                primarySubscription.status === 'authenticated' ||
+                primarySubscription.status === 'pending') &&
+              !primarySubscription.cancelAtCycleEnd && (
+                <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Cancelling stops future renewals while keeping full access until{' '}
+                    <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+                      {formatShortDate(primarySubscription.currentPeriodEnd)}
+                    </span>
+                    .
+                  </p>
+                  {confirmCancelSubId === primarySubscription.id ? (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={cancellingSub}
+                        onClick={() => void handleCancelAutoPay(primarySubscription.id)}
+                        className="h-9 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                      >
+                        {cancellingSub && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>Confirm Cancel</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={cancellingSub}
+                        onClick={() => setConfirmCancelSubId(null)}
+                        className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                      >
+                        Keep Plan
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmCancelSubId(primarySubscription.id)}
+                      className="h-9 px-4 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-xs font-bold transition-colors cursor-pointer shrink-0 self-start sm:self-center"
+                    >
+                      Cancel AutoPay at Cycle End
+                    </button>
+                  )}
+                </div>
+              )}
+          </div>
+
+          {/* Payment History Table */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-950 dark:text-white">
+                  Payment History
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Receipts for AutoPay renewals, exam packs, and unlocks.
+                </p>
+              </div>
+              <span className="font-mono text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                {userPayments.length} {userPayments.length === 1 ? 'entry' : 'entries'}
+              </span>
+            </div>
+
+            {userPayments.length === 0 ? (
+              <div className="px-6 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                No payment receipts recorded on your account yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      <th className="px-5 py-3">Date</th>
+                      <th className="px-5 py-3">Plan / Item</th>
+                      <th className="px-5 py-3">Payment ID</th>
+                      <th className="px-5 py-3 text-right">Amount</th>
+                      <th className="px-5 py-3 text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                    {userPayments.map((pay) => {
+                      const createdMs =
+                        typeof pay.createdAt === 'number'
+                          ? pay.createdAt
+                          : pay.createdAt?.toMillis?.() || 0;
+                      const isRefunded =
+                        pay.status === 'refunded' || pay.status === 'partially_refunded';
+                      return (
+                        <tr key={pay.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                          <td className="px-5 py-3.5 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                            {createdMs ? formatShortDate(createdMs) : 'Just now'}
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <p className="font-semibold text-slate-900 dark:text-white">
+                              {pay.title || pay.planTitle || 'ScoreVault Plan'}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {pay.billingType === 'autopay' ? 'AutoPay' : 'One-Time'}
+                              {pay.refundId ? ` · Refund ${pay.refundId}` : ''}
+                            </p>
+                          </td>
+                          <td className="px-5 py-3.5 font-mono text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                            {pay.razorpayPaymentId || pay.paymentId}
+                          </td>
+                          <td className="px-5 py-3.5 text-right font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap tabular-nums">
+                            ₹{pay.amountINR.toLocaleString('en-IN')}
+                          </td>
+                          <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                            <span
+                              className={`font-bold ${
+                                isRefunded
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-emerald-700 dark:text-emerald-400'
+                              }`}
+                            >
+                              {pay.status === 'refunded'
+                                ? 'Refunded'
+                                : pay.status === 'partially_refunded'
+                                ? 'Partial Refund'
+                                : 'Paid'}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}

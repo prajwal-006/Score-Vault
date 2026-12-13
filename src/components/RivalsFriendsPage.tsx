@@ -6,6 +6,7 @@ import {
   BookOpen,
   Check,
   Clock,
+  Crown,
   Flame,
   Lock,
   Search,
@@ -16,6 +17,11 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import {
+  consumeGoldenDuelFrame,
+  launchScoreVaultCheckout,
+} from '../utils/razorpayEngine';
+import { getPatronAvatarRingClass, PatronTierBadge } from './PatronBadge';
 import { formatMinutesAsHours } from '../lib/focusService';
 import {
   acceptConnectRequest,
@@ -30,6 +36,7 @@ import {
 import type {
   FriendRequestRecord,
   FriendshipRecord,
+  PatronPerksRecord,
   PublicCompetitiveProfile,
   TestAttempt,
   UserProfile,
@@ -39,6 +46,7 @@ import type {
 interface RivalsFriendsPageProps {
   user: User | null;
   profile: UserProfile | null;
+  patronPerks?: PatronPerksRecord | null;
   attempts: TestAttempt[];
   incomingRequests: FriendRequestRecord[];
   outgoingRequests: FriendRequestRecord[];
@@ -61,6 +69,7 @@ const TIER_STYLES: Record<string, string> = {
 export function RivalsFriendsPage({
   user,
   profile,
+  patronPerks,
   attempts,
   incomingRequests,
   outgoingRequests,
@@ -71,6 +80,7 @@ export function RivalsFriendsPage({
   onOpenFocusVault,
   onOpenRequestsTab,
 }: RivalsFriendsPageProps) {
+  const goldenFramesOwned = Number(patronPerks?.goldenDuelFrames) || 0;
   const [activeTab, setActiveTab] = useState<'search' | 'friends'>('search');
   const [searchText, setSearchText] = useState(initialQuery);
   const [rivals, setRivals] = useState<PublicCompetitiveProfile[]>([]);
@@ -227,7 +237,7 @@ export function RivalsFriendsPage({
     }
   };
 
-  const handleConnect = async (target: PublicCompetitiveProfile) => {
+  const handleConnect = async (target: PublicCompetitiveProfile, useGoldenFrame = false) => {
     if (!user) {
       onOpenAuth();
       return;
@@ -236,13 +246,82 @@ export function RivalsFriendsPage({
       showToast('Claim your @username above first so friends know who is connecting.');
       return;
     }
+
+    // Optional cosmetic Golden Challenge Frame (purely visual — zero pay-to-win advantage)
+    if (useGoldenFrame && goldenFramesOwned <= 0) {
+      setBusyUid(target.uid);
+      const started = await launchScoreVaultCheckout({
+        paymentType: 'duel_flair',
+        itemId: 'golden_challenge_frame',
+        title: 'Golden Challenge Frame (1v1 Duel Cosmetic)',
+        description: `Cosmetic Golden Challenge Frame for @${target.usernameLower} invite (zero gameplay advantage)`,
+        amountINR: 19,
+        profile,
+        duelFrameCount: 1,
+        metadata: {
+          targetUsername: target.usernameLower,
+          cosmeticOnly: true,
+        },
+        onRequireAuth: () => {
+          setBusyUid(null);
+          onOpenAuth();
+        },
+        onDismiss: () => {
+          setBusyUid(null);
+        },
+        onFailure: (msg) => {
+          setBusyUid(null);
+          showToast(msg);
+        },
+        onSuccess: async () => {
+          try {
+            await consumeGoldenDuelFrame(user.uid);
+            await sendConnectRequest({
+              fromProfile: {
+                ...myPublicProfile,
+                patronTier: patronPerks?.tierId || myPublicProfile.patronTier,
+              },
+              toProfile: target,
+              hasGoldenFrame: true,
+              challengeNote: `1v1 Study Duel & Rematch Challenge from @${myPublicProfile.usernameLower}!`,
+            });
+            showToast(`Golden Challenge Frame sent to @${target.usernameLower}!`);
+          } catch (err) {
+            showToast(
+              err instanceof Error
+                ? err.message
+                : 'Golden Frame unlocked, but sending the invite failed.'
+            );
+          } finally {
+            setBusyUid(null);
+          }
+        },
+      });
+      if (!started) setBusyUid(null);
+      return;
+    }
+
     setBusyUid(target.uid);
     try {
+      if (useGoldenFrame) {
+        await consumeGoldenDuelFrame(user.uid);
+      }
       await sendConnectRequest({
-        fromProfile: myPublicProfile,
+        fromProfile: {
+          ...myPublicProfile,
+          patronTier: patronPerks?.tierId || myPublicProfile.patronTier,
+        },
         toProfile: target,
+        hasGoldenFrame: useGoldenFrame,
+        challengeNote: useGoldenFrame
+          ? `1v1 Study Duel & Rematch Challenge from @${myPublicProfile.usernameLower}!`
+          : undefined,
       });
-      showToast(`Connect request sent to @${target.usernameLower}`);
+      showToast(
+        useGoldenFrame
+          ? `Golden Challenge Frame sent to @${target.usernameLower}!`
+          : `Connect request sent to @${target.usernameLower}`
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not send connect request.');
     } finally {
@@ -517,7 +596,11 @@ export function RivalsFriendsPage({
                       {/* Identity Row */}
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3.5 min-w-0">
-                          <div className="w-12 h-12 rounded-2xl bg-[#EBF3ED] dark:bg-[#2B3A30] text-[#4A7C59] dark:text-[#87B596] font-bold text-sm flex items-center justify-center shrink-0">
+                          <div
+                            className={`w-12 h-12 rounded-2xl bg-[#EBF3ED] dark:bg-[#2B3A30] text-[#4A7C59] dark:text-[#87B596] font-bold text-sm flex items-center justify-center shrink-0 ${getPatronAvatarRingClass(
+                              rival.patronTier
+                            )}`}
+                          >
                             {rival.avatarInitials || rival.displayName.slice(0, 2).toUpperCase()}
                           </div>
                           <div className="min-w-0">
@@ -528,6 +611,9 @@ export function RivalsFriendsPage({
                               <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${tierBadge}`}>
                                 {rival.tier}
                               </span>
+                              {rival.patronTier && rival.patronTier !== 'none' && (
+                                <PatronTierBadge tierId={rival.patronTier} compact />
+                              )}
                             </div>
                             <div className="text-xs text-[#526D82] dark:text-[#A6BDD0] font-medium">
                               @{rival.usernameLower} · {rival.targetExam || 'Competitive Exams'}
@@ -535,7 +621,7 @@ export function RivalsFriendsPage({
                           </div>
                         </div>
 
-                        {/* Connect / Request Sent / Friends Action */}
+                        {/* Connect / Golden Challenge / Request Sent / Friends Action */}
                         {isFriend ? (
                           <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EBF3ED] dark:bg-[#2B3A30] text-[#4A7C59] dark:text-[#87B596] px-3.5 py-1.5 text-xs font-semibold shrink-0">
                             <UserCheck className="w-3.5 h-3.5" />
@@ -557,15 +643,31 @@ export function RivalsFriendsPage({
                             Request Sent
                           </span>
                         ) : (
-                          <button
-                            type="button"
-                            disabled={busyUid === rival.uid}
-                            onClick={() => void handleConnect(rival)}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-[#4A7C59] hover:bg-[#3D684A] text-white px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer shrink-0 disabled:opacity-60"
-                          >
-                            <UserPlus className="w-3.5 h-3.5" />
-                            Connect
-                          </button>
+                          <div className="flex flex-col items-end gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={busyUid === rival.uid}
+                              onClick={() => void handleConnect(rival, false)}
+                              className="inline-flex items-center gap-1.5 rounded-full bg-[#4A7C59] hover:bg-[#3D684A] text-white px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                            >
+                              <UserPlus className="w-3.5 h-3.5" />
+                              Connect
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyUid === rival.uid}
+                              onClick={() => void handleConnect(rival, true)}
+                              title="Purely cosmetic Golden Challenge Frame in their Requests inbox — zero gameplay or ranking advantage"
+                              className="inline-flex items-center gap-1 rounded-full border border-amber-400/80 bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 text-amber-900 dark:text-amber-200 px-3 py-1 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-60"
+                            >
+                              <Crown className="w-3 h-3 text-amber-500 shrink-0" />
+                              <span>
+                                {goldenFramesOwned > 0
+                                  ? `Golden Duel (${goldenFramesOwned} left)`
+                                  : 'Golden Frame · ₹19'}
+                              </span>
+                            </button>
+                          </div>
                         )}
                       </div>
 

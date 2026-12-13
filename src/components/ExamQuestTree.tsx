@@ -77,6 +77,7 @@ interface ExamQuestTreeProps {
   userAttempts: TestAttempt[];
   userPasses: PassPurchase[];
   activeUserPasses?: ActiveUserPass[];
+  unlockedItemIds?: Set<string>;
   justUnlockedAt?: number;
   attemptCountsByTest: Record<string, number>;
   profile: UserProfile | null;
@@ -344,6 +345,7 @@ export function ExamQuestTree({
   userAttempts,
   userPasses,
   activeUserPasses = [],
+  unlockedItemIds,
   justUnlockedAt = 0,
   attemptCountsByTest,
   profile,
@@ -1515,15 +1517,22 @@ export function ExamQuestTree({
                         const completed = bestAcc !== undefined;
                         const xpReward = estimateTestRewardXp(test, siteSettings);
                         const testDescriptor: TestAccessDescriptor = {
+                          id: test.id,
                           examId: test.examId,
                           category: normalizeCategoryTag(test.category || leafCategory),
                           isFreeSample: test.isFreeSample,
                           title: test.title,
+                          singlePriceINR: test.singlePriceINR,
                         };
                         const isUnlocked =
                           isAdmin ||
                           test.isFreeSample ||
-                          hasTestAccess(activeUserPasses, testDescriptor) ||
+                          hasTestAccess(
+                            activeUserPasses,
+                            testDescriptor,
+                            Date.now(),
+                            unlockedItemIds
+                          ) ||
                           hasLeafPass;
                         const totalMarks = Math.round(test.questionCount * test.positiveMarks * 10) / 10;
                         const isInfoOpen = openInfoTestId === test.id;

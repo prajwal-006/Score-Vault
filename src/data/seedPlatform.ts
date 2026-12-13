@@ -71,8 +71,8 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   calendarEnabled: true,
   leaderboardEnabled: true,
   passesEnabled: true,
-  doubtSolverEnabled: true,
-  chatbotEnabled: true,
+  doubtSolverEnabled: false,
+  chatbotEnabled: false,
   chatbotWelcome: '',
   supportPhone: '+91 98765 43210',
   supportEmail: 'support@scorevault.in',
@@ -151,7 +151,7 @@ export const DEFAULT_PASS_PLANS: PassPlan[] = [
     highlights: [
       'Unlocks ALL Bank Exam mocks (SBI Clerk, PO, SO, IBPS, RBI, RRB)',
       'Authentic 20-min locked sectional CBT simulator (+1 / -0.25)',
-      'Banking Speed-Math Formulas & Short Tricks Vault + AI Doubt Solver',
+      'Banking Speed-Math Formulas & Short Tricks Vault + Active Recall Games',
       'Scoped strictly to Bank Exam courses (zero clutter)',
     ],
   },
@@ -189,7 +189,7 @@ export const DEFAULT_PASS_PLANS: PassPlan[] = [
     highlights: [
       'Unlocks UPSC CSE Prelims GS-I, CSAT & CAPF AC Paper-1 series',
       'Authentic multi-statement, assertion-reason & pair-matching drills',
-      'Scoped Gemini AI Doubt Solver for Polity, Economy & Current Affairs',
+      'Interactive Active Recall Games for Polity, Economy & Current Affairs',
       '30 full days validity — stacks cleanly on renewal',
     ],
   },
@@ -226,7 +226,7 @@ export const DEFAULT_PASS_PLANS: PassPlan[] = [
     sortOrder: 5,
     highlights: [
       'Unlimited access to ALL 6 exam categories & newly launched mocks',
-      'Full Gemini AI Doubt Solver, AI Study Planner & Weak-Area Remedial Drills',
+      'Full Active Recall Games, Study Planner & Weak-Area Remedial Drills',
       'Speed Blitz arena, 4-Quadrant analytics & Revision Notebook sync',
       '30 full days validity — stacks cleanly on renewal',
     ],

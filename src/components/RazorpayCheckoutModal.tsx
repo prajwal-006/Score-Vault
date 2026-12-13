@@ -10,10 +10,9 @@ import { activatePurchasedPassIdempotent } from '../lib/pricingService';
 import {
   createPaymentOrder,
   evaluateCouponForOrder,
-  fetchPaymentConfig,
-  loadRazorpayCheckoutScript,
   verifyPaymentOrder,
 } from '../lib/platformService';
+import { launchScoreVaultCheckout } from '../utils/razorpayEngine';
 import {
   doesPlanCoverCategory,
   EXAM_CATEGORY_LABELS,
@@ -48,15 +47,7 @@ interface RazorpayCheckoutModalProps {
   onOpenLegal?: (section: LegalSectionId) => void;
 }
 
-interface RazorpayHandlerResponse {
-  razorpay_order_id: string;
-  razorpay_payment_id: string;
-  razorpay_signature: string;
-}
-
-interface RazorpayWindow {
-  Razorpay?: new (options: Record<string, unknown>) => { open: () => void };
-}
+import { Timestamp } from 'firebase/firestore';
 
 export function RazorpayCheckoutModal({
   isOpen,
@@ -102,8 +93,6 @@ export function RazorpayCheckoutModal({
   const [selectedPlanId, setSelectedPlanId] = useState<string>(
     initialPlanId || activePlans[0]?.id || ''
   );
-  const [razorpayConfigured, setRazorpayConfigured] = useState(false);
-  const [loadingConfig, setLoadingConfig] = useState(true);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -129,11 +118,6 @@ export function RazorpayCheckoutModal({
     } else if (activePlans.length > 0 && !activePlans.some((p) => p.id === selectedPlanId)) {
       setSelectedPlanId(activePlans[0].id);
     }
-
-    setLoadingConfig(true);
-    void fetchPaymentConfig()
-      .then((cfg) => setRazorpayConfigured(cfg.razorpayConfigured))
-      .finally(() => setLoadingConfig(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialPlanId, requiredCategory]);
 
@@ -202,105 +186,105 @@ export function RazorpayCheckoutModal({
 
   const handleCheckout = async () => {
     if (!profile) {
-      setError('Please sign in with Google before purchasing a pass.');
+      setError('Please sign in before purchasing an Exam Pass.');
       return;
     }
 
     setError(null);
     setProcessing(true);
-    try {
-      // Server independently fetches plan, coupon, and user wallet ledger from Firestore
-      const order = await createPaymentOrder(selectedPlan, {
-        couponId: couponEval.valid && appliedCoupon ? appliedCoupon.id : '',
-        useWallet,
-      });
 
-      const verifiedPayable = order.verifiedPayableInr;
-      const verifiedCouponDiscount = order.verifiedCouponDiscountInr;
-      const verifiedWalletUsed = order.verifiedWalletUsedInr;
-      const activeCouponObj =
-        verifiedCouponDiscount > 0 && couponEval.valid ? appliedCoupon : null;
-
-      if (order.mode === 'razorpay' && order.keyId && verifiedPayable > 0) {
-        const scriptLoaded = await loadRazorpayCheckoutScript();
-        const RzpCtor = (window as unknown as RazorpayWindow).Razorpay;
-        if (!scriptLoaded || !RzpCtor) {
-          throw new Error('Could not load Razorpay Checkout script. Please check your connection.');
-        }
-
-        const paymentResult = await new Promise<RazorpayHandlerResponse>((resolve, reject) => {
-          const rzp = new RzpCtor({
-            key: order.keyId,
-            amount: order.amount,
-            currency: order.currency,
-            name: 'ScoreVault',
-            description: `${selectedPricingPlan.title} (${selectedPricingPlan.validityDays} days)`,
-            order_id: order.orderId,
-            notes: {
-              uid: profile.uid,
-              planId: selectedPricingPlan.id,
-            },
-            prefill: {
-              name: profile.displayName,
-              email: profile.email || undefined,
-              contact: profile.phone || undefined,
-            },
-            theme: { color: '#EAB308' },
-            handler: (resp: RazorpayHandlerResponse) => resolve(resp),
-            modal: {
-              ondismiss: () => reject(new Error('Payment cancelled.')),
-            },
-          });
-          rzp.open();
+    // 1. Free coupon / full wallet coverage (₹0 payable)
+    if (finalPayableInr === 0) {
+      try {
+        const order = await createPaymentOrder(selectedPlan, {
+          couponId: couponEval.valid && appliedCoupon ? appliedCoupon.id : '',
+          useWallet,
         });
-
         const verified = await verifyPaymentOrder({
-          mode: 'razorpay',
-          orderId: paymentResult.razorpay_order_id,
-          paymentId: paymentResult.razorpay_payment_id,
-          signature: paymentResult.razorpay_signature,
-        });
-
-        const { legacyReceipt } = await activatePurchasedPassIdempotent({
-          profile,
-          plan: selectedPricingPlan,
-          provider: verified.provider,
-          orderId: verified.orderId,
-          paymentId: verified.paymentId,
-          finalAmountInr: verifiedPayable,
-          coupon: activeCouponObj,
-          couponDiscountInr: verifiedCouponDiscount,
-          walletUsedInr: verifiedWalletUsed,
-        });
-        onSuccess(legacyReceipt);
-        onClose();
-      } else {
-        // Server-verified ₹0 full coverage (free_coupon) or Demo Checkout when Razorpay keys are not set
-        const verified = await verifyPaymentOrder({
-          mode: order.mode === 'free_coupon' ? 'free_coupon' : 'demo',
+          mode: 'free_coupon',
           orderId: order.orderId,
         });
-
         const { legacyReceipt } = await activatePurchasedPassIdempotent({
           profile,
           plan: selectedPricingPlan,
           provider: verified.provider,
           orderId: verified.orderId,
           paymentId: verified.paymentId,
-          finalAmountInr: verifiedPayable,
-          coupon: activeCouponObj,
-          couponDiscountInr: verifiedCouponDiscount,
-          walletUsedInr: verifiedWalletUsed,
+          finalAmountInr: 0,
+          coupon: couponEval.valid ? appliedCoupon : null,
+          couponDiscountInr: order.verifiedCouponDiscountInr,
+          walletUsedInr: order.verifiedWalletUsedInr,
         });
         onSuccess(legacyReceipt);
         onClose();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to activate pass.');
+      } finally {
+        setProcessing(false);
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Checkout failed.';
-      if (msg !== 'Payment cancelled.') {
+      return;
+    }
+
+    // 2. Unified Razorpay Checkout Engine (writes payments/{paymentId} + users/{uid}/active_passes/{paymentId})
+    const started = await launchScoreVaultCheckout({
+      paymentType: 'exam_pass',
+      itemId: selectedPricingPlan.id,
+      title: selectedPricingPlan.title,
+      description: `${selectedPricingPlan.title} (${selectedPricingPlan.validityDays} days)`,
+      amountINR: finalPayableInr,
+      profile,
+      metadata: {
+        planId: selectedPricingPlan.id,
+        validityDays: selectedPricingPlan.validityDays,
+        couponCode: couponEval.valid && appliedCoupon ? appliedCoupon.code : '',
+      },
+      passConfig: {
+        planId: selectedPricingPlan.id,
+        planTitle: selectedPricingPlan.title,
+        validityDays: selectedPricingPlan.validityDays,
+        accessScope: selectedPricingPlan.accessScope,
+      },
+      onDismiss: () => {
+        setProcessing(false);
+      },
+      onFailure: (msg) => {
+        setProcessing(false);
         setError(msg);
-      }
-    } finally {
+      },
+      onSuccess: (result) => {
+        setProcessing(false);
+        const nowMs = Date.now();
+        const expiresAt = Timestamp.fromMillis(
+          nowMs + selectedPricingPlan.validityDays * 24 * 60 * 60 * 1000
+        );
+        const receipt: PassPurchase = {
+          id: `pass_${result.paymentId}`,
+          userId: profile.uid,
+          userEmail: profile.email || profile.phone || '',
+          planId: selectedPricingPlan.id,
+          planName: selectedPricingPlan.title,
+          allowedCategories: selectedPlan.allowedCategories || [],
+          scopeLabel: selectedPlan.scopeLabel || 'Exam Pass',
+          amountInr: result.amountINR,
+          originalAmountInr: selectedPricingPlan.priceINR,
+          couponId: couponEval.valid && appliedCoupon ? appliedCoupon.id : undefined,
+          couponCode: couponEval.valid && appliedCoupon ? appliedCoupon.code : undefined,
+          couponDiscountInr,
+          walletUsedInr,
+          durationDays: selectedPricingPlan.validityDays,
+          paymentProvider: 'razorpay',
+          razorpayOrderId: `ord_${result.paymentId}`,
+          razorpayPaymentId: result.paymentId,
+          status: 'active',
+          purchasedAt: Timestamp.fromMillis(nowMs),
+          validUntil: expiresAt,
+        };
+        onSuccess(receipt);
+        onClose();
+      },
+    });
+
+    if (!started) {
       setProcessing(false);
     }
   };
@@ -542,13 +526,9 @@ export function RazorpayCheckoutModal({
           <div className="text-xs text-slate-500 flex items-start gap-2">
             <ShieldCheck className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" />
             <span>
-              {loadingConfig
-                ? 'Preparing secure checkout...'
-                : finalPayableInr === 0
+              {finalPayableInr === 0
                 ? '100% covered by your coupon & referral wallet — instant free activation!'
-                : razorpayConfigured
-                ? 'Secured by Razorpay Checkout (UPI, Cards, NetBanking). One-time purchase — no auto-renewal.'
-                : 'Preview Checkout Mode — instant Pass activation with no bank debit.'}
+                : 'Secured by Razorpay Checkout (UPI, Cards, NetBanking). One-time purchase — no auto-renewal.'}
             </span>
           </div>
 
@@ -607,21 +587,19 @@ export function RazorpayCheckoutModal({
           </button>
           <button
             type="button"
-            disabled={processing || loadingConfig}
+            disabled={processing}
             onClick={() => void handleCheckout()}
-            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap cursor-pointer shadow-xs"
+            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-[#4A7C59] hover:bg-[#3d674a] disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap cursor-pointer shadow-xs"
           >
             {processing ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Processing...
+                Opening Razorpay...
               </>
             ) : finalPayableInr === 0 ? (
               <>Activate Pass Free (₹0)</>
-            ) : razorpayConfigured ? (
-              <>Pay ₹{finalPayableInr} with Razorpay</>
             ) : (
-              <>Activate Pass (Demo ₹{finalPayableInr})</>
+              <>Pay ₹{finalPayableInr} with Razorpay</>
             )}
           </button>
         </div>

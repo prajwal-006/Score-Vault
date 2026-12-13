@@ -26,6 +26,7 @@ interface ExamDashboardProps {
   userAttempts: TestAttempt[];
   userPasses: PassPurchase[];
   activeUserPasses?: ActiveUserPass[];
+  unlockedItemIds?: Set<string>;
   justUnlockedAt?: number;
   attemptCountsByTest: Record<string, number>;
   user: User | null;
@@ -51,6 +52,7 @@ export function ExamDashboard({
   userAttempts,
   userPasses,
   activeUserPasses = [],
+  unlockedItemIds,
   justUnlockedAt = 0,
   attemptCountsByTest,
   user,
@@ -74,6 +76,7 @@ export function ExamDashboard({
         userAttempts={userAttempts}
         userPasses={userPasses}
         activeUserPasses={activeUserPasses}
+        unlockedItemIds={unlockedItemIds}
         justUnlockedAt={justUnlockedAt}
         attemptCountsByTest={attemptCountsByTest}
         profile={profile}
@@ -92,7 +95,7 @@ export function ExamDashboard({
           scopeId={exam.id}
           scopeTitle={exam.name}
           user={user}
-          displayName={profile?.displayName}
+          profile={profile}
           onSignIn={onSignIn}
           onOpenLegal={onOpenLegal}
         />

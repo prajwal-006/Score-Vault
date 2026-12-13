@@ -63,8 +63,8 @@ const QUICK_TEMPLATES = [
   },
   {
     label: 'Special Pass Offer',
-    title: 'Unlimited UPSC Pass Offer Active',
-    body: 'Unlock all Prelims + Mains QCAB mock series, AI Mistake-Twins, and Unlimited Doubt Solver with a ScoreVault Pass.',
+    title: 'Unlimited Exam Pass Offer Active',
+    body: 'Unlock all Prelims + Mains mock series, Active Recall games, and AI Mistake-Twins with a ScoreVault Pass.',
     actionUrl: '/passes',
     actionLabel: 'View Passes',
     priority: 'normal' as const,
@@ -75,7 +75,6 @@ const DESTINATION_OPTIONS = [
   { label: 'Home / Explore Exams', path: '/' },
   { label: 'Unlimited Passes Page', path: '/passes' },
   { label: 'Revision & Error Notebook', path: '/revision' },
-  { label: 'AI Doubt Solver', path: '/doubt-solver' },
   { label: 'Refer & Earn', path: '/refer' },
 ];
 

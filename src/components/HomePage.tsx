@@ -32,6 +32,7 @@ interface HomePageProps {
   userAttempts: TestAttempt[];
   userPasses: PassPurchase[];
   activeUserPasses?: ActiveUserPass[];
+  unlockedItemIds?: Set<string>;
   justUnlockedAt?: number;
   resumeTarget?: ResolvedResumeTarget | null;
   loading: boolean;
@@ -77,6 +78,7 @@ export function HomePage({
   userAttempts,
   userPasses,
   activeUserPasses = [],
+  unlockedItemIds,
   justUnlockedAt = 0,
   loading,
   user,
@@ -122,6 +124,7 @@ export function HomePage({
         userAttempts={userAttempts}
         userPasses={userPasses}
         activeUserPasses={activeUserPasses}
+        unlockedItemIds={unlockedItemIds}
         justUnlockedAt={justUnlockedAt}
         profile={profile}
         isAdmin={isAdmin}

@@ -33,6 +33,7 @@ const AutopsyScoreTab = lazy(() => import('./analytics/AutopsyScoreTab'));
 const AutopsyTimeTrapsTab = lazy(() => import('./analytics/AutopsyTimeTrapsTab'));
 const AutopsySolutionsTwinsTab = lazy(() => import('./analytics/AutopsySolutionsTwinsTab'));
 const AutopsyLeaderboardTab = lazy(() => import('./analytics/AutopsyLeaderboardTab'));
+import { TestCommentsSection } from './TestCommentsSection';
 
 interface ResultAnalysisDashboardProps {
   user?: User | null;
@@ -71,6 +72,7 @@ function formatDuration(seconds: number): string {
 }
 
 export function ResultAnalysisDashboard({
+  user,
   profile,
   displayName,
   userId,
@@ -87,6 +89,7 @@ export function ResultAnalysisDashboard({
   onOpenRevision,
   onSignInToSave,
   onUpgradePass,
+  onOpenLegal,
 }: ResultAnalysisDashboardProps) {
   const [activeTab, setActiveTab] = useState<AutopsyTab>('score');
 
@@ -293,6 +296,20 @@ export function ResultAnalysisDashboard({
           />
         )}
       </Suspense>
+
+      {/* Post-Test Feedback & Comments */}
+      <TestCommentsSection
+        scopeType="test"
+        scopeId={test.id}
+        scopeTitle={test.title}
+        user={user ?? null}
+        profile={profile ?? null}
+        heading="Share Your Feedback on This Test"
+        subtitle="Rate the paper quality, share feedback, or report any question issue for our team."
+        showRatingPicker
+        onSignIn={onSignInToSave}
+        onOpenLegal={onOpenLegal}
+      />
 
       {/* Next Recommended Test Strip */}
       {nextRecommendedTest && onStartNextTest && (

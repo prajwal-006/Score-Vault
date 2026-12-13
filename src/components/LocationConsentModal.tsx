@@ -350,16 +350,16 @@ export function LocationConsentModal({
                 <button
                   type="button"
                   onClick={() => void handleYes()}
-                  className="inline-flex items-center gap-1 px-3 py-1 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-lg transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-1 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  Retry
+                  Allow
                 </button>
                 <button
                   type="button"
                   onClick={handleDismissBlocked}
-                  className="px-3 py-1 text-xs font-semibold text-slate-200 hover:text-white bg-white/10 hover:bg-white/15 rounded-lg transition-colors cursor-pointer"
+                  className="px-3 py-1 text-xs font-semibold text-slate-200 hover:text-white bg-white/10 hover:bg-white/15 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  No
+                  Do not allow
                 </button>
               </>
             ) : (
@@ -368,18 +368,18 @@ export function LocationConsentModal({
                   type="button"
                   disabled={phase === 'capturing'}
                   onClick={() => void handleYes()}
-                  className="inline-flex items-center gap-1 px-3 py-1 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-1 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
                   {phase === 'capturing' && <Loader2 className="w-3 h-3 animate-spin" />}
-                  Yes
+                  Allow
                 </button>
                 <button
                   type="button"
                   disabled={phase === 'capturing'}
                   onClick={handleNo}
-                  className="px-3 py-1 text-xs font-semibold text-slate-200 hover:text-white bg-white/10 hover:bg-white/15 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                  className="px-3 py-1 text-xs font-semibold text-slate-200 hover:text-white bg-white/10 hover:bg-white/15 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  No
+                  Do not allow
                 </button>
               </>
             )}

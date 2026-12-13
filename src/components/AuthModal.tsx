@@ -63,6 +63,7 @@ interface AuthModalProps {
   initialMode?: 'login' | 'register' | 'complete_profile';
   siteTitle: string;
   siteSettings: SiteSettings;
+  promptReason?: string | null;
   pendingProfileUser?: User | null;
   pendingProfile?: UserProfile | null;
   onClose: () => void;
@@ -97,6 +98,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   open,
   initialMode = 'login',
   siteTitle,
+  promptReason,
   onClose,
   onAuthComplete,
 }) => {
@@ -332,27 +334,89 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         } catch {
           // Non-fatal
         }
+        // Send verification email softly in the background without blocking student sign-in
+        void sendEmailVerification(cred.user).catch(() => {});
+
+        let profile: UserProfile;
         try {
-          await sendEmailVerification(cred.user);
+          profile = await ensureUserProfile(cred.user);
         } catch {
-          // User can tap Resend on the next screen
+          profile = {
+            uid: cred.user.uid,
+            email: cred.user.email || trimmedEmail,
+            displayName: cleanName,
+            photoUrl: '',
+            phone: '',
+            authMethod: 'email',
+            registrationCompleted: true,
+            activePassPlanId: '',
+            activePassName: '',
+            validUntil: null,
+            lastPassId: '',
+          };
         }
-        setSignedInUser(cred.user);
-        setPendingName(cleanName);
-        setStep('verify_email');
-        setInfoBanner(`Verification link sent to ${trimmedEmail}. Check your inbox or spam folder.`);
+
+        const loc = resolveEnteredLocationFields();
+        const finalState = profile.state || loc.storedState;
+        const finalCity = profile.city || loc.storedCity;
+        try {
+          await completeStudentRegistration(cred.user.uid, {
+            displayName: cleanName,
+            authMethod: 'email',
+            state: finalState,
+            city: finalCity,
+            targetExam: profile.targetExam || 'upsc_psc',
+            qualification: profile.qualification || QUALIFICATIONS[0],
+          });
+          void syncEnteredLocationToUserRecord({
+            uid: cred.user.uid,
+            email: cred.user.email || trimmedEmail,
+            displayName: cleanName,
+            username: profile.usernameLower || profile.username || '',
+            city: finalCity,
+            state: finalState,
+          });
+        } catch {
+          // Non-fatal
+        }
+
+        onAuthComplete(
+          cred.user,
+          {
+            ...profile,
+            displayName: cleanName,
+            state: finalState,
+            city: finalCity,
+            registrationCompleted: true,
+            targetExam: profile.targetExam || 'upsc_psc',
+            ...(isFounderEmail(cred.user.email)
+              ? { username: FOUNDER_USERNAME, usernameLower: FOUNDER_USERNAME }
+              : {}),
+          },
+          `Welcome to ${siteTitle}, ${cleanName}!`
+        );
         return;
       }
 
       const cred = await signInWithEmailAndPassword(auth, trimmedEmail, passwordInput);
-      if (!cred.user.emailVerified) {
-        setSignedInUser(cred.user);
-        setStep('verify_email');
-        setInfoBanner('Verify your email via the link in your inbox, then continue below.');
-        return;
+      let profile: UserProfile;
+      try {
+        profile = await ensureUserProfile(cred.user);
+      } catch {
+        profile = {
+          uid: cred.user.uid,
+          email: cred.user.email || trimmedEmail,
+          displayName: cred.user.displayName || trimmedEmail.split('@')[0] || 'Learner',
+          photoUrl: cred.user.photoURL || '',
+          phone: cred.user.phoneNumber || '',
+          authMethod: 'email',
+          registrationCompleted: true,
+          activePassPlanId: '',
+          activePassName: '',
+          validUntil: null,
+          lastPassId: '',
+        };
       }
-
-      const profile = await ensureUserProfile(cred.user);
       onAuthComplete(cred.user, profile, `Welcome back, ${profile.displayName}!`);
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
@@ -510,7 +574,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <p className="text-[11px] text-slate-300 truncate">
                   {step === 'verify_email'
                     ? signedInUser?.email || emailInput.trim()
-                    : 'Sync progress graphs, saved revision notes & passes'}
+                    : promptReason || 'Sync progress graphs, saved revision notes & passes'}
                 </p>
               </div>
             </div>
