@@ -44,6 +44,7 @@ interface EdTechSidebarProps {
   collapsed: boolean;
   mobileOpen: boolean;
   hideDesktopSidebar?: boolean;
+  userTier?: 'guest' | 'free' | 'paid';
   hasDailyQuiz: boolean;
   onToggleCollapse: () => void;
   onCloseMobile: () => void;
@@ -68,9 +69,10 @@ interface SidebarActionItem {
 
 /**
  * Left Slide-Bar (Desktop) + Phone/Tablet Slide-Over Drawer.
- * - Notifications live strictly in the top-right Bell button.
- * - "Settings" is permanently locked to English (`notranslate`) so learners can always find it.
- * - Includes the dedicated "Fuel the Vault ⚡" Patron support trigger.
+ * Strictly follows the 3-Tier Visibility System:
+ * - guest: Pricing (Pass Store) & Settings only (no Sign In duplicate, no personal dashboards).
+ * - free : Dashboard/Progress, Focus Vault (basic), Friends/Connect, Attempt History, Pass Store, Profile & Settings.
+ * - paid : Full workspace including Purchased Courses, Mistake/Revision Vault, and Focus & Calendar.
  */
 export function EdTechSidebar({
   siteSettings,
@@ -83,10 +85,10 @@ export function EdTechSidebar({
   collapsed,
   mobileOpen,
   hideDesktopSidebar = false,
+  userTier,
   onToggleCollapse,
   onCloseMobile,
   onNavigate,
-  onSignIn,
   onOpenFuelVault,
 }: EdTechSidebarProps) {
   const calendarEnabled = siteSettings.calendarEnabled !== false;
@@ -98,8 +100,10 @@ export function EdTechSidebar({
     return ms > nowMs;
   }).length;
   const legacyActive = getActivePassScopes(profile, userPasses).hasAnyActive;
-  const hasCourseAccess =
-    isAdmin || (Boolean(user) && (liveDirectPassesCount > 0 || legacyActive));
+  const resolvedTier: 'guest' | 'free' | 'paid' =
+    userTier ??
+    (!user ? 'guest' : isAdmin || liveDirectPassesCount > 0 || legacyActive ? 'paid' : 'free');
+  const hasCourseAccess = resolvedTier === 'paid';
   const activePassesBadge =
     liveDirectPassesCount > 0
       ? String(liveDirectPassesCount)
@@ -118,17 +122,17 @@ export function EdTechSidebar({
     if (passesEnabled) {
       list.push({
         id: 'store',
-        label: 'Pass Store',
+        label: resolvedTier === 'paid' ? 'Explore More Passes' : 'Pricing & Passes',
         icon: ShoppingBag,
         active: route.view === 'passes',
         onClick: () => go({ view: 'passes' }),
       });
     }
 
-    if (user) {
+    if (resolvedTier === 'paid') {
       list.push({
         id: 'purchased_courses',
-        label: 'Purchased Courses',
+        label: 'My Unlocked Exams',
         icon: GraduationCap,
         active: route.view === 'purchased_courses',
         metaText: activePassesBadge,
@@ -141,7 +145,8 @@ export function EdTechSidebar({
   };
 
   const buildStudyItems = (isMobileDrawer: boolean): SidebarActionItem[] => {
-    if (!user) return [];
+    // Level 1 (guest): Hide personal dashboards, Mistake Vault, Rivals/Duels, Focus Vault
+    if (resolvedTier === 'guest') return [];
 
     const list: SidebarActionItem[] = [];
 
@@ -165,26 +170,31 @@ export function EdTechSidebar({
       },
       {
         id: 'rivals',
-        label: 'Rivals & Friends',
+        label: resolvedTier === 'free' ? 'Friends & Connect' : 'Rivals & Friends',
         icon: Users,
         active: route.view === 'rivals',
         onClick: () => go({ view: 'rivals' }),
-      },
-      {
+      }
+    );
+
+    // Level 3 (paid) ONLY: Full Mistake / Revision Vault drills & Focus Calendar workspace
+    if (resolvedTier === 'paid') {
+      list.push({
         id: 'revision',
-        label: 'Revision Vault',
+        label: 'Mistake Vault',
         icon: BookMarked,
         active: route.view === 'revision',
         onClick: () => go({ view: 'revision' }),
-      },
-      {
-        id: 'history',
-        label: 'Attempt History',
-        icon: BarChart3,
-        active: route.view === 'history',
-        onClick: () => go({ view: 'history' }),
-      }
-    );
+      });
+    }
+
+    list.push({
+      id: 'history',
+      label: 'Attempt History',
+      icon: BarChart3,
+      active: route.view === 'history',
+      onClick: () => go({ view: 'history' }),
+    });
 
     if (hasCourseAccess && calendarEnabled) {
       list.push({
@@ -209,34 +219,35 @@ export function EdTechSidebar({
     return list;
   };
 
-  const accountItems: SidebarActionItem[] = !user
-    ? [
-        {
-          id: 'settings',
-          label: 'Settings',
-          englishOnly: true,
-          icon: Settings,
-          active: route.view === 'settings',
-          onClick: () => go({ view: 'settings' }),
-        },
-      ]
-    : [
-        {
-          id: 'profile',
-          label: 'Profile',
-          icon: UserIcon,
-          active: route.view === 'profile',
-          onClick: () => go({ view: 'profile' }),
-        },
-        {
-          id: 'settings',
-          label: 'Settings',
-          englishOnly: true,
-          icon: Settings,
-          active: route.view === 'settings',
-          onClick: () => go({ view: 'settings' }),
-        },
-      ];
+  const accountItems: SidebarActionItem[] =
+    resolvedTier === 'guest'
+      ? [
+          {
+            id: 'settings',
+            label: 'Settings',
+            englishOnly: true,
+            icon: Settings,
+            active: route.view === 'settings',
+            onClick: () => go({ view: 'settings' }),
+          },
+        ]
+      : [
+          {
+            id: 'profile',
+            label: 'Profile',
+            icon: UserIcon,
+            active: route.view === 'profile',
+            onClick: () => go({ view: 'profile' }),
+          },
+          {
+            id: 'settings',
+            label: 'Settings',
+            englishOnly: true,
+            icon: Settings,
+            active: route.view === 'settings',
+            onClick: () => go({ view: 'settings' }),
+          },
+        ];
 
   const renderActionButton = (
     item: SidebarActionItem,

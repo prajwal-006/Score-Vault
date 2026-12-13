@@ -30,9 +30,17 @@ import {
   subscribeToUserActivePasses,
 } from './lib/pricingService';
 import {
+  buildTodayDailySprintBundle,
+  DAILY_SPRINT_TEST_ID,
+  getTodayDateKey,
+} from './data/dailySprintBank';
+import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { db } from './lib/firebase';
+import {
   subscribeToIncomingFriendRequests,
   subscribeToMyFriendships,
   subscribeToOutgoingFriendRequests,
+  syncSprintStreakToPublicProfile,
 } from './lib/friendsService';
 import {
   launchScoreVaultCheckout,
@@ -1599,24 +1607,41 @@ export default function App() {
         return;
       }
 
+      const nowMs = Date.now();
+      const lwStart = testNode.liveWindow?.startsAt ? Date.parse(testNode.liveWindow.startsAt) : NaN;
+      const lwEnd = testNode.liveWindow?.endsAt ? Date.parse(testNode.liveWindow.endsAt) : NaN;
+      const hasLiveWindow = Number.isFinite(lwStart) && Number.isFinite(lwEnd);
+      const isLiveNow = hasLiveWindow && nowMs >= lwStart && nowMs <= lwEnd;
+      const isLiveUpcoming = hasLiveWindow && nowMs < lwStart;
+
+      if (isLiveUpcoming && !isAdmin) {
+        showNotice(
+          `This All-India Live Mock opens on ${new Date(lwStart).toLocaleString()}.`,
+          'error'
+        );
+        return;
+      }
+
       const parentCat = upscNodes.find((n) => n.id === testNode.parentId);
       const rootExamId = parentCat?.parentId || testNode.parentId;
       const rootExamNode = upscNodes.find((n) => n.id === rootExamId);
+      const isFreeOrLive = testNode.isFree !== false || isLiveNow;
       const descriptor: TestAccessDescriptor = {
         id: testNode.id,
         examId: rootExamId,
         category: normalizeCategoryTag(rootExamNode?.title || parentCat?.title || testNode.title),
-        isFree: false,
-        isFreeSample: false,
+        isFree: isFreeOrLive,
+        isFreeSample: isFreeOrLive,
         title: testNode.title,
         singlePriceINR: testNode.singlePriceINR,
       };
       const hasPurchasedAccess =
         isAdmin ||
-        hasTestAccess(unionActivePasses, descriptor, Date.now(), unlockedItemIdSet, userSubscriptions) ||
+        isFreeOrLive ||
+        hasTestAccess(unionActivePasses, descriptor, nowMs, unlockedItemIdSet, userSubscriptions) ||
         hasActivePass(profile) ||
         userPasses.some(
-          (p) => p.status === 'active' && p.validUntil && p.validUntil.toMillis() > Date.now()
+          (p) => p.status === 'active' && p.validUntil && p.validUntil.toMillis() > nowMs
         ) ||
         userSubscriptions.some((s) => isSubscriptionEntitled(s));
 
@@ -1747,8 +1772,15 @@ export default function App() {
           ? 'paper_mains'
           : hallStyle ?? (userPrefs.defaultPaperHallMode ? 'paper_prelims' : 'cbt');
       const upscNode = upscNodes.find((n) => n.id === test.id && n.nodeType === 'test');
-      if (upscNode) {
-        const bundle = adaptUpscTestNodeToMockTest(upscNode, upscNodes);
+      const directBundle = upscNode
+        ? adaptUpscTestNodeToMockTest(upscNode, upscNodes)
+        : test.id === DAILY_SPRINT_TEST_ID
+        ? buildTodayDailySprintBundle()
+        : activeUpscBundle?.mockTest.id === test.id
+        ? activeUpscBundle
+        : null;
+      if (directBundle) {
+        const bundle = directBundle;
         const isMains =
           bundle.mockTest.testStage === 'mains_qcab' &&
           (bundle.mockTest.mainsPrompts?.length ?? 0) > 0;
@@ -2041,6 +2073,45 @@ export default function App() {
           }).catch(() => {
             // Local studyVault still preserves mistakes offline
           });
+
+          // Daily 10-Min Speed Sprint streak + public_profiles rival sync
+          if (test.id === DAILY_SPRINT_TEST_ID) {
+            const todayKey = getTodayDateKey();
+            setTodaySprintCompleted(true);
+            try {
+              window.localStorage.setItem(`sv_daily_sprint_${user.uid}`, todayKey);
+            } catch {
+              // Non-blocking
+            }
+            const prevDate = profile?.lastActiveDate || '';
+            const prevStreak = Math.max(0, Math.floor(profile?.currentStreakDays ?? 0));
+            const nextStreak = prevDate === todayKey ? Math.max(1, prevStreak) : prevStreak + 1;
+            const nextLongest = Math.max(
+              Math.floor(profile?.longestStreakDays ?? 0),
+              nextStreak
+            );
+            void updateDoc(doc(db, 'users', user.uid), {
+              currentStreakDays: nextStreak,
+              longestStreakDays: nextLongest,
+              lastActiveDate: todayKey,
+              updatedAt: serverTimestamp(),
+            }).catch(() => undefined);
+            void syncSprintStreakToPublicProfile({
+              uid: user.uid,
+              usernameLower: profile?.usernameLower || profile?.username,
+              newStreakDays: nextStreak,
+              accuracyPct: result.accuracyPct,
+            });
+          } else if (profile?.usernameLower || profile?.username) {
+            void syncSprintStreakToPublicProfile({
+              uid: user.uid,
+              usernameLower: profile.usernameLower || profile.username,
+              newStreakDays: Math.max(1, Math.floor(profile.currentStreakDays ?? 1)),
+              accuracyPct: result.accuracyPct,
+            });
+          }
+        } else if (test.id === DAILY_SPRINT_TEST_ID) {
+          setTodaySprintCompleted(true);
         }
 
         // Irreversible Final Submission Hard Lock:
@@ -2098,7 +2169,7 @@ export default function App() {
     ]
   );
 
-  // Admin-Controlled Daily Quiz (opens Admin-picked Exam Tree test, legacy test, or Auto 5-Q Daily Quiz)
+  // Daily 10-Min Speed Sprint (10 rapid-fire Current Affairs / Quant / Reasoning Qs in ExamRunner)
   const handleLaunchDailySprint = useCallback(() => {
     const selectedId = siteSettings.dailyQuizTestId?.trim();
     if (selectedId) {
@@ -2116,32 +2187,16 @@ export default function App() {
       }
     }
 
-    const pool: TestQuestion[] = [];
-    upscNodes
-      .filter((n) => n.nodeType === 'test' && n.isPublished !== false && n.isFree !== false)
-      .forEach((node) => {
-        const bundle = adaptUpscTestNodeToMockTest(node, upscNodes);
-        pool.push(...bundle.questions);
-      });
-
-    const selected =
-      pool.length >= 5
-        ? pool.slice(0, 5)
-        : [...pool, ...FALLBACK_DAILY_SPRINT_QUESTIONS].slice(0, 5);
-
-    setRoute({
-      view: 'blitz',
-      testId: 'daily_prelims_sprint',
-      customTitle: siteSettings.dailyQuizTitle?.trim() || "Today's Daily Quiz",
-      customQuestions: selected,
-    });
+    const sprintBundle = buildTodayDailySprintBundle();
+    setActiveUpscBundle(sprintBundle);
+    void handleBeginTest(sprintBundle.mockTest, 'timed', true, 'cbt', 'en');
   }, [
     siteSettings.dailyQuizTestId,
-    siteSettings.dailyQuizTitle,
     upscNodes,
     tests,
     handleStartUpscTest,
     handleRequestStartTest,
+    handleBeginTest,
   ]);
 
   // 1-Click Re-Attempt My Mistakes from Auto Error Notebook

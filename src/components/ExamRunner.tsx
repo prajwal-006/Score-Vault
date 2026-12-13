@@ -260,8 +260,13 @@ export function ExamRunner({
     return groups;
   }, [questions, answers]);
 
+  const [runnerTheme, setRunnerTheme] = useState<'calm' | 'tcs_cbt'>('calm');
+  const [manualStrictSectionLock, setManualStrictSectionLock] = useState(false);
+
   const strictSectionLock =
-    mode === 'timed' && test.allowSectionSwitching === false && sectionGroups.length > 1;
+    mode === 'timed' &&
+    (test.allowSectionSwitching === false || manualStrictSectionLock) &&
+    sectionGroups.length > 1;
   const activeLockedSection = strictSectionLock
     ? sectionGroups[Math.min(lockedSectionIndex, Math.max(0, sectionGroups.length - 1))]
     : null;
@@ -682,7 +687,7 @@ export function ExamRunner({
       } else {
         setElapsedSeconds((prev) => prev + 1);
       }
-      if (currentQId) {
+      if (currentQId && (typeof document === 'undefined' || !document.hidden)) {
         setQuestionTimes((prev) => ({
           ...prev,
           [currentQId]: (prev[currentQId] ?? 0) + 1,
@@ -1245,22 +1250,29 @@ export function ExamRunner({
     activeTranslatedBundle?.shortcutTip ?? practiceExplanations?.[currentQuestion.id]?.shortcutTip;
   const hasPassagePane = Boolean(displayPassage?.trim());
 
-  // Theme tokens for Night Exam Mode vs Paper Hall Off-White (#FAF8F5) vs Standard CBT
-  const dark = nightExamMode;
-  const pageBg = dark
+  // Theme tokens for Real Exam-Hall CBT (TCS iON / IBPS) vs Night Exam Mode vs Calm Warm-Paper
+  const isTcsCbt = runnerTheme === 'tcs_cbt';
+  const dark = !isTcsCbt && nightExamMode;
+  const pageBg = isTcsCbt
+    ? 'bg-[#EEF2F6] text-[#111827]'
+    : dark
     ? 'bg-[#0B1120] text-slate-100'
     : isPrelimsPaper
     ? 'bg-[#FAF8F5] text-[#0F172A]'
     : 'bg-[#FFFDF7] text-[#0F172A]';
-  const surfaceBg = dark
+  const surfaceBg = isTcsCbt
+    ? 'bg-white border-[#CBD5E1]'
+    : dark
     ? 'bg-[#0F172A] border-slate-800'
     : isPrelimsPaper
     ? 'bg-[#FFFEFA] border-slate-300'
     : 'bg-white border-slate-200';
-  const mutedText = dark ? 'text-slate-400' : 'text-slate-500';
-  const headingText = dark ? 'text-slate-100' : 'text-[#0F172A]';
-  const dividerCls = dark ? 'border-slate-800' : 'border-slate-200/80';
-  const toolBtnCls = dark
+  const mutedText = isTcsCbt ? 'text-slate-600' : dark ? 'text-slate-400' : 'text-slate-500';
+  const headingText = isTcsCbt ? 'text-[#0F172A]' : dark ? 'text-slate-100' : 'text-[#0F172A]';
+  const dividerCls = isTcsCbt ? 'border-[#CBD5E1]' : dark ? 'border-slate-800' : 'border-slate-200/80';
+  const toolBtnCls = isTcsCbt
+    ? 'text-white/95 hover:bg-white/15 border-white/25'
+    : dark
     ? 'text-slate-300 hover:bg-slate-800 border-slate-700'
     : 'text-slate-700 hover:bg-amber-50/70 border-slate-200';
 
@@ -1279,32 +1291,50 @@ export function ExamRunner({
   const passageTextSize =
     fontScale === 'sm' ? 'text-xs sm:text-sm' : fontScale === 'lg' ? 'text-base sm:text-lg' : 'text-sm';
 
+  const hasHindiOption = languagePolicy.languages.some((l) => l.code === 'hi');
+
   const renderPaletteBody = () => (
     <div className="space-y-5">
       {/* Authentic 5-State TCS-iON / NTA / IBPS Legend Counters */}
       <div className="grid grid-cols-2 gap-2 text-[11px]">
         <div className={`flex items-center gap-2 ${dark ? 'text-slate-300' : 'text-slate-700'}`}>
-          <span className="w-5 h-5 rounded-md bg-[#059669] text-white font-mono text-[11px] font-bold flex items-center justify-center tabular-nums shrink-0">
+          <span
+            className={`w-6 h-5 bg-[#16A34A] text-white font-mono text-[11px] font-bold flex items-center justify-center tabular-nums shrink-0 ${
+              isTcsCbt ? 'rounded-t-[10px] rounded-b-[2px]' : 'rounded-md bg-[#059669]'
+            }`}
+          >
             {stats.answered}
           </span>
           <span>Answered</span>
         </div>
         <div className={`flex items-center gap-2 ${dark ? 'text-slate-300' : 'text-slate-700'}`}>
-          <span className="w-5 h-5 rounded-md bg-[#DC2626] text-white font-mono text-[11px] font-bold flex items-center justify-center tabular-nums shrink-0">
+          <span
+            className={`w-6 h-5 bg-[#EA580C] text-white font-mono text-[11px] font-bold flex items-center justify-center tabular-nums shrink-0 ${
+              isTcsCbt ? 'rounded-b-[10px] rounded-t-[2px]' : 'rounded-md bg-[#DC2626]'
+            }`}
+          >
             {stats.notAnswered}
           </span>
           <span>Not Answered</span>
         </div>
         <div className={`flex items-center gap-2 ${dark ? 'text-slate-300' : 'text-slate-700'}`}>
-          <span className="w-5 h-5 rounded-md bg-[#7C3AED] text-white font-mono text-[11px] font-bold flex items-center justify-center tabular-nums shrink-0">
+          <span
+            className={`w-6 h-6 bg-[#7C3AED] text-white font-mono text-[11px] font-bold flex items-center justify-center tabular-nums shrink-0 ${
+              isTcsCbt ? 'rounded-full' : 'rounded-md w-5 h-5'
+            }`}
+          >
             {stats.marked}
           </span>
           <span>Marked for Review</span>
         </div>
         <div className={`flex items-center gap-2 ${dark ? 'text-slate-300' : 'text-slate-700'}`}>
           <span
-            className={`w-5 h-5 rounded-md font-mono text-[11px] font-bold flex items-center justify-center tabular-nums shrink-0 ${
-              dark ? 'bg-slate-800 text-slate-300' : 'bg-slate-200 text-slate-700'
+            className={`w-6 h-5 font-mono text-[11px] font-bold flex items-center justify-center tabular-nums shrink-0 ${
+              isTcsCbt
+                ? 'rounded-[3px] bg-[#E5E7EB] border border-slate-400 text-slate-800'
+                : dark
+                ? 'rounded-md bg-slate-800 text-slate-300'
+                : 'rounded-md bg-slate-200 text-slate-700'
             }`}
           >
             {stats.notVisited}
@@ -1312,9 +1342,13 @@ export function ExamRunner({
           <span>Not Visited</span>
         </div>
         <div className={`col-span-2 flex items-center gap-2 ${dark ? 'text-slate-300' : 'text-slate-700'}`}>
-          <span className="relative w-5 h-5 rounded-md bg-[#7C3AED] text-white font-mono text-[11px] font-bold flex items-center justify-center tabular-nums shrink-0">
+          <span
+            className={`relative w-6 h-6 bg-[#7C3AED] text-white font-mono text-[11px] font-bold flex items-center justify-center tabular-nums shrink-0 ${
+              isTcsCbt ? 'rounded-full' : 'rounded-md w-5 h-5'
+            }`}
+          >
             {stats.answeredMarked}
-            <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#10B981] border border-white" />
+            <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#16A34A] border border-white" />
           </span>
           <span>Answered &amp; Marked for Review (Evaluated)</span>
         </div>
@@ -1340,15 +1374,23 @@ export function ExamRunner({
             const isCurrent = idx === currentIndex;
             const isBookmarked = bookmarkedIds.has(q.id);
 
-            let bgClass = dark
+            let bgClass = isTcsCbt
+              ? 'bg-[#E5E7EB] text-slate-800 border-slate-400 hover:bg-slate-300 rounded-[3px]'
+              : dark
               ? 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
               : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200';
             if (st === 'answered') {
-              bgClass = 'bg-[#059669] text-white border-[#059669]';
+              bgClass = isTcsCbt
+                ? 'bg-[#16A34A] text-white border-[#15803D] rounded-t-[10px] rounded-b-[2px]'
+                : 'bg-[#059669] text-white border-[#059669]';
             } else if (st === 'answered_marked' || st === 'marked') {
-              bgClass = 'bg-[#7C3AED] text-white border-[#7C3AED]';
+              bgClass = isTcsCbt
+                ? 'bg-[#7C3AED] text-white border-[#6D28D9] rounded-full'
+                : 'bg-[#7C3AED] text-white border-[#7C3AED]';
             } else if (st === 'not_answered') {
-              bgClass = 'bg-[#DC2626] text-white border-[#DC2626]';
+              bgClass = isTcsCbt
+                ? 'bg-[#EA580C] text-white border-[#C2410C] rounded-b-[10px] rounded-t-[2px]'
+                : 'bg-[#DC2626] text-white border-[#DC2626]';
             }
 
             return (
@@ -1464,47 +1506,121 @@ export function ExamRunner({
           privacyVeilActive ? 'blur-xl pointer-events-none select-none' : ''
         }`}
       >
-      {/* Top Distraction-Free Locked Exam Bar (No Minimize / No Exit Until Submit) */}
-      <header className={`sticky top-0 z-30 border-b ${surfaceBg}`}>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+      {/* Top Distraction-Free Locked Exam Bar (Calm ScoreVault UI or Official TCS iON / IBPS CBT Bar) */}
+      <header
+        className={`sticky top-0 z-30 border-b ${
+          isTcsCbt ? 'bg-[#1D4ED8] text-white border-[#1E40AF]' : surfaceBg
+        }`}
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <span
               title="Full-screen locked exam session — answers auto-save continuously until you submit"
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold shrink-0 ${
-                dark
+                isTcsCbt
+                  ? 'border-white/30 bg-white/15 text-white'
+                  : dark
                   ? 'border-amber-500/40 bg-amber-500/10 text-[#FACC15]'
                   : 'border-amber-300 bg-amber-50 text-[#92400E]'
               }`}
             >
               <Lock className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Exam Locked</span>
+              <span className="hidden sm:inline">{isTcsCbt ? 'CBT Hall' : 'Exam Locked'}</span>
             </span>
             <div className="min-w-0">
-              <p className={`text-xs truncate ${mutedText}`}>{examName}</p>
-              <h1 className={`text-sm sm:text-base font-bold truncate ${headingText}`}>
+              <p className={`text-xs truncate ${isTcsCbt ? 'text-blue-100' : mutedText}`}>{examName}</p>
+              <h1 className={`text-sm sm:text-base font-bold truncate ${isTcsCbt ? 'text-white' : headingText}`}>
                 {test.title}
               </h1>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Official Real-World Exam Language Switcher (Strictly Exam-Permitted Languages Only) */}
-            {languagePolicy.languages.length > 1 ? (
+            {/* Dual-Theme Toggle: Calm ScoreVault UI vs Real Exam-Hall CBT (TCS iON / IBPS) */}
+            <div
+              className={`inline-flex items-center rounded-lg border overflow-hidden ${
+                isTcsCbt
+                  ? 'border-white/30 bg-[#1E40AF]'
+                  : dark
+                  ? 'border-slate-700 bg-slate-800/70'
+                  : 'border-slate-200 bg-slate-50'
+              }`}
+              role="group"
+              aria-label="Test runner interface theme"
+            >
+              <button
+                type="button"
+                onClick={() => setRunnerTheme('calm')}
+                title="Calm ScoreVault Warm-Paper Interface"
+                className={`px-2.5 py-1.5 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  !isTcsCbt
+                    ? 'bg-[#0F172A] text-[#FACC15] dark:bg-[#FACC15] dark:text-[#0F172A]'
+                    : 'text-blue-100 hover:bg-white/10'
+                }`}
+              >
+                Calm UI
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRunnerTheme('tcs_cbt');
+                  setHallStyle('cbt');
+                }}
+                title="Real Exam-Hall TCS iON / IBPS CBT Interface"
+                className={`px-2.5 py-1.5 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  isTcsCbt
+                    ? 'bg-white text-[#1E3A8A]'
+                    : dark
+                    ? 'text-slate-300 hover:bg-slate-700'
+                    : 'text-slate-700 hover:bg-slate-200/70'
+                }`}
+              >
+                Exam-Hall CBT
+              </button>
+            </div>
+
+            {/* Instant 1-Click Bilingual Toggle (EN / हिं) + Full Language Switcher */}
+            {hasHindiOption && (
+              <button
+                type="button"
+                onClick={() => setExamLanguage((prev) => (prev === 'hi' ? 'en' : 'hi'))}
+                title="Instant Bilingual Switch (English / Hindi) — preserves answers & timers"
+                className={`notranslate inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                  examLanguage === 'hi'
+                    ? isTcsCbt
+                      ? 'bg-[#FACC15] text-[#0F172A] border-[#FACC15]'
+                      : 'bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A]'
+                    : isTcsCbt
+                    ? 'bg-white/10 text-white border-white/30 hover:bg-white/20'
+                    : dark
+                    ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
+                    : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+                }`}
+                translate="no"
+              >
+                <span>{examLanguage === 'hi' ? 'हिं → EN' : 'EN / हिं'}</span>
+                {translatingQuestion && <Loader2 className="w-3 h-3 animate-spin shrink-0" />}
+              </button>
+            )}
+
+            {languagePolicy.languages.length > 2 ? (
               <div
-                className={`notranslate inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold ${
-                  dark
+                className={`notranslate hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold ${
+                  isTcsCbt
+                    ? 'bg-white/10 border-white/25 text-white'
+                    : dark
                     ? 'bg-slate-800 border-slate-700 text-slate-100'
                     : 'bg-slate-50 border-slate-200 text-slate-900'
                 }`}
                 translate="no"
                 title={languagePolicy.policyLabel}
               >
-                <Globe className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15] shrink-0" />
+                <Globe className="w-3.5 h-3.5 shrink-0" />
                 <select
                   aria-label="Exam paper language"
                   value={examLanguage}
                   onChange={(e) => setExamLanguage(e.target.value)}
-                  className="bg-transparent text-xs font-bold focus:outline-none cursor-pointer max-w-[115px]"
+                  className="bg-transparent text-xs font-bold focus:outline-none cursor-pointer max-w-[105px]"
                 >
                   {languagePolicy.languages.map((lang) => (
                     <option
@@ -1516,15 +1632,14 @@ export function ExamRunner({
                     </option>
                   ))}
                 </select>
-                {translatingQuestion && (
-                  <Loader2 className="w-3 h-3 animate-spin text-amber-600 shrink-0" />
-                )}
               </div>
-            ) : (
+            ) : !hasHindiOption ? (
               <span
                 title={languagePolicy.policyLabel}
                 className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold ${
-                  dark
+                  isTcsCbt
+                    ? 'bg-white/10 border-white/25 text-blue-100'
+                    : dark
                     ? 'bg-slate-800/80 border-slate-700 text-slate-300'
                     : 'bg-slate-50 border-slate-200 text-slate-600'
                 }`}
@@ -1532,7 +1647,7 @@ export function ExamRunner({
                 <Globe className="w-3 h-3 shrink-0" />
                 <span>EN Only</span>
               </span>
-            )}
+            ) : null}
             {/* Master Timer — visual pulsing urgency animation when < 2 minutes remain */}
             <div
               role="timer"
@@ -1866,10 +1981,30 @@ export function ExamRunner({
           </div>
         </div>
 
+        {/* Official TCS iON / IBPS Candidate Sub-Header Strip when Exam-Hall CBT is Active */}
+        {isTcsCbt && (
+          <div className="bg-[#0F2C6B] border-t border-blue-800/80 text-blue-100">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+              <span>
+                CBT INTERFACE · {examName} · Marking: +{test.positiveMarks} / -{test.negativeMarks}
+              </span>
+              <span>
+                Answered: {stats.answered}/{questions.length} · Marked: {stats.marked + stats.answeredMarked} · Question Timer: {currentQSeconds}s
+              </span>
+            </div>
+          </div>
+        )}
+
         {/* Live Progress Track */}
-        <div className={`h-1 w-full overflow-hidden ${dark ? 'bg-slate-800' : 'bg-amber-100/70'}`}>
+        <div
+          className={`h-1 w-full overflow-hidden ${
+            isTcsCbt ? 'bg-blue-950' : dark ? 'bg-slate-800' : 'bg-amber-100/70'
+          }`}
+        >
           <div
-            className="h-full bg-[#EAB308] transition-transform duration-200 origin-left"
+            className={`h-full transition-transform duration-200 origin-left ${
+              isTcsCbt ? 'bg-[#38BDF8]' : 'bg-[#EAB308]'
+            }`}
             style={{ transform: `scaleX(${Math.max(0.02, progressPct / 100)})` }}
           />
         </div>
@@ -1933,6 +2068,23 @@ export function ExamRunner({
         <div className={`border-b ${dark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200'}`}>
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center gap-2.5 overflow-x-auto text-xs">
             <span className={`font-semibold shrink-0 ${mutedText}`}>Sections:</span>
+            {mode === 'timed' && sectionGroups.length > 1 && test.allowSectionSwitching !== false && (
+              <button
+                type="button"
+                onClick={() => setManualStrictSectionLock((prev) => !prev)}
+                title="Simulate strict IBPS/SBI sectional timer lock (cannot switch sections until current section finishes)"
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-bold shrink-0 cursor-pointer transition-colors ${
+                  manualStrictSectionLock
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : dark
+                    ? 'bg-slate-800 border-slate-700 text-slate-300 hover:border-amber-500'
+                    : 'bg-slate-50 border-slate-300 text-slate-700 hover:border-amber-500'
+                }`}
+              >
+                {manualStrictSectionLock ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                <span>{manualStrictSectionLock ? 'Sectional Lock ON' : 'Sectional Lock'}</span>
+              </button>
+            )}
             {sectionGroups.map((sec, secIdx) => {
               const isCurrentSection = strictSectionLock
                 ? secIdx === lockedSectionIndex

@@ -2360,6 +2360,370 @@ async function startServer() {
   });
 
   // ---------------------------------------------------------------------------
+  // 2a. Hardened Unified Checkout Order & HMAC-SHA256 Verification Routes
+  //     (/api/create-razorpay-order & /api/verify-razorpay-payment)
+  // ---------------------------------------------------------------------------
+  const unifiedOrderCooldowns = new Map<string, number[]>();
+  const pendingUnifiedOrders = new Map<
+    string,
+    {
+      orderId: string;
+      uid: string;
+      paymentType: string;
+      itemId: string;
+      planId?: string;
+      title: string;
+      amountINR: number;
+      amountPaise: number;
+      createdAt: number;
+    }
+  >();
+
+  app.post('/api/create-razorpay-order', async (req: Request, res: Response) => {
+    const caller = await verifyOptionalBearer(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authentication required to create a Razorpay order.' });
+      return;
+    }
+
+    // Server-side rate limit: max 3 checkout attempts per 10 minutes per UID
+    const nowMs = Date.now();
+    const windowMs = 10 * 60 * 1000;
+    const recent = (unifiedOrderCooldowns.get(caller.uid) || []).filter(
+      (ts) => ts > nowMs - windowMs
+    );
+    if (recent.length >= 3) {
+      const retryAfterSec = Math.max(1, Math.ceil((recent[0] + windowMs - nowMs) / 1000));
+      res.status(429).json({
+        error: `Too many checkout attempts. Please wait ${Math.ceil(retryAfterSec / 60)} minute(s) before trying again.`,
+        retryAfterSeconds: retryAfterSec,
+      });
+      return;
+    }
+
+    const rzp = getRazorpayClient();
+    if (!rzp) {
+      res.status(503).json({
+        error:
+          'Server Razorpay credentials (RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET) are not configured.',
+      });
+      return;
+    }
+
+    const { paymentType, itemId, planId, title, amountINR } = (req.body || {}) as {
+      paymentType?: string;
+      itemId?: string;
+      planId?: string;
+      title?: string;
+      amountINR?: number;
+    };
+
+    const allowedTypes = new Set(['exam_pass', 'single_unlock', 'vault_fuel', 'duel_flair']);
+    if (!paymentType || !allowedTypes.has(paymentType)) {
+      res.status(400).json({ error: 'Invalid paymentType.' });
+      return;
+    }
+
+    let authoritativeAmountINR = Math.round(Number(amountINR) || 0);
+
+    // Authoritative Firestore price lookup for exam_pass to prevent client tampering
+    if (paymentType === 'exam_pass' && typeof planId === 'string' && planId.trim()) {
+      const cleanPlanId = sanitizeIdForFirestore(planId.trim(), 'plan');
+      const pricingDoc = await fetchFirestoreDocAsCaller(
+        'pricing_plans',
+        cleanPlanId,
+        caller.rawToken
+      );
+      const legacyPassDoc = !pricingDoc
+        ? await fetchFirestoreDocAsCaller('pass_plans', cleanPlanId, caller.rawToken)
+        : null;
+      const planPrice = Number(pricingDoc?.priceINR ?? legacyPassDoc?.priceInr ?? 0);
+      if (Number.isFinite(planPrice) && planPrice >= 10) {
+        authoritativeAmountINR = Math.round(planPrice);
+      }
+    }
+
+    if (
+      !Number.isFinite(authoritativeAmountINR) ||
+      authoritativeAmountINR < 10 ||
+      authoritativeAmountINR > 100000
+    ) {
+      res.status(400).json({
+        error: 'Checkout amount must be between ₹10 and ₹1,00,000.',
+      });
+      return;
+    }
+
+    const amountPaise = authoritativeAmountINR * 100;
+    const safeItemId = sanitizeIdForFirestore(String(itemId || paymentType), paymentType);
+    const safeTitle = String(title || 'ScoreVault Unlock').trim().slice(0, 100);
+
+    try {
+      const order = (await rzp.orders.create({
+        amount: amountPaise,
+        currency: 'INR',
+        receipt: `sv_${caller.uid.slice(0, 8)}_${Date.now().toString(36)}`.slice(0, 40),
+        notes: {
+          uid: caller.uid,
+          paymentType,
+          itemId: safeItemId,
+          planId: planId ? String(planId).slice(0, 64) : '',
+        },
+      })) as { id?: string };
+
+      if (!order?.id) {
+        throw new Error('Razorpay did not return an order ID.');
+      }
+
+      unifiedOrderCooldowns.set(caller.uid, [...recent, nowMs].slice(-3));
+      pendingUnifiedOrders.set(order.id, {
+        orderId: order.id,
+        uid: caller.uid,
+        paymentType,
+        itemId: safeItemId,
+        planId: planId ? sanitizeIdForFirestore(String(planId), 'plan') : undefined,
+        title: safeTitle,
+        amountINR: authoritativeAmountINR,
+        amountPaise,
+        createdAt: nowMs,
+      });
+
+      // Prune stale orders older than 2 hours
+      for (const [key, val] of pendingUnifiedOrders.entries()) {
+        if (nowMs - val.createdAt > 2 * 60 * 60 * 1000) {
+          pendingUnifiedOrders.delete(key);
+        }
+      }
+
+      res.json({
+        order_id: order.id,
+        amountINR: authoritativeAmountINR,
+        amountPaise,
+        currency: 'INR',
+        keyId: getPublicRazorpayKeyId(),
+      });
+    } catch (err) {
+      console.error('create-razorpay-order error:', err);
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to create Razorpay order.',
+      });
+    }
+  });
+
+  app.post('/api/verify-razorpay-payment', async (req: Request, res: Response) => {
+    const caller = await verifyOptionalBearer(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authentication required to verify payment.' });
+      return;
+    }
+
+    const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+    if (!keySecret) {
+      res.status(503).json({ error: 'RAZORPAY_KEY_SECRET is not configured on the server.' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      razorpay_order_id?: string;
+      razorpay_payment_id?: string;
+      razorpay_signature?: string;
+      username?: string;
+      displayName?: string;
+      userEmail?: string;
+      paymentType?: string;
+      itemId?: string;
+      title?: string;
+      amountINR?: number;
+      passConfig?: {
+        planId?: string;
+        planTitle?: string;
+        validityDays?: number;
+        accessScope?: {
+          isAllAccess?: boolean;
+          allowedCategories?: string[];
+          allowedExams?: string[];
+        };
+      };
+      duelFrameCount?: number;
+    };
+
+    const orderId = String(body.razorpay_order_id || '').trim();
+    const paymentId = String(body.razorpay_payment_id || '').trim();
+    const signature = String(body.razorpay_signature || '').trim();
+
+    if (!orderId || !paymentId || !signature) {
+      res.status(400).json({ error: 'Missing razorpay_order_id, razorpay_payment_id, or signature.' });
+      return;
+    }
+    if (!/^pay_[a-zA-Z0-9_-]{4,120}$/.test(paymentId)) {
+      res.status(400).json({ error: 'Invalid Razorpay payment ID format.' });
+      return;
+    }
+
+    const pending = pendingUnifiedOrders.get(orderId);
+    if (pending && pending.uid !== caller.uid) {
+      res.status(403).json({ error: 'Order ownership mismatch.' });
+      return;
+    }
+
+    // Timing-safe HMAC-SHA256 verification of order_id|payment_id
+    const expectedSig = crypto
+      .createHmac('sha256', keySecret)
+      .update(`${orderId}|${paymentId}`)
+      .digest('hex');
+
+    if (!timingSafeHexEqual(expectedSig, signature)) {
+      res.status(400).json({ error: 'Invalid Razorpay payment signature.' });
+      return;
+    }
+
+    const amountINR = pending?.amountINR ?? Math.round(Number(body.amountINR) || 0);
+    if (amountINR < 10) {
+      res.status(400).json({ error: 'Verified amount below minimum ₹10 threshold.' });
+      return;
+    }
+
+    const paymentType = pending?.paymentType || String(body.paymentType || 'exam_pass');
+    const safeItemId = pending?.itemId || sanitizeIdForFirestore(String(body.itemId || paymentId), paymentType);
+    const safeTitle = pending?.title || String(body.title || 'ScoreVault Unlock').slice(0, 100);
+    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+
+    const paymentPayload: Record<string, unknown> = {
+      id: paymentId,
+      paymentId,
+      razorpayPaymentId: paymentId,
+      orderId,
+      uid: caller.uid,
+      userId: caller.uid,
+      username: String(body.username || '').slice(0, 40),
+      userEmail: String(body.userEmail || caller.email || '').slice(0, 200),
+      paymentType,
+      itemId: safeItemId,
+      title: safeTitle,
+      amountINR,
+      amountPaise: amountINR * 100,
+      currency: 'INR',
+      provider: 'razorpay',
+      status: 'captured',
+      createdAt: nowMs,
+    };
+
+    const restWrites: Array<Record<string, unknown>> = [];
+    const adminDb = getSafeAdminFirestore();
+
+    try {
+      if (paymentType === 'exam_pass' && body.passConfig?.planId) {
+        const cleanPlanId = sanitizeIdForFirestore(body.passConfig.planId, 'plan');
+        const cleanPlanTitle = String(body.passConfig.planTitle || safeTitle).slice(0, 100);
+        const validityDays = Math.max(1, Math.min(3650, Math.floor(Number(body.passConfig.validityDays) || 180)));
+        const expiresIso = new Date(nowMs + validityDays * 24 * 60 * 60 * 1000).toISOString();
+        const scope = body.passConfig.accessScope?.isAllAccess
+          ? { isAllAccess: true, allowedCategories: [], allowedExams: [] }
+          : {
+              isAllAccess: false,
+              allowedCategories: (body.passConfig.accessScope?.allowedCategories || []).slice(0, 12),
+              allowedExams: (body.passConfig.accessScope?.allowedExams || []).slice(0, 40),
+            };
+        paymentPayload.planId = cleanPlanId;
+        paymentPayload.planTitle = cleanPlanTitle;
+        paymentPayload.accessScope = scope;
+
+        const passDoc = {
+          id: paymentId,
+          paymentId,
+          orderId,
+          planId: cleanPlanId,
+          planTitle: cleanPlanTitle,
+          accessScope: scope,
+          amountINR,
+          status: 'active',
+        };
+        if (adminDb) {
+          await adminDb.doc(`users/${caller.uid}/active_passes/${paymentId}`).set({
+            ...passDoc,
+            purchasedAt: new Date(nowMs),
+            expiresAt: new Date(expiresIso),
+          });
+        } else {
+          restWrites.push({
+            update: {
+              name: getFirestoreDocResourceName(`users/${caller.uid}/active_passes/${paymentId}`),
+              fields: {
+                ...encodeDocumentFields(passDoc),
+                expiresAt: { timestampValue: expiresIso },
+              },
+            },
+            updateTransforms: [
+              { fieldPath: 'purchasedAt', setToServerValue: 'REQUEST_TIME' },
+            ],
+          });
+        }
+      } else if (paymentType === 'single_unlock') {
+        const unlockDoc = {
+          id: safeItemId,
+          itemId: safeItemId,
+          paymentId,
+          title: safeTitle,
+          amountINR,
+          itemType: 'single_unlock',
+        };
+        if (adminDb) {
+          await adminDb.doc(`users/${caller.uid}/unlocked_items/${safeItemId}`).set({
+            ...unlockDoc,
+            unlockedAt: new Date(nowMs),
+          });
+        } else {
+          restWrites.push({
+            update: {
+              name: getFirestoreDocResourceName(`users/${caller.uid}/unlocked_items/${safeItemId}`),
+              fields: encodeDocumentFields(unlockDoc),
+            },
+            updateTransforms: [
+              { fieldPath: 'unlockedAt', setToServerValue: 'REQUEST_TIME' },
+            ],
+          });
+        }
+      }
+
+      if (adminDb) {
+        await adminDb.doc(`payments/${paymentId}`).set({
+          ...paymentPayload,
+          createdAt: new Date(nowIso),
+        });
+      } else {
+        restWrites.push({
+          update: {
+            name: getFirestoreDocResourceName(`payments/${paymentId}`),
+            fields: encodeDocumentFields(paymentPayload),
+          },
+          updateTransforms: [
+            { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+          ],
+        });
+        const commitRes = await commitFirestoreWritesAsCaller(restWrites, caller.rawToken);
+        if (!commitRes.ok) {
+          throw new Error(commitRes.error || 'Failed to record verified payment.');
+        }
+      }
+
+      pendingUnifiedOrders.delete(orderId);
+      res.json({
+        verified: true,
+        paymentId,
+        orderId,
+        amountINR,
+        status: 'captured',
+      });
+    } catch (err) {
+      console.error('verify-razorpay-payment write error:', err);
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Verified signature, but failed to persist pass.',
+      });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
   // 2b. Education Revolution Donation Orders & Verification
   // ---------------------------------------------------------------------------
   function escapeHtmlServer(raw: string): string {

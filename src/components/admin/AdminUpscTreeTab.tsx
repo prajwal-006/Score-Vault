@@ -187,6 +187,10 @@ export function AdminUpscTreeTab({
   const [testPosition, setTestPosition] = useState('1');
   const [testIsFree, setTestIsFree] = useState(true);
   const [testSinglePriceINR, setTestSinglePriceINR] = useState('');
+  const [testLiveEnabled, setTestLiveEnabled] = useState(false);
+  const [testLiveStartsAt, setTestLiveStartsAt] = useState('');
+  const [testLiveEndsAt, setTestLiveEndsAt] = useState('');
+  const [testLiveResultsReleaseAt, setTestLiveResultsReleaseAt] = useState('');
   const [testPublished, setTestPublished] = useState(true);
   const [testQuestions, setTestQuestions] = useState<UpscTreeQuestion[]>([]);
 
@@ -383,6 +387,18 @@ export function AdminUpscTreeTab({
         ? String(editing.singlePriceINR)
         : ''
     );
+    const toLocalInput = (iso?: string) => {
+      if (!iso) return '';
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+    const hasLive = Boolean(editing?.liveWindow);
+    setTestLiveEnabled(hasLive);
+    setTestLiveStartsAt(toLocalInput(editing?.liveWindow?.startsAt));
+    setTestLiveEndsAt(toLocalInput(editing?.liveWindow?.endsAt));
+    setTestLiveResultsReleaseAt(toLocalInput(editing?.liveWindow?.resultsReleaseAt));
     setTestPublished(editing?.isPublished !== false);
     setTestQuestions(Array.isArray(editing?.questions) ? [...editing.questions] : []);
     setQuestionMode('ai');
@@ -618,12 +634,41 @@ export function AdminUpscTreeTab({
       const siblings = sortNodes(testNodes.filter((t) => t.parentId === testParentCatId));
       const desiredPosition = Math.max(1, Math.floor(Number(testPosition) || siblings.length + 1));
 
+      let resolvedLiveWindow:
+        | { startsAt: string; endsAt: string; resultsReleaseAt: string }
+        | undefined;
+      if (testLiveEnabled) {
+        if (!testLiveStartsAt || !testLiveEndsAt || !testLiveResultsReleaseAt) {
+          onNotify(
+            'Fill in Start, End, and Results Release times for the Live Mock window (or turn it off).',
+            'error'
+          );
+          setSaving(false);
+          return;
+        }
+        const sMs = Date.parse(testLiveStartsAt);
+        const eMs = Date.parse(testLiveEndsAt);
+        const rMs = Date.parse(testLiveResultsReleaseAt);
+        if (!Number.isFinite(sMs) || !Number.isFinite(eMs) || !Number.isFinite(rMs) || eMs <= sMs) {
+          onNotify('Live Mock End Time must be later than Start Time.', 'error');
+          setSaving(false);
+          return;
+        }
+        resolvedLiveWindow = {
+          startsAt: new Date(sMs).toISOString(),
+          endsAt: new Date(eMs).toISOString(),
+          resultsReleaseAt: new Date(Math.max(eMs, rMs)).toISOString(),
+        };
+      }
+
       const savedId = await saveUpscTestNode({
         id: editing?.id,
         parentId: testParentCatId,
         title: testTitle,
         description: testDesc || 'Practice test with detailed explanations.',
         sectionTag: testSectionTag,
+        isLiveWindow: Boolean(resolvedLiveWindow),
+        liveWindow: resolvedLiveWindow,
         durationMinutes: Number(testDuration) || 60,
         marksPerCorrect: Number(testPos) || 2,
         negativeMarks: Number(testNeg) || 0.66,
@@ -1651,6 +1696,68 @@ export function AdminUpscTreeTab({
                       />
                     </div>
                   )}
+
+                  {/* Weekly All-India Live Mock Window Scheduler */}
+                  <div className="p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/60 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-extrabold text-slate-900 dark:text-amber-200">
+                          Weekly All-India Live Mock Window
+                        </p>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                          Free for all aspirants during the live window; scores & cohort percentile unlock at Results Release Time.
+                        </p>
+                      </div>
+                      <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={testLiveEnabled}
+                          onChange={(e) => setTestLiveEnabled(e.target.checked)}
+                          className="w-4 h-4 rounded accent-[#4A7C59]"
+                        />
+                        <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                          Enable Live Window
+                        </span>
+                      </label>
+                    </div>
+                    {testLiveEnabled && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                            Window Starts *
+                          </label>
+                          <input
+                            type="datetime-local"
+                            value={testLiveStartsAt}
+                            onChange={(e) => setTestLiveStartsAt(e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white rounded-lg"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                            Window Closes *
+                          </label>
+                          <input
+                            type="datetime-local"
+                            value={testLiveEndsAt}
+                            onChange={(e) => setTestLiveEndsAt(e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white rounded-lg"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                            Results Unlock At *
+                          </label>
+                          <input
+                            type="datetime-local"
+                            value={testLiveResultsReleaseAt}
+                            onChange={(e) => setTestLiveResultsReleaseAt(e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white rounded-lg"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
 
                   {/* SIMPLE 3-MODE QUESTION BUILDER: AI GENERATOR | CSV UPLOAD | MANUAL */}
                   <div className="space-y-3">

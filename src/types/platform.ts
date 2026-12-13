@@ -507,6 +507,20 @@ export interface AdminAccessContext {
   member: AdminHierarchyMember | null;
 }
 
+export interface QuestionTranslationEntry {
+  stem: string;
+  options: string[];
+  statements?: string[];
+  passageOrSetData?: string;
+  explanation?: string;
+  coreConcept?: string;
+  stepByStepSolution?: string;
+  shortcutTip?: string;
+  commonTrapWarning?: string;
+}
+
+export type QuestionTranslationsMap = Record<string, QuestionTranslationEntry>;
+
 export interface MockTest {
   id: string;
   examId: string;
@@ -529,6 +543,9 @@ export interface MockTest {
   testStage?: 'prelims_mcq' | 'mains_qcab';
   mainsPrompts?: MainsPromptItem[];
   isLiveWindow?: boolean;
+  liveWindow?: LiveMockWindow;
+  stateOrCircle?: string;
+  allowedLanguages?: string[];
   allowSectionSwitching?: boolean; // false = IBPS/SBI strict sectional lock, true = UPSC/SSC free switching
   xpReward?: number;
   expectedCutoff?: number;
@@ -545,6 +562,10 @@ export interface TestQuestion {
   examId: string;
   subjectId: string;
   topic: string;
+  subTopic?: string;
+  examStage?: string;
+  trendTag?: string;
+  idealTimeSec?: number;
   questionType?: QuestionType;
   passageOrSetData?: string;
   statements?: string[];
@@ -552,7 +573,12 @@ export interface TestQuestion {
   options: [string, string, string, string];
   correctIndex: number;
   explanation: string;
+  coreConcept?: string;
+  stepByStepSolution?: string;
   shortcutTip?: string;
+  commonTrapWarning?: string;
+  translations?: QuestionTranslationsMap;
+  stateOrCircle?: string;
   difficulty?: 1 | 2 | 3;
   pyqTag?: string;
   status?: 'draft' | 'approved';
@@ -566,11 +592,17 @@ export interface TestQuestion {
 export interface SanitizedQuestion {
   id: string;
   topic: string;
+  subTopic?: string;
+  examStage?: string;
+  trendTag?: string;
+  idealTimeSec?: number;
   questionType?: QuestionType;
   passageOrSetData?: string;
   statements?: string[];
   prompt: string;
   options: [string, string, string, string];
+  translations?: QuestionTranslationsMap;
+  stateOrCircle?: string;
   difficulty?: 1 | 2 | 3;
   pyqTag?: string;
 }
@@ -581,17 +613,33 @@ export type UpscCategoryType = 'full' | 'sectional' | 'pyp';
 export interface UpscTreeQuestion {
   id: string;
   topic: string;
+  subTopic?: string;
+  examStage?: string;
+  trendTag?: string;
+  idealTimeSec?: number;
   questionType?: QuestionType;
+  passageOrSetData?: string;
   statements?: string[];
   prompt: string;
   options: [string, string, string, string];
   correctIndex: number;
   explanation: string;
+  coreConcept?: string;
+  stepByStepSolution?: string;
   shortcutTip?: string;
+  commonTrapWarning?: string;
+  translations?: QuestionTranslationsMap;
+  stateOrCircle?: string;
   pyqTag?: string;
   difficulty?: 'easy' | 'moderate' | 'hard';
   conceptTitle?: string;
   sourceReference?: string;
+}
+
+export interface LiveMockWindow {
+  startsAt: string; // ISO-8601 timestamp
+  endsAt: string; // ISO-8601 timestamp
+  resultsReleaseAt: string; // ISO-8601 timestamp (simultaneous All-India percentile release)
 }
 
 export interface UpscTreeNode {
@@ -605,6 +653,9 @@ export interface UpscTreeNode {
   sectionTag?: string;
   testStage?: 'prelims_mcq' | 'mains_qcab';
   isLiveWindow?: boolean;
+  liveWindow?: LiveMockWindow;
+  stateOrCircle?: string;
+  allowedLanguages?: string[];
   defaultMarking?: { positive: number; negative: number };
   durationMinutes?: number;
   totalMarks?: number;

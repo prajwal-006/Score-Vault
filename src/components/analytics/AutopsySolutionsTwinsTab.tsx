@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertOctagon,
   Bookmark,
   CheckCircle2,
   Clock,
@@ -64,7 +65,7 @@ export default function AutopsySolutionsTwinsTab({
   isGuest,
   onSignInToSave,
 }: AutopsySolutionsTwinsTabProps) {
-  const [filter, setFilter] = useState<'all' | 'incorrect' | 'guess' | 'skipped' | 'correct'>('all');
+  const [filter, setFilter] = useState<'all' | 'incorrect' | 'time_trap' | 'guess' | 'skipped' | 'correct'>('all');
   const [vaultItems, setVaultItems] = useState<SavedVaultQuestion[]>(() => loadStudyVault(userId));
   const [twinsByQuestionId, setTwinsByQuestionId] = useState<Record<string, MistakeTwinQuestion[]>>({});
   const [loadingTwinId, setLoadingTwinId] = useState<string | null>(null);
@@ -115,15 +116,33 @@ export default function AutopsySolutionsTwinsTab({
     ]
   );
 
+  const idealTimeSec = useMemo(() => {
+    const durationSec = Math.max(60, (resolvedTest.durationMinutes || 60) * 60);
+    return Math.max(25, Math.min(180, Math.round(durationSec / Math.max(1, result.solutions.length))));
+  }, [resolvedTest.durationMinutes, result.solutions.length]);
+
+  const timeTrapThreshold = Math.round(idealTimeSec * 1.8);
+  const fastRightCeiling = Math.round(idealTimeSec * 1.2);
+
+  const timeTrapCount = useMemo(
+    () =>
+      result.solutions.filter(
+        (s) => s.outcome !== 'correct' && (s.timeSpentSeconds || 0) > timeTrapThreshold
+      ).length,
+    [result.solutions, timeTrapThreshold]
+  );
+
   const filteredSolutions = useMemo(() => {
     return result.solutions.filter((s) => {
       if (filter === 'incorrect') return s.outcome === 'incorrect';
+      if (filter === 'time_trap')
+        return s.outcome !== 'correct' && (s.timeSpentSeconds || 0) > timeTrapThreshold;
       if (filter === 'guess') return s.confidenceTag === 'guess';
       if (filter === 'skipped') return s.outcome === 'skipped';
       if (filter === 'correct') return s.outcome === 'correct';
       return true;
     });
-  }, [result.solutions, filter]);
+  }, [result.solutions, filter, timeTrapThreshold]);
 
   const handleToggleBookmark = (sol: GradedResult['solutions'][number]) => {
     const existing = vaultById.get(sol.id);
@@ -270,6 +289,7 @@ export default function AutopsySolutionsTwinsTab({
             [
               { id: 'all', label: `All (${result.solutions.length})` },
               { id: 'incorrect', label: `Wrong (${result.incorrectCount})` },
+              { id: 'time_trap', label: `Time-Traps (${timeTrapCount})` },
               {
                 id: 'guess',
                 label: `Guesses (${result.solutions.filter((s) => s.confidenceTag === 'guess').length})`,
@@ -347,10 +367,35 @@ export default function AutopsySolutionsTwinsTab({
                         : 'Guess'}
                     </span>
                   )}
-                  <span className="inline-flex items-center gap-1 font-mono text-slate-500 dark:text-slate-400">
-                    <Clock className="w-3 h-3" />
-                    {sol.timeSpentSeconds}s
-                  </span>
+                  {(() => {
+                    const spent = Math.max(0, Math.round(sol.timeSpentSeconds || 0));
+                    const isTimeTrap = sol.outcome !== 'correct' && spent > timeTrapThreshold;
+                    const isSlowRight = sol.outcome === 'correct' && spent > fastRightCeiling;
+                    const isFastRight = sol.outcome === 'correct' && spent <= fastRightCeiling;
+                    const paceLabel = isTimeTrap
+                      ? 'Time-Trap'
+                      : isFastRight
+                      ? 'Fast & Right'
+                      : isSlowRight
+                      ? 'Slow & Right'
+                      : 'Fast Guess';
+                    return (
+                      <span
+                        className={`inline-flex items-center gap-1 font-mono tabular-nums ${
+                          isTimeTrap
+                            ? 'text-red-600 dark:text-red-400 font-bold'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {isTimeTrap ? (
+                          <AlertOctagon className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <Clock className="w-3 h-3 shrink-0" />
+                        )}
+                        {spent}s vs {idealTimeSec}s target · {paceLabel}
+                      </span>
+                    );
+                  })()}
                 </div>
 
                 {/* Bookmark, Remove & Mistake-Twin Actions */}

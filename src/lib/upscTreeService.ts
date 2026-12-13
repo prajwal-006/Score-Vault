@@ -12,6 +12,7 @@ import {
 } from 'firebase/firestore';
 import { db } from './firebase';
 import type {
+  LiveMockWindow,
   MainsPromptItem,
   MockTest,
   TestQuestion,
@@ -157,6 +158,7 @@ export async function saveUpscTestNode(input: {
   sectionTag?: string;
   testStage?: 'prelims_mcq' | 'mains_qcab';
   isLiveWindow?: boolean;
+  liveWindow?: LiveMockWindow;
   durationMinutes: number;
   marksPerCorrect: number;
   negativeMarks: number;
@@ -234,6 +236,18 @@ export async function saveUpscTestNode(input: {
       ? cleanedMainsPrompts.reduce((sum, p) => sum + p.marks, 0)
       : Math.round(cleanedQuestions.length * marksPerCorrect * 100) / 100;
 
+  const cleanedLiveWindow: LiveMockWindow | undefined =
+    input.liveWindow &&
+    input.liveWindow.startsAt.trim().length >= 10 &&
+    input.liveWindow.endsAt.trim().length >= 10 &&
+    input.liveWindow.resultsReleaseAt.trim().length >= 10
+      ? {
+          startsAt: input.liveWindow.startsAt.trim().slice(0, 40),
+          endsAt: input.liveWindow.endsAt.trim().slice(0, 40),
+          resultsReleaseAt: input.liveWindow.resultsReleaseAt.trim().slice(0, 40),
+        }
+      : undefined;
+
   await setDoc(doc(db, 'upscTree', id), {
     id,
     nodeType: 'test',
@@ -244,7 +258,8 @@ export async function saveUpscTestNode(input: {
       .slice(0, 400),
     sectionTag: (input.sectionTag || 'General Studies').trim().slice(0, 80),
     testStage,
-    ...(input.isLiveWindow ? { isLiveWindow: true } : {}),
+    ...(input.isLiveWindow || cleanedLiveWindow ? { isLiveWindow: true } : {}),
+    ...(cleanedLiveWindow ? { liveWindow: cleanedLiveWindow } : {}),
     durationMinutes: Math.max(5, Math.min(360, Math.floor(Number(input.durationMinutes) || 60))),
     totalMarks,
     marksPerCorrect,
@@ -415,7 +430,8 @@ export function adaptUpscTestNodeToMockTest(
     sectionLabel: testNode.sectionTag || categoryTitle,
     testStage,
     mainsPrompts: rawMainsPrompts.length > 0 ? rawMainsPrompts : undefined,
-    isLiveWindow: Boolean(testNode.isLiveWindow),
+    isLiveWindow: Boolean(testNode.isLiveWindow || testNode.liveWindow),
+    ...(testNode.liveWindow ? { liveWindow: testNode.liveWindow } : {}),
     durationMinutes: testNode.durationMinutes ?? 60,
     positiveMarks,
     negativeMarks,

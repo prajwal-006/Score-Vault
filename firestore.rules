@@ -58,6 +58,32 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidRazorpayPaymentId(id) {
+      return id is string &&
+        id.size() >= 8 &&
+        id.size() <= 128 &&
+        id.matches('^pay_[a-zA-Z0-9_\\-]{4,120}$');
+    }
+
+    function isValidLiveWindow(w) {
+      return w is map &&
+        w.keys().hasAll(['startsAt', 'endsAt', 'resultsReleaseAt']) &&
+        w.keys().hasOnly(['startsAt', 'endsAt', 'resultsReleaseAt']) &&
+        w.startsAt is string && w.startsAt.size() >= 10 && w.startsAt.size() <= 40 &&
+        w.endsAt is string && w.endsAt.size() >= 10 && w.endsAt.size() <= 40 &&
+        w.resultsReleaseAt is string && w.resultsReleaseAt.size() >= 10 && w.resultsReleaseAt.size() <= 40;
+    }
+
+    function isValidCheckoutRateLimit(data, userId) {
+      return data.keys().hasAll(['uid', 'windowStartMs', 'attemptCount', 'attemptTimestamps', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'windowStartMs', 'attemptCount', 'attemptTimestamps', 'updatedAt']) &&
+        data.uid is string && data.uid == userId &&
+        data.windowStartMs is int && data.windowStartMs >= 0 &&
+        data.attemptCount is int && data.attemptCount >= 1 && data.attemptCount <= 5 &&
+        data.attemptTimestamps is list && data.attemptTimestamps.size() >= 1 && data.attemptTimestamps.size() <= 5 &&
+        data.updatedAt == request.time;
+    }
+
     function isValidEmailId(id) {
       return id is string && id.size() >= 5 && id.size() <= 200 &&
         id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
@@ -408,7 +434,7 @@ service cloud.firestore {
           'sectionLabel', 'topicLabel', 'durationMinutes', 'positiveMarks', 'negativeMarks',
           'questionCount', 'isFreeSample', 'freePreviewCount', 'isDailyDose', 'isPublished',
           'singlePriceINR', 'allowSectionSwitching', 'xpReward',
-          'expectedCutoff', 'sectionalTimers',
+          'expectedCutoff', 'sectionalTimers', 'liveWindow',
           'benchmarkAvgScore', 'benchmarkTopperScore', 'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id == testId && isValidId(data.id) &&
@@ -433,6 +459,7 @@ service cloud.firestore {
         (!('xpReward' in data) || (data.xpReward is int && data.xpReward >= 0 && data.xpReward <= 5000)) &&
         (!('expectedCutoff' in data) || (data.expectedCutoff is number && data.expectedCutoff >= 0 && data.expectedCutoff <= 10000)) &&
         (!('sectionalTimers' in data) || (data.sectionalTimers is list && data.sectionalTimers.size() <= 12)) &&
+        (!('liveWindow' in data) || isValidLiveWindow(data.liveWindow)) &&
         data.benchmarkAvgScore is number && data.benchmarkAvgScore >= 0 && data.benchmarkAvgScore <= 10000 &&
         data.benchmarkTopperScore is number && data.benchmarkTopperScore >= 0 && data.benchmarkTopperScore <= 10000 &&
         data.createdAt is timestamp &&
@@ -768,7 +795,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'nodeType', 'parentId', 'title', 'shortCode', 'description',
-          'categoryType', 'sectionTag', 'testStage', 'isLiveWindow', 'defaultMarking',
+          'categoryType', 'sectionTag', 'testStage', 'isLiveWindow', 'liveWindow', 'defaultMarking',
           'durationMinutes', 'totalMarks', 'marksPerCorrect', 'negativeMarks', 'isFree',
           'singlePriceINR', 'isPublished', 'sortOrder', 'questions', 'mainsPrompts', 'createdAt', 'updatedAt'
         ]) &&
@@ -782,6 +809,7 @@ service cloud.firestore {
         (!('sectionTag' in data) || (data.sectionTag is string && data.sectionTag.size() <= 80)) &&
         (!('testStage' in data) || data.testStage in ['prelims_mcq', 'mains_qcab']) &&
         (!('isLiveWindow' in data) || data.isLiveWindow is bool) &&
+        (!('liveWindow' in data) || isValidLiveWindow(data.liveWindow)) &&
         (!('defaultMarking' in data) || (
           data.defaultMarking is map &&
           data.defaultMarking.keys().hasOnly(['positive', 'negative']) &&
@@ -1486,7 +1514,24 @@ service cloud.firestore {
           isValidId(questionId);
       }
 
+      // Subcollection: /users/{userId}/checkout_rate_limits/{docId} (Anti-Bot / Card-Testing Cooldown)
+      match /checkout_rate_limits/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && docId == 'current' && request.auth.uid == userId;
+        allow list: if false;
+        allow create, update: if isSignedIn() &&
+          isNotDisposableEmail() &&
+          isValidId(userId) &&
+          docId == 'current' &&
+          request.auth.uid == userId &&
+          isValidCheckoutRateLimit(incoming(), userId);
+        allow delete: if false;
+      }
+
       // Subcollection: /users/{userId}/active_passes/{passId} (Idempotent Union Access Entitlements)
+      // PRODUCTION LOCK-DOWN: Once VITE_PAYMENT_VERIFY_ENDPOINT + server-side Razorpay verification
+      // are live, replace `allow create` below with:
+      //   allow create: if isVerifiedSignedIn() && (hasAdminPerm('manage_plans') || hasAdminPerm('manage_users'));
+      // so ONLY verified server Admin SDK writes (or explicit admin grants) can mint passes.
       match /active_passes/{passId} {
         allow get, list: if isSignedIn() && isValidId(userId) && (
           request.auth.uid == userId ||
@@ -1503,16 +1548,25 @@ service cloud.firestore {
           incoming().expiresAt > request.time && (
             (
               request.auth.uid == userId &&
+              isValidRazorpayPaymentId(passId) &&
+              incoming().amountINR >= 10 &&
               incoming().purchasedAt == request.time &&
               incoming().status == 'active' &&
               (
                 incoming().planId in ['monthly_starter', 'monthly_pro', 'quarterly_pro'] ||
-                exists(/databases/$(database)/documents/pricing_plans/$(incoming().planId)) ||
-                exists(/databases/$(database)/documents/pass_plans/$(incoming().planId))
+                (
+                  exists(/databases/$(database)/documents/pricing_plans/$(incoming().planId)) &&
+                  get(/databases/$(database)/documents/pricing_plans/$(incoming().planId)).data.priceINR == incoming().amountINR
+                ) ||
+                (
+                  exists(/databases/$(database)/documents/pass_plans/$(incoming().planId)) &&
+                  get(/databases/$(database)/documents/pass_plans/$(incoming().planId)).data.priceInr == incoming().amountINR
+                )
               ) &&
               existsAfter(/databases/$(database)/documents/payments/$(passId)) &&
               getAfter(/databases/$(database)/documents/payments/$(passId)).data.uid == userId &&
-              getAfter(/databases/$(database)/documents/payments/$(passId)).data.planId == incoming().planId
+              getAfter(/databases/$(database)/documents/payments/$(passId)).data.planId == incoming().planId &&
+              getAfter(/databases/$(database)/documents/payments/$(passId)).data.amountINR == incoming().amountINR
             ) ||
             hasAdminPerm('manage_plans') ||
             hasAdminPerm('manage_users') ||
@@ -1533,6 +1587,7 @@ service cloud.firestore {
       }
 
       // Subcollection: /users/{userId}/unlocked_items/{itemId} (Single Mock Test / PYQ Pack & Duel Flair Unlocks)
+      // PRODUCTION LOCK-DOWN: Replace `allow create` with `allow create: if false;` once live server verification is active.
       match /unlocked_items/{itemId} {
         allow get, list: if isVerifiedSignedIn() && isValidId(userId) && (
           request.auth.uid == userId ||
@@ -1546,15 +1601,19 @@ service cloud.firestore {
           isValidId(itemId) &&
           request.auth.uid == userId &&
           isValidUnlockedItem(incoming(), itemId) &&
+          isValidRazorpayPaymentId(incoming().paymentId) &&
+          incoming().amountINR >= 10 &&
           incoming().unlockedAt == request.time &&
           existsAfter(/databases/$(database)/documents/payments/$(incoming().paymentId)) &&
-          getAfter(/databases/$(database)/documents/payments/$(incoming().paymentId)).data.uid == userId;
+          getAfter(/databases/$(database)/documents/payments/$(incoming().paymentId)).data.uid == userId &&
+          getAfter(/databases/$(database)/documents/payments/$(incoming().paymentId)).data.amountINR == incoming().amountINR;
 
         allow update: if false;
         allow delete: if isVerifiedSignedIn() && isValidId(userId) && isValidId(itemId) && hasAdminPerm('manage_users');
       }
 
       // Subcollection: /users/{userId}/patron_perks/{docId} (Fuel the Vault Patron Perks & Cosmetic Duel Frames)
+      // PRODUCTION LOCK-DOWN: Restrict payment-backed create/update to server Admin SDK once live verification is active.
       match /patron_perks/{docId} {
         allow get: if isVerifiedSignedIn() && isValidId(userId) && docId == 'current' && (
           request.auth.uid == userId ||
@@ -1571,7 +1630,7 @@ service cloud.firestore {
           isValidPatronPerks(incoming(), userId) &&
           incoming().updatedAt == request.time &&
           'lastPaymentId' in incoming() &&
-          isValidId(incoming().lastPaymentId) &&
+          isValidRazorpayPaymentId(incoming().lastPaymentId) &&
           existsAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)) &&
           getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.uid == userId;
 
@@ -1585,7 +1644,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time && (
             (
               'lastPaymentId' in incoming() &&
-              isValidId(incoming().lastPaymentId) &&
+              isValidRazorpayPaymentId(incoming().lastPaymentId) &&
               existsAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)) &&
               getAfter(/databases/$(database)/documents/payments/$(incoming().lastPaymentId)).data.uid == userId
             ) ||
@@ -3007,6 +3066,14 @@ service cloud.firestore {
       allow delete: if isVerifiedSignedIn() && isValidId(planId) && hasAdminPerm('manage_plans');
     }
 
+    // =========================================================================
+    // Collection: /payments/{paymentId} (Hardened Unified Payment Ledger)
+    // PRODUCTION LOCK-DOWN: Once live Razorpay keys & server-side verification
+    // (`VITE_PAYMENT_VERIFY_ENDPOINT`) are enabled, replace `allow create` below with:
+    //   allow create: if false;
+    // so ONLY the Firebase Admin SDK in `/api/verify-razorpay-payment` and
+    // `/api/webhooks/razorpay` can create verified payment receipts.
+    // =========================================================================
     match /payments/{paymentId} {
       allow get: if isSignedIn() && isValidId(paymentId) && (
         existing().uid == request.auth.uid ||
@@ -3027,24 +3094,34 @@ service cloud.firestore {
         (
           (
             incoming().uid == request.auth.uid &&
+            isValidRazorpayPaymentId(paymentId) &&
+            incoming().amountINR >= 10 &&
+            incoming().status in ['test_captured', 'captured'] &&
+            (incoming().createdAt == request.time || incoming().createdAt is int) &&
             (
               (
                 (!('paymentType' in incoming()) || incoming().paymentType == 'exam_pass') &&
                 'planId' in incoming() &&
                 (
-                  exists(/databases/$(database)/documents/pricing_plans/$(incoming().planId)) ||
-                  exists(/databases/$(database)/documents/pass_plans/$(incoming().planId))
+                  (
+                    exists(/databases/$(database)/documents/pricing_plans/$(incoming().planId)) &&
+                    get(/databases/$(database)/documents/pricing_plans/$(incoming().planId)).data.priceINR == incoming().amountINR
+                  ) ||
+                  (
+                    exists(/databases/$(database)/documents/pass_plans/$(incoming().planId)) &&
+                    get(/databases/$(database)/documents/pass_plans/$(incoming().planId)).data.priceInr == incoming().amountINR
+                  )
                 )
               ) ||
               (
                 'paymentType' in incoming() &&
                 incoming().paymentType == 'subscription' &&
-                incoming().amountINR >= 1
+                incoming().amountINR >= 10
               ) ||
               (
                 'paymentType' in incoming() &&
                 incoming().paymentType == 'single_unlock' &&
-                incoming().amountINR >= 1
+                incoming().amountINR >= 10
               ) ||
               (
                 'paymentType' in incoming() &&
@@ -3054,7 +3131,7 @@ service cloud.firestore {
               (
                 'paymentType' in incoming() &&
                 incoming().paymentType == 'duel_flair' &&
-                incoming().amountINR >= 1
+                incoming().amountINR >= 10
               )
             )
           ) ||

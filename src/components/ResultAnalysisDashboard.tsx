@@ -1,11 +1,13 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Activity,
+  ArrowLeft,
   ArrowRight,
   BookMarked,
   Clock,
   Flame,
+  Lock,
   RotateCcw,
   Sparkles,
   Target,
@@ -86,20 +88,92 @@ export function ResultAnalysisDashboard({
   onRetake,
   onReattemptWrong,
   onStartNextTest,
+  onBackToExam,
   onOpenRevision,
   onSignInToSave,
   onUpgradePass,
   onOpenLegal,
 }: ResultAnalysisDashboardProps) {
   const [activeTab, setActiveTab] = useState<AutopsyTab>('score');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const releaseAtMs = test.liveWindow?.resultsReleaseAt
+    ? Date.parse(test.liveWindow.resultsReleaseAt)
+    : 0;
+  const isResultsLocked = Number.isFinite(releaseAtMs) && releaseAtMs > nowMs;
+
+  useEffect(() => {
+    if (!isResultsLocked) return;
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isResultsLocked]);
+
+  if (isResultsLocked) {
+    const remainingSec = Math.max(0, Math.ceil((releaseAtMs - nowMs) / 1000));
+    const hrs = Math.floor(remainingSec / 3600);
+    const mins = Math.floor((remainingSec % 3600) / 60);
+    const secs = remainingSec % 60;
+    return (
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
+        <section className="rounded-3xl bg-[#0F172A] text-white border border-slate-800 p-8 sm:p-12 text-center space-y-6 shadow-xl">
+          <div className="w-14 h-14 rounded-2xl bg-[#FACC15]/15 border border-[#FACC15]/40 text-[#FACC15] flex items-center justify-center mx-auto">
+            <Lock className="w-6 h-6" />
+          </div>
+          <div className="space-y-2">
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#FACC15]">
+              All-India Live Mock Submitted
+            </p>
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+              {test.title}
+            </h1>
+            <p className="text-sm text-slate-300 max-w-lg mx-auto">
+              Your response sheet is safely locked in. All-India cohort rank, percentile, and
+              Time-Trap autopsy unlock automatically when the live window finishes.
+            </p>
+          </div>
+
+          <div className="inline-flex flex-col items-center gap-1.5 px-8 py-5 rounded-2xl bg-slate-900 border border-slate-700/80">
+            <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">
+              Results Unlock In
+            </span>
+            <span className="font-mono text-3xl sm:text-4xl font-black text-[#FACC15] tabular-nums tracking-wider">
+              {String(hrs).padStart(2, '0')} : {String(mins).padStart(2, '0')} :{' '}
+              {String(secs).padStart(2, '0')}
+            </span>
+            <span className="text-[11px] text-slate-400">
+              Scheduled release: {new Date(releaseAtMs).toLocaleString()}
+            </span>
+          </div>
+
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={onBackToExam}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-100 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back to Exam Hub
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   const wrongOrSkippedCount = result.incorrectCount + result.skippedCount;
   const guessWrongCount =
     result.guessWrongCount ??
     result.solutions.filter((s) => s.outcome === 'incorrect' && s.confidenceTag === 'guess').length;
-  const timeSinkCount =
-    result.timeSinkTraps?.length ??
-    result.solutions.filter((s) => s.outcome === 'incorrect' && s.timeSpentSeconds > 90).length;
+  const idealTimeSec = Math.max(
+    25,
+    Math.min(180, Math.round(((test.durationMinutes || 60) * 60) / Math.max(1, result.solutions.length)))
+  );
+  const timeTrapThreshold = Math.round(idealTimeSec * 1.8);
+  const timeSinkCount = result.solutions.filter(
+    (s) => s.outcome !== 'correct' && (s.timeSpentSeconds || 0) > timeTrapThreshold
+  ).length;
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
@@ -270,7 +344,7 @@ export function ResultAnalysisDashboard({
         {activeTab === 'score' && (
           <AutopsyScoreTab test={test} result={result} domain={domain} />
         )}
-        {activeTab === 'traps' && <AutopsyTimeTrapsTab result={result} />}
+        {activeTab === 'traps' && <AutopsyTimeTrapsTab test={test} result={result} />}
         {activeTab === 'solutions' && (
           <AutopsySolutionsTwinsTab
             test={test}

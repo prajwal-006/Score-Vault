@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   ArrowRight,
   Award,
@@ -9,6 +10,7 @@ import {
   ChevronRight,
   Compass,
   FileText,
+  Flame,
   GitBranch,
   Landmark,
   Layers,
@@ -16,6 +18,7 @@ import {
   Lock,
   Pencil,
   Play,
+  Radio,
   Sliders,
   Sparkles,
   Target,
@@ -579,7 +582,13 @@ export function UpscExplorerFlow({
               ? testNode.mainsPrompts.reduce((sum, p) => sum + p.marks, 0)
               : Math.round(qCount * pos * 100) / 100);
           const duration = testNode.durationMinutes ?? 60;
-          const isFree = testNode.isFree !== false;
+          const nowMs = Date.now();
+          const lwStart = testNode.liveWindow?.startsAt ? Date.parse(testNode.liveWindow.startsAt) : NaN;
+          const lwEnd = testNode.liveWindow?.endsAt ? Date.parse(testNode.liveWindow.endsAt) : NaN;
+          const hasLiveWindow = Number.isFinite(lwStart) && Number.isFinite(lwEnd);
+          const isLiveNow = hasLiveWindow && nowMs >= lwStart && nowMs <= lwEnd;
+          const isLiveUpcoming = hasLiveWindow && nowMs < lwStart;
+          const isFree = testNode.isFree !== false || isLiveNow;
           const parentCat = nodesById.get(testNode.parentId);
           const rootExamAncestorId = pathIds[0] || parentCat?.parentId || testNode.parentId;
           const rootExamNode = nodesById.get(rootExamAncestorId);
@@ -597,9 +606,10 @@ export function UpscExplorerFlow({
           const unlocked =
             isAdmin ||
             isFree ||
+            isLiveNow ||
             Boolean(unlockedItemIds?.has(testNode.id)) ||
             (activeUserPasses.length > 0
-              ? hasTestAccess(activeUserPasses, nodeDescriptor, Date.now(), unlockedItemIds)
+              ? hasTestAccess(activeUserPasses, nodeDescriptor, nowMs, unlockedItemIds)
               : hasPass);
           const best = bestAttemptByTestId.get(testNode.id);
           const activeDraft = draftByTestId.get(testNode.id);
@@ -626,15 +636,27 @@ export function UpscExplorerFlow({
 
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span
-                      className={`font-bold ${
-                        isFree
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : 'text-amber-700 dark:text-[#FACC15]'
-                      }`}
-                    >
-                      {isFree ? 'Free' : 'Pro Pass'}
-                    </span>
+                    {isLiveNow ? (
+                      <span className="inline-flex items-center gap-1 font-extrabold text-red-600 dark:text-red-400">
+                        <Radio className="w-3.5 h-3.5" />
+                        LIVE NOW · Free All-India Mock
+                      </span>
+                    ) : isLiveUpcoming ? (
+                      <span className="inline-flex items-center gap-1 font-bold text-amber-700 dark:text-[#FACC15]">
+                        <Calendar className="w-3.5 h-3.5" />
+                        Live Mock · Starts {new Date(lwStart).toLocaleDateString()}
+                      </span>
+                    ) : (
+                      <span
+                        className={`font-bold ${
+                          isFree
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-amber-700 dark:text-[#FACC15]'
+                        }`}
+                      >
+                        {isFree ? 'Free' : 'Pro Pass'}
+                      </span>
+                    )}
                     {isMainsTest && (
                       <>
                         <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
@@ -721,20 +743,29 @@ export function UpscExplorerFlow({
               </div>
 
               <div className="shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-2">
-                {unlocked ? (
+                {isLiveUpcoming && !isAdmin ? (
+                  <span className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold text-xs whitespace-nowrap">
+                    <Timer className="w-3.5 h-3.5" />
+                    Opens {new Date(lwStart).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                ) : unlocked ? (
                   <button
                     type="button"
                     disabled={qCount === 0}
                     onClick={() => onStartUpscTest(testNode)}
                     className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm transition-all duration-150 hover:scale-[1.02] active:scale-[0.98] cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                      activeDraft
+                      isLiveNow
+                        ? 'bg-red-600 hover:bg-red-700 text-white'
+                        : activeDraft
                         ? 'bg-[#0F172A] hover:bg-slate-800 text-[#FACC15] dark:bg-[#FACC15] dark:hover:bg-[#EAB308] dark:text-[#0F172A]'
                         : 'bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A]'
                     }`}
                   >
                     <Play className="w-4 h-4 fill-current" />
                     <span>
-                      {activeDraft
+                      {isLiveNow
+                        ? 'Join Live Mock'
+                        : activeDraft
                         ? 'Resume Test'
                         : isMainsTest
                         ? 'Open QCAB'
@@ -893,110 +924,298 @@ export function UpscExplorerFlow({
       ) : (
         <>
           {/* ============================================================== */}
-          {/* PAGE 1 — ULTRA-SIMPLE, CATCHY FIRST PAGE                       */}
+          {/* PAGE 1 — GRAND, WELCOMING, SIMPLE ENTRY HERO                   */}
           {/* ============================================================== */}
-          {view === 'portal' && (
-            <div
-              key="screen-portal"
-              className="w-full max-w-3xl mx-auto min-h-[calc(100vh-16rem)] flex flex-col items-center justify-center gap-6"
-            >
-              <div className="relative w-full rounded-[2rem] bg-[#0F172A] text-white border border-slate-800/90 overflow-hidden shadow-xl">
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-[#FACC15] to-transparent"
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-gradient-to-r from-transparent via-[#FACC15]/50 to-transparent"
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-1/2 -top-28 -translate-x-1/2 h-64 w-96 rounded-full bg-[#FACC15]/10 blur-3xl"
-                />
+          {view === 'portal' && (() => {
+            const nowMs = Date.now();
+            const spotlightLiveTest = nodes.find((n) => {
+              if (n.nodeType !== 'test' || !n.liveWindow) return false;
+              const endMs = Date.parse(n.liveWindow.endsAt);
+              return Number.isFinite(endMs) && endMs >= nowMs;
+            });
+            const spotlightStartMs = spotlightLiveTest?.liveWindow?.startsAt
+              ? Date.parse(spotlightLiveTest.liveWindow.startsAt)
+              : 0;
+            const spotlightIsLiveNow =
+              Boolean(spotlightLiveTest) && spotlightStartMs > 0 && nowMs >= spotlightStartMs;
 
-                {onEditHomeSettings && (
-                  <button
-                    type="button"
-                    onClick={onEditHomeSettings}
-                    className="absolute top-5 right-5 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
+            return (
+              <div
+                key="screen-portal"
+                className="w-full max-w-4xl mx-auto min-h-[calc(100vh-14rem)] flex flex-col items-center justify-center gap-5"
+              >
+                <motion.div
+                  initial={{ opacity: 0, y: 18 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+                  className="relative w-full rounded-[2rem] bg-gradient-to-br from-[#0B1222] via-[#0F172A] to-[#132220] text-white border border-[#FACC15]/20 overflow-hidden shadow-2xl"
+                >
+                  {/* Architectural Geometric Lattice & Compass SVG Pattern */}
+                  <svg
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 w-full h-full opacity-[0.11]"
+                    xmlns="http://www.w3.org/2000/svg"
                   >
-                    <Pencil className="w-3 h-3 text-[#FACC15]" />
-                    Edit Text
-                  </button>
-                )}
+                    <defs>
+                      <pattern
+                        id="sv-grand-lattice"
+                        width="72"
+                        height="72"
+                        patternUnits="userSpaceOnUse"
+                      >
+                        <path
+                          d="M 36 0 L 72 36 L 36 72 L 0 36 Z"
+                          fill="none"
+                          stroke="#FACC15"
+                          strokeWidth="0.7"
+                        />
+                        <circle
+                          cx="36"
+                          cy="36"
+                          r="2.2"
+                          fill="#4A7C59"
+                        />
+                      </pattern>
+                    </defs>
+                    <rect width="100%" height="100%" fill="url(#sv-grand-lattice)" />
+                    <circle
+                      cx="50%"
+                      cy="50%"
+                      r="240"
+                      fill="none"
+                      stroke="#FACC15"
+                      strokeWidth="0.8"
+                      strokeDasharray="4 8"
+                    />
+                    <circle
+                      cx="50%"
+                      cy="50%"
+                      r="340"
+                      fill="none"
+                      stroke="#4A7C59"
+                      strokeWidth="0.7"
+                    />
+                  </svg>
 
-                <div className="relative px-6 sm:px-14 py-16 sm:py-24 text-center flex flex-col items-center space-y-6">
-                  <p className="text-xs sm:text-sm font-bold tracking-[0.22em] uppercase text-[#FACC15]">
-                    {heroCopy.kicker}
-                  </p>
+                  {/* Top & Bottom Gold Crest Rules */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-[#FACC15] to-transparent"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-gradient-to-r from-transparent via-[#4A7C59] to-transparent"
+                  />
 
-                  {(() => {
-                    const dotIdx = heroCopy.headline.indexOf('. ');
-                    const hasSplit = dotIdx > 0 && dotIdx < heroCopy.headline.length - 3;
-                    const primaryPart = hasSplit
-                      ? heroCopy.headline.slice(0, dotIdx + 1)
-                      : heroCopy.headline;
-                    const accentPart = hasSplit ? heroCopy.headline.slice(dotIdx + 2) : '';
-                    return (
-                      <h1 className="font-display text-4xl sm:text-6xl font-extrabold tracking-tight text-white leading-[1.06] text-balance max-w-2xl">
-                        {primaryPart}
-                        {accentPart ? (
-                          <>
-                            {' '}
-                            <span className="text-[#FACC15]">{accentPart}</span>
-                          </>
-                        ) : null}
-                      </h1>
-                    );
-                  })()}
+                  {/* Subtle Breathing Atmospheric Glow */}
+                  <motion.div
+                    aria-hidden="true"
+                    animate={{ opacity: [0.12, 0.22, 0.12], scale: [1, 1.06, 1] }}
+                    transition={{ duration: 7, repeat: Infinity, ease: 'easeInOut' }}
+                    className="pointer-events-none absolute left-1/2 -top-28 -translate-x-1/2 h-72 w-[28rem] rounded-full bg-[#FACC15] blur-[110px]"
+                  />
+                  <motion.div
+                    aria-hidden="true"
+                    animate={{ opacity: [0.1, 0.18, 0.1], scale: [1.04, 1, 1.04] }}
+                    transition={{ duration: 8.5, repeat: Infinity, ease: 'easeInOut' }}
+                    className="pointer-events-none absolute -right-24 -bottom-24 h-72 w-72 rounded-full bg-[#4A7C59] blur-[100px]"
+                  />
 
-                  <p className="text-base sm:text-lg font-medium text-slate-300 tracking-wide">
-                    {heroCopy.subtitle}
-                  </p>
-
-                  <div className="pt-3">
+                  {onEditHomeSettings && (
                     <button
                       type="button"
-                      onClick={goToHub}
-                      className="group min-w-[210px] inline-flex items-center justify-center gap-2.5 px-9 py-4 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] hover:-translate-y-0.5 active:scale-[0.99] text-[#0F172A] font-extrabold text-base shadow-lg shadow-[#FACC15]/15 transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0F172A]"
+                      onClick={onEditHomeSettings}
+                      className="absolute top-5 right-5 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
                     >
-                      <span>{heroCopy.ctaLabel}</span>
-                      <ArrowRight className="w-4 h-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5" />
+                      <Pencil className="w-3 h-3 text-[#FACC15]" />
+                      Edit Text
+                    </button>
+                  )}
+
+                  <div className="relative px-6 sm:px-14 py-16 sm:py-24 text-center flex flex-col items-center space-y-6">
+                    {/* Ornamental Crest Kicker */}
+                    <motion.div
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.45, delay: 0.08 }}
+                      className="inline-flex items-center gap-3 text-xs sm:text-sm font-bold tracking-[0.26em] uppercase text-[#FACC15]"
+                    >
+                      <span aria-hidden="true" className="w-7 h-px bg-gradient-to-r from-transparent to-[#FACC15]/80" />
+                      <span>{heroCopy.kicker}</span>
+                      <span aria-hidden="true" className="w-7 h-px bg-gradient-to-l from-transparent to-[#FACC15]/80" />
+                    </motion.div>
+
+                    {(() => {
+                      const dotIdx = heroCopy.headline.indexOf('. ');
+                      const hasSplit = dotIdx > 0 && dotIdx < heroCopy.headline.length - 3;
+                      const primaryPart = hasSplit
+                        ? heroCopy.headline.slice(0, dotIdx + 1)
+                        : heroCopy.headline;
+                      const accentPart = hasSplit ? heroCopy.headline.slice(dotIdx + 2) : '';
+                      return (
+                        <motion.h1
+                          initial={{ opacity: 0, y: 12 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.5, delay: 0.16 }}
+                          className="font-display text-4xl sm:text-6xl lg:text-[4rem] font-extrabold tracking-tight text-white leading-[1.04] text-balance max-w-3xl"
+                        >
+                          {primaryPart}
+                          {accentPart ? (
+                            <>
+                              {' '}
+                              <span className="bg-gradient-to-r from-[#FACC15] via-[#FDE047] to-[#86EFAC] bg-clip-text text-transparent">
+                                {accentPart}
+                              </span>
+                            </>
+                          ) : null}
+                        </motion.h1>
+                      );
+                    })()}
+
+                    <motion.p
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.5, delay: 0.24 }}
+                      className="text-base sm:text-xl font-medium text-slate-300 tracking-wide max-w-xl"
+                    >
+                      {heroCopy.subtitle}
+                    </motion.p>
+
+                    <motion.div
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.5, delay: 0.32 }}
+                      className="pt-3 flex flex-col items-center gap-5"
+                    >
+                      <button
+                        type="button"
+                        onClick={goToHub}
+                        className="group min-w-[230px] inline-flex items-center justify-center gap-2.5 px-10 py-4 rounded-xl bg-gradient-to-r from-[#FACC15] to-[#F59E0B] hover:from-[#FDE047] hover:to-[#FACC15] hover:-translate-y-0.5 active:scale-[0.99] text-[#0F172A] font-extrabold text-base shadow-xl shadow-[#FACC15]/20 transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0F172A]"
+                      >
+                        <span>{heroCopy.ctaLabel}</span>
+                        <ArrowRight className="w-4 h-4 shrink-0 transition-transform duration-150 group-hover:translate-x-1" />
+                      </button>
+
+                      {/* Ultra-clean quiet feature rhythm — zero pill clutter */}
+                      <p className="text-[11px] sm:text-xs font-medium tracking-[0.14em] uppercase text-slate-400">
+                        Exam-Hall CBT <span className="mx-2 text-[#FACC15]/60">·</span> Time-Trap Analytics{' '}
+                        <span className="mx-2 text-[#FACC15]/60">·</span> Active Recall
+                      </p>
+                    </motion.div>
+                  </div>
+                </motion.div>
+
+                {/* Weekly All-India Live Mock Spotlight (when scheduled) */}
+                {spotlightLiveTest && (
+                  <div className="w-full max-w-3xl rounded-2xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800/60 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Radio
+                        className={`w-4 h-4 shrink-0 ${
+                          spotlightIsLiveNow
+                            ? 'text-red-600 dark:text-red-400'
+                            : 'text-amber-600 dark:text-[#FACC15]'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                          {spotlightIsLiveNow
+                            ? 'Weekly All-India Live Mock · LIVE NOW (Free)'
+                            : `Weekly All-India Live Mock · Starts ${new Date(spotlightStartMs).toLocaleString()}`}
+                        </p>
+                        <p className="text-sm font-extrabold text-[#0F172A] dark:text-white truncate">
+                          {spotlightLiveTest.title}
+                        </p>
+                      </div>
+                    </div>
+                    {spotlightIsLiveNow && (
+                      <button
+                        type="button"
+                        onClick={() => onStartUpscTest(spotlightLiveTest)}
+                        className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>Join Live Mock</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Daily 10-Min Speed Sprint Card (Signed-In Learners) */}
+                {userId && onStartDailyQuiz && (
+                  <div className="w-full max-w-3xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-[#4A7C59]/12 dark:bg-[#4A7C59]/25 text-[#2E553A] dark:text-emerald-300 flex items-center justify-center shrink-0">
+                        <Zap className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#4A7C59] dark:text-emerald-400 flex items-center gap-1.5">
+                          <span>Daily 10-Min Speed Sprint</span>
+                          {profile?.currentStreakDays ? (
+                            <span className="inline-flex items-center gap-1 font-mono tabular-nums text-amber-700 dark:text-[#FACC15]">
+                              · <Flame className="w-3 h-3" /> {profile.currentStreakDays}d streak
+                            </span>
+                          ) : null}
+                        </p>
+                        <p className="text-sm font-bold text-[#0F172A] dark:text-white truncate">
+                          10 Rapid-Fire Qs · Current Affairs, Quant &amp; Reasoning · 10 Mins
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onStartDailyQuiz}
+                      className={`w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        todaySprintCompleted
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100'
+                          : 'bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-[#FACC15] dark:text-[#0F172A]'
+                      }`}
+                    >
+                      {todaySprintCompleted ? (
+                        <>
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Completed Today · Replay</span>
+                        </>
+                      ) : (
+                        <>
+                          <Zap className="w-3.5 h-3.5" />
+                          <span>Start 10-Min Sprint</span>
+                        </>
+                      )}
                     </button>
                   </div>
-                </div>
-              </div>
+                )}
 
-              {/* Conditional Slim Paused-Test Resume Strip (only shown if a test is actively paused) */}
-              {topResumableEntry && (
-                <div className="w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <Timer className="w-4 h-4 text-[#CA8A04] dark:text-[#FACC15] shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                        Test In Progress · {Object.keys(topResumableEntry.draft.answers || {}).length}/
-                        {topResumableEntry.draft.totalQuestions ||
-                          topResumableEntry.node.questions?.length ||
-                          0}{' '}
-                        answered
-                      </p>
-                      <p className="text-sm font-bold text-[#0F172A] dark:text-white truncate">
-                        {topResumableEntry.node.title}
-                      </p>
+                {/* Conditional Slim Paused-Test Resume Strip (only shown if a test is actively paused) */}
+                {topResumableEntry && (
+                  <div className="w-full max-w-3xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Timer className="w-4 h-4 text-[#CA8A04] dark:text-[#FACC15] shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                          Test In Progress · {Object.keys(topResumableEntry.draft.answers || {}).length}/
+                          {topResumableEntry.draft.totalQuestions ||
+                            topResumableEntry.node.questions?.length ||
+                            0}{' '}
+                          answered
+                        </p>
+                        <p className="text-sm font-bold text-[#0F172A] dark:text-white truncate">
+                          {topResumableEntry.node.title}
+                        </p>
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => onStartUpscTest(topResumableEntry.node)}
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Resume Test</span>
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onStartUpscTest(topResumableEntry.node)}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>Resume Test</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+                )}
+              </div>
+            );
+          })()}
 
           {/* ============================================================== */}
           {/* PAGE 2 — ADMIN-CONTROLLED HUB BUTTONS ONLY (GOES TO NEXT PAGE) */}
@@ -1068,6 +1287,34 @@ export function UpscExplorerFlow({
                   );
                 })}
               </div>
+
+              {/* Daily 10-Min Speed Sprint Strip inside Hub */}
+              {onStartDailyQuiz && (
+                <div className="max-w-4xl mx-auto w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="w-11 h-11 rounded-xl bg-[#4A7C59]/12 dark:bg-[#4A7C59]/25 text-[#2E553A] dark:text-emerald-300 flex items-center justify-center shrink-0">
+                      <Zap className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold uppercase tracking-wider text-[#4A7C59] dark:text-emerald-400">
+                        Daily 10-Min Speed Sprint
+                        {profile?.currentStreakDays ? ` · ${profile.currentStreakDays} Day Streak` : ''}
+                      </p>
+                      <p className="text-sm font-bold text-[#0F172A] dark:text-white">
+                        10 Rapid-Fire Questions (Current Affairs · Quant · Reasoning)
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onStartDailyQuiz}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-[#FACC15] dark:text-[#0F172A] font-extrabold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>{todaySprintCompleted ? 'Replay Today’s Sprint' : 'Start 10-Min Sprint'}</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

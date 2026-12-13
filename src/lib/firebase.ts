@@ -1,5 +1,10 @@
 import { initializeApp } from 'firebase/app';
-import { getToken as getAppCheckToken, initializeAppCheck, ReCaptchaV3Provider, type AppCheck } from 'firebase/app-check';
+import {
+  getToken as getAppCheckToken,
+  initializeAppCheck,
+  ReCaptchaEnterpriseProvider,
+  type AppCheck,
+} from 'firebase/app-check';
 import {
   browserLocalPersistence,
   browserSessionPersistence,
@@ -71,7 +76,7 @@ const recaptchaSiteKey =
 if (typeof window !== 'undefined' && recaptchaSiteKey) {
   try {
     appCheckInstance = initializeAppCheck(app, {
-      provider: new ReCaptchaV3Provider(recaptchaSiteKey),
+      provider: new ReCaptchaEnterpriseProvider(recaptchaSiteKey),
       isTokenAutoRefreshEnabled: true,
     });
   } catch (err) {

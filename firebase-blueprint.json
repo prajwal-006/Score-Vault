@@ -172,6 +172,10 @@
         "xpReward": { "type": "number" },
         "expectedCutoff": { "type": "number" },
         "sectionalTimers": { "type": "array", "description": "Optional up to 12 per-section timer configs." },
+        "liveWindow": {
+          "type": "object",
+          "description": "Optional Weekly All-India Live Mock window with startsAt, endsAt, and resultsReleaseAt ISO timestamps."
+        },
         "benchmarkAvgScore": { "type": "number" },
         "benchmarkTopperScore": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -555,6 +559,10 @@
         "sectionTag": { "type": "string", "maxLength": 80 },
         "testStage": { "type": "string", "enum": ["prelims_mcq", "mains_qcab"] },
         "isLiveWindow": { "type": "boolean" },
+        "liveWindow": {
+          "type": "object",
+          "description": "Optional Weekly All-India Live Mock window ({ startsAt, endsAt, resultsReleaseAt })."
+        },
         "defaultMarking": { "type": "object" },
         "durationMinutes": { "type": "number" },
         "totalMarks": { "type": "number" },
@@ -1094,6 +1102,19 @@
         "processedAt": { "type": "number" }
       },
       "required": ["eventId", "event", "processedAt"]
+    },
+    "CheckoutRateLimit": {
+      "title": "CheckoutRateLimit",
+      "description": "Owner-only rolling 10-minute checkout cooldown document limiting attempts to max 3 per UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "windowStartMs": { "type": "number" },
+        "attemptCount": { "type": "number" },
+        "attemptTimestamps": { "type": "array", "items": { "type": "number" } },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "windowStartMs", "attemptCount", "attemptTimestamps", "updatedAt"]
     }
   },
   "firestore": {
@@ -1148,6 +1169,10 @@
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private learner profile, active pass validUntil timestamp, and atomic referral wallet ledger."
+    },
+    "/users/{userId}/checkout_rate_limits/{docId}": {
+      "schema": { "$ref": "#/entities/CheckoutRateLimit" },
+      "description": "Owner-only rolling 10-minute checkout cooldown record preventing card-testing floods."
     },
     "/users/{userId}/active_passes/{passId}": {
       "schema": { "$ref": "#/entities/ActiveUserPass" },

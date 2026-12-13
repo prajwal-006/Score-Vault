@@ -217,6 +217,59 @@ export async function fetchMyPublicProfile(
 }
 
 /**
+ * Best-effort updates the owner's /public_profiles/{usernameLower} card with
+ * their latest Daily Sprint / Mock Test streak and accuracy so @username rivals
+ * see fresh stats immediately.
+ */
+export async function syncSprintStreakToPublicProfile(params: {
+  uid: string;
+  usernameLower?: string | null;
+  newStreakDays: number;
+  accuracyPct?: number;
+}): Promise<void> {
+  const handle = params.usernameLower ? sanitizeHandle(params.usernameLower) : '';
+  if (!handle || !isValidHandleFormat(handle)) return;
+  try {
+    const ref = doc(db, 'public_profiles', handle);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    const data = snap.data() as PublicCompetitiveProfile;
+    if (data.uid !== params.uid) return;
+    const prevStats = data.stats || {
+      totalMocks: 0,
+      avgMarks: 0,
+      bestMarks: 0,
+      overallAccuracy: 0,
+      duelsPlayed: 0,
+      duelsWon: 0,
+      currentStreak: 0,
+      strongSubject: 'Daily Sprint',
+      recentScores: [],
+    };
+    const nextTotal = Math.min(100000, Math.max(0, (prevStats.totalMocks || 0) + 1));
+    const nextAcc =
+      typeof params.accuracyPct === 'number' && Number.isFinite(params.accuracyPct)
+        ? Math.round(
+            prevStats.totalMocks > 0
+              ? (prevStats.overallAccuracy * prevStats.totalMocks + params.accuracyPct) / nextTotal
+              : params.accuracyPct
+          )
+        : prevStats.overallAccuracy;
+    await updateDoc(ref, {
+      stats: {
+        ...prevStats,
+        totalMocks: nextTotal,
+        overallAccuracy: Math.max(0, Math.min(100, nextAcc)),
+        currentStreak: Math.max(0, Math.min(3650, Math.round(params.newStreakDays))),
+      },
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking public profile sync
+  }
+}
+
+/**
  * Searches public competitive profiles by @username (exact doc hit + filtered public directory).
  * Strictly returns ONLY public competitive details — NEVER study hours.
  */

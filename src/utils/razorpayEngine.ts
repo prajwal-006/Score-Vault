@@ -7,12 +7,19 @@ import {
   onSnapshot,
   query,
   serverTimestamp,
+  setDoc,
   Timestamp,
   updateDoc,
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  auth,
+  db,
+  getAppCheckTokenHeader,
+  handleFirestoreError,
+  OperationType,
+} from '../lib/firebase';
 import {
   categoryTagToLegacySlug,
   normalizeCategoryTag,
@@ -31,12 +38,22 @@ import type {
 } from '../types/platform';
 
 // =========================================================================
-// Public Publishable Razorpay Test Key ID (NEVER store any Key Secret here)
+// Public Publishable Razorpay Key ID & Optional Server Verification Endpoint
+// (NEVER store or expose any Key Secret in frontend code)
 // =========================================================================
 export const RAZORPAY_CHECKOUT_URL = 'https://checkout.razorpay.com/v1/checkout.js';
 export const RAZORPAY_PUBLIC_KEY_ID =
   (import.meta.env.VITE_RAZORPAY_KEY_ID as string | undefined)?.trim() ||
   'rzp_test_UBbWfdYGiOeu8N';
+
+export const PAYMENT_VERIFY_ENDPOINT = (
+  (import.meta.env.VITE_PAYMENT_VERIFY_ENDPOINT as string | undefined)?.trim() || ''
+).replace(/\/+$/, '');
+
+// Anti-card-testing & abuse guards
+export const MIN_CHECKOUT_AMOUNT_INR = 10;
+export const MAX_CHECKOUT_ATTEMPTS_PER_WINDOW = 3;
+export const CHECKOUT_COOLDOWN_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 
 // =========================================================================
 // Clean TypeScript Definitions for window.Razorpay
@@ -267,7 +284,7 @@ export function loadRazorpayCheckoutScript(): Promise<RazorpayConstructor> {
 }
 
 // =========================================================================
-// Helpers
+// Helpers & Anti-Bot / Anti-Card-Testing Cooldown Guard
 // =========================================================================
 function sanitizeCheckoutCopy(raw: string): string {
   // Strictly ensure no prohibited wording appears in Razorpay descriptions
@@ -306,6 +323,108 @@ function sanitizeAccessScopeForWrite(scope?: AccessScope): AccessScope {
   };
 }
 
+function readLocalCheckoutAttempts(uid: string, nowMs: number): number[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(`sv_checkout_rl_${uid}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((n) => Number(n))
+      .filter((ts) => Number.isFinite(ts) && ts > nowMs - CHECKOUT_COOLDOWN_WINDOW_MS)
+      .sort((a, b) => a - b);
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalCheckoutAttempts(uid: string, timestamps: number[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      `sv_checkout_rl_${uid}`,
+      JSON.stringify(timestamps.slice(-MAX_CHECKOUT_ATTEMPTS_PER_WINDOW))
+    );
+  } catch {
+    // Non-blocking storage fallback
+  }
+}
+
+function formatCooldownRemaining(ms: number): string {
+  const totalSec = Math.max(1, Math.ceil(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  if (mins <= 0) return `${secs}s`;
+  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+}
+
+/**
+ * Enforces max 3 checkout attempts per 10 minutes per UID across both localStorage
+ * and Firestore `users/{uid}/checkout_rate_limits/current`.
+ */
+export async function checkAndRecordCheckoutCooldown(uid: string): Promise<{
+  allowed: boolean;
+  retryAfterMs?: number;
+  message?: string;
+}> {
+  const nowMs = Date.now();
+  const windowCutoff = nowMs - CHECKOUT_COOLDOWN_WINDOW_MS;
+  let merged = readLocalCheckoutAttempts(uid, nowMs);
+
+  const rlRef = doc(db, 'users', uid, 'checkout_rate_limits', 'current');
+  try {
+    const snap = await getDoc(rlRef);
+    if (snap.exists()) {
+      const data = snap.data() as { attemptTimestamps?: unknown };
+      const remoteTs = Array.isArray(data.attemptTimestamps)
+        ? data.attemptTimestamps
+            .map((v) => Number(v))
+            .filter((ts) => Number.isFinite(ts) && ts > windowCutoff)
+        : [];
+      merged = Array.from(new Set([...merged, ...remoteTs])).sort((a, b) => a - b);
+    }
+  } catch {
+    // Offline or rules not yet deployed — rely on local rolling window
+  }
+
+  if (merged.length >= MAX_CHECKOUT_ATTEMPTS_PER_WINDOW) {
+    const oldestRelevant = merged[merged.length - MAX_CHECKOUT_ATTEMPTS_PER_WINDOW];
+    const retryAfterMs = Math.max(1000, oldestRelevant + CHECKOUT_COOLDOWN_WINDOW_MS - nowMs);
+    return {
+      allowed: false,
+      retryAfterMs,
+      message: `Checkout cooldown active (max ${MAX_CHECKOUT_ATTEMPTS_PER_WINDOW} attempts per 10 minutes). Please retry in ${formatCooldownRemaining(retryAfterMs)}.`,
+    };
+  }
+
+  const nextTimestamps = [...merged, nowMs].slice(-MAX_CHECKOUT_ATTEMPTS_PER_WINDOW);
+  writeLocalCheckoutAttempts(uid, nextTimestamps);
+
+  // Best-effort sync to Firestore rate-limit guard
+  try {
+    await setDoc(rlRef, {
+      uid,
+      windowStartMs: nextTimestamps[0] ?? nowMs,
+      attemptCount: nextTimestamps.length,
+      attemptTimestamps: nextTimestamps,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking if rules aren't deployed yet
+  }
+
+  return { allowed: true };
+}
+
+function buildVerifyApiUrl(path: string): string {
+  if (!PAYMENT_VERIFY_ENDPOINT) return path;
+  if (PAYMENT_VERIFY_ENDPOINT.endsWith('/api') && path.startsWith('/api/')) {
+    return `${PAYMENT_VERIFY_ENDPOINT}${path.slice(4)}`;
+  }
+  return `${PAYMENT_VERIFY_ENDPOINT}${path}`;
+}
+
 // =========================================================================
 // Unified Launch Helper: launchScoreVaultCheckout
 // =========================================================================
@@ -339,6 +458,7 @@ export interface ScoreVaultCheckoutSuccessResult {
   itemId: string;
   title: string;
   amountINR: number;
+  verifiedByServer?: boolean;
   activePass?: ActiveUserPass;
   patronTier?: PatronTierConfig;
   duelFramesAdded?: number;
@@ -347,6 +467,7 @@ export interface ScoreVaultCheckoutSuccessResult {
 export async function launchScoreVaultCheckout(
   params: LaunchScoreVaultCheckoutParams
 ): Promise<boolean> {
+  // 1. Strict Firebase Authentication Guard before loading or opening Razorpay
   const currentUser = auth.currentUser;
   if (!currentUser) {
     if (params.onRequireAuth) {
@@ -364,11 +485,28 @@ export async function launchScoreVaultCheckout(
     return false;
   }
 
-  const cleanAmountINR = Math.max(1, Math.round(Number(params.amountINR) || 0));
+  // 2. Minimum ₹10 Guard across ALL flows to prevent micro-amount card-testing loops
+  const rawAmount = Math.round(Number(params.amountINR) || 0);
+  if (!Number.isFinite(rawAmount) || rawAmount < MIN_CHECKOUT_AMOUNT_INR) {
+    params.onFailure?.(
+      `Minimum checkout amount is ₹${MIN_CHECKOUT_AMOUNT_INR} to keep payments protected.`
+    );
+    return false;
+  }
+  const cleanAmountINR = Math.min(100000, rawAmount);
   const amountPaise = Math.round(cleanAmountINR * 100);
   const safeTitle = sanitizeCheckoutCopy(params.title || 'ScoreVault Unlock').slice(0, 100);
   const safeDescription = sanitizeCheckoutCopy(params.description || safeTitle);
   const safeItemId = sanitizeDocId(params.itemId, params.paymentType);
+
+  // 3. Client + Firestore Checkout Cooldown Guard (Max 3 attempts / 10 mins per UID)
+  const rateCheck = await checkAndRecordCheckoutCooldown(currentUser.uid);
+  if (!rateCheck.allowed) {
+    params.onFailure?.(
+      rateCheck.message || 'Too many checkout attempts. Please wait a few minutes and try again.'
+    );
+    return false;
+  }
 
   let RazorpayCtor: RazorpayConstructor;
   try {
@@ -392,6 +530,55 @@ export async function launchScoreVaultCheckout(
     (resolvedUsername ? `@${resolvedUsername}` : 'ScoreVault Learner');
   const resolvedEmail = params.profile?.email || currentUser.email || '';
 
+  // 4. Optional Server-Verified Order Flow (active whenever VITE_PAYMENT_VERIFY_ENDPOINT is set)
+  let serverOrderId: string | undefined;
+  let resolvedKeyId = RAZORPAY_PUBLIC_KEY_ID;
+  let resolvedAmountPaise = amountPaise;
+  const useServerVerify = Boolean(PAYMENT_VERIFY_ENDPOINT);
+
+  if (useServerVerify) {
+    try {
+      const idToken = await currentUser.getIdToken();
+      const appCheckHeaders = await getAppCheckTokenHeader();
+      const orderResp = await fetch(buildVerifyApiUrl('/api/create-razorpay-order'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+          ...appCheckHeaders,
+        },
+        body: JSON.stringify({
+          paymentType: params.paymentType,
+          itemId: safeItemId,
+          planId: params.passConfig?.planId,
+          title: safeTitle,
+          amountINR: cleanAmountINR,
+          duelFrameCount: params.duelFrameCount,
+          metadata: params.metadata,
+        }),
+      });
+      const orderData = (await orderResp.json().catch(() => ({}))) as {
+        order_id?: string;
+        amountPaise?: number;
+        keyId?: string;
+        error?: string;
+      };
+      if (!orderResp.ok || !orderData.order_id) {
+        throw new Error(orderData.error || 'Could not initialize verified payment order.');
+      }
+      serverOrderId = orderData.order_id;
+      if (orderData.keyId) resolvedKeyId = orderData.keyId;
+      if (typeof orderData.amountPaise === 'number' && orderData.amountPaise >= MIN_CHECKOUT_AMOUNT_INR * 100) {
+        resolvedAmountPaise = orderData.amountPaise;
+      }
+    } catch (err) {
+      params.onFailure?.(
+        err instanceof Error ? err.message : 'Unable to start verified Razorpay order.'
+      );
+      return false;
+    }
+  }
+
   const stringNotes: Record<string, string> = {
     uid: currentUser.uid,
     username: resolvedUsername,
@@ -410,11 +597,12 @@ export async function launchScoreVaultCheckout(
   let settled = false;
 
   const rzp = new RazorpayCtor({
-    key: RAZORPAY_PUBLIC_KEY_ID,
-    amount: amountPaise,
+    key: resolvedKeyId,
+    amount: resolvedAmountPaise,
     currency: 'INR',
     name: 'ScoreVault',
     description: safeDescription,
+    ...(serverOrderId ? { order_id: serverOrderId } : {}),
     prefill: {
       name: resolvedDisplayName,
       email: resolvedEmail,
@@ -433,17 +621,32 @@ export async function launchScoreVaultCheckout(
     },
     handler: (response: RazorpaySuccessResponse) => {
       settled = true;
-      void persistScoreVaultPaymentAndEntitlement({
-        response,
-        params,
-        uid: currentUser.uid,
-        username: resolvedUsername,
-        displayName: resolvedDisplayName,
-        userEmail: resolvedEmail,
-        cleanAmountINR,
-        safeTitle,
-        safeItemId,
-      })
+      const finalizePromise = useServerVerify
+        ? verifyAndFulfillViaServer({
+            response,
+            params,
+            uid: currentUser.uid,
+            username: resolvedUsername,
+            displayName: resolvedDisplayName,
+            userEmail: resolvedEmail,
+            cleanAmountINR: Math.round(resolvedAmountPaise / 100),
+            safeTitle,
+            safeItemId,
+            serverOrderId,
+          })
+        : persistScoreVaultPaymentAndEntitlement({
+            response,
+            params,
+            uid: currentUser.uid,
+            username: resolvedUsername,
+            displayName: resolvedDisplayName,
+            userEmail: resolvedEmail,
+            cleanAmountINR,
+            safeTitle,
+            safeItemId,
+          });
+
+      void finalizePromise
         .then((result) => {
           params.onSuccess?.(result);
         })
@@ -468,6 +671,79 @@ export async function launchScoreVaultCheckout(
 
   rzp.open();
   return true;
+}
+
+// =========================================================================
+// Server-Verified Fulfillment (Active when VITE_PAYMENT_VERIFY_ENDPOINT is set)
+// =========================================================================
+async function verifyAndFulfillViaServer(input: {
+  response: RazorpaySuccessResponse;
+  params: LaunchScoreVaultCheckoutParams;
+  uid: string;
+  username: string;
+  displayName: string;
+  userEmail: string;
+  cleanAmountINR: number;
+  safeTitle: string;
+  safeItemId: string;
+  serverOrderId?: string;
+}): Promise<ScoreVaultCheckoutSuccessResult> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Authentication session expired during checkout verification.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const appCheckHeaders = await getAppCheckTokenHeader();
+  const resp = await fetch(buildVerifyApiUrl('/api/verify-razorpay-payment'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+      ...appCheckHeaders,
+    },
+    body: JSON.stringify({
+      razorpay_order_id: input.response.razorpay_order_id || input.serverOrderId,
+      razorpay_payment_id: input.response.razorpay_payment_id,
+      razorpay_signature: input.response.razorpay_signature,
+      uid: input.uid,
+      username: input.username,
+      displayName: input.displayName,
+      userEmail: input.userEmail,
+      paymentType: input.params.paymentType,
+      itemId: input.safeItemId,
+      title: input.safeTitle,
+      amountINR: input.cleanAmountINR,
+      passConfig: input.params.passConfig,
+      duelFrameCount: input.params.duelFrameCount,
+      metadata: input.params.metadata,
+    }),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    verified?: boolean;
+    paymentId?: string;
+    amountINR?: number;
+    error?: string;
+  };
+  if (!resp.ok || !data.verified) {
+    throw new Error(data.error || 'Server payment signature verification failed.');
+  }
+
+  return {
+    paymentId: data.paymentId || input.response.razorpay_payment_id,
+    paymentType: input.params.paymentType,
+    itemId: input.safeItemId,
+    title: input.safeTitle,
+    amountINR: data.amountINR ?? input.cleanAmountINR,
+    verifiedByServer: true,
+    patronTier:
+      input.params.paymentType === 'vault_fuel'
+        ? resolvePatronTierForAmount(data.amountINR ?? input.cleanAmountINR)
+        : undefined,
+    duelFramesAdded:
+      input.params.paymentType === 'duel_flair'
+        ? Math.max(1, Math.min(20, Math.floor(input.params.duelFrameCount || 1)))
+        : undefined,
+  };
 }
 
 // =========================================================================

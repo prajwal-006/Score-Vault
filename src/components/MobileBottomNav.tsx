@@ -23,6 +23,7 @@ interface MobileBottomNavProps {
   userPasses?: PassPurchase[];
   activeUserPasses?: ActiveUserPass[];
   isAdmin: boolean;
+  userTier?: 'guest' | 'free' | 'paid';
   unreadNotificationsCount: number;
   onNavigate: (route: AppRoute) => void;
   onOpenDrawer: () => void;
@@ -40,6 +41,7 @@ export function MobileBottomNav({
   userPasses = [],
   activeUserPasses = [],
   isAdmin,
+  userTier,
   onNavigate,
   onOpenDrawer,
 }: MobileBottomNavProps) {
@@ -50,7 +52,9 @@ export function MobileBottomNav({
     return ms > nowMs;
   });
   const hasCourseAccess =
-    isAdmin || (Boolean(user) && (hasDirectPass || getActivePassScopes(profile, userPasses).hasAnyActive));
+    userTier !== undefined
+      ? userTier === 'paid'
+      : isAdmin || (Boolean(user) && (hasDirectPass || getActivePassScopes(profile, userPasses).hasAnyActive));
   const passesEnabled = siteSettings.passesEnabled !== false;
 
   const isExamsActive =
