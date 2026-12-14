@@ -105,12 +105,22 @@ export function AdminReferralsTab({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-xl font-bold text-slate-900">Refer &amp; Earn Program</h2>
-        <p className="text-sm text-slate-600 mt-0.5">
-          Control how much students earn when they share their referral code and how much their
-          friends receive upon redeeming it.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900">Refer a Friend Controls</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Controls the Refer a Friend tab in student Profiles, reward amounts, and WhatsApp/SMS invite text.
+          </p>
+        </div>
+        <span
+          className={`px-3 py-1 rounded-lg text-xs font-bold ${
+            referralEnabled
+              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+              : 'bg-slate-100 text-slate-600 border border-slate-200'
+          }`}
+        >
+          {referralEnabled ? 'Live in Profile' : 'Hidden from Profile'}
+        </span>
       </div>
 
       {/* KPI Strip */}
@@ -141,36 +151,41 @@ export function AdminReferralsTab({
             <Gift className="w-5 h-5 text-[#1D4ED8]" />
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Referral Reward Amounts &amp; Status
+                Enable Refer a Friend in Student Profile
               </h3>
               <p className="text-xs text-slate-500">
-                Any edit updates the student Refer &amp; Earn page and wallet rewards immediately.
+                Turn off to hide Refer a Friend from all student profiles immediately.
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={referralEnabled}
-            onClick={() => setReferralEnabled(!referralEnabled)}
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-              referralEnabled ? 'bg-[#059669]' : 'bg-slate-300'
-            }`}
-            title={referralEnabled ? 'Refer & Earn is active' : 'Refer & Earn is paused'}
-          >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                referralEnabled ? 'translate-x-6' : 'translate-x-1'
+          <div className="flex items-center gap-2.5">
+            <span className="text-xs font-bold text-slate-600">
+              {referralEnabled ? 'ON' : 'OFF'}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={referralEnabled}
+              onClick={() => setReferralEnabled(!referralEnabled)}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                referralEnabled ? 'bg-[#059669]' : 'bg-slate-300'
               }`}
-            />
-          </button>
+              title={referralEnabled ? 'Refer a Friend is enabled' : 'Refer a Friend is disabled'}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  referralEnabled ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Sharer Earns (₹ per friend who joins)
+              Referrer Earns per Friend (₹ / pts · Unlimited Friends)
             </label>
             <div className="relative">
               <IndianRupee className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -188,7 +203,7 @@ export function AdminReferralsTab({
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Friend Gets Welcome Bonus (₹ on entering code)
+              New User Registration Bonus (₹ / pts · On Sign-Up Only)
             </label>
             <div className="relative">
               <IndianRupee className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -284,7 +299,7 @@ export function AdminReferralsTab({
                     </p>
                   </div>
                   <span className="font-mono font-semibold text-[#059669] shrink-0">
-                    +₹{r.referrerRewardInr} / +₹{r.refereeRewardInr}
+                    +₹{r.referrerRewardInr}
                   </span>
                 </div>
               ))}

@@ -206,25 +206,24 @@ export function LocationConsentModal({
     if (activeKind === 'location') {
       try {
         const pos = await requestBrowserHighAccuracyPosition();
-        const geo = await reverseGeocodeCoordinates(pos.lat, pos.lng, pos.geoHint);
-        const saved = await recordUserExactLocation({
-          uid,
-          email,
-          profile,
-          lat: pos.lat,
-          lng: pos.lng,
-          accuracyMeters: pos.accuracyMeters,
-          geo,
-          source: pos.source,
-        });
+        savePermissionChoice('location', 'allowed', uid);
+        markLocationAskedThisSession(uid);
+        setPhase('accepted');
 
-        if (saved.ok) {
-          markLocationAskedThisSession(uid);
-          setPhase('accepted');
-        } else {
-          setBlockedHint('Could not save location. Please retry.');
-          setPhase('blocked');
-        }
+        // Reverse-geocode and record in background so confirmation tick appears instantaneously
+        void (async () => {
+          const geo = await reverseGeocodeCoordinates(pos.lat, pos.lng, pos.geoHint);
+          await recordUserExactLocation({
+            uid,
+            email,
+            profile,
+            lat: pos.lat,
+            lng: pos.lng,
+            accuracyMeters: pos.accuracyMeters,
+            geo,
+            source: pos.source,
+          });
+        })();
       } catch (err) {
         const code =
           typeof err === 'object' && err !== null && 'code' in err
@@ -232,6 +231,9 @@ export function LocationConsentModal({
             : 0;
         const status: 'denied' | 'unavailable' = code === 1 ? 'denied' : 'unavailable';
 
+        if (code === 1) {
+          savePermissionChoice('location', 'declined', uid);
+        }
         void recordUserLocationStatusOnly({
           uid,
           email,
@@ -247,18 +249,14 @@ export function LocationConsentModal({
 
     if (activeKind === 'notifications') {
       try {
-        const pushRes = await subscribeDeviceToWebPush({ userId: uid, userEmail: email });
-        if (pushRes.ok || queryNotificationState() === 'granted') {
-          savePermissionChoice('notifications', 'allowed', uid);
+        // Request native notification permission directly inside the user click gesture first!
+        const notifRes = await requestNotificationPermission(uid, true);
+        if (notifRes === 'granted') {
           markPermissionAskedThisSession('notifications', uid);
           setPhase('accepted');
-          return;
-        }
-        const fallbackRes = await requestNotificationPermission(uid);
-        if (fallbackRes === 'granted') {
-          markPermissionAskedThisSession('notifications', uid);
-          setPhase('accepted');
-        } else if (fallbackRes === 'denied') {
+          // Sync background Web Push without blocking or hanging the UI
+          void subscribeDeviceToWebPush({ userId: uid, userEmail: email });
+        } else if (notifRes === 'denied') {
           setBlockedHint(copy.blockedText);
           setPhase('blocked');
         } else {
@@ -294,6 +292,7 @@ export function LocationConsentModal({
 
   const handleNo = () => {
     if (activeKind === 'location') {
+      savePermissionChoice('location', 'declined', uid);
       markLocationAskedThisSession(uid);
       void recordUserLocationStatusOnly({
         uid,

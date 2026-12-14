@@ -820,8 +820,8 @@ export function UpscExplorerFlow({
         </div>
       )}
 
-      {/* Loading State */}
-      {loading ? (
+      {/* Loading State (never block the Page 1 entry hero) */}
+      {loading && view !== 'portal' ? (
         <div className="max-w-xl mx-auto w-full rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center space-y-3">
           <Loader2 className="w-6 h-6 animate-spin text-[#EAB308] mx-auto" />
           <p className="text-sm font-medium text-slate-600 dark:text-slate-300">Loading...</p>

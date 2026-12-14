@@ -27,7 +27,6 @@ import {
 } from './OfficialHandleBadge';
 import {
   formatDateShort,
-  getActivePassScopes,
   getDaysRemaining,
   getGovernanceTierMeta,
   hasActivePass,
@@ -124,23 +123,9 @@ export function Navbar({
   const officialIdentity = isAdmin ? resolveOfficialIdentityFromAdminAccess(adminAccess) : null;
   const officialTheme = officialIdentity ? getOfficialTierTheme(officialIdentity) : null;
 
-  const passesEnabled = siteSettings.passesEnabled !== false;
-  const hasCourseAccess =
-    isAdmin || (Boolean(user) && getActivePassScopes(profile, userPasses).hasAnyActive);
-
-  // Minimal Top Tabs: Exams, Pricing/Passes, and Admin (admins only)
-  // Learner study tabs live cleanly inside the Left Slide-Bar
+  // Minimal Top Toggle for Admin/Owner: Exams vs Admin (Courses & Pricing lives strictly in Left Sidebar)
   const navItems: { id: AppRoute['view']; label: string; target: AppRoute; count?: number }[] = [
     { id: 'home', label: 'Exams', target: { view: 'home' } },
-    ...(passesEnabled
-      ? [
-          {
-            id: 'passes' as const,
-            label: 'Store',
-            target: { view: 'passes' as const },
-          },
-        ]
-      : []),
   ];
 
   if (isAdmin) {
@@ -432,15 +417,17 @@ export function Navbar({
                             </div>
                           )}
 
-                          <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
-                            <span className="inline-flex items-center gap-1.5">
-                              <Wallet className="w-3.5 h-3.5 text-[#059669] dark:text-emerald-400" />
-                              Referral Wallet
-                            </span>
-                            <span className="font-mono font-bold text-[#059669] dark:text-emerald-400 tabular-nums">
-                              ₹{walletBalanceInr}
-                            </span>
-                          </div>
+                          {(siteSettings.referralEnabled !== false || walletBalanceInr > 0) && (
+                            <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
+                              <span className="inline-flex items-center gap-1.5">
+                                <Wallet className="w-3.5 h-3.5 text-[#059669] dark:text-emerald-400" />
+                                Referral Wallet
+                              </span>
+                              <span className="font-mono font-bold text-[#059669] dark:text-emerald-400 tabular-nums">
+                                ₹{walletBalanceInr}
+                              </span>
+                            </div>
+                          )}
                         </>
                       )}
 

@@ -1316,7 +1316,10 @@ service cloud.firestore {
             incoming().lastPassId == '' &&
             (!('enrolledCategories' in incoming()) || incoming().enrolledCategories.size() == 0) &&
             (!('hasAllAccessPass' in incoming()) || incoming().hasAllAccessPass == false) &&
-            existingWalletEarned(incoming()) == 0 &&
+            (
+              existingWalletEarned(incoming()) == 0 ||
+              (referralIsEnabled() && existingWalletEarned(incoming()) == expectedFriendReward())
+            ) &&
             existingWalletSpent(incoming()) == 0 &&
             existingPointsRedeemed(incoming()) == 0 &&
             existingPointsCashEarned(incoming()) == 0
@@ -1463,23 +1466,15 @@ service cloud.firestore {
             getAfter(/databases/$(database)/documents/payments/$(incoming().lastPassId)).data.uid == userId &&
             getAfter(/databases/$(database)/documents/payments/$(incoming().lastPassId)).data.planId == incoming().activePassPlanId
           ) ||
-          // Action 3: Atomic Referral Reward Credit (fired ONLY in the same batch as creating /referrals/{callerUid})
+          // Action 3: Atomic Referral Reward Credit (credits ONLY the referrer; new user already receives registration bonus on account create)
           (
             !exists(/databases/$(database)/documents/referrals/$(request.auth.uid)) &&
             existsAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['walletEarnedInr', 'updatedAt']) &&
-            (
-              (
-                userId == request.auth.uid &&
-                incoming().walletEarnedInr == existingWalletEarned(existing()) +
-                  getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.refereeRewardInr
-              ) || (
-                userId != request.auth.uid &&
-                getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referrerUid == userId &&
-                incoming().walletEarnedInr == existingWalletEarned(existing()) +
-                  getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referrerRewardInr
-              )
-            )
+            userId != request.auth.uid &&
+            getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referrerUid == userId &&
+            incoming().walletEarnedInr == existingWalletEarned(existing()) +
+              getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referrerRewardInr
           ) ||
           // Action 4: Admin Edit Customer Account Details, Grant, Extend, or Revoke Pass
           // Strict downward-only supervision: lower or peer admins can never modify anyone above/at their tier; Ultimate Owner is permanently protected
@@ -1882,7 +1877,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         referralIsEnabled() &&
         incoming().referrerRewardInr == expectedReferrerReward() &&
-        incoming().refereeRewardInr == expectedFriendReward() &&
+        incoming().refereeRewardInr == 0 &&
         !exists(/databases/$(database)/documents/referrals/$(refereeUid)) &&
         exists(/databases/$(database)/documents/referral_codes/$(incoming().referralCode)) &&
         get(/databases/$(database)/documents/referral_codes/$(incoming().referralCode)).data.ownerUid == incoming().referrerUid &&

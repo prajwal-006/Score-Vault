@@ -466,6 +466,37 @@ async function ensureUserProfileInternal(user: User): Promise<UserProfile> {
     return normalizeUserProfileDoc(user, data, safeName, safePhoto, safePhone, detectedAuthMethod);
   }
 
+  // Credit one-time registration welcome points (admin-controlled via site_settings/global)
+  let registrationWelcomeInr = 0;
+  try {
+    const settingsSnap = await getDoc(doc(db, 'site_settings', 'global'));
+    if (settingsSnap.exists()) {
+      const sData = settingsSnap.data() as Partial<SiteSettings>;
+      if (sData.referralEnabled !== false) {
+        registrationWelcomeInr = Math.max(
+          0,
+          Math.min(
+            5000,
+            Math.floor(
+              Number(
+                sData.referralFriendRewardInr ??
+                  DEFAULT_SITE_SETTINGS.referralFriendRewardInr ??
+                  20
+              )
+            )
+          )
+        );
+      }
+    } else if (DEFAULT_SITE_SETTINGS.referralEnabled !== false) {
+      registrationWelcomeInr = Math.max(
+        0,
+        Math.min(5000, Math.floor(Number(DEFAULT_SITE_SETTINGS.referralFriendRewardInr ?? 20)))
+      );
+    }
+  } catch {
+    registrationWelcomeInr = 0;
+  }
+
   const payload: Record<string, unknown> = {
     uid: user.uid,
     email: (user.email || '').slice(0, 200),
@@ -480,7 +511,7 @@ async function ensureUserProfileInternal(user: User): Promise<UserProfile> {
     lastPassId: '',
     enrolledCategories: [],
     hasAllAccessPass: false,
-    walletEarnedInr: 0,
+    walletEarnedInr: registrationWelcomeInr,
     walletSpentInr: 0,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -3323,17 +3354,9 @@ export async function claimReferralCode(
       )
     )
   );
-  const refereeRewardInr = Math.max(
-    0,
-    Math.min(
-      5000,
-      Math.floor(
-        siteSettings.referralFriendRewardInr ??
-          DEFAULT_SITE_SETTINGS.referralFriendRewardInr ??
-          20
-      )
-    )
-  );
+  // New users receive welcome points strictly for registering — NOT an extra bonus from entering a friend's code.
+  // Referring multiple friends rewards the referrer each time.
+  const refereeRewardInr = 0;
 
   const recordData = {
     id: profile.uid,
@@ -3348,15 +3371,9 @@ export async function claimReferralCode(
   };
 
   try {
-    // Atomic 3-op batch: create referral claim + instantaneously credit both users' live walletEarnedInr
+    // Atomic 2-op batch: record referral claim + credit ONLY the referrer's walletEarnedInr (supports unlimited friends)
     const batch = writeBatch(db);
     batch.set(doc(db, 'referrals', profile.uid), recordData);
-    if (refereeRewardInr > 0) {
-      batch.update(doc(db, 'users', profile.uid), {
-        walletEarnedInr: increment(refereeRewardInr),
-        updatedAt: serverTimestamp(),
-      });
-    }
     if (referrerRewardInr > 0) {
       batch.update(doc(db, 'users', entry.ownerUid), {
         walletEarnedInr: increment(referrerRewardInr),

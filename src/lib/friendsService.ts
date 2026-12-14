@@ -270,49 +270,33 @@ export async function syncSprintStreakToPublicProfile(params: {
 }
 
 /**
- * Searches public competitive profiles by @username (exact doc hit + filtered public directory).
+ * Searches public competitive profiles STRICTLY by exact full @username.
+ * Even if a single character is missing or extra, returns [] — zero partial
+ * matches and zero unsolicited friend recommendations.
  * Strictly returns ONLY public competitive details — NEVER study hours.
  */
 export async function searchPublicRivals(searchTerm: string): Promise<PublicCompetitiveProfile[]> {
-  const clean = sanitizeHandle(searchTerm);
-  const results = new Map<string, PublicCompetitiveProfile>();
-
-  // 1. Direct exact handle lookup first (fast O(1))
-  if (clean && isValidHandleFormat(clean)) {
-    try {
-      const exactSnap = await getDoc(doc(db, 'public_profiles', clean));
-      if (exactSnap.exists()) {
-        const data = exactSnap.data() as PublicCompetitiveProfile;
-        if (data.isPublic !== false) {
-          results.set(data.uid, data);
-        }
-      }
-    } catch {
-      // Ignore single doc lookup errors
-    }
+  const exactHandle = searchTerm.trim().replace(/^@+/, '').toLowerCase();
+  if (!exactHandle || !isValidHandleFormat(exactHandle)) {
+    return [];
   }
 
-  // 2. Public directory query (limited batch) for partial @username / displayName matching
   try {
-    const q = query(collection(db, 'public_profiles'), limit(40));
-    const snaps = await getDocs(q);
-    snaps.forEach((d) => {
-      const data = d.data() as PublicCompetitiveProfile;
-      if (data.isPublic === false) return;
-      if (!clean) {
-        results.set(data.uid, data);
-      } else {
-        const hay = `${data.usernameLower} ${data.displayName} ${data.targetExam}`.toLowerCase();
-        if (hay.includes(clean)) {
-          results.set(data.uid, data);
-        }
-      }
-    });
-  } catch (err) {
-    console.warn('Public profiles directory query error:', err);
+    const exactSnap = await getDoc(doc(db, 'public_profiles', exactHandle));
+    if (!exactSnap.exists()) {
+      return [];
+    }
+    const data = exactSnap.data() as PublicCompetitiveProfile;
+    if (data.isPublic === false) {
+      return [];
+    }
+    if ((data.usernameLower || '').toLowerCase() !== exactHandle) {
+      return [];
+    }
+    return [data];
+  } catch {
+    return [];
   }
-
-  return Array.from(results.values()).sort((a, b) => (b.rating || 0) - (a.rating || 0));
 }
 
 // =========================================================================

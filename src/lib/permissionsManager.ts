@@ -1,6 +1,7 @@
 export type DevicePermissionKey =
-  | 'microphone'
+  | 'location'
   | 'notifications'
+  | 'microphone'
   | 'fullscreen'
   | 'clipboard';
 
@@ -23,32 +24,39 @@ export interface PermissionPolicyDescriptor {
 
 export const PERMISSION_POLICIES: PermissionPolicyDescriptor[] = [
   {
-    key: 'microphone',
-    title: 'Microphone (Voice-to-Text)',
-    purpose: 'Speak your course or app questions instead of typing in the Support Chat.',
-    whenRequested: 'Only when you tap the Microphone button inside Support Chat — never on website entry.',
-    privacyNote: 'Your Allow / Decline choice is remembered so you are never asked repeatedly.',
+    key: 'location',
+    title: 'Location',
+    purpose: 'Verify your regional exam session and keep account security accurate.',
+    whenRequested: 'Only when you tap Allow in the permission prompt or here.',
+    privacyNote: 'Your exact coordinates are never shown publicly to other learners.',
   },
   {
     key: 'notifications',
-    title: 'Study Reminders (Notifications)',
-    purpose: 'Optional reminders to protect your daily streak and finish scheduled mocks.',
-    whenRequested: 'Only if you manually enable reminders here — never requested automatically.',
-    privacyNote: 'Zero promotional spam. Your preference is saved across visits.',
+    title: 'Notifications',
+    purpose: 'Receive study reminders, mock test schedules, and important exam updates.',
+    whenRequested: 'Only when you choose Allow here or in the alert prompt.',
+    privacyNote: 'Zero spam. Toggle off anytime.',
+  },
+  {
+    key: 'microphone',
+    title: 'Microphone (Voice-to-Text)',
+    purpose: 'Speak your questions instead of typing in Support.',
+    whenRequested: 'Only when you tap Allow here or tap the Microphone button.',
+    privacyNote: 'Your choice is remembered and the mic is released immediately after use.',
   },
   {
     key: 'fullscreen',
-    title: 'Distraction-Free Exam Fullscreen',
-    purpose: 'Simulates real UPSC CBT test centers during timed mock exams.',
-    whenRequested: 'Only when you click Fullscreen inside an active mock test.',
+    title: 'Distraction-Free Fullscreen',
+    purpose: 'Simulates real CBT test centers during timed mock exams.',
+    whenRequested: 'Activates immediately when enabled here or inside a mock test.',
     privacyNote: 'Press Esc at any moment to exit fullscreen immediately.',
   },
   {
     key: 'clipboard',
     title: 'One-Tap Copy (Clipboard)',
-    purpose: 'Copy your referral link, coupon codes, or study explanations.',
-    whenRequested: 'Only at the exact moment you press a Copy button.',
-    privacyNote: 'ScoreVault never reads your clipboard in the background.',
+    purpose: 'Copy your referral link, coupon codes, or study explanations in one tap.',
+    whenRequested: 'Verified immediately when enabled and used only on Copy buttons.',
+    privacyNote: 'SCORE VAULT never reads your clipboard in the background.',
   },
 ];
 
@@ -82,7 +90,9 @@ export function markPermissionAskedThisSession(
   }
 }
 
-function readChoiceMap(storageKey: string): Partial<Record<DevicePermissionKey, SavedPermissionChoice>> {
+function readChoiceMap(
+  storageKey: string
+): Partial<Record<DevicePermissionKey, SavedPermissionChoice>> {
   try {
     const raw = window.localStorage.getItem(storageKey);
     if (!raw) return {};
@@ -143,8 +153,9 @@ export function getAllSavedPermissionChoices(
   uid?: string | null
 ): Record<DevicePermissionKey, SavedPermissionChoice> {
   return {
-    microphone: getSavedPermissionChoice('microphone', uid),
+    location: getSavedPermissionChoice('location', uid),
     notifications: getSavedPermissionChoice('notifications', uid),
+    microphone: getSavedPermissionChoice('microphone', uid),
     fullscreen: getSavedPermissionChoice('fullscreen', uid),
     clipboard: getSavedPermissionChoice('clipboard', uid),
   };
@@ -157,6 +168,25 @@ export function hasAcknowledgedMicPrePrompt(uid?: string | null): boolean {
 
 export function markMicPrePromptAcknowledged(uid?: string | null): void {
   savePermissionChoice('microphone', 'allowed', uid);
+}
+
+export async function queryLocationState(): Promise<PermissionRuntimeState> {
+  if (typeof window === 'undefined' || !('geolocation' in navigator)) {
+    return 'unsupported';
+  }
+  try {
+    if (navigator.permissions?.query) {
+      const status = await navigator.permissions.query({
+        name: 'geolocation' as PermissionName,
+      });
+      if (status.state === 'granted' || status.state === 'denied' || status.state === 'prompt') {
+        return status.state;
+      }
+    }
+  } catch {
+    // Safari / restricted iframe fallback
+  }
+  return 'prompt';
 }
 
 export async function queryMicrophoneState(): Promise<PermissionRuntimeState> {
@@ -190,17 +220,21 @@ export function queryNotificationState(): PermissionRuntimeState {
 export async function queryAllPermissionStates(): Promise<
   Record<DevicePermissionKey, PermissionRuntimeState>
 > {
-  const mic = await queryMicrophoneState();
+  const [loc, mic] = await Promise.all([queryLocationState(), queryMicrophoneState()]);
   const notif = queryNotificationState();
   const fullscreenSupported =
-    typeof document !== 'undefined' && Boolean(document.documentElement?.requestFullscreen);
+    typeof document !== 'undefined' &&
+    Boolean(document.documentElement?.requestFullscreen) &&
+    document.fullscreenEnabled !== false;
+  const isFullscreenNow = typeof document !== 'undefined' && Boolean(document.fullscreenElement);
   const clipboardSupported =
     typeof navigator !== 'undefined' && Boolean(navigator.clipboard?.writeText);
 
   return {
-    microphone: mic,
+    location: loc,
     notifications: notif,
-    fullscreen: fullscreenSupported ? 'on_demand' : 'unsupported',
+    microphone: mic,
+    fullscreen: fullscreenSupported ? (isFullscreenNow ? 'granted' : 'on_demand') : 'unsupported',
     clipboard: clipboardSupported ? 'on_demand' : 'unsupported',
   };
 }
@@ -228,15 +262,30 @@ export async function requestMicrophonePermission(
 }
 
 export async function requestNotificationPermission(
-  uid?: string | null
+  uid?: string | null,
+  showConfirmation = false
 ): Promise<PermissionRuntimeState> {
   if (typeof window === 'undefined' || typeof Notification === 'undefined') {
     return 'unsupported';
   }
   try {
-    const res = await Notification.requestPermission();
+    const res =
+      Notification.permission === 'granted'
+        ? 'granted'
+        : await Notification.requestPermission();
     if (res === 'granted') {
       savePermissionChoice('notifications', 'allowed', uid);
+      if (showConfirmation) {
+        try {
+          const n = new Notification('SCORE VAULT', {
+            body: 'Study alerts and exam notifications are now active.',
+            silent: true,
+          });
+          window.setTimeout(() => n.close(), 3500);
+        } catch {
+          // Some mobile browsers require ServiceWorkerRegistration.showNotification
+        }
+      }
       return 'granted';
     }
     if (res === 'denied') {
@@ -246,5 +295,65 @@ export async function requestNotificationPermission(
     return 'prompt';
   } catch {
     return 'prompt';
+  }
+}
+
+export async function requestFullscreenActivation(
+  uid?: string | null
+): Promise<{ ok: boolean; active: boolean; message: string }> {
+  if (
+    typeof document === 'undefined' ||
+    !document.documentElement?.requestFullscreen ||
+    document.fullscreenEnabled === false
+  ) {
+    return {
+      ok: false,
+      active: false,
+      message: 'Fullscreen mode is restricted by this browser window.',
+    };
+  }
+  try {
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen();
+    }
+    savePermissionChoice('fullscreen', 'allowed', uid);
+    return {
+      ok: true,
+      active: Boolean(document.fullscreenElement),
+      message: 'Fullscreen activated. Press Esc anytime to exit.',
+    };
+  } catch {
+    savePermissionChoice('fullscreen', 'allowed', uid);
+    return {
+      ok: false,
+      active: false,
+      message: 'Fullscreen preference saved. Your browser blocked automatic fullscreen in this frame.',
+    };
+  }
+}
+
+export async function verifyClipboardPermission(
+  uid?: string | null
+): Promise<{ ok: boolean; message: string }> {
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+    savePermissionChoice('clipboard', 'allowed', uid);
+    return {
+      ok: false,
+      message: 'Clipboard API is unavailable in this browser; fallback copy will be used.',
+    };
+  }
+  try {
+    await navigator.clipboard.writeText('SCORE VAULT');
+    savePermissionChoice('clipboard', 'allowed', uid);
+    return {
+      ok: true,
+      message: 'One-tap clipboard copy verified and active.',
+    };
+  } catch {
+    savePermissionChoice('clipboard', 'allowed', uid);
+    return {
+      ok: false,
+      message: 'Clipboard write was blocked by browser settings. Fallback copy remains available.',
+    };
   }
 }

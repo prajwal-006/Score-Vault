@@ -159,6 +159,325 @@
   animation: sv-timer-urgent-pulse 1.15s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
+/* =========================================================================
+   Silky 60fps Dynamic Ambient Lighting & Floating Animations
+   ========================================================================= */
+.sv-ambient-stage {
+  background-image:
+    radial-gradient(64% 48% at 50% -6%, rgba(250, 204, 21, 0.28) 0%, rgba(251, 191, 36, 0.11) 42%, transparent 74%),
+    radial-gradient(48% 44% at 92% 16%, rgba(245, 158, 11, 0.16) 0%, rgba(253, 224, 71, 0.06) 48%, transparent 76%),
+    radial-gradient(50% 48% at 6% 84%, rgba(16, 185, 129, 0.14) 0%, transparent 72%),
+    radial-gradient(46% 46% at 88% 88%, rgba(56, 189, 248, 0.13) 0%, transparent 70%);
+}
+
+.dark .sv-ambient-stage {
+  background-image:
+    radial-gradient(62% 46% at 50% -8%, rgba(250, 204, 21, 0.22) 0%, rgba(234, 179, 8, 0.08) 42%, transparent 74%),
+    radial-gradient(50% 46% at 94% 18%, rgba(56, 189, 248, 0.18) 0%, rgba(99, 102, 241, 0.07) 46%, transparent 75%),
+    radial-gradient(50% 48% at 6% 84%, rgba(16, 185, 129, 0.15) 0%, transparent 72%),
+    radial-gradient(48% 46% at 82% 92%, rgba(250, 204, 21, 0.11) 0%, transparent 70%);
+}
+
+.sv-ambient-drift {
+  background-image:
+    radial-gradient(42% 36% at 24% 20%, rgba(250, 204, 21, 0.18) 0%, transparent 70%),
+    radial-gradient(38% 34% at 76% 64%, rgba(56, 189, 248, 0.12) 0%, transparent 68%);
+  will-change: transform, opacity;
+  animation: sv-aura-drift 16s ease-in-out infinite;
+}
+
+.dark .sv-ambient-drift {
+  background-image:
+    radial-gradient(44% 38% at 24% 18%, rgba(250, 204, 21, 0.15) 0%, transparent 70%),
+    radial-gradient(40% 36% at 76% 64%, rgba(56, 189, 248, 0.16) 0%, transparent 68%);
+}
+
+.sv-ambient-drift-2 {
+  background-image:
+    radial-gradient(38% 34% at 78% 22%, rgba(251, 191, 36, 0.14) 0%, transparent 70%),
+    radial-gradient(40% 36% at 22% 76%, rgba(16, 185, 129, 0.13) 0%, transparent 70%);
+  will-change: transform, opacity;
+  animation: sv-aura-drift-reverse 22s ease-in-out infinite;
+}
+
+.dark .sv-ambient-drift-2 {
+  background-image:
+    radial-gradient(40% 36% at 78% 20%, rgba(99, 102, 241, 0.15) 0%, transparent 70%),
+    radial-gradient(42% 38% at 20% 78%, rgba(16, 185, 129, 0.14) 0%, transparent 70%);
+}
+
+.sv-ambient-rays {
+  background-image:
+    linear-gradient(
+      118deg,
+      transparent 16%,
+      rgba(250, 204, 21, 0.09) 28%,
+      transparent 38%,
+      rgba(56, 189, 248, 0.06) 52%,
+      transparent 62%,
+      rgba(250, 204, 21, 0.08) 74%,
+      transparent 86%
+    );
+  will-change: transform, opacity;
+  animation: sv-ray-sway 15s ease-in-out infinite;
+}
+
+.dark .sv-ambient-rays {
+  background-image:
+    linear-gradient(
+      118deg,
+      transparent 16%,
+      rgba(250, 204, 21, 0.08) 28%,
+      transparent 38%,
+      rgba(56, 189, 248, 0.08) 52%,
+      transparent 62%,
+      rgba(16, 185, 129, 0.07) 74%,
+      transparent 86%
+    );
+}
+
+.sv-hero-stage-light {
+  background-image:
+    radial-gradient(76% 60% at 50% -10%, rgba(250, 204, 21, 0.38) 0%, rgba(253, 224, 71, 0.16) 38%, transparent 74%),
+    radial-gradient(48% 50% at 10% 96%, rgba(16, 185, 129, 0.21) 0%, transparent 72%),
+    radial-gradient(48% 50% at 90% 94%, rgba(56, 189, 248, 0.2) 0%, transparent 72%);
+}
+
+.dark .sv-hero-stage-light {
+  background-image:
+    radial-gradient(76% 60% at 50% -10%, rgba(250, 204, 21, 0.28) 0%, rgba(234, 179, 8, 0.1) 38%, transparent 74%),
+    radial-gradient(50% 52% at 10% 96%, rgba(16, 185, 129, 0.2) 0%, transparent 72%),
+    radial-gradient(50% 52% at 90% 94%, rgba(56, 189, 248, 0.22) 0%, transparent 72%);
+}
+
+.sv-hero-beam {
+  background-image:
+    conic-gradient(
+      from 180deg at 50% 0%,
+      transparent 136deg,
+      rgba(250, 204, 21, 0.2) 166deg,
+      rgba(255, 251, 235, 0.36) 180deg,
+      rgba(250, 204, 21, 0.2) 194deg,
+      transparent 224deg
+    );
+  will-change: opacity, transform;
+  animation: sv-hero-breathe 8s ease-in-out infinite;
+}
+
+.dark .sv-hero-beam {
+  background-image:
+    conic-gradient(
+      from 180deg at 50% 0%,
+      transparent 134deg,
+      rgba(250, 204, 21, 0.17) 166deg,
+      rgba(254, 249, 195, 0.28) 180deg,
+      rgba(56, 189, 248, 0.16) 196deg,
+      transparent 226deg
+    );
+}
+
+.sv-hero-beam-secondary {
+  background-image:
+    conic-gradient(
+      from 0deg at 50% 100%,
+      transparent 315deg,
+      rgba(16, 185, 129, 0.11) 344deg,
+      rgba(56, 189, 248, 0.13) 16deg,
+      transparent 45deg
+    );
+  will-change: opacity, transform;
+  animation: sv-hero-breathe-alt 11s ease-in-out infinite;
+}
+
+.dark .sv-hero-beam-secondary {
+  background-image:
+    conic-gradient(
+      from 0deg at 50% 100%,
+      transparent 315deg,
+      rgba(16, 185, 129, 0.14) 344deg,
+      rgba(56, 189, 248, 0.16) 16deg,
+      transparent 45deg
+    );
+}
+
+.sv-hero-cursor-glow {
+  background-image: radial-gradient(
+    480px circle at var(--mx, 50%) var(--my, 40%),
+    rgba(250, 204, 21, 0.24),
+    rgba(16, 185, 129, 0.09) 42%,
+    transparent 74%
+  );
+}
+
+.dark .sv-hero-cursor-glow {
+  background-image: radial-gradient(
+    520px circle at var(--mx, 50%) var(--my, 40%),
+    rgba(250, 204, 21, 0.22),
+    rgba(56, 189, 248, 0.11) 44%,
+    transparent 75%
+  );
+}
+
+@keyframes sv-aura-drift {
+  0%, 100% {
+    transform: translate3d(-1.5%, 0, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(2.5%, -2%, 0) scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes sv-aura-drift-reverse {
+  0%, 100% {
+    transform: translate3d(2%, 1.5%, 0) scale(1.04);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translate3d(-2.5%, -2%, 0) scale(0.98);
+    opacity: 0.98;
+  }
+}
+
+@keyframes sv-ray-sway {
+  0%, 100% {
+    transform: translate3d(-2%, 0, 0) skewX(-2deg);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(2.5%, -1%, 0) skewX(2deg);
+    opacity: 0.92;
+  }
+}
+
+@keyframes sv-hero-breathe {
+  0%, 100% {
+    opacity: 0.66;
+    transform: scaleX(0.97);
+  }
+  50% {
+    opacity: 1;
+    transform: scaleX(1.05);
+  }
+}
+
+@keyframes sv-hero-breathe-alt {
+  0%, 100% {
+    opacity: 0.92;
+    transform: scaleX(1.04);
+  }
+  50% {
+    opacity: 0.5;
+    transform: scaleX(0.95);
+  }
+}
+
+@keyframes sv-float-a {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  33% {
+    transform: translate3d(10px, -16px, 0) rotate(5deg);
+  }
+  66% {
+    transform: translate3d(-8px, -7px, 0) rotate(-4deg);
+  }
+}
+
+@keyframes sv-float-b {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  40% {
+    transform: translate3d(-12px, -18px, 0) rotate(-6deg);
+  }
+  75% {
+    transform: translate3d(8px, -9px, 0) rotate(4deg);
+  }
+}
+
+@keyframes sv-float-c {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.62;
+  }
+  50% {
+    transform: translate3d(14px, -22px, 0) scale(1.08);
+    opacity: 0.96;
+  }
+}
+
+@keyframes sv-mote-rise {
+  0% {
+    transform: translate3d(0, 22px, 0) scale(0.75);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.85;
+  }
+  80% {
+    opacity: 0.6;
+  }
+  100% {
+    transform: translate3d(12px, -68px, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+@keyframes sv-orbit-cw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sv-orbit-ccw {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.sv-float-a {
+  will-change: transform;
+  animation: sv-float-a 11s ease-in-out infinite;
+}
+
+.sv-float-b {
+  will-change: transform;
+  animation: sv-float-b 14s ease-in-out infinite;
+}
+
+.sv-float-c {
+  will-change: transform, opacity;
+  animation: sv-float-c 16s ease-in-out infinite;
+}
+
+.sv-mote-rise {
+  will-change: transform, opacity;
+  animation: sv-mote-rise 12s ease-in-out infinite;
+}
+
+.sv-orbit-cw {
+  will-change: transform;
+  animation: sv-orbit-cw 46s linear infinite;
+}
+
+.sv-orbit-ccw {
+  will-change: transform;
+  animation: sv-orbit-ccw 34s linear infinite;
+}
+
+.sv-cta-beam {
+  will-change: transform;
+  animation: sv-orbit-cw 4.8s linear infinite;
+}
+
 [data-protected-question="true"],
 .sv-protected-question {
   -webkit-user-select: none;

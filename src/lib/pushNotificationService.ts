@@ -221,26 +221,49 @@ async function upsertSubscriptionToFirestore(params: {
   }
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error(`${label} timed out`));
+    }, ms);
+    promise.then(
+      (val) => {
+        window.clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 /**
- * Registers this phone/browser for background Web Push alerts.
- * Works whether the visitor is signed in OR completely logged out!
+ * Registers this phone/browser for notifications and background Web Push alerts.
+ * Works whether the visitor is signed in OR logged out, and never hangs on SW registration.
  */
 export async function subscribeDeviceToWebPush(params?: {
   userId?: string | null;
   userEmail?: string | null;
-}): Promise<{ ok: boolean; reason?: string }> {
-  if (!isWebPushSupported()) {
+}): Promise<{ ok: boolean; reason?: string; pushSynced?: boolean }> {
+  if (typeof window === 'undefined' || typeof Notification === 'undefined') {
     return {
       ok: false,
       reason: isIosSafariWithoutPwa()
         ? 'On iPhone/iPad, tap Share → Add to Home Screen first to enable lock-screen alerts.'
-        : 'Push notifications are not supported in this browser.',
+        : 'Notifications are not supported in this browser.',
     };
   }
 
+  // Trigger native browser permission prompt immediately while inside the user click gesture
   let permission: NotificationPermission = Notification.permission;
   if (permission === 'default') {
-    permission = await Notification.requestPermission();
+    try {
+      permission = await Notification.requestPermission();
+    } catch {
+      permission = Notification.permission;
+    }
   }
 
   if (permission !== 'granted') {
@@ -256,67 +279,93 @@ export async function subscribeDeviceToWebPush(params?: {
 
   savePermissionChoice('notifications', 'allowed', params?.userId);
 
-  const { publicKey } = await fetchVapidPublicKey();
-  const appServerKey = urlBase64ToUint8Array(publicKey);
-
-  const registration =
-    (await navigator.serviceWorker.getRegistration('/')) ||
-    (await navigator.serviceWorker.register('/sw.js', { scope: '/' }));
-  await navigator.serviceWorker.ready;
-
-  let subscription = await registration.pushManager.getSubscription();
-  if (subscription) {
-    // Re-subscribe if server VAPID key changed
-    try {
-      const existingKey = subscription.options?.applicationServerKey;
-      if (existingKey) {
-        const existingBytes = new Uint8Array(existingKey);
-        const mismatch =
-          existingBytes.length !== appServerKey.length ||
-          existingBytes.some((b, idx) => b !== appServerKey[idx]);
-        if (mismatch) {
-          await subscription.unsubscribe();
-          subscription = null;
-        }
-      }
-    } catch {
-      // keep existing
-    }
+  // If browser supports Service Worker + PushManager, attempt background push sync with strict timeouts
+  if (!isWebPushSupported()) {
+    return { ok: true, pushSynced: false };
   }
-
-  if (!subscription) {
-    subscription = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: appServerKey as unknown as BufferSource,
-    });
-  }
-
-  const json = subscription.toJSON();
-  const endpoint = json.endpoint || subscription.endpoint;
-  const p256dh = json.keys?.p256dh || '';
-  const authKey = json.keys?.auth || '';
-  if (!endpoint || !p256dh || !authKey) {
-    return { ok: false, reason: 'Could not read push keys from browser.' };
-  }
-
-  const subId = await computeSubDocId(endpoint);
-  await upsertSubscriptionToFirestore({
-    subId,
-    endpoint,
-    p256dh,
-    authKey,
-    userId: params?.userId,
-    userEmail: params?.userEmail,
-    isActive: true,
-  });
 
   try {
-    window.localStorage.setItem(LOCAL_SUB_ID_KEY, subId);
+    const { publicKey } = await withTimeout(fetchVapidPublicKey(), 3500, 'VAPID key');
+    const appServerKey = urlBase64ToUint8Array(publicKey);
+
+    const registration = await withTimeout(
+      (async () => {
+        const existing = await navigator.serviceWorker.getRegistration('/');
+        if (existing?.active) return existing;
+        const reg = existing || (await navigator.serviceWorker.register('/sw.js', { scope: '/' }));
+        await navigator.serviceWorker.ready;
+        return reg;
+      })(),
+      4000,
+      'Service worker'
+    );
+
+    let subscription = await withTimeout(
+      registration.pushManager.getSubscription(),
+      2500,
+      'Push lookup'
+    );
+    if (subscription) {
+      // Re-subscribe if server VAPID key changed
+      try {
+        const existingKey = subscription.options?.applicationServerKey;
+        if (existingKey) {
+          const existingBytes = new Uint8Array(existingKey);
+          const mismatch =
+            existingBytes.length !== appServerKey.length ||
+            existingBytes.some((b, idx) => b !== appServerKey[idx]);
+          if (mismatch) {
+            await subscription.unsubscribe();
+            subscription = null;
+          }
+        }
+      } catch {
+        // keep existing
+      }
+    }
+
+    if (!subscription) {
+      subscription = await withTimeout(
+        registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: appServerKey as unknown as BufferSource,
+        }),
+        4000,
+        'Push subscribe'
+      );
+    }
+
+    const json = subscription.toJSON();
+    const endpoint = json.endpoint || subscription.endpoint;
+    const p256dh = json.keys?.p256dh || '';
+    const authKey = json.keys?.auth || '';
+    if (endpoint && p256dh && authKey) {
+      const subId = await computeSubDocId(endpoint);
+      await withTimeout(
+        upsertSubscriptionToFirestore({
+          subId,
+          endpoint,
+          p256dh,
+          authKey,
+          userId: params?.userId,
+          userEmail: params?.userEmail,
+          isActive: true,
+        }),
+        4000,
+        'Push Firestore sync'
+      );
+      try {
+        window.localStorage.setItem(LOCAL_SUB_ID_KEY, subId);
+      } catch {
+        // ignore storage errors
+      }
+      return { ok: true, pushSynced: true };
+    }
   } catch {
-    // ignore storage errors
+    // Browser notifications are already granted and active even if SW background push isn't available in this environment
   }
 
-  return { ok: true };
+  return { ok: true, pushSynced: false };
 }
 
 /**

@@ -6,6 +6,7 @@ import {
   ClipboardCopy,
   HelpCircle,
   Lock,
+  MapPin,
   Maximize2,
   Mic,
   RefreshCw,
@@ -13,11 +14,21 @@ import {
   X,
 } from 'lucide-react';
 import {
+  markLocationAskedThisSession,
+  recordUserExactLocation,
+  recordUserLocationStatusOnly,
+  requestBrowserHighAccuracyPosition,
+  reverseGeocodeCoordinates,
+} from '../lib/locationService';
+import {
   PERMISSION_POLICIES,
   getAllSavedPermissionChoices,
   queryAllPermissionStates,
+  requestFullscreenActivation,
   requestMicrophonePermission,
+  requestNotificationPermission,
   savePermissionChoice,
+  verifyClipboardPermission,
   type DevicePermissionKey,
   type PermissionRuntimeState,
   type SavedPermissionChoice,
@@ -26,11 +37,14 @@ import {
   subscribeDeviceToWebPush,
   unsubscribeDeviceFromWebPush,
 } from '../lib/pushNotificationService';
+import type { UserProfile } from '../types/platform';
 
 interface PermissionsPreferencesModalProps {
   open: boolean;
   voiceInputEnabled: boolean;
   userId?: string | null;
+  userEmail?: string | null;
+  profile?: UserProfile | null;
   onClose: () => void;
 }
 
@@ -39,7 +53,7 @@ const STATUS_META: Record<
   { label: string; badgeCls: string }
 > = {
   granted: {
-    label: 'Allowed',
+    label: 'Active',
     badgeCls: 'text-emerald-700 dark:text-emerald-400',
   },
   prompt: {
@@ -51,7 +65,7 @@ const STATUS_META: Record<
     badgeCls: 'text-rose-600 dark:text-rose-400',
   },
   on_demand: {
-    label: 'On-Demand',
+    label: 'Ready',
     badgeCls: 'text-slate-600 dark:text-slate-400',
   },
   unsupported: {
@@ -62,6 +76,8 @@ const STATUS_META: Record<
 
 function PermissionIcon({ permKey }: { permKey: DevicePermissionKey }) {
   switch (permKey) {
+    case 'location':
+      return <MapPin className="w-4 h-4 text-sky-600 dark:text-sky-400" />;
     case 'microphone':
       return <Mic className="w-4 h-4 text-[#0F172A] dark:text-[#FACC15]" />;
     case 'notifications':
@@ -77,11 +93,14 @@ export function PermissionsPreferencesModal({
   open,
   voiceInputEnabled,
   userId,
+  userEmail,
+  profile,
   onClose,
 }: PermissionsPreferencesModalProps) {
   const [states, setStates] = useState<Record<DevicePermissionKey, PermissionRuntimeState>>({
-    microphone: 'prompt',
+    location: 'prompt',
     notifications: 'prompt',
+    microphone: 'prompt',
     fullscreen: 'on_demand',
     clipboard: 'on_demand',
   });
@@ -89,7 +108,9 @@ export function PermissionsPreferencesModal({
     Record<DevicePermissionKey, SavedPermissionChoice>
   >(() => getAllSavedPermissionChoices(userId));
   const [busyKey, setBusyKey] = useState<DevicePermissionKey | null>(null);
-  const [helperMsg, setHelperMsg] = useState<string | null>(null);
+  const [helperMsg, setHelperMsg] = useState<{ text: string; tone: 'success' | 'warn' } | null>(
+    null
+  );
 
   const refreshStates = useCallback(async () => {
     const next = await queryAllPermissionStates();
@@ -109,36 +130,114 @@ export function PermissionsPreferencesModal({
     setBusyKey(key);
     setHelperMsg(null);
     try {
-      if (key === 'microphone') {
+      if (key === 'location') {
+        try {
+          const pos = await requestBrowserHighAccuracyPosition();
+          savePermissionChoice('location', 'allowed', userId);
+          setStates((prev) => ({ ...prev, location: 'granted' }));
+          setSavedChoices(getAllSavedPermissionChoices(userId));
+          if (userId) {
+            markLocationAskedThisSession(userId);
+            void (async () => {
+              const geo = await reverseGeocodeCoordinates(pos.lat, pos.lng, pos.geoHint);
+              await recordUserExactLocation({
+                uid: userId,
+                email: userEmail || '',
+                profile: profile || null,
+                lat: pos.lat,
+                lng: pos.lng,
+                accuracyMeters: pos.accuracyMeters,
+                geo,
+                source: pos.source,
+              });
+            })();
+          }
+          setHelperMsg({
+            text: 'Location activated and verified.',
+            tone: 'success',
+          });
+        } catch (err) {
+          const code =
+            typeof err === 'object' && err !== null && 'code' in err
+              ? Number((err as { code?: number }).code)
+              : 0;
+          const nextStates = await queryAllPermissionStates();
+          setStates(nextStates);
+          if (code === 1 || nextStates.location === 'denied') {
+            savePermissionChoice('location', 'declined', userId);
+            setSavedChoices(getAllSavedPermissionChoices(userId));
+            setHelperMsg({
+              text: 'Location is blocked by your browser. Click the lock icon in your address bar, switch Location to Allow, then click Retry.',
+              tone: 'warn',
+            });
+          } else {
+            setHelperMsg({
+              text: 'Could not detect location right now. Check device GPS/network and retry.',
+              tone: 'warn',
+            });
+          }
+        }
+      } else if (key === 'notifications') {
+        // Trigger native browser permission prompt directly inside click gesture first
+        const notifRes = await requestNotificationPermission(userId, true);
+        setStates((prev) => ({ ...prev, notifications: notifRes }));
+        setSavedChoices(getAllSavedPermissionChoices(userId));
+        if (notifRes === 'granted') {
+          setHelperMsg({
+            text: 'Notifications activated! You will now receive study & exam alerts.',
+            tone: 'success',
+          });
+          // Sync background Web Push without blocking the UI
+          void subscribeDeviceToWebPush({ userId, userEmail });
+        } else if (notifRes === 'denied') {
+          setHelperMsg({
+            text: 'Notifications are blocked in browser settings. Click the lock icon in your address bar, allow Notifications, then tap Retry.',
+            tone: 'warn',
+          });
+        } else {
+          setHelperMsg({
+            text: 'Notification prompt was dismissed. Click Allow again when ready.',
+            tone: 'warn',
+          });
+        }
+      } else if (key === 'microphone') {
         const res = await requestMicrophonePermission(userId);
         setStates((prev) => ({ ...prev, microphone: res }));
         setSavedChoices(getAllSavedPermissionChoices(userId));
         if (res === 'granted') {
-          setHelperMsg('Microphone allowed and remembered for future visits.');
+          setHelperMsg({
+            text: 'Microphone activated and ready for voice input.',
+            tone: 'success',
+          });
         } else if (res === 'denied') {
-          setHelperMsg(
-            'Microphone is blocked by your browser. Click the site settings/lock icon in your address bar and switch Microphone to Allow.'
-          );
+          setHelperMsg({
+            text: 'Microphone is blocked by your browser. Click the lock icon in your address bar, switch Microphone to Allow, then click Retry.',
+            tone: 'warn',
+          });
+        } else {
+          setHelperMsg({
+            text: 'Microphone prompt was closed before granting access. Click Allow to try again.',
+            tone: 'warn',
+          });
         }
-      } else if (key === 'notifications') {
-        const pushRes = await subscribeDeviceToWebPush({ userId });
+      } else if (key === 'fullscreen') {
+        const res = await requestFullscreenActivation(userId);
         const nextStates = await queryAllPermissionStates();
         setStates(nextStates);
         setSavedChoices(getAllSavedPermissionChoices(userId));
-        if (pushRes.ok || nextStates.notifications === 'granted') {
-          savePermissionChoice('notifications', 'allowed', userId);
-          setSavedChoices(getAllSavedPermissionChoices(userId));
-          setHelperMsg('Notifications allowed and remembered for future visits.');
-        } else {
-          setHelperMsg(
-            pushRes.reason ||
-              'Notifications are blocked in browser settings. Click the lock icon in your address bar to re-enable them.'
-          );
-        }
-      } else {
-        savePermissionChoice(key, 'allowed', userId);
+        setHelperMsg({
+          text: res.message,
+          tone: res.ok ? 'success' : 'warn',
+        });
+      } else if (key === 'clipboard') {
+        const res = await verifyClipboardPermission(userId);
+        const nextStates = await queryAllPermissionStates();
+        setStates(nextStates);
         setSavedChoices(getAllSavedPermissionChoices(userId));
-        setHelperMsg('Preference saved as Yes.');
+        setHelperMsg({
+          text: res.message,
+          tone: res.ok ? 'success' : 'warn',
+        });
       }
     } finally {
       setBusyKey(null);
@@ -150,8 +249,21 @@ export function PermissionsPreferencesModal({
     setSavedChoices(getAllSavedPermissionChoices(userId));
     if (key === 'notifications') {
       void unsubscribeDeviceFromWebPush(userId);
+    } else if (key === 'location' && userId) {
+      markLocationAskedThisSession(userId);
+      void recordUserLocationStatusOnly({
+        uid: userId,
+        email: userEmail || '',
+        profile: profile || null,
+        status: 'dismissed',
+      });
+    } else if (key === 'fullscreen' && typeof document !== 'undefined' && document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
     }
-    setHelperMsg('Preference saved as No — ScoreVault will not ask for this permission again.');
+    setHelperMsg({
+      text: 'Preference saved as Off — SCORE VAULT will not ask for this permission automatically.',
+      tone: 'success',
+    });
   };
 
   return (
@@ -159,7 +271,7 @@ export function PermissionsPreferencesModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
-      aria-label="Device Permissions Center"
+      aria-label="Browser Permissions"
     >
       <div className="w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden my-auto">
         {/* Header */}
@@ -169,9 +281,9 @@ export function PermissionsPreferencesModal({
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold">Device Permissions Center</h2>
+              <h2 className="text-base font-bold">Browser Permissions</h2>
               <p className="text-xs text-slate-300 mt-0.5">
-                Choose Yes or No for each permission separately
+                Activate or turn off each device permission directly
               </p>
             </div>
           </div>
@@ -187,23 +299,28 @@ export function PermissionsPreferencesModal({
 
         {/* Body */}
         <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto">
-          {/* Separate Permission Policy Banner */}
           <div className="rounded-xl border border-amber-200 dark:border-amber-800/50 bg-[#FEFCE8] dark:bg-amber-950/30 p-4 flex items-start gap-3 text-xs text-slate-700 dark:text-slate-300">
             <CheckCircle2 className="w-4 h-4 text-[#CA8A04] dark:text-[#FACC15] shrink-0 mt-0.5" />
             <div className="space-y-1">
               <p className="font-bold text-[#0F172A] dark:text-white">
-                Individual Yes / No Control
+                Direct Activation Control
               </p>
               <p className="leading-relaxed">
-                Each permission is asked and controlled separately. Pick <strong>Yes</strong> or{' '}
-                <strong>No</strong> below for each feature — you can change any preference anytime.
+                Click <strong>Allow</strong> on any item to trigger and verify the real browser
+                permission immediately, or <strong>Off</strong> to disable it.
               </p>
             </div>
           </div>
 
           {helperMsg && (
-            <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-3.5 text-xs text-emerald-950 dark:text-emerald-200 font-medium">
-              {helperMsg}
+            <div
+              className={`rounded-xl border p-3.5 text-xs font-medium ${
+                helperMsg.tone === 'success'
+                  ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-200'
+                  : 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-200'
+              }`}
+            >
+              {helperMsg.text}
             </div>
           )}
 
@@ -250,11 +367,11 @@ export function PermissionsPreferencesModal({
                             }`}
                           >
                             {disabledBySite
-                              ? 'Disabled by Site Admin'
+                              ? 'Disabled by Admin'
                               : isYesActive
-                              ? 'Yes (Allowed)'
+                              ? 'Active'
                               : isNoActive
-                              ? 'No (Off)'
+                              ? 'Off'
                               : meta.label}
                           </span>
                         </div>
@@ -265,7 +382,7 @@ export function PermissionsPreferencesModal({
                     </div>
 
                     <div className="shrink-0 flex items-center gap-1.5">
-                      {!disabledBySite && runtime !== 'denied' && runtime !== 'unsupported' && (
+                      {!disabledBySite && runtime !== 'unsupported' && (
                         <>
                           <button
                             type="button"
@@ -278,7 +395,13 @@ export function PermissionsPreferencesModal({
                             }`}
                           >
                             {isYesActive && <Check className="w-3 h-3 stroke-[3]" />}
-                            {busyKey === policy.key ? 'Asking...' : 'Yes'}
+                            {busyKey === policy.key
+                              ? 'Activating...'
+                              : runtime === 'denied'
+                              ? 'Retry'
+                              : isYesActive
+                              ? 'Active'
+                              : 'Allow'}
                           </button>
                           <button
                             type="button"
@@ -290,14 +413,16 @@ export function PermissionsPreferencesModal({
                                 : 'text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700'
                             }`}
                           >
-                            No
+                            Off
                           </button>
                         </>
                       )}
                       {runtime === 'denied' && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                        <span
+                          title="Unlock in address bar lock icon"
+                          className="inline-flex items-center text-rose-500 dark:text-rose-400"
+                        >
                           <Lock className="w-3.5 h-3.5" />
-                          Unlock in address bar
                         </span>
                       )}
                     </div>

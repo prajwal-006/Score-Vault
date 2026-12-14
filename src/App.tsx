@@ -245,9 +245,6 @@ const ProfilePage = lazyWithRetry(() =>
 const RazorpayCheckoutModal = lazyWithRetry(() =>
   import('./components/RazorpayCheckoutModal').then((m) => ({ default: m.RazorpayCheckoutModal }))
 );
-const ReferAndEarnPage = lazyWithRetry(() =>
-  import('./components/ReferAndEarnPage').then((m) => ({ default: m.ReferAndEarnPage }))
-);
 const ResultAnalysisDashboard = lazyWithRetry(() =>
   import('./components/ResultAnalysisDashboard').then((m) => ({
     default: m.ResultAnalysisDashboard,
@@ -1163,7 +1160,7 @@ export default function App() {
     [navigate]
   );
 
-  // Essential First-Page live subscriptions (always active: site settings, Exam Tree & Active Recall Games)
+  // Essential live subscriptions: site settings, Exam Tree & Hub Buttons
   useEffect(() => {
     const unsubSettings = subscribeToSiteSettings(setSiteSettings);
     const unsubUpscTree = subscribeToUpscTree(canSeeDraftCurriculum, (list) => {
@@ -1171,6 +1168,17 @@ export default function App() {
       setUpscLoaded(true);
     });
     const unsubHubButtons = subscribeToHubButtons(canSeeDraftCurriculum, setHubButtons);
+    return () => {
+      unsubSettings();
+      unsubUpscTree();
+      unsubHubButtons();
+    };
+  }, [canSeeDraftCurriculum]);
+
+  // Active Recall tree & games — attach only when viewing Active Recall or Admin
+  const needActiveRecall = explorerView === 'active_recall' || route.view === 'admin';
+  useEffect(() => {
+    if (!needActiveRecall) return;
     const unsubActiveRecallTree = subscribeToActiveRecallTree(
       canSeeDraftCurriculum,
       setActiveRecallNodes
@@ -1180,17 +1188,13 @@ export default function App() {
       setActiveRecallGames
     );
     return () => {
-      unsubSettings();
-      unsubUpscTree();
-      unsubHubButtons();
       unsubActiveRecallTree();
       unsubActiveRecall();
     };
-  }, [canSeeDraftCurriculum]);
+  }, [needActiveRecall, canSeeDraftCurriculum]);
 
-  // Scheduled calendar tests — only attach on Home, Planner, or Admin
-  const needScheduledTests =
-    route.view === 'home' || route.view === 'planner' || route.view === 'admin';
+  // Scheduled calendar tests — attach only on Planner or Admin
+  const needScheduledTests = route.view === 'planner' || route.view === 'admin';
   useEffect(() => {
     if (!needScheduledTests) return;
     return subscribeToScheduledTests(false, setScheduledTests);
@@ -1214,9 +1218,8 @@ export default function App() {
     );
   }, [isAdmin]);
 
-  // Pass plans & dynamic pricing plans — attach when signed in or viewing store/courses/checkout/admin
+  // Pass plans & dynamic pricing plans — attach when viewing store/courses/checkout/admin
   const needPassPlans =
-    Boolean(user) ||
     route.view === 'passes' ||
     route.view === 'purchased_courses' ||
     route.view === 'admin' ||
@@ -1240,7 +1243,11 @@ export default function App() {
     return subscribeToCoupons(canSeeInactiveCoupons, setCoupons);
   }, [needCoupons, canSeeInactiveCoupons]);
 
-  const needBanners = Boolean(user) || route.view === 'admin';
+  const isLandingPortal = route.view === 'home' && explorerView === 'portal';
+
+  const needBanners =
+    (Boolean(user) && !isLandingPortal && route.view !== 'runner' && route.view !== 'blitz') ||
+    route.view === 'admin';
   useEffect(() => {
     if (!needBanners) return;
     return subscribeToBroadcastBanners(canSeeInactiveBanners, setBroadcastBanners);
@@ -1271,7 +1278,7 @@ export default function App() {
     };
   }, [needLegacyCatalog, canSeeDraftCurriculum]);
 
-  // User-scoped subscriptions
+  // Core user-scoped subscriptions (profile & entitlements)
   useEffect(() => {
     if (!user) {
       setUserAttempts([]);
@@ -1291,14 +1298,56 @@ export default function App() {
     const unsubProfile = subscribeToUserProfile(user.uid, (p) => {
       if (p) setProfile(p);
     });
-    const unsubAttempts = subscribeToUserAttempts(user.uid, setUserAttempts);
     const unsubPasses = subscribeToUserPasses(user.uid, setUserPasses);
     const unsubActivePasses = subscribeToUserActivePasses(user.uid, setDirectActivePasses);
     const unsubUserSubs = subscribeToUserSubscriptions(user.uid, setUserSubscriptions);
-    const unsubUserPayments = subscribeToUserPayments(user.uid, setUserPayments);
     const unsubUnlocked = subscribeToUnlockedItems(user.uid, setUnlockedItems);
     const unsubPatronPerks = subscribeToPatronPerks(user.uid, setPatronPerks);
-    const unsubReferrals = subscribeToUserReferrals(user.uid, setReferralSummary);
+
+    return () => {
+      unsubProfile();
+      unsubPasses();
+      unsubActivePasses();
+      unsubUserSubs();
+      unsubUnlocked();
+      unsubPatronPerks();
+    };
+  }, [user]);
+
+  // User attempts — skip on Page 1 entry portal for instant 0ms mount
+  const needUserAttempts = Boolean(user) && !isLandingPortal;
+  useEffect(() => {
+    if (!user || !needUserAttempts) return;
+    return subscribeToUserAttempts(user.uid, setUserAttempts);
+  }, [user, needUserAttempts]);
+
+  // User payment history — attach only on profile/store/courses/admin
+  const needUserPayments =
+    Boolean(user) &&
+    (route.view === 'profile' ||
+      route.view === 'refer' ||
+      route.view === 'passes' ||
+      route.view === 'purchased_courses' ||
+      route.view === 'admin');
+  useEffect(() => {
+    if (!user || !needUserPayments) return;
+    return subscribeToUserPayments(user.uid, setUserPayments);
+  }, [user, needUserPayments]);
+
+  // User referral ledger — attach only on profile/refer/admin
+  const needUserReferrals =
+    Boolean(user) &&
+    (route.view === 'profile' || route.view === 'refer' || route.view === 'admin');
+  useEffect(() => {
+    if (!user || !needUserReferrals) return;
+    return subscribeToUserReferrals(user.uid, setReferralSummary);
+  }, [user, needUserReferrals]);
+
+  // Social / Find Friends listeners — attach only on Find Friends or Notifications
+  const needFriendSocial =
+    Boolean(user) && (route.view === 'rivals' || route.view === 'notifications');
+  useEffect(() => {
+    if (!user || !needFriendSocial) return;
     const unsubIncomingReq = subscribeToIncomingFriendRequests(
       user.uid,
       setIncomingFriendRequests
@@ -1308,22 +1357,12 @@ export default function App() {
       setOutgoingFriendRequests
     );
     const unsubFriendships = subscribeToMyFriendships(user.uid, setFriendships);
-
     return () => {
-      unsubProfile();
-      unsubAttempts();
-      unsubPasses();
-      unsubActivePasses();
-      unsubUserSubs();
-      unsubUserPayments();
-      unsubUnlocked();
-      unsubPatronPerks();
-      unsubReferrals();
       unsubIncomingReq();
       unsubOutgoingReq();
       unsubFriendships();
     };
-  }, [user]);
+  }, [user, needFriendSocial]);
 
   const unlockedItemIdSet = useMemo(
     () => new Set(unlockedItems.map((item) => item.itemId)),
@@ -2591,22 +2630,53 @@ export default function App() {
   return (
     <ErrorBoundary>
       <SEOHead {...seoMeta} />
-      <div className="relative min-h-screen bg-[#FFFDF7] dark:bg-[#0B1120] text-[#0F172A] dark:text-slate-100 flex flex-col transition-colors overflow-x-clip">
-        {/* Refined Site-Wide Ambient Lighting Backdrop (hidden in live test runner) */}
+      <div className="relative min-h-screen bg-[#FFFDF7] dark:bg-[#060B16] text-[#0F172A] dark:text-slate-100 flex flex-col transition-colors overflow-x-clip">
+        {/* Silky 60fps Dynamic Ambient Lighting & Floating Landing Backdrop (Pure Gradients, Zero Blur Lag) */}
         {route.view !== 'runner' && route.view !== 'blitz' && (
           <div
             aria-hidden="true"
             className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
           >
-            <div className="absolute -top-36 left-1/4 w-[36rem] h-[36rem] rounded-full bg-[#FACC15]/14 dark:bg-[#FACC15]/10 blur-[120px]" />
-            <div className="absolute top-1/3 -right-28 w-[30rem] h-[30rem] rounded-full bg-amber-300/12 dark:bg-indigo-500/12 blur-[120px]" />
-            <div className="absolute -bottom-32 -left-24 w-[28rem] h-[28rem] rounded-full bg-indigo-200/18 dark:bg-amber-400/8 blur-[110px]" />
+            <div className="absolute inset-0 sv-ambient-stage" />
+            <div className="absolute -inset-[6%] sv-ambient-drift" />
+            <div className="absolute -inset-[6%] sv-ambient-drift-2" />
+            {isLandingPortal && (
+              <>
+                <div className="absolute -inset-[10%] sv-ambient-rays" />
+
+                {/* Smooth GPU-Composited Floating Luminous Orbs & Architectural Outlines */}
+                <div className="sv-float-c absolute top-[12%] left-[6%] w-48 h-48 sm:w-64 sm:h-64 rounded-full bg-[radial-gradient(circle,rgba(250,204,21,0.22)_0%,rgba(250,204,21,0.05)_48%,transparent_72%)] dark:bg-[radial-gradient(circle,rgba(250,204,21,0.18)_0%,rgba(250,204,21,0.04)_48%,transparent_72%)]" />
+                <div className="sv-float-b absolute top-[18%] right-[5%] w-44 h-44 sm:w-60 sm:h-60 rounded-full bg-[radial-gradient(circle,rgba(56,189,248,0.18)_0%,rgba(56,189,248,0.04)_50%,transparent_72%)] dark:bg-[radial-gradient(circle,rgba(56,189,248,0.20)_0%,rgba(99,102,241,0.05)_50%,transparent_72%)]" />
+                <div className="sv-float-a absolute bottom-[10%] left-[10%] w-48 h-48 sm:w-64 sm:h-64 rounded-full bg-[radial-gradient(circle,rgba(16,185,129,0.17)_0%,rgba(16,185,129,0.04)_50%,transparent_72%)] dark:bg-[radial-gradient(circle,rgba(16,185,129,0.19)_0%,rgba(16,185,129,0.04)_50%,transparent_72%)]" />
+                <div className="sv-float-c absolute bottom-[12%] right-[9%] w-44 h-44 sm:w-56 sm:h-56 rounded-full bg-[radial-gradient(circle,rgba(250,204,21,0.16)_0%,rgba(245,158,11,0.04)_50%,transparent_72%)] dark:bg-[radial-gradient(circle,rgba(250,204,21,0.14)_0%,rgba(56,189,248,0.04)_50%,transparent_72%)]" />
+
+                {/* Floating Hairline Geometric Rings & Soft Rising Light Motes */}
+                <div className="sv-float-a hidden md:block absolute top-[22%] left-[9%] w-14 h-14 rounded-2xl rotate-12 border border-amber-400/35 dark:border-[#FACC15]/25 bg-gradient-to-br from-amber-200/20 to-transparent dark:from-[#FACC15]/10" />
+                <div className="sv-float-b hidden md:block absolute bottom-[22%] right-[10%] w-16 h-16 rounded-full border border-sky-400/30 dark:border-sky-400/25 bg-gradient-to-tr from-sky-200/18 to-transparent dark:from-sky-400/10" />
+                <span
+                  className="sv-mote-rise absolute bottom-[18%] left-[18%] w-2 h-2 rounded-full bg-[#FACC15]/80 shadow-[0_0_12px_3px_rgba(250,204,21,0.55)]"
+                  style={{ animationDelay: '0s', animationDuration: '12s' }}
+                />
+                <span
+                  className="sv-mote-rise absolute bottom-[26%] right-[18%] w-1.5 h-1.5 rounded-full bg-sky-400/80 shadow-[0_0_10px_2px_rgba(56,189,248,0.55)]"
+                  style={{ animationDelay: '3.2s', animationDuration: '14s' }}
+                />
+                <span
+                  className="sv-mote-rise absolute bottom-[14%] left-[44%] w-1.5 h-1.5 rounded-full bg-emerald-400/75 shadow-[0_0_10px_2px_rgba(16,185,129,0.5)]"
+                  style={{ animationDelay: '6.1s', animationDuration: '13s' }}
+                />
+                <span
+                  className="sv-mote-rise absolute bottom-[20%] right-[36%] w-2 h-2 rounded-full bg-amber-300/75 shadow-[0_0_12px_3px_rgba(251,191,36,0.5)]"
+                  style={{ animationDelay: '8.4s', animationDuration: '15s' }}
+                />
+              </>
+            )}
             <div
-              className="absolute inset-0 opacity-[0.22] dark:opacity-[0.1]"
+              className="absolute inset-0 opacity-[0.20] dark:opacity-[0.10]"
               style={{
                 backgroundImage:
-                  'radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.32) 1px, transparent 0)',
-                backgroundSize: '34px 34px',
+                  'radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.30) 1px, transparent 0)',
+                backgroundSize: '36px 36px',
               }}
             />
           </div>
@@ -3085,28 +3155,6 @@ export default function App() {
                 />
               )}
 
-              {route.view === 'refer' && (
-                <ReferAndEarnPage
-                  user={user}
-                  profile={profile}
-                  siteSettings={siteSettings}
-                  referralSummary={referralSummary}
-                  walletBalanceInr={walletBalanceInr}
-                  initialPendingCode={pendingReferralCode}
-                  onSignIn={() => void handleSignIn()}
-                  onOpenPasses={() => openCheckoutForPlan()}
-                  onNotify={showNotice}
-                  onClearPendingCode={() => {
-                    setPendingReferralCode('');
-                    try {
-                      sessionStorage.removeItem('scorevault_pending_ref');
-                    } catch {
-                      // Ignore
-                    }
-                  }}
-                />
-              )}
-
               {route.view === 'planner' && (
                 <StudyPlannerPage
                   user={user}
@@ -3194,7 +3242,7 @@ export default function App() {
                 />
               )}
 
-              {route.view === 'profile' && (
+              {(route.view === 'profile' || route.view === 'refer') && (
                 <ProfilePage
                   user={user}
                   profile={profile}
@@ -3203,6 +3251,17 @@ export default function App() {
                   userSubscriptions={userSubscriptions}
                   userPayments={userPayments}
                   walletBalanceInr={walletBalanceInr}
+                  referralSummary={referralSummary}
+                  initialPendingCode={pendingReferralCode}
+                  initialSection={route.view === 'refer' ? 'refer' : 'overview'}
+                  onClearPendingCode={() => {
+                    setPendingReferralCode('');
+                    try {
+                      sessionStorage.removeItem('scorevault_pending_ref');
+                    } catch {
+                      // Ignore
+                    }
+                  }}
                   patronPerks={patronPerks}
                   isAdmin={isAdmin}
                   adminAccess={adminAccess}
@@ -3381,6 +3440,8 @@ export default function App() {
               open={permissionsModalOpen}
               voiceInputEnabled={siteSettings.voiceInputEnabled !== false}
               userId={user?.uid}
+              userEmail={user?.email}
+              profile={profile}
               onClose={() => setPermissionsModalOpen(false)}
             />
           </Suspense>

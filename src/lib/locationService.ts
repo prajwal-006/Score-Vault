@@ -128,7 +128,7 @@ export async function reverseGeocodeCoordinates(
     if (!token) return fallback;
 
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 6000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 3500);
     let resp: Response;
     try {
       resp = await fetch('/api/location/reverse-geocode', {
@@ -221,7 +221,7 @@ async function requestGoogleBrowserGeolocation(): Promise<CapturedPosition | nul
   if (!apiKey) return null;
 
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 5000);
+  const timeoutId = window.setTimeout(() => controller.abort(), 3000);
   try {
     const resp = await fetch(
       `https://www.googleapis.com/geolocation/v1/geolocate?key=${encodeURIComponent(apiKey)}`,
@@ -264,7 +264,7 @@ async function requestServerNetworkGeolocation(): Promise<CapturedPosition | nul
   if (!token) return null;
 
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 6500);
+  const timeoutId = window.setTimeout(() => controller.abort(), 3500);
   try {
     const resp = await fetch('/api/location/geolocate', {
       method: 'POST',
@@ -315,8 +315,8 @@ export async function requestBrowserHighAccuracyPosition(): Promise<CapturedPosi
     try {
       const gps = await getCurrentPositionOnce({
         enableHighAccuracy: true,
-        timeout: 7000,
-        maximumAge: 0,
+        timeout: 3500,
+        maximumAge: 60000,
       });
       return { ...gps, source: 'gps' };
     } catch (err) {
@@ -331,7 +331,7 @@ export async function requestBrowserHighAccuracyPosition(): Promise<CapturedPosi
         try {
           const wifi = await getCurrentPositionOnce({
             enableHighAccuracy: false,
-            timeout: 9000,
+            timeout: 3500,
             maximumAge: 300000,
           });
           return { ...wifi, source: 'wifi' };

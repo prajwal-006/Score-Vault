@@ -5,6 +5,7 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  Gift,
   GraduationCap,
   HeartHandshake,
   HelpCircle,
@@ -93,12 +94,12 @@ export function EdTechSidebar({
   onToggleCollapse,
   onCloseMobile,
   onNavigate,
-  onSignIn,
   onOpenFuelVault,
   onOpenFaqDrawer,
 }: EdTechSidebarProps) {
   const calendarEnabled = siteSettings.calendarEnabled !== false;
   const passesEnabled = siteSettings.passesEnabled !== false;
+  const referralEnabled = siteSettings.referralEnabled !== false;
   const nowMs = Date.now();
   const liveDirectPassesCount = activeUserPasses.filter((p) => {
     if (p.status !== 'active' || !p.expiresAt) return false;
@@ -157,6 +158,16 @@ export function EdTechSidebar({
           onClick: () => go({ view: 'rivals' }),
         }
       );
+    }
+
+    if (referralEnabled) {
+      list.push({
+        id: 'refer',
+        label: 'Refer & Earn',
+        icon: Gift,
+        active: route.view === 'refer',
+        onClick: () => go({ view: 'refer' }),
+      });
     }
 
     if (calendarEnabled) {
@@ -218,20 +229,6 @@ export function EdTechSidebar({
 
   const accountItems: SidebarActionItem[] = !user
     ? [
-        ...(onSignIn
-          ? [
-              {
-                id: 'login',
-                label: 'Sign In',
-                icon: UserIcon,
-                active: false,
-                onClick: () => {
-                  onCloseMobile();
-                  onSignIn();
-                },
-              },
-            ]
-          : []),
         {
           id: 'settings',
           label: 'Settings',

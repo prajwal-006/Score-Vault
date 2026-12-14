@@ -10,7 +10,6 @@ import {
   Flame,
   Lock,
   Search,
-  Sparkles,
   Target,
   Trophy,
   UserCheck,
@@ -159,13 +158,19 @@ export function RivalsFriendsPage({
     };
   }, [user, profile]);
 
-  // Perform rival search
+  // Perform exact full-username search ONLY (no empty-query directory or friend recommendations)
   const runSearch = useCallback(
     async (term: string) => {
       if (!user) return;
+      const trimmed = term.trim().replace(/^@+/, '');
+      if (!trimmed) {
+        setRivals([]);
+        setSearching(false);
+        return;
+      }
       setSearching(true);
       try {
-        const list = await searchPublicRivals(term);
+        const list = await searchPublicRivals(trimmed);
         setRivals(list.filter((r) => r.uid !== user.uid));
       } finally {
         setSearching(false);
@@ -176,6 +181,11 @@ export function RivalsFriendsPage({
 
   useEffect(() => {
     if (!user) return;
+    if (!searchText.trim().replace(/^@+/, '')) {
+      setRivals([]);
+      setSearching(false);
+      return;
+    }
     const handle = window.setTimeout(() => {
       void runSearch(searchText);
     }, 220);
@@ -435,7 +445,7 @@ export function RivalsFriendsPage({
               Connect with fellow aspirants
             </h1>
             <p className="mt-1 text-sm text-[#646A73] dark:text-[#A5A198]">
-              Search by @username or target exam and build your study circle.
+              Enter your friend’s exact full @username to connect.
             </p>
           </div>
 
@@ -539,34 +549,38 @@ export function RivalsFriendsPage({
       {/* =================================================================== */}
       {activeTab === 'search' ? (
         <div className="space-y-6">
-          {/* Rounded Pill Search Input */}
+          {/* Exact Full @Username Search Input */}
           <div className="relative">
             <Search className="w-4 h-4 text-[#646A73] absolute left-5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Search by @username, name, or target exam…"
+              placeholder="Enter exact full @username…"
+              autoComplete="off"
+              spellCheck={false}
               className="w-full rounded-full bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] shadow-[0_8px_30px_rgb(0,0,0,0.04)] pl-12 pr-5 py-3.5 text-sm text-[#2A2D34] dark:text-[#E8E6E1] placeholder:text-[#8E949D] focus:outline-none focus:ring-2 focus:ring-[#4A7C59]/35 focus:border-[#4A7C59]"
             />
           </div>
 
           {searching ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {[1, 2, 3, 4].map((n) => (
-                <div
-                  key={n}
-                  className="h-52 rounded-2xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] animate-pulse"
-                />
-              ))}
+            <div className="h-44 rounded-2xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] animate-pulse max-w-xl" />
+          ) : !searchText.trim().replace(/^@+/, '') ? (
+            <div className="rounded-3xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] p-10 text-center">
+              <p className="text-sm font-medium text-[#2A2D34] dark:text-[#E8E6E1]">
+                Enter a friend’s full @username above
+              </p>
+              <p className="mt-1 text-xs text-[#646A73] dark:text-[#A5A198]">
+                Profiles appear only when the exact complete username matches.
+              </p>
             </div>
           ) : rivals.length === 0 ? (
             <div className="rounded-3xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] p-10 text-center">
               <p className="text-sm font-medium text-[#2A2D34] dark:text-[#E8E6E1]">
-                No aspirants matched “{searchText}”.
+                No user found for “@{searchText.trim().replace(/^@+/, '')}”.
               </p>
               <p className="mt-1 text-xs text-[#646A73] dark:text-[#A5A198]">
-                Try searching an exact @username once your friends have claimed their handles.
+                Check the exact full username — partial usernames do not return results.
               </p>
             </div>
           ) : (
