@@ -1568,14 +1568,26 @@ export default function App() {
     }
   }, [isAdmin, upscLoaded, upscNodes, handleSeedUpscTree]);
 
+  const [authGlowGoogle, setAuthGlowGoogle] = useState(false);
+
   // Auth actions (opens streamlined Google + Email/Password modal)
-  const openAuthModal = useCallback((mode: 'login' | 'register' | 'complete_profile' = 'login') => {
-    setAuthModalMode(mode);
-    setAuthModalOpen(true);
-  }, []);
+  const openAuthModal = useCallback(
+    (mode: 'login' | 'register' | 'complete_profile' = 'login', glowGoogle = false) => {
+      setAuthModalMode(mode);
+      setAuthGlowGoogle(glowGoogle);
+      setAuthModalOpen(true);
+    },
+    []
+  );
 
   const handleSignIn = useCallback(async () => {
-    openAuthModal('login');
+    setAuthPromptReason(null);
+    openAuthModal('login', false);
+  }, [openAuthModal]);
+
+  const handleSwitchAccount = useCallback(() => {
+    setAuthPromptReason('Choose another Google or Email account to switch into');
+    openAuthModal('login', true);
   }, [openAuthModal]);
 
   const handleSignOut = useCallback(async () => {
@@ -2706,6 +2718,7 @@ export default function App() {
             walletBalanceInr={walletBalanceInr}
             onOpenMobileMenu={() => setMobileSidebarOpen(true)}
             onSignIn={() => void handleSignIn()}
+            onSwitchAccount={handleSwitchAccount}
             onSignOut={() => void handleSignOut()}
             canInstallApp={pwaInstall.canInstall}
             onInstallApp={() => {
@@ -3477,6 +3490,7 @@ export default function App() {
             <AuthModal
               open={authModalOpen}
               initialMode={authModalMode}
+              initialGlowGoogle={authGlowGoogle}
               siteTitle={siteSettings.siteTitle || 'Score Vault'}
               siteSettings={siteSettings}
               promptReason={authPromptReason}
@@ -3488,13 +3502,29 @@ export default function App() {
                 }
                 pendingTestActionRef.current = null;
                 setAuthPromptReason(null);
+                setAuthGlowGoogle(false);
                 setAuthModalOpen(false);
               }}
               onAuthComplete={(authedUser, updatedProfile, msg) => {
+                const isSwitchingUid = Boolean(user && user.uid !== authedUser.uid);
+                if (isSwitchingUid) {
+                  setUserAttempts([]);
+                  setUserPasses([]);
+                  setDirectActivePasses([]);
+                  setUserSubscriptions([]);
+                  setUserPayments([]);
+                  setUnlockedItems([]);
+                  setPatronPerks(null);
+                  setIncomingFriendRequests([]);
+                  setOutgoingFriendRequests([]);
+                  setFriendships([]);
+                  setReferralSummary({ referredFriends: [], claimedByMe: null, totalEarnedInr: 0 });
+                }
                 setUser(authedUser);
                 setProfile(updatedProfile);
                 setAuthModalOpen(false);
                 setAuthPromptReason(null);
+                setAuthGlowGoogle(false);
                 setProfilePromptDismissed(false);
                 if (msg) showNotice(msg);
 

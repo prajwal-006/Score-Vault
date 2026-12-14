@@ -478,6 +478,39 @@
   animation: sv-orbit-cw 4.8s linear infinite;
 }
 
+@keyframes sv-google-ready-pulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 2px rgba(250, 204, 21, 0.9),
+      0 0 20px 3px rgba(250, 204, 21, 0.55),
+      0 8px 24px -6px rgba(234, 179, 8, 0.55);
+  }
+  50% {
+    box-shadow:
+      0 0 0 4px rgba(254, 240, 138, 0.95),
+      0 0 34px 8px rgba(250, 204, 21, 0.8),
+      0 10px 28px -4px rgba(234, 179, 8, 0.7);
+  }
+}
+
+@keyframes sv-google-sheen-sweep {
+  0% {
+    transform: translate3d(-140%, 0, 0) skewX(-20deg);
+  }
+  55%, 100% {
+    transform: translate3d(280%, 0, 0) skewX(-20deg);
+  }
+}
+
+.sv-google-ready-glow {
+  animation: sv-google-ready-pulse 1.65s ease-in-out infinite;
+}
+
+.sv-google-ready-sheen {
+  will-change: transform;
+  animation: sv-google-sheen-sweep 2.1s ease-in-out infinite;
+}
+
 [data-protected-question="true"],
 .sv-protected-question {
   -webkit-user-select: none;

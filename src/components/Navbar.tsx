@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import { motion } from 'motion/react';
 import {
   ArrowLeft,
+  ArrowLeftRight,
   ChevronDown,
   Download,
   LogOut,
@@ -56,6 +57,7 @@ interface NavbarProps {
   walletBalanceInr: number;
   onOpenMobileMenu: () => void;
   onSignIn: () => void;
+  onSwitchAccount?: () => void;
   onSignOut: () => void;
   canInstallApp?: boolean;
   onInstallApp?: () => void;
@@ -82,6 +84,7 @@ export function Navbar({
   walletBalanceInr,
   onOpenMobileMenu,
   onSignIn,
+  onSwitchAccount,
   onSignOut,
   canInstallApp,
   onInstallApp,
@@ -450,8 +453,21 @@ export function Navbar({
                       })()}
                     </div>
 
-                    {/* Account Sign-Out Action (navigation links live in a single home in the Top Bar / Sidebar) */}
-                    <div className="pt-2.5">
+                    {/* Account Actions: Switch Account + Sign Out */}
+                    <div className="pt-2.5 space-y-1.5">
+                      {onSwitchAccount && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            onSwitchAccount();
+                          }}
+                          className="w-full h-9 inline-flex items-center justify-center gap-2 px-3 text-xs font-bold text-[#0F172A] dark:text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-lg transition-colors cursor-pointer"
+                        >
+                          <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                          <span>Switch account</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { signInWithPopup, type User } from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -60,6 +60,7 @@ export const QUALIFICATIONS = [
 interface AuthModalProps {
   open: boolean;
   initialMode?: 'login' | 'register' | 'complete_profile';
+  initialGlowGoogle?: boolean;
   siteTitle: string;
   siteSettings: SiteSettings;
   promptReason?: string | null;
@@ -96,6 +97,7 @@ const GoogleMark: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' })
 export const AuthModal: React.FC<AuthModalProps> = ({
   open,
   initialMode = 'login',
+  initialGlowGoogle = false,
   siteTitle,
   promptReason,
   onClose,
@@ -116,10 +118,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [pendingName, setPendingName] = useState('');
 
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [googleReadyGlow, setGoogleReadyGlow] = useState(initialGlowGoogle);
   const [error, setError] = useState<string | null>(null);
   const [infoBanner, setInfoBanner] = useState<string | null>(null);
   const [providerHint, setProviderHint] = useState<'email' | 'domain' | null>(null);
   const [copiedDomain, setCopiedDomain] = useState(false);
+
+  const googleAttemptIdRef = useRef(0);
+  const popupReturnCleanupRef = useRef<(() => void) | null>(null);
+
+  const clearPopupReturnWatchers = useCallback(() => {
+    if (popupReturnCleanupRef.current) {
+      popupReturnCleanupRef.current();
+      popupReturnCleanupRef.current = null;
+    }
+  }, []);
 
   const resolveEnteredLocationFields = () => {
     const cleanCountry = enteredCountry.trim() || 'India';
@@ -136,7 +150,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      clearPopupReturnWatchers();
+      setGoogleBusy(false);
+      setBusy(false);
+      return;
+    }
     setTab(initialMode === 'register' ? 'register' : 'login');
     setStep('entry');
     setError(null);
@@ -145,7 +164,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setCopiedDomain(false);
     setSignedInUser(null);
     setPendingName('');
-  }, [open, initialMode]);
+    setGoogleBusy(false);
+    setBusy(false);
+    setGoogleReadyGlow(initialGlowGoogle);
+  }, [open, initialMode, initialGlowGoogle, clearPopupReturnWatchers]);
+
+  useEffect(() => {
+    return () => {
+      clearPopupReturnWatchers();
+    };
+  }, [clearPopupReturnWatchers]);
 
   if (!open) return null;
 
@@ -187,15 +215,54 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     return raw;
   };
 
-  // METHOD 1: Instant 1-Click Google Sign-In
+  // METHOD 1: Instant 1-Click Google Sign-In with 0ms popup-close recovery & ready glow
   const handleGoogleAuth = async () => {
+    clearPopupReturnWatchers();
+    const attemptId = ++googleAttemptIdRef.current;
+    const openedAt = Date.now();
+
     setError(null);
     setInfoBanner(null);
     setProviderHint(null);
-    setBusy(true);
+    setGoogleReadyGlow(false);
+    setGoogleBusy(true);
+
+    // Detect the exact instant focus/pointer returns after closing the Google account chooser popup
+    const onReturnedFromPopup = () => {
+      if (attemptId !== googleAttemptIdRef.current) return;
+      if (Date.now() - openedAt < 280) return;
+      clearPopupReturnWatchers();
+      setGoogleBusy(false);
+      setGoogleReadyGlow(true);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        onReturnedFromPopup();
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', onReturnedFromPopup);
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      window.addEventListener('pointermove', onReturnedFromPopup, { passive: true });
+      window.addEventListener('pointerdown', onReturnedFromPopup, { passive: true });
+      popupReturnCleanupRef.current = () => {
+        window.removeEventListener('focus', onReturnedFromPopup);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        window.removeEventListener('pointermove', onReturnedFromPopup);
+        window.removeEventListener('pointerdown', onReturnedFromPopup);
+      };
+    }
+
     try {
       // Trigger signInWithPopup immediately inside the click gesture so browsers never block the popup
       const cred = await signInWithPopup(auth, googleProvider);
+      if (attemptId !== googleAttemptIdRef.current) return;
+      clearPopupReturnWatchers();
+      setGoogleBusy(true);
+      setGoogleReadyGlow(false);
+
       let profile: UserProfile;
       try {
         profile = await ensureUserProfile(cred.user);
@@ -269,8 +336,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         `Welcome, ${profile.displayName || cred.user.displayName || 'Aspirant'}!`
       );
     } catch (err: unknown) {
+      if (attemptId !== googleAttemptIdRef.current) return;
+      clearPopupReturnWatchers();
       const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/popup-blocked') {
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setGoogleBusy(false);
+        setGoogleReadyGlow(true);
+      } else if (code === 'auth/popup-blocked') {
+        setGoogleReadyGlow(true);
         setError(
           'Your browser blocked the Google sign-in window. Allow popups for this site and tap Continue with Google again.'
         );
@@ -278,16 +351,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setProviderHint('domain');
         setError(`Add "${currentHost}" to Authorized Domains in Firebase Authentication.`);
       } else if (code === 'auth/network-request-failed') {
+        setGoogleReadyGlow(true);
         setError('Network error during sign-in. Check your mobile data or Wi-Fi and try again.');
       } else if (code === 'auth/web-storage-unsupported') {
         setError('Enable browser cookies / storage (or exit private mode) to sign in.');
-      } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+      } else {
+        setGoogleReadyGlow(true);
         setError(
           formatCleanAuthError(err, 'Google Sign-In could not complete. Please try again.')
         );
       }
     } finally {
-      setBusy(false);
+      if (attemptId === googleAttemptIdRef.current) {
+        clearPopupReturnWatchers();
+        setGoogleBusy(false);
+      }
     }
   };
 
@@ -667,16 +745,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </button>
                 </div>
 
-                {/* 1-Click Google Button */}
+                {/* 1-Click Google Button (stops spinning immediately & glows ready when popup closes) */}
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={googleBusy || busy}
                   onClick={() => void handleGoogleAuth()}
-                  className="w-full min-h-[48px] flex items-center justify-between px-4 py-3 rounded-2xl border-2 border-[#0F172A] dark:border-[#FACC15] bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] font-extrabold text-sm transition-colors cursor-pointer disabled:opacity-60"
+                  className={`relative overflow-hidden w-full min-h-[48px] flex items-center justify-between px-4 py-3 rounded-2xl border-2 border-[#0F172A] dark:border-[#FACC15] bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] font-extrabold text-sm transition-all duration-150 cursor-pointer disabled:opacity-70 ${
+                    googleReadyGlow && !googleBusy
+                      ? 'sv-google-ready-glow ring-2 ring-amber-300/90 scale-[1.01]'
+                      : ''
+                  }`}
                 >
-                  <span className="flex items-center gap-3">
-                    <span className="w-7 h-7 rounded-lg bg-white flex items-center justify-center">
-                      {busy ? (
+                  {googleReadyGlow && !googleBusy && (
+                    <span
+                      aria-hidden="true"
+                      className="sv-google-ready-sheen pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/55 to-transparent"
+                    />
+                  )}
+                  <span className="relative z-10 flex items-center gap-3">
+                    <span className="w-7 h-7 rounded-lg bg-white flex items-center justify-center shadow-xs">
+                      {googleBusy ? (
                         <Loader2 className="w-4 h-4 animate-spin text-[#0F172A]" />
                       ) : (
                         <GoogleMark className="w-4 h-4" />
@@ -686,7 +774,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       {tab === 'register' ? 'Sign up with Google' : 'Continue with Google'}
                     </span>
                   </span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="relative z-10 w-4 h-4" />
                 </button>
 
                 <div className="relative flex items-center justify-center">
