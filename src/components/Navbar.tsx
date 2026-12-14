@@ -14,7 +14,6 @@ import {
   Ticket,
   Wallet,
   X,
-  Zap,
 } from 'lucide-react';
 import { getPatronAvatarRingClass, PatronTierBadge } from './PatronBadge';
 import { TAB_SPRING, TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
@@ -212,7 +211,7 @@ export function Navbar({
               <span className="w-8 h-8 rounded-xl bg-[#FACC15] text-[#0F172A] font-display font-extrabold text-sm inline-flex items-center justify-center shadow-xs shrink-0">
                 SV
               </span>
-              <span className="truncate max-w-[125px] sm:max-w-none">{siteSettings.siteTitle || 'Score Vault'}</span>
+              <span className="truncate max-w-[135px] sm:max-w-none">{siteSettings.siteTitle || 'SCORE VAULT'}</span>
             </button>
           </div>
 
@@ -261,19 +260,9 @@ export function Navbar({
             <div className="hidden lg:block" aria-hidden="true" />
           )}
 
-          {/* Zone 3: Symmetrical Utility Buttons + Always-Visible @username Account Menu */}
+          {/* Zone 3: Symmetrical Utility Buttons + Always-Visible Login / Account Menu */}
           <div className="flex items-center justify-end justify-self-end gap-2 shrink-0" ref={menuRef}>
-            {Boolean(user) && onOpenFuelVault && (
-              <button
-                type="button"
-                onClick={onOpenFuelVault}
-                title="Fuel the Vault — voluntary platform & server support"
-                className="hidden sm:inline-flex h-9 items-center gap-1.5 px-3 rounded-xl border border-[#4A7C59]/35 bg-[#4A7C59]/10 hover:bg-[#4A7C59]/20 text-[#2E553A] dark:text-emerald-300 text-xs font-extrabold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Zap className="w-3.5 h-3.5 text-[#4A7C59] dark:text-emerald-400 fill-current shrink-0" />
-                <span>Fuel the Vault</span>
-              </button>
-            )}
+            {void onOpenFuelVault}
             {Boolean(user) && (
               <NotificationBellMenu
                 userId={user?.uid}
@@ -319,15 +308,13 @@ export function Navbar({
                 <span className="hidden sm:inline">Install App</span>
               </button>
             )}
-            {authLoading ? (
-              <div className="h-10 lg:h-9 w-24 sm:w-28 rounded-xl bg-amber-50 dark:bg-slate-800 animate-pulse" />
-            ) : !user ? (
+            {!user ? (
               <button
                 type="button"
                 onClick={onSignIn}
-                className="h-10 lg:h-9 px-4 inline-flex items-center justify-center text-sm font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-10 lg:h-9 px-4 inline-flex items-center justify-center gap-1.5 text-sm font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Sign In
+                <span>{authLoading ? 'Sign In' : 'Login / Sign In'}</span>
               </button>
             ) : (
               <div className="relative">

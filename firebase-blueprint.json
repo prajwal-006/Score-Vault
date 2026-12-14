@@ -1115,6 +1115,25 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "windowStartMs", "attemptCount", "attemptTimestamps", "updatedAt"]
+    },
+    "SupportQueryTicket": {
+      "title": "SupportQueryTicket",
+      "description": "Direct query or issue report submitted via the bottom-corner Query button with generated Reference ID (#SV-xxxx) for Admin inbox triage.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referenceId": { "type": "string", "maxLength": 24, "pattern": "^#SV-[0-9]{4,8}$" },
+        "category": { "type": "string", "enum": ["course_payment", "test_technical", "general", "other"] },
+        "message": { "type": "string", "minLength": 5, "maxLength": 1500 },
+        "contactInfo": { "type": "string", "maxLength": 200 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["open", "in_review", "resolved"] },
+        "adminNote": { "type": "string", "maxLength": 1500 },
+        "resolvedBy": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "referenceId", "category", "message", "contactInfo", "userId", "status", "adminNote", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1293,6 +1312,10 @@
     "/webhook_events/{eventId}": {
       "schema": { "$ref": "#/entities/WebhookEvent" },
       "description": "Server-only Razorpay webhook deduplication records (denied to all client access)."
+    },
+    "/support_queries/{queryId}": {
+      "schema": { "$ref": "#/entities/SupportQueryTicket" },
+      "description": "Queries and issue reports submitted via the corner Query widget; create-only for visitors/learners, read and triaged strictly by authorized admins."
     }
   }
 }

@@ -4,7 +4,6 @@ import {
   Clock,
   HelpCircle,
   Mail,
-  Phone,
   Search,
 } from 'lucide-react';
 import type { PassPlan, SiteSettings } from '../types/platform';
@@ -48,7 +47,7 @@ export function FaqPage({ siteSettings, plans }: FaqPageProps) {
         categoryLabel: 'Exams & Tests',
         question: 'Which mock tests can I attempt for free before buying a pass?',
         answer:
-          'Every exam track includes Free Sample mock tests and the Daily Quiz so you can experience the real CBT interface, negative marking, and post-test analytics before enrolling in any pass.',
+          'SCORE VAULT provides 1 permanent full-length Free Sample Mock Test per exam category plus 1 Monthly Free All-India Live Mock Test with rank/percentile analysis and detailed solutions so you can evaluate the CBT interface before purchasing any course.',
       },
       {
         id: 'faq-negative-marking',
@@ -111,7 +110,7 @@ export function FaqPage({ siteSettings, plans }: FaqPageProps) {
         categoryLabel: 'Account & Privacy',
         question: 'Where can I view refund terms or contact support for a payment issue?',
         answer:
-          'For duplicate charges or technical activation issues, reach out to our support desk using the email or phone number listed below with your payment receipt ID from the Passes page.',
+          'For duplicate charges, refunds, or technical activation issues, use the bottom-corner Query button to generate a tracking Reference ID (#SV-...) or email scorevault47@gmail.com with your Payment ID.',
       },
     ];
 
@@ -142,9 +141,8 @@ export function FaqPage({ siteSettings, plans }: FaqPageProps) {
     });
   }, [faqList, category, searchQuery]);
 
-  const supportEmail = siteSettings.supportEmail || 'support@scorevault.in';
-  const supportPhone = siteSettings.supportPhone || '+91 98765 43210';
-  const supportHours = siteSettings.supportHours || 'Mon–Sat, 9:00 AM – 8:00 PM IST';
+  const supportEmail = siteSettings.supportEmail || 'scorevault47@gmail.com';
+  const supportHours = siteSettings.supportHours || 'Mon–Sat, 9:00 AM – 7:00 PM IST';
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-8">
@@ -265,11 +263,6 @@ export function FaqPage({ siteSettings, plans }: FaqPageProps) {
               <Mail className="w-3.5 h-3.5" />
               {supportEmail}
             </a>
-            <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1.5">
-              <Phone className="w-3.5 h-3.5" />
-              {supportPhone}
-            </span>
             <span aria-hidden="true">·</span>
             <span className="inline-flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5" />

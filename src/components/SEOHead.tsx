@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
 
 export const CANONICAL_ORIGIN = 'https://scorevault.web.app';
-export const DEFAULT_BRAND_NAME = 'ScoreVault';
+export const DEFAULT_BRAND_NAME = 'SCORE VAULT';
 export const DEFAULT_SEO_DESCRIPTION =
-  'Prepare for UPSC CSE, Banking, SSC, CAPF AC, State PSC & Railways on ScoreVault with authentic CBT & OMR mock tests, PYQs, instant analytics, and competitive exam passes.';
+  'SCORE VAULT — Indian competitive exam mock tests, previous year question papers (PYQs), and structured passes for SBI Clerk, IBPS Clerk, SBI PO, IBPS PO & UPSC.';
 
 export interface SEOHeadProps {
   title: string;
@@ -12,7 +12,7 @@ export interface SEOHeadProps {
   keywords?: string;
   ogType?: 'website' | 'article' | 'profile';
   noIndex?: boolean;
-  /** When true, uses `title` verbatim without appending `| ScoreVault`. */
+  /** When true, uses `title` verbatim without appending `| SCORE VAULT`. */
   rawTitle?: boolean;
   /** Optional Schema.org JSON-LD object injected for rich search snippets. */
   structuredData?: Record<string, unknown> | null;
@@ -64,9 +64,9 @@ function normalizePath(path?: string): string {
 }
 
 /**
- * Lightweight dynamic SEO & OpenGraph head manager for ScoreVault.
- * Formats titles as "{Page Title} | ScoreVault" and syncs canonical URLs,
- * meta descriptions, OpenGraph/Twitter share cards, and Schema.org JSON-LD.
+ * Dynamic SEO & OpenGraph head manager for SCORE VAULT.
+ * Syncs page titles, meta descriptions, canonical URLs, OpenGraph/Twitter share cards,
+ * and Schema.org JSON-LD per exam, PYQ section, and test deep link.
  */
 export function SEOHead({
   title,
@@ -85,7 +85,11 @@ export function SEOHead({
       : `${cleanTitle} | ${DEFAULT_BRAND_NAME}`;
   const cleanDescription = (description || DEFAULT_SEO_DESCRIPTION).trim().slice(0, 165);
   const safePath = normalizePath(canonicalPath);
-  const canonicalUrl = `${CANONICAL_ORIGIN}${safePath === '/' ? '' : safePath}`;
+  const runtimeOrigin =
+    typeof window !== 'undefined' && window.location.origin && !window.location.origin.startsWith('null')
+      ? window.location.origin
+      : CANONICAL_ORIGIN;
+  const canonicalUrl = `${runtimeOrigin}${safePath === '/' ? '' : safePath}`;
   const jsonLdKey = structuredData ? JSON.stringify(structuredData) : '';
 
   useEffect(() => {

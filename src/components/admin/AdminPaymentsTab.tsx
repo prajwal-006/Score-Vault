@@ -4,6 +4,7 @@ import {
   Gift,
   IndianRupee,
   Loader2,
+  Mail,
   Pause,
   Play,
   Repeat,
@@ -25,6 +26,11 @@ import {
   adminRefundPayment,
   adminResumeSubscription,
 } from '../../lib/billingService';
+import {
+  buildPaymentReceiptEmail,
+  type SendGmailMessageInput,
+} from '../../lib/gmailService';
+import { GmailConfirmModal } from '../GmailConfirmModal';
 import type {
   ScoreVaultPaymentRecord,
   UserProfile,
@@ -97,6 +103,9 @@ export const AdminPaymentsTab: React.FC<AdminPaymentsTabProps> = ({
   const [grantPlanTitle, setGrantPlanTitle] = useState('Admin Complimentary Pro Access');
   const [grantReason, setGrantReason] = useState('');
   const [grantBusy, setGrantBusy] = useState(false);
+
+  // Gmail Receipt Confirmation Modal State
+  const [gmailDraft, setGmailDraft] = useState<SendGmailMessageInput | null>(null);
 
   const notify = (text: string, tone: 'success' | 'error' = 'success') => {
     setStatusFeedback({ tone, text });
@@ -704,23 +713,52 @@ export const AdminPaymentsTab: React.FC<AdminPaymentsTabProps> = ({
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap">
-                          {canRefund ? (
+                          <div className="inline-flex items-center justify-end gap-1.5">
                             <button
                               type="button"
                               disabled={isBusy}
                               onClick={() => {
-                                setRefundTarget(pay);
-                                setRefundAmountINR(String(pay.amountINR));
-                                setRefundReason('');
+                                const statusLabel =
+                                  pay.status === 'refunded'
+                                    ? 'Refunded'
+                                    : pay.status === 'partially_refunded'
+                                    ? 'Partially Refunded'
+                                    : pay.provider === 'admin_grant'
+                                    ? 'Manual Grant'
+                                    : 'Paid / Captured';
+                                setGmailDraft(
+                                  buildPaymentReceiptEmail({
+                                    recipientName: pay.username || pay.userEmail || 'Student',
+                                    recipientEmail: pay.userEmail || '',
+                                    itemTitle: pay.title || 'SCORE VAULT Course Pass',
+                                    amountINR: pay.amountINR,
+                                    paymentId: pay.razorpayPaymentId || pay.paymentId,
+                                    statusLabel,
+                                    dateLabel: formatDateTime(toMillis(pay.createdAt)),
+                                  })
+                                );
                               }}
-                              className="h-7 px-2.5 rounded-lg border border-rose-200 dark:border-rose-500/30 text-[11px] font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/10 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                             >
-                              <RotateCcw className="w-3 h-3" />
-                              <span>Refund</span>
+                              <Mail className="w-3 h-3" />
+                              <span>Email Receipt</span>
                             </button>
-                          ) : (
-                            <span className="text-[11px] text-slate-400">—</span>
-                          )}
+                            {canRefund && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  setRefundTarget(pay);
+                                  setRefundAmountINR(String(pay.amountINR));
+                                  setRefundReason('');
+                                }}
+                                className="h-7 px-2.5 rounded-lg border border-rose-200 dark:border-rose-500/30 text-[11px] font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/10 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Refund</span>
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1039,6 +1077,14 @@ export const AdminPaymentsTab: React.FC<AdminPaymentsTabProps> = ({
           </form>
         </div>
       )}
+
+      <GmailConfirmModal
+        isOpen={Boolean(gmailDraft)}
+        draft={gmailDraft}
+        heading="Send Payment Confirmation via Gmail"
+        onClose={() => setGmailDraft(null)}
+        onSent={({ to }) => notify(`Payment receipt emailed to ${to} via Gmail.`)}
+      />
     </div>
   );
 };

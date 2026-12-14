@@ -1,0 +1,716 @@
+import type { SEOHeadProps } from '../components/SEOHead';
+import type { ExplorerScreenView } from '../components/UpscExplorerFlow';
+import { SCORE_VAULT_BUSINESS } from '../data/scoreVaultCatalog';
+import type { AppRoute, UpscTreeNode } from '../types/platform';
+
+export interface DeepLinkResolution {
+  explorerView: ExplorerScreenView;
+  pathIds: string[];
+  categoryId: string | null;
+  highlightedTestId: string | null;
+}
+
+/**
+ * Converts an exam, section, or test heading into a clean, lowercase,
+ * search-engine-friendly URL slug (e.g. "SBI Clerk" -> "sbi-clerk").
+ */
+export function slugifySeo(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .replace(/-{2,}/g, '-');
+}
+
+/**
+ * Produces a concise canonical segment slug for a category node so
+ * Previous Year Papers always resolve cleanly to `/pyq`, Full Length to
+ * `/full-length`, and Sectional Tests to `/sectional-test`.
+ */
+export function getCategorySeoSlug(node: UpscTreeNode): string {
+  const titleLower = node.title.toLowerCase();
+  if (
+    node.categoryType === 'pyp' ||
+    /\b(pyq|pyp|previous\s*year)\b/i.test(titleLower)
+  ) {
+    return 'pyq';
+  }
+  if (
+    node.categoryType === 'full' ||
+    /\b(full\s*length|full\s*mock|full\s*test)\b/i.test(titleLower)
+  ) {
+    return 'full-length';
+  }
+  if (
+    node.categoryType === 'sectional' ||
+    /\b(sectional|subject\s*wise|topic\s*wise)\b/i.test(titleLower)
+  ) {
+    return 'sectional-test';
+  }
+  return slugifySeo(node.title) || node.id;
+}
+
+export function getNodeSeoSlug(node: UpscTreeNode): string {
+  if (node.nodeType === 'category') {
+    return getCategorySeoSlug(node);
+  }
+  return slugifySeo(node.title) || node.id;
+}
+
+/**
+ * Builds the canonical, shareable, Google-indexable browser URL path for the
+ * current explorer screen, exam/sub-exam hierarchy, and active section (e.g. PYQ).
+ */
+export function buildExplorerSeoPath(
+  explorerView: ExplorerScreenView,
+  pathIds: string[],
+  activeCategoryId: string | null,
+  nodesById: Map<string, UpscTreeNode>,
+  highlightedTestId?: string | null
+): string {
+  if (explorerView === 'portal') return '/';
+  if (explorerView === 'hub') return '/explore';
+  if (explorerView === 'active_recall') return '/active-recall';
+  if (explorerView === 'exams') return '/exams';
+
+  if (explorerView === 'branch') {
+    if (highlightedTestId) {
+      const testNode = nodesById.get(highlightedTestId);
+      if (testNode && testNode.nodeType === 'test') {
+        const testSlug = slugifySeo(testNode.title) || testNode.id;
+        return `/mock-test/${testSlug}`;
+      }
+    }
+
+    const segments = pathIds
+      .map((id) => nodesById.get(id))
+      .filter((n): n is UpscTreeNode => Boolean(n))
+      .map((n) => getNodeSeoSlug(n));
+
+    if (segments.length === 0) return '/exams';
+
+    if (activeCategoryId && activeCategoryId !== '__all__') {
+      const catNode = nodesById.get(activeCategoryId);
+      if (catNode) {
+        const catSlug = getCategorySeoSlug(catNode);
+        if (segments[segments.length - 1] !== catSlug) {
+          segments.push(catSlug);
+        }
+      }
+    }
+
+    return `/exams/${segments.join('/')}`;
+  }
+
+  return '/';
+}
+
+/** Checks if a URL path should be resolved against the exam/PYQ/test hierarchy. */
+export function isDeepLinkExplorerPath(pathname: string): boolean {
+  const clean = pathname.replace(/\/+$/, '').toLowerCase() || '/';
+  return (
+    clean === '/explore' ||
+    clean === '/exams' ||
+    clean.startsWith('/exams/') ||
+    clean.startsWith('/pyq/') ||
+    clean === '/pyq' ||
+    clean.startsWith('/mock-test/')
+  );
+}
+
+function getAncestorChain(
+  node: UpscTreeNode,
+  nodesById: Map<string, UpscTreeNode>
+): UpscTreeNode[] {
+  const chain: UpscTreeNode[] = [];
+  const seen = new Set<string>();
+  let cur: UpscTreeNode | undefined = node;
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    if (cur.nodeType !== 'board') {
+      chain.unshift(cur);
+    }
+    cur = cur.parentId ? nodesById.get(cur.parentId) : undefined;
+  }
+  return chain;
+}
+
+function scoreNodeSegmentMatch(node: UpscTreeNode, rawSegment: string): number {
+  const seg = slugifySeo(decodeURIComponent(rawSegment));
+  if (!seg) return 0;
+
+  if (node.id.toLowerCase() === seg) return 100;
+
+  const titleSlug = slugifySeo(node.title);
+  if (titleSlug === seg) return 96;
+
+  if (node.nodeType === 'category') {
+    const catSlug = getCategorySeoSlug(node);
+    if (catSlug === seg) return 95;
+    if (
+      (seg === 'pyq' || seg === 'pyqs' || seg === 'pyp' || seg === 'previous-year' || seg === 'previous-year-papers') &&
+      (node.categoryType === 'pyp' || /\b(pyq|pyp|previous\s*year)\b/i.test(node.title))
+    ) {
+      return 94;
+    }
+    if (
+      (seg === 'full-length' || seg === 'full-mock' || seg === 'full-tests' || seg === 'full') &&
+      (node.categoryType === 'full' || /\b(full\s*length|full\s*mock)\b/i.test(node.title))
+    ) {
+      return 94;
+    }
+    if (
+      (seg === 'sectional' || seg === 'sectional-test' || seg === 'sectional-tests' || seg === 'subject-wise') &&
+      (node.categoryType === 'sectional' || /\b(sectional|subject)\b/i.test(node.title))
+    ) {
+      return 94;
+    }
+  }
+
+  // Prefix / token match (e.g., "sbi" matches "SBI Clerk", "upsc" matches "UPSC CSE")
+  if (titleSlug.startsWith(`${seg}-`) || titleSlug.endsWith(`-${seg}`)) return 78;
+  if (titleSlug.includes(seg) && seg.length >= 3) return 68;
+
+  const segTokens = seg.split('-').filter((t) => t.length >= 2);
+  if (segTokens.length > 0) {
+    const titleTokens = new Set(titleSlug.split('-'));
+    const hits = segTokens.filter((t) => titleTokens.has(t)).length;
+    if (hits === segTokens.length) return 82;
+    if (hits > 0 && hits / segTokens.length >= 0.5) return 55 + Math.round((hits / segTokens.length) * 15);
+  }
+
+  return 0;
+}
+
+function findBestNodeMatch(candidates: UpscTreeNode[], rawSegment: string): UpscTreeNode | null {
+  let best: UpscTreeNode | null = null;
+  let bestScore = 0;
+  for (const node of candidates) {
+    const score = scoreNodeSegmentMatch(node, rawSegment);
+    if (score > bestScore) {
+      bestScore = score;
+      best = node;
+    }
+  }
+  return bestScore >= 55 ? best : null;
+}
+
+function findPyqCategoryUnderNode(
+  rootId: string,
+  childrenByParent: Map<string, UpscTreeNode[]>
+): { ancestorSubExams: string[]; category: UpscTreeNode } | null {
+  const queue: Array<{ nodeId: string; subPath: string[] }> = [{ nodeId: rootId, subPath: [] }];
+  const visited = new Set<string>();
+
+  while (queue.length > 0) {
+    const { nodeId, subPath } = queue.shift()!;
+    if (visited.has(nodeId)) continue;
+    visited.add(nodeId);
+
+    const children = childrenByParent.get(nodeId) || [];
+    const pyqCat = children.find(
+      (c) =>
+        c.nodeType === 'category' &&
+        (c.categoryType === 'pyp' || /\b(pyq|pyp|previous\s*year)\b/i.test(c.title))
+    );
+    if (pyqCat) {
+      return { ancestorSubExams: subPath, category: pyqCat };
+    }
+    for (const child of children) {
+      if (child.nodeType === 'sub_exam' || child.nodeType === 'exam') {
+        queue.push({ nodeId: child.id, subPath: [...subPath, child.id] });
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves any search-engine deep link (e.g. `/exams/sbi-clerk`, `/exams/sbi-clerk/pyq`,
+ * `/exams/upsc-cse/prelims/pyq`, `/pyq/upsc-cse`, `/mock-test/<slug>`) directly into
+ * the exact Exam, Sub-Exam, PYQ/Section tab, or highlighted Test without forcing the
+ * visitor through Page 1.
+ */
+export function resolveDeepLinkFromPath(
+  pathname: string,
+  nodes: UpscTreeNode[]
+): DeepLinkResolution | null {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  const lower = clean.toLowerCase();
+
+  if (lower === '/explore') {
+    return { explorerView: 'hub', pathIds: [], categoryId: null, highlightedTestId: null };
+  }
+  if (lower === '/exams') {
+    return { explorerView: 'exams', pathIds: [], categoryId: null, highlightedTestId: null };
+  }
+
+  if (nodes.length === 0) return null;
+
+  const nodesById = new Map(nodes.map((n) => [n.id, n]));
+  const childrenByParent = new Map<string, UpscTreeNode[]>();
+  for (const n of nodes) {
+    if (n.nodeType === 'board') continue;
+    const list = childrenByParent.get(n.parentId) || [];
+    list.push(n);
+    childrenByParent.set(n.parentId, list);
+  }
+
+  const publishedNodes = nodes.filter((n) => n.isPublished !== false && n.nodeType !== 'board');
+
+  // 1. Direct Mock Test deep link: /mock-test/<test-slug-or-id>
+  if (lower.startsWith('/mock-test/')) {
+    const slug = clean.slice('/mock-test/'.length).split('/')[0];
+    const testNodes = publishedNodes.filter((n) => n.nodeType === 'test');
+    const matchedTest = findBestNodeMatch(testNodes, slug);
+    if (matchedTest) {
+      const chain = getAncestorChain(matchedTest, nodesById);
+      const examSubPath = chain
+        .filter((n) => n.nodeType === 'exam' || n.nodeType === 'sub_exam')
+        .map((n) => n.id);
+      const catNode = chain.find((n) => n.nodeType === 'category');
+      return {
+        explorerView: 'branch',
+        pathIds: examSubPath.length > 0 ? examSubPath : [matchedTest.parentId],
+        categoryId: catNode ? catNode.id : null,
+        highlightedTestId: matchedTest.id,
+      };
+    }
+    return { explorerView: 'exams', pathIds: [], categoryId: null, highlightedTestId: null };
+  }
+
+  // 2. Direct PYQ deep link: /pyq or /pyq/<exam-slug>
+  if (lower === '/pyq' || lower.startsWith('/pyq/')) {
+    const segs = clean
+      .slice('/pyq'.length)
+      .split('/')
+      .filter(Boolean);
+    if (segs.length === 0) {
+      const firstPyqCat = publishedNodes.find(
+        (n) =>
+          n.nodeType === 'category' &&
+          (n.categoryType === 'pyp' || /\b(pyq|pyp|previous\s*year)\b/i.test(n.title))
+      );
+      if (firstPyqCat) {
+        const chain = getAncestorChain(firstPyqCat, nodesById);
+        const branchPath = chain
+          .filter((n) => n.nodeType === 'exam' || n.nodeType === 'sub_exam')
+          .map((n) => n.id);
+        return {
+          explorerView: 'branch',
+          pathIds: branchPath,
+          categoryId: firstPyqCat.id,
+          highlightedTestId: null,
+        };
+      }
+      return { explorerView: 'exams', pathIds: [], categoryId: null, highlightedTestId: null };
+    }
+
+    const examNodes = publishedNodes.filter(
+      (n) => n.nodeType === 'exam' || n.nodeType === 'sub_exam'
+    );
+    const matchedExam = findBestNodeMatch(examNodes, segs[0]);
+    if (matchedExam) {
+      const baseChain = getAncestorChain(matchedExam, nodesById)
+        .filter((n) => n.nodeType === 'exam' || n.nodeType === 'sub_exam')
+        .map((n) => n.id);
+      const pyqHit = findPyqCategoryUnderNode(matchedExam.id, childrenByParent);
+      if (pyqHit) {
+        return {
+          explorerView: 'branch',
+          pathIds: [...baseChain, ...pyqHit.ancestorSubExams],
+          categoryId: pyqHit.category.id,
+          highlightedTestId: null,
+        };
+      }
+      return {
+        explorerView: 'branch',
+        pathIds: baseChain,
+        categoryId: null,
+        highlightedTestId: null,
+      };
+    }
+    return { explorerView: 'exams', pathIds: [], categoryId: null, highlightedTestId: null };
+  }
+
+  // 3. Hierarchical Exam / Sub-Exam / Section / Test deep link: /exams/<seg1>/<seg2>/...
+  if (lower.startsWith('/exams/')) {
+    const segments = clean
+      .slice('/exams/'.length)
+      .split('/')
+      .filter(Boolean);
+
+    if (segments.length === 0) {
+      return { explorerView: 'exams', pathIds: [], categoryId: null, highlightedTestId: null };
+    }
+
+    const examCandidates = publishedNodes.filter((n) => n.nodeType === 'exam');
+    const allBranchCandidates = publishedNodes.filter(
+      (n) => n.nodeType === 'exam' || n.nodeType === 'sub_exam'
+    );
+
+    const firstMatch =
+      findBestNodeMatch(examCandidates, segments[0]) ||
+      findBestNodeMatch(allBranchCandidates, segments[0]);
+
+    if (!firstMatch) {
+      // Fallback: check if the first segment directly matches a test title
+      const directTest = findBestNodeMatch(
+        publishedNodes.filter((n) => n.nodeType === 'test'),
+        segments[0]
+      );
+      if (directTest) {
+        const chain = getAncestorChain(directTest, nodesById);
+        return {
+          explorerView: 'branch',
+          pathIds: chain
+            .filter((n) => n.nodeType === 'exam' || n.nodeType === 'sub_exam')
+            .map((n) => n.id),
+          categoryId: chain.find((n) => n.nodeType === 'category')?.id ?? null,
+          highlightedTestId: directTest.id,
+        };
+      }
+      return { explorerView: 'exams', pathIds: [], categoryId: null, highlightedTestId: null };
+    }
+
+    const pathIds = getAncestorChain(firstMatch, nodesById)
+      .filter((n) => n.nodeType === 'exam' || n.nodeType === 'sub_exam')
+      .map((n) => n.id);
+    let currentParentId = firstMatch.id;
+    let categoryId: string | null = null;
+    let highlightedTestId: string | null = null;
+
+    for (let i = 1; i < segments.length; i += 1) {
+      const seg = segments[i];
+      const segSlug = slugifySeo(decodeURIComponent(seg));
+      const directChildren = (childrenByParent.get(currentParentId) || []).filter(
+        (c) => c.isPublished !== false
+      );
+
+      // Direct child match (sub-exam, category, or test)
+      const directHit = findBestNodeMatch(directChildren, seg);
+      if (directHit) {
+        if (directHit.nodeType === 'exam' || directHit.nodeType === 'sub_exam') {
+          pathIds.push(directHit.id);
+          currentParentId = directHit.id;
+        } else if (directHit.nodeType === 'category') {
+          categoryId = directHit.id;
+          currentParentId = directHit.id;
+        } else if (directHit.nodeType === 'test') {
+          highlightedTestId = directHit.id;
+        }
+        continue;
+      }
+
+      // Smart shortcut: e.g. `/exams/upsc-cse/pyq` jumps straight into nested Prelims -> PYQ
+      if (
+        segSlug === 'pyq' ||
+        segSlug === 'pyqs' ||
+        segSlug === 'pyp' ||
+        segSlug === 'previous-year'
+      ) {
+        const nestedPyq = findPyqCategoryUnderNode(currentParentId, childrenByParent);
+        if (nestedPyq) {
+          pathIds.push(...nestedPyq.ancestorSubExams);
+          categoryId = nestedPyq.category.id;
+          currentParentId = nestedPyq.category.id;
+          continue;
+        }
+      }
+
+      // Smart nested descendant search for any sub-exam, category, or test under current branch
+      const descendants: UpscTreeNode[] = [];
+      const q = [...directChildren];
+      const seen = new Set<string>();
+      while (q.length > 0) {
+        const cur = q.shift()!;
+        if (seen.has(cur.id)) continue;
+        seen.add(cur.id);
+        descendants.push(cur);
+        const kids = (childrenByParent.get(cur.id) || []).filter((c) => c.isPublished !== false);
+        q.push(...kids);
+      }
+
+      const descHit = findBestNodeMatch(descendants, seg);
+      if (descHit) {
+        const chain = getAncestorChain(descHit, nodesById);
+        const branchIds = chain
+          .filter((n) => n.nodeType === 'exam' || n.nodeType === 'sub_exam')
+          .map((n) => n.id);
+        if (branchIds.length > 0) {
+          pathIds.splice(0, pathIds.length, ...branchIds);
+        }
+        if (descHit.nodeType === 'category') {
+          categoryId = descHit.id;
+          currentParentId = descHit.id;
+        } else if (descHit.nodeType === 'test') {
+          const catAncestor = chain.find((n) => n.nodeType === 'category');
+          if (catAncestor) categoryId = catAncestor.id;
+          highlightedTestId = descHit.id;
+        } else {
+          currentParentId = descHit.id;
+        }
+      }
+    }
+
+    return {
+      explorerView: 'branch',
+      pathIds,
+      categoryId,
+      highlightedTestId,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Generates dynamic, search-optimized <title>, <meta name="description">, canonical path,
+ * keywords, and Schema.org JSON-LD for every route, exam, PYQ section, and mock test.
+ * Never includes any phone number.
+ */
+export function buildSeoMetaForState(params: {
+  route: AppRoute;
+  explorerView: ExplorerScreenView;
+  explorerPathIds: string[];
+  explorerCategoryId: string | null;
+  highlightedTestId: string | null;
+  nodesById: Map<string, UpscTreeNode>;
+  origin?: string;
+}): SEOHeadProps {
+  const {
+    route,
+    explorerView,
+    explorerPathIds,
+    explorerCategoryId,
+    highlightedTestId,
+    nodesById,
+    origin = 'https://scorevault.web.app',
+  } = params;
+
+  const orgSchema = {
+    '@type': 'EducationalOrganization',
+    name: SCORE_VAULT_BUSINESS.brandName,
+    url: origin,
+    email: SCORE_VAULT_BUSINESS.supportEmail,
+    address: {
+      '@type': 'PostalAddress',
+      streetAddress:
+        '677/A, Sri Laxminarayana Nilaya, Near Nagalingeshwara Temple, KHB Colony, 2nd Stage, Vinoba Nagar',
+      addressLocality: 'Shivamogga',
+      addressRegion: 'Karnataka',
+      postalCode: '577204',
+      addressCountry: 'IN',
+    },
+  };
+
+  if (route.view === 'home') {
+    if (explorerView === 'branch') {
+      const pathNodes = explorerPathIds
+        .map((id) => nodesById.get(id))
+        .filter((n): n is UpscTreeNode => Boolean(n));
+      const leafNode = pathNodes[pathNodes.length - 1];
+      const catNode =
+        explorerCategoryId && explorerCategoryId !== '__all__'
+          ? nodesById.get(explorerCategoryId) ?? null
+          : null;
+      const testNode = highlightedTestId ? nodesById.get(highlightedTestId) ?? null : null;
+      const canonicalPath = buildExplorerSeoPath(
+        explorerView,
+        explorerPathIds,
+        explorerCategoryId,
+        nodesById,
+        highlightedTestId
+      );
+
+      if (testNode) {
+        const examLabel = leafNode?.title || 'Competitive Exam';
+        return {
+          title: `${testNode.title} — ${examLabel}`,
+          description: `Attempt ${testNode.title} for ${examLabel} on SCORE VAULT with real exam timer, negative marking, instant score analysis, and detailed solutions.`,
+          canonicalPath,
+          keywords: `${testNode.title}, ${examLabel} mock test, ${examLabel} PYQ, SCORE VAULT`,
+          structuredData: {
+            '@context': 'https://schema.org',
+            '@type': 'Quiz',
+            name: testNode.title,
+            educationalLevel: examLabel,
+            url: `${origin}${canonicalPath}`,
+            provider: orgSchema,
+          },
+        };
+      }
+
+      if (leafNode && catNode) {
+        return {
+          title: `${leafNode.title} ${catNode.title}`,
+          description: `Practice ${leafNode.title} ${catNode.title} online on SCORE VAULT. Real exam interface, instant analytics, and detailed solutions.`,
+          canonicalPath,
+          keywords: `${leafNode.title}, ${leafNode.title} ${catNode.title}, ${leafNode.title} mock test, ${leafNode.title} PYQ, SCORE VAULT`,
+          structuredData: {
+            '@context': 'https://schema.org',
+            '@type': 'CollectionPage',
+            name: `${leafNode.title} ${catNode.title}`,
+            url: `${origin}${canonicalPath}`,
+            isPartOf: { '@type': 'WebSite', name: 'SCORE VAULT', url: origin },
+            publisher: orgSchema,
+          },
+        };
+      }
+
+      if (leafNode) {
+        return {
+          title: `${leafNode.title} Mock Tests & PYQs`,
+          description: `Direct access to ${leafNode.title} full-length mock tests, sectional tests, and previous year question papers (PYQ) on SCORE VAULT.`,
+          canonicalPath,
+          keywords: `${leafNode.title} mock test, ${leafNode.title} PYQ, ${leafNode.title} test series, SCORE VAULT`,
+          structuredData: {
+            '@context': 'https://schema.org',
+            '@type': 'Course',
+            name: `${leafNode.title} Test Series & PYQs`,
+            description: `Online mock test series and previous year question papers for ${leafNode.title} on SCORE VAULT.`,
+            url: `${origin}${canonicalPath}`,
+            provider: orgSchema,
+          },
+        };
+      }
+    }
+
+    if (explorerView === 'exams') {
+      return {
+        title: 'All Competitive Exams — Mock Tests & PYQs',
+        description:
+          'Browse SBI Clerk, IBPS Clerk, SBI PO, IBPS PO, UPSC CSE & competitive exam mock tests, sectional drills, and PYQs on SCORE VAULT.',
+        canonicalPath: '/exams',
+        keywords:
+          'SBI Clerk mock test, IBPS PO mock test, UPSC CSE PYQ, competitive exam test series, SCORE VAULT',
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@type': 'CollectionPage',
+          name: 'SCORE VAULT Exams & PYQ Directory',
+          url: `${origin}/exams`,
+          publisher: orgSchema,
+        },
+      };
+    }
+
+    if (explorerView === 'hub') {
+      return {
+        title: 'Explore Tracks — Test Series & Active Recall',
+        description:
+          'Choose your preparation track on SCORE VAULT: full-length mock tests, PYQs, and Active Recall drills.',
+        canonicalPath: '/explore',
+        keywords: 'SCORE VAULT explore, mock tests, active recall, PYQs',
+      };
+    }
+
+    if (explorerView === 'active_recall') {
+      return {
+        title: 'Active Recall Practice',
+        description:
+          'Sharpen retention with rapid Active Recall practice sets across Indian competitive exams on SCORE VAULT.',
+        canonicalPath: '/active-recall',
+        keywords: 'Active Recall, exam revision, SCORE VAULT',
+      };
+    }
+
+    return {
+      title: 'SCORE VAULT — Mock Tests, PYQs & Exam Prep',
+      rawTitle: true,
+      description:
+        'SCORE VAULT — Indian competitive exam mock tests, previous year papers (PYQs), and structured passes for SBI Clerk, IBPS Clerk, SBI PO, IBPS PO & UPSC.',
+      canonicalPath: '/',
+      keywords:
+        'SCORE VAULT, SBI Clerk mock test, IBPS PO mock test, UPSC PYQ, Indian competitive exams, online test series',
+      structuredData: {
+        '@context': 'https://schema.org',
+        '@graph': [
+          {
+            '@type': 'WebSite',
+            name: 'SCORE VAULT',
+            url: origin,
+            potentialAction: {
+              '@type': 'SearchAction',
+              target: `${origin}/exams/{search_term_string}`,
+              'query-input': 'required name=search_term_string',
+            },
+          },
+          orgSchema,
+        ],
+      },
+    };
+  }
+
+  switch (route.view) {
+    case 'passes':
+      return {
+        title: 'Exam Passes & Pricing',
+        description:
+          'Fixed INR exam passes for SBI Clerk, IBPS Clerk, SBI PO, IBPS PO, and Banking All-in-One Combo on SCORE VAULT.',
+        canonicalPath: '/passes',
+        keywords: 'SCORE VAULT passes, SBI Clerk pass, IBPS PO pass, banking combo pass',
+      };
+    case 'purchased_courses':
+      return {
+        title: 'My Unlocked Exams',
+        description: 'Access your unlocked exam passes, mock tests, and PYQs on SCORE VAULT.',
+        canonicalPath: '/courses',
+        noIndex: true,
+      };
+    case 'revision':
+      return {
+        title: 'Mistake Vault',
+        description: 'Review and master your saved exam mistakes inside SCORE VAULT.',
+        canonicalPath: '/revision',
+        noIndex: true,
+      };
+    case 'planner':
+      return {
+        title: 'Exam Calendar & Updates',
+        description: 'Track upcoming exam dates, mock schedules, and notifications on SCORE VAULT.',
+        canonicalPath: '/planner',
+      };
+    case 'rivals':
+      return {
+        title: 'Find Friends',
+        description: 'Connect with fellow aspirants on SCORE VAULT.',
+        canonicalPath: '/rivals',
+        noIndex: true,
+      };
+    case 'legal': {
+      const sectionTitles: Record<string, string> = {
+        about: 'About Us',
+        contact: 'Contact Us',
+        terms: 'Terms & Conditions',
+        privacy: 'Privacy Policy',
+        refund: 'Refund & Cancellation Policy',
+        grievance: 'Grievance Redressal',
+        disclaimer: 'Disclaimer',
+      };
+      const sec = route.section || 'about';
+      return {
+        title: sectionTitles[sec] || 'Legal & Policies',
+        description: `${sectionTitles[sec] || 'Policy'} for SCORE VAULT (${SCORE_VAULT_BUSINESS.legalStructure}, ${SCORE_VAULT_BUSINESS.udyamNumber}).`,
+        canonicalPath: `/legal/${sec}`,
+      };
+    }
+    case 'admin':
+      return {
+        title: 'Admin Console',
+        description: 'SCORE VAULT administrative panel.',
+        canonicalPath: '/admin',
+        noIndex: true,
+      };
+    default:
+      return {
+        title: 'SCORE VAULT — Mock Tests, PYQs & Exam Prep',
+        rawTitle: true,
+        description:
+          'SCORE VAULT — Indian competitive exam mock tests, previous year papers (PYQs), and structured exam passes.',
+        canonicalPath: '/',
+      };
+  }
+}

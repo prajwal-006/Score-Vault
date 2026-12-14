@@ -23,7 +23,6 @@ import {
 import {
   auth,
   authPersistenceReady,
-  authPersistenceSettled,
   createUserWithEmailAndPassword,
   FIREBASE_PROJECT_ID,
   googleProvider,
@@ -195,9 +194,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setProviderHint(null);
     setBusy(true);
     try {
-      if (!authPersistenceSettled) {
-        await authPersistenceReady;
-      }
+      // Trigger signInWithPopup immediately inside the click gesture so browsers never block the popup
       const cred = await signInWithPopup(auth, googleProvider);
       let profile: UserProfile;
       try {
@@ -234,7 +231,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             authMethod: 'google',
             state: finalState,
             city: finalCity,
-            targetExam: profile.targetExam || 'upsc_psc',
+            targetExam: profile.targetExam || 'banking',
             qualification: profile.qualification || QUALIFICATIONS[0],
           });
           void syncEnteredLocationToUserRecord({
@@ -251,7 +248,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             displayName: cleanName,
             state: finalState,
             city: finalCity,
-            targetExam: profile.targetExam || 'upsc_psc',
+            targetExam: profile.targetExam || 'banking',
           };
         } catch {
           // Non-fatal
@@ -365,7 +362,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             authMethod: 'email',
             state: finalState,
             city: finalCity,
-            targetExam: profile.targetExam || 'upsc_psc',
+            targetExam: profile.targetExam || 'banking',
             qualification: profile.qualification || QUALIFICATIONS[0],
           });
           void syncEnteredLocationToUserRecord({
@@ -388,7 +385,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             state: finalState,
             city: finalCity,
             registrationCompleted: true,
-            targetExam: profile.targetExam || 'upsc_psc',
+            targetExam: profile.targetExam || 'banking',
             ...(isFounderEmail(cred.user.email)
               ? { username: FOUNDER_USERNAME, usernameLower: FOUNDER_USERNAME }
               : {}),

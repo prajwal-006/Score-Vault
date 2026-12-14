@@ -407,6 +407,50 @@ export interface SiteSettings {
   requireMicPrePrompt?: boolean;
   voiceInputEnabled?: boolean;
   allowAdminsViewUserLocations?: boolean;
+  // Permanent Free Sample & Monthly Free All-India Live Mock Scheduler
+  freeSampleEnabled?: boolean;
+  freeSampleTestId?: string;
+  freeSampleTitle?: string;
+  freeSampleSubtitle?: string;
+  monthlyFreeMockEnabled?: boolean;
+  monthlyFreeMockStatus?: 'scheduled' | 'live' | 'archived';
+  monthlyFreeMockTestId?: string;
+  monthlyFreeMockExamName?: string;
+  monthlyFreeMockTitle?: string;
+  monthlyFreeMockOpenAt?: string;
+  monthlyFreeMockCloseAt?: string;
+  monthlyFreeMockResultsVisible?: boolean;
+  // Centralized Business, Payment Gateway & Policy Settings
+  businessBrandName?: string;
+  businessProprietor?: string;
+  businessUdyamNumber?: string;
+  businessAddress?: string;
+  paymentGatewayStatus?: 'active' | 'test_mode' | 'maintenance';
+  policyTermsNote?: string;
+  policyPrivacyNote?: string;
+  policyRefundNote?: string;
+  updatedAt?: Timestamp;
+}
+
+export type SupportQueryCategory =
+  | 'course_payment'
+  | 'test_technical'
+  | 'general'
+  | 'other';
+
+export type SupportQueryStatus = 'open' | 'in_review' | 'resolved';
+
+export interface SupportQueryTicket {
+  id: string;
+  referenceId: string;
+  category: SupportQueryCategory;
+  message: string;
+  contactInfo: string;
+  userId: string;
+  status: SupportQueryStatus;
+  adminNote: string;
+  resolvedBy?: string;
+  createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
 
@@ -973,7 +1017,7 @@ export interface GeneratedDraftQuestion {
   pyqTag?: string;
 }
 
-export type LegalSectionId = 'terms' | 'privacy' | 'refund' | 'grievance' | 'disclaimer';
+export type LegalSectionId = 'about' | 'contact' | 'terms' | 'privacy' | 'refund' | 'grievance' | 'disclaimer';
 
 export type CommentCategory = 'feedback' | 'tip' | 'question_issue' | 'site_feedback' | 'doubt';
 

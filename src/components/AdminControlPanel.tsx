@@ -9,12 +9,15 @@ import {
   ChevronRight,
   Crown,
   GitBranch,
+  HelpCircle,
+  Inbox,
   Layers,
   LayoutDashboard,
   MapPin,
   Megaphone,
   MessageCircle,
   Palette,
+  Radio,
   Search,
   ShieldCheck,
   Tag,
@@ -58,12 +61,15 @@ import { AdminBannersTab } from './admin/AdminBannersTab';
 import { AdminCalendarScheduleTab } from './admin/AdminCalendarScheduleTab';
 import { AdminCommentsTab } from './admin/AdminCommentsTab';
 import { AdminCouponsTab } from './admin/AdminCouponsTab';
+import { AdminFaqManagerTab } from './admin/AdminFaqManagerTab';
+import { AdminFreeMocksTab } from './admin/AdminFreeMocksTab';
 import { AdminHierarchyTab } from './admin/AdminHierarchyTab';
 import { AdminLocationsTab } from './admin/AdminLocationsTab';
 import { AdminOverviewTab } from './admin/AdminOverviewTab';
 import { AdminPassPlansTab } from './admin/AdminPassPlansTab';
 import { AdminPaymentsTab } from './admin/AdminPaymentsTab';
 import { AdminPushNotificationsTab } from './admin/AdminPushNotificationsTab';
+import { AdminQueriesInboxTab } from './admin/AdminQueriesInboxTab';
 import { AdminUpscTreeTab } from './admin/AdminUpscTreeTab';
 import { AdminUsersTab } from './admin/AdminUsersTab';
 
@@ -71,6 +77,7 @@ export type AdminTabId =
   | 'overview'
   | 'hub_buttons'
   | 'upsc_tree'
+  | 'free_mocks'
   | 'active_recall'
   | 'active_recall_create'
   | 'active_recall_tree'
@@ -86,6 +93,8 @@ export type AdminTabId =
   | 'push_alerts'
   | 'banners'
   | 'comments'
+  | 'queries_inbox'
+  | 'faq_manager'
   | 'users'
   | 'locations'
   | 'hierarchy'
@@ -213,15 +222,37 @@ const ADMIN_WORKSPACES: WorkspaceDef[] = [
         keywords: 'test series upsc banking ssc exams sub exams sections tabs tests tree order ai csv upload manual',
       },
       {
-        id: 'test_calendar',
-        label: 'Calendar & Push',
-        shortLabel: 'Calendar & Push',
-        whereItShows: 'Student Test Calendar, Google Calendar & Push Alerts',
+        id: 'free_mocks',
+        label: 'Free Sample & Monthly Live Mock',
+        shortLabel: 'Free Mocks',
+        whereItShows: 'Homepage & Courses Free Offerings section',
         plainSummary:
-          'Schedule official test dates, sync Google Calendar, and pick exact push alert timing.',
+          'Manage the permanent Free Sample Mock Test and schedule the Monthly Free All-India Live Mock window.',
+        icon: Radio,
+        requiredPerms: ['manage_curriculum', 'manage_appearance'],
+        keywords: 'free sample mock monthly all india live schedule test window results',
+      },
+      {
+        id: 'test_calendar',
+        label: 'Calendar & Schedule',
+        shortLabel: 'Calendar',
+        whereItShows: 'Student Calendar & Updates page + Push Alerts',
+        plainSummary:
+          'Add or edit Calendar dates, exam events, and push live updates/notifications to learners.',
         icon: Calendar,
         requiredPerms: ['manage_calendar'],
-        keywords: 'google calendar schedule test date push notification reminder 1 min 1 hour 1 day 1 week 1 month',
+        keywords: 'calendar schedule date event update push notification reminder monthly mock',
+      },
+      {
+        id: 'push_alerts',
+        label: 'Push Updates & Notifications',
+        shortLabel: 'Notifications',
+        whereItShows: 'Student Calendar Updates Feed & Notification Bell',
+        plainSummary:
+          'Send instant or scheduled updates and announcements straight to students.',
+        icon: BellRing,
+        requiredPerms: ['manage_calendar', 'manage_appearance'],
+        keywords: 'push alert notification announcement update broadcast bell calendar',
       },
     ],
   },
@@ -325,26 +356,37 @@ const ADMIN_WORKSPACES: WorkspaceDef[] = [
         keywords: 'sub admin permissions tree roles audit logs team hierarchy',
       },
       {
-        id: 'appearance',
-        label: 'Site & Daily Quiz',
-        shortLabel: 'Site & Quiz',
-        whereItShows: 'Home page Daily Quiz, branding & switches',
+        id: 'queries_inbox',
+        label: 'Queries & Reports Inbox',
+        shortLabel: 'Queries Inbox',
+        whereItShows: 'Bottom-corner Query / Report button submissions',
         plainSummary:
-          'Update the Home Daily Quiz, site title, and feature switches.',
-        icon: Palette,
-        requiredPerms: ['manage_appearance'],
-        keywords: 'hero tagline branding daily quiz daily dose first page appearance settings',
+          'View visitor queries by Reference ID (#SV-xxxx), filter by category/status, add notes, and mark resolved.',
+        icon: Inbox,
+        requiredPerms: ['manage_users', 'manage_chatbot', 'manage_appearance'],
+        keywords: 'support query report ticket reference id inbox issue payment technical resolved',
       },
       {
-        id: 'push_alerts',
-        label: 'Instant Push',
-        shortLabel: 'Instant Push',
-        whereItShows: 'Student notification bell & mobile push',
+        id: 'faq_manager',
+        label: 'Left Slide-Bar FAQs',
+        shortLabel: 'FAQ Sidebar',
+        whereItShows: 'Left slide-out FAQs drawer & FAQ page',
         plainSummary:
-          'Send a direct broadcast notification to phones and website bells.',
-        icon: BellRing,
-        requiredPerms: ['manage_push', 'manage_banners'],
-        keywords: 'push notification phone mobile alert bell message broadcast',
+          'Add, edit, reorder, hide, or delete common FAQs synced live to the left slide-bar drawer.',
+        icon: HelpCircle,
+        requiredPerms: ['manage_chatbot', 'manage_appearance'],
+        keywords: 'faq drawer sidebar questions answers help support',
+      },
+      {
+        id: 'appearance',
+        label: 'Site & Policy Settings',
+        shortLabel: 'Site & Policies',
+        whereItShows: 'Business identity, legal footer, policy pages & homepage hero',
+        plainSummary:
+          'Update SCORE VAULT business details, support email, payment gateway status, policy notes, and site switches.',
+        icon: Palette,
+        requiredPerms: ['manage_appearance'],
+        keywords: 'hero tagline branding business policy terms privacy refund udyam payment gateway settings',
       },
       {
         id: 'banners',
@@ -866,26 +908,10 @@ export function AdminControlPanel({
         <div className="hidden lg:block bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200/80 dark:border-slate-800 sticky top-16 z-10">
           <div className="flex items-start justify-between gap-6 px-8 py-3.5">
             <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-1.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => selectTab('overview')}
-                  className="font-semibold text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-                >
-                  Admin Tree
-                </button>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 shrink-0" />
-                <span className="font-bold text-[#0F172A] dark:text-white">
-                  {activeWorkspace?.title}
-                </span>
-                {activeSubTab && activeWorkspace && activeWorkspace.tabs.length > 1 && (
-                  <>
-                    <ChevronRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 shrink-0" />
-                    <span className="font-bold text-amber-700 dark:text-[#FACC15] truncate">
-                      {activeSubTab.label}
-                    </span>
-                  </>
-                )}
+              <div className="flex items-center gap-2 text-sm">
+                <h2 className="font-extrabold text-[#0F172A] dark:text-white truncate">
+                  {activeSubTab?.label || activeWorkspace?.title || 'Admin Panel'}
+                </h2>
               </div>
               {activeSubTab && (
                 <p className="text-xs text-slate-600 dark:text-slate-400">
@@ -1155,6 +1181,15 @@ export function AdminControlPanel({
                 />
               )}
 
+              {activeTab === 'free_mocks' && (
+                <AdminFreeMocksTab
+                  siteSettings={siteSettings}
+                  tests={tests}
+                  upscNodes={upscNodes}
+                  onNotify={notify}
+                />
+              )}
+
               {activeTab === 'active_recall' && (
                 <AdminActiveRecallTab
                   games={activeRecallGames}
@@ -1170,6 +1205,20 @@ export function AdminControlPanel({
                   canEditCalendar={canEditCalendar}
                   upscNodes={upscNodes}
                   users={users}
+                  onNotify={notify}
+                />
+              )}
+
+              {activeTab === 'queries_inbox' && (
+                <AdminQueriesInboxTab
+                  adminEmail={adminAccess.email}
+                  onNotify={notify}
+                />
+              )}
+
+              {activeTab === 'faq_manager' && (
+                <AdminFaqManagerTab
+                  siteSettings={siteSettings}
                   onNotify={notify}
                 />
               )}

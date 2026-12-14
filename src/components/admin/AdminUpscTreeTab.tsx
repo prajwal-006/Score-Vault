@@ -892,20 +892,20 @@ export function AdminUpscTreeTab({
 
         const actions: VisualTreeAction[] = [
           {
+            id: `add-tab-${node.id}`,
+            label: 'Section',
+            tone: 'primary',
+            icon: <FolderPlus className="w-3 h-3" />,
+            onClick: () => openCategoryScreen(node.id),
+            title: `Add a Section (PYQ, Full Length, Sectional Test, or custom) inside ${node.title}`,
+          },
+          {
             id: `add-sub-${node.id}`,
             label: 'Sub-Exam',
-            tone: 'primary',
+            tone: 'dark',
             icon: <GitBranch className="w-3 h-3" />,
             onClick: () => openExamScreen(node.id),
             title: `Add a Sub-Exam inside ${node.title}`,
-          },
-          {
-            id: `add-tab-${node.id}`,
-            label: 'Section Tab',
-            tone: 'dark',
-            icon: <FolderPlus className="w-3 h-3" />,
-            onClick: () => openCategoryScreen(node.id),
-            title: `Add a horizontal Section Tab inside ${node.title}`,
           },
         ];
 
@@ -960,7 +960,7 @@ export function AdminUpscTreeTab({
         return {
           id: node.id,
           parentId: node.parentId,
-          kindLabel: 'Section Tab',
+          kindLabel: 'Section',
           title: node.title,
           subtitle: node.description,
           meta: [typeLabel, `${testCount} ${testCount === 1 ? 'test' : 'tests'}`],
@@ -970,7 +970,7 @@ export function AdminUpscTreeTab({
           actions: [
             {
               id: `add-test-${node.id}`,
-              label: 'Create Test',
+              label: 'Add Test',
               tone: 'primary',
               icon: <Plus className="w-3 h-3" />,
               onClick: () => openTestScreen(node.id),
@@ -1147,6 +1147,17 @@ export function AdminUpscTreeTab({
                 <Sparkles className="w-3.5 h-3.5 text-[#FACC15]" />
               )}
               <span>Load Sample UPSC Setup</span>
+            </button>
+          )}
+
+          {allExamBranchNodes.length > 0 && (
+            <button
+              type="button"
+              onClick={() => openCategoryScreen(allExamBranchNodes[0].id)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-extrabold text-white transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FolderPlus className="w-4 h-4 text-[#FACC15]" />
+              <span>Add Section</span>
             </button>
           )}
 
@@ -1439,7 +1450,7 @@ export function AdminUpscTreeTab({
                 </form>
               )}
 
-              {/* TYPE 2 SCREEN: TEST SERIES TAB (CATEGORY) NODE FORM */}
+              {/* TYPE 2 SCREEN: EXAM SECTION NODE FORM (PYQ, FULL LENGTH, SECTIONAL, OR CUSTOM) */}
               {modal.type === 'category' && (
                 <form onSubmit={(e) => void handleSaveCategory(e)} className="p-5 space-y-4">
                   <div>
@@ -1460,32 +1471,77 @@ export function AdminUpscTreeTab({
                     </select>
                   </div>
 
+                  {/* Quick 1-Click Section Presets */}
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                      Quick Section Presets (or type any custom section name below)
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {(
+                        [
+                          {
+                            label: 'PYQ',
+                            type: 'pyp' as UpscCategoryType,
+                            desc: 'Previous Year Question Papers with detailed solutions',
+                          },
+                          {
+                            label: 'Full Length',
+                            type: 'full' as UpscCategoryType,
+                            desc: 'Complete exam-pattern full-length timed mock tests',
+                          },
+                          {
+                            label: 'Sectional Test',
+                            type: 'sectional' as UpscCategoryType,
+                            desc: 'Focused subject & topic-wise sectional practice tests',
+                          },
+                        ] as const
+                      ).map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            setCatTitle(preset.label);
+                            setCatType(preset.type);
+                            if (!catDesc.trim()) setCatDesc(preset.desc);
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                            catTitle.trim().toLowerCase() === preset.label.toLowerCase()
+                              ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] border-[#0F172A] dark:border-[#FACC15]'
+                              : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15]'
+                          }`}
+                        >
+                          + {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block text-xs font-bold text-[#0F172A] dark:text-slate-200 mb-1">
-                        Section Tab Name *
+                        Section Name *
                       </label>
                       <input
                         type="text"
                         required
                         value={catTitle}
                         onChange={(e) => setCatTitle(e.target.value)}
-                        placeholder="e.g. Full-Length Mocks"
+                        placeholder="e.g. PYQ, Full Length, Sectional Test"
                         className="w-full px-3 py-2.5 text-sm border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white rounded-xl"
                       />
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-[#0F172A] dark:text-slate-200 mb-1">
-                        Section Style
+                        Section Type
                       </label>
                       <select
                         value={catType}
                         onChange={(e) => setCatType(e.target.value as UpscCategoryType)}
                         className="w-full px-3 py-2.5 text-sm border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white"
                       >
-                        <option value="full">Full-Length Tests</option>
-                        <option value="sectional">Sectional Tests</option>
-                        <option value="pyp">Previous Year Papers (PYQs)</option>
+                        <option value="full">Full Length</option>
+                        <option value="sectional">Sectional Test</option>
+                        <option value="pyp">PYQ (Previous Year Papers)</option>
                       </select>
                     </div>
                     <div>
@@ -1503,8 +1559,8 @@ export function AdminUpscTreeTab({
                     </div>
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Sections show horizontally from left to right on the website. Position #1 opens
-                    first by default.
+                    Sections appear as clear tabs under this exam on the student page. Position #1
+                    opens first by default.
                   </p>
 
                   <div>
@@ -1515,7 +1571,7 @@ export function AdminUpscTreeTab({
                       type="text"
                       value={catDesc}
                       onChange={(e) => setCatDesc(e.target.value)}
-                      placeholder="e.g. Complete timed Prelims mock papers"
+                      placeholder="e.g. Complete timed mock papers with detailed solutions"
                       className="w-full px-3 py-2.5 text-sm border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white rounded-xl"
                     />
                   </div>
@@ -1543,7 +1599,7 @@ export function AdminUpscTreeTab({
                       className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-60"
                     >
                       {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      Save Test Series Tab
+                      Save Section
                     </button>
                   </div>
                 </form>

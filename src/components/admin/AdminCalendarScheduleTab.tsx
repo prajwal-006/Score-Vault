@@ -132,16 +132,16 @@ export function AdminCalendarScheduleTab({
   // Step 1: Test & Category
   const [selectedTestId, setSelectedTestId] = useState<string>('');
   const [testTitle, setTestTitle] = useState('');
-  const [examCategory, setExamCategory] = useState<ExamCategory>('upsc_psc');
-  const [examLabel, setExamLabel] = useState('UPSC Prelims');
+  const [examCategory, setExamCategory] = useState<ExamCategory>('banking');
+  const [examLabel, setExamLabel] = useState('SCORE VAULT Schedule');
   const [description, setDescription] = useState('');
 
   // Step 2: Date, Time & Google Calendar
   const [dateVal, setDateVal] = useState(() => toLocalDateInputValue(defaultTomorrow));
   const [timeVal, setTimeVal] = useState(() => toLocalTimeInputValue(defaultTomorrow));
-  const [durationMinutes, setDurationMinutes] = useState(120);
+  const [durationMinutes, setDurationMinutes] = useState(60);
   const [syncToGoogleCalendar, setSyncToGoogleCalendar] = useState(false);
-  const [audience, setAudience] = useState<ScheduledTestAudience>('pass_holders');
+  const [audience, setAudience] = useState<ScheduledTestAudience>('all');
   const [customEmailsInput, setCustomEmailsInput] = useState('');
 
   // Step 3: Push Notification Timing
@@ -221,14 +221,14 @@ export function AdminCalendarScheduleTab({
     setEditingSchedule(null);
     setSelectedTestId('');
     setTestTitle('');
-    setExamCategory('upsc_psc');
-    setExamLabel('UPSC Prelims');
+    setExamCategory('banking');
+    setExamLabel('SCORE VAULT Schedule');
     setDescription('');
     setDateVal(toLocalDateInputValue(defaultTomorrow));
     setTimeVal(toLocalTimeInputValue(defaultTomorrow));
-    setDurationMinutes(120);
+    setDurationMinutes(60);
     setSyncToGoogleCalendar(calendarAuth.connected);
-    setAudience('pass_holders');
+    setAudience('all');
     setCustomEmailsInput('');
     setPushEnabled(true);
     setPushLeadMinutes(60);

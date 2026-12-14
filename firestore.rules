@@ -54,6 +54,18 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function optStr(d, k, maxLen) {
+      return !(k in d) || (d[k] is string && d[k].size() <= maxLen);
+    }
+
+    function optBool(d, k) {
+      return !(k in d) || d[k] is bool;
+    }
+
+    function optInt(d, k, lo, hi) {
+      return !(k in d) || (d[k] is int && d[k] >= lo && d[k] <= hi);
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -113,23 +125,35 @@ service cloud.firestore {
     }
 
     function isOwner() {
-      return isBootstrapAdmin() || isBootstrapCoOwner() || (
-        isActiveHierarchyAdmin() &&
-        myHierarchyDoc().level == 0
+      return isVerifiedEmail() && (
+        callerEmail() == 'scorevault47@gmail.com' ||
+        (
+          exists(/databases/$(database)/documents/admin_hierarchy/$(callerEmail()))
+            ? (myHierarchyDoc().isActive == true && myHierarchyDoc().level == 0)
+            : callerEmail() == 'prajwal.gkvk@gmail.com'
+        )
       );
     }
 
     function isAdmin() {
-      return isBootstrapAdmin() || isBootstrapCoOwner() || isActiveHierarchyAdmin() || (
-        isVerifiedEmail() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      return isVerifiedEmail() && (
+        callerEmail() == 'scorevault47@gmail.com' ||
+        (
+          exists(/databases/$(database)/documents/admin_hierarchy/$(callerEmail()))
+            ? myHierarchyDoc().isActive == true
+            : (callerEmail() == 'prajwal.gkvk@gmail.com' || exists(/databases/$(database)/documents/admins/$(request.auth.uid)))
+        )
       );
     }
 
     function hasAdminPerm(perm) {
-      return isOwner() || (
-        isActiveHierarchyAdmin() &&
-        perm in myHierarchyDoc().permissions
+      return isVerifiedEmail() && (
+        callerEmail() == 'scorevault47@gmail.com' ||
+        (
+          exists(/databases/$(database)/documents/admin_hierarchy/$(callerEmail()))
+            ? (myHierarchyDoc().isActive == true && (myHierarchyDoc().level == 0 || perm in myHierarchyDoc().permissions))
+            : callerEmail() == 'prajwal.gkvk@gmail.com'
+        )
       );
     }
 
@@ -139,15 +163,12 @@ service cloud.firestore {
     // - Level 3 / 2 / 1 Admins are strictly above lower levels (level > myLevel) and standard Learners.
     function isStrictlyAboveTargetEmail(targetEmailLower) {
       return isBootstrapAdmin() || (
-        targetEmailLower != 'scorevault47@gmail.com' && (
+        targetEmailLower != 'scorevault47@gmail.com' && isVerifiedEmail() && (
           !exists(/databases/$(database)/documents/admin_hierarchy/$(targetEmailLower)) ||
           (
-            isOwner() &&
-            get(/databases/$(database)/documents/admin_hierarchy/$(targetEmailLower)).data.level > 0
-          ) ||
-          (
-            isActiveHierarchyAdmin() &&
-            get(/databases/$(database)/documents/admin_hierarchy/$(targetEmailLower)).data.level > myHierarchyDoc().level
+            exists(/databases/$(database)/documents/admin_hierarchy/$(callerEmail()))
+              ? (myHierarchyDoc().isActive == true && get(/databases/$(database)/documents/admin_hierarchy/$(targetEmailLower)).data.level > myHierarchyDoc().level)
+              : (callerEmail() == 'prajwal.gkvk@gmail.com' && get(/databases/$(database)/documents/admin_hierarchy/$(targetEmailLower)).data.level > 0)
           )
         )
       );
@@ -284,56 +305,82 @@ service cloud.firestore {
           'pointsToCashEnabled', 'pointsPerCashUnit', 'rupeesPerCashUnit',
           'minPointsToConvert', 'maxMonthlyCashoutInr',
           'requireMicPrePrompt', 'voiceInputEnabled', 'allowAdminsViewUserLocations',
+          'freeSampleEnabled', 'freeSampleTestId', 'freeSampleTitle', 'freeSampleSubtitle',
+          'monthlyFreeMockEnabled', 'monthlyFreeMockStatus', 'monthlyFreeMockTestId',
+          'monthlyFreeMockExamName', 'monthlyFreeMockTitle', 'monthlyFreeMockOpenAt',
+          'monthlyFreeMockCloseAt', 'monthlyFreeMockResultsVisible',
+          'businessBrandName', 'businessProprietor', 'businessUdyamNumber', 'businessAddress',
+          'paymentGatewayStatus', 'policyTermsNote', 'policyPrivacyNote', 'policyRefundNote',
           'updatedAt'
         ]) &&
         data.siteTitle is string && data.siteTitle.size() >= 2 && data.siteTitle.size() <= 60 &&
-        (!('domain' in data) || (data.domain is string && data.domain.size() <= 100)) &&
-        (!('heroKicker' in data) || (data.heroKicker is string && data.heroKicker.size() <= 100)) &&
+        optStr(data, 'domain', 100) &&
+        optStr(data, 'heroKicker', 100) &&
         data.heroHeadline is string && data.heroHeadline.size() >= 5 && data.heroHeadline.size() <= 160 &&
         data.heroSubtitle is string && data.heroSubtitle.size() >= 10 && data.heroSubtitle.size() <= 400 &&
-        (!('heroCtaLabel' in data) || (data.heroCtaLabel is string && data.heroCtaLabel.size() <= 48)) &&
-        (!('heroCtaNote' in data) || (data.heroCtaNote is string && data.heroCtaNote.size() <= 140)) &&
-        (!('footerDisclaimer' in data) || (data.footerDisclaimer is string && data.footerDisclaimer.size() <= 300)) &&
+        optStr(data, 'heroCtaLabel', 48) &&
+        optStr(data, 'heroCtaNote', 140) &&
+        optStr(data, 'footerDisclaimer', 300) &&
         data.announcementText is string && data.announcementText.size() <= 240 &&
         data.showAnnouncement is bool &&
         data.freeTrialLimit is int && data.freeTrialLimit >= 0 && data.freeTrialLimit <= 50 &&
         data.maintenanceMode is bool &&
-        (!('dailyQuizEnabled' in data) || data.dailyQuizEnabled is bool) &&
-        (!('dailyQuizTestId' in data) || (data.dailyQuizTestId is string && data.dailyQuizTestId.size() <= 128)) &&
-        (!('dailyQuizTitle' in data) || (data.dailyQuizTitle is string && data.dailyQuizTitle.size() <= 120)) &&
-        (!('dailyQuizSubtitle' in data) || (data.dailyQuizSubtitle is string && data.dailyQuizSubtitle.size() <= 180)) &&
-        (!('calendarEnabled' in data) || data.calendarEnabled is bool) &&
-        (!('leaderboardEnabled' in data) || data.leaderboardEnabled is bool) &&
-        (!('passesEnabled' in data) || data.passesEnabled is bool) &&
-        (!('doubtSolverEnabled' in data) || data.doubtSolverEnabled is bool) &&
-        (!('chatbotEnabled' in data) || data.chatbotEnabled is bool) &&
-        (!('chatbotWelcome' in data) || (data.chatbotWelcome is string && data.chatbotWelcome.size() <= 300)) &&
-        (!('supportPhone' in data) || (data.supportPhone is string && data.supportPhone.size() <= 40)) &&
-        (!('supportEmail' in data) || (data.supportEmail is string && data.supportEmail.size() <= 120)) &&
-        (!('supportHours' in data) || (data.supportHours is string && data.supportHours.size() <= 120)) &&
+        optBool(data, 'dailyQuizEnabled') &&
+        optStr(data, 'dailyQuizTestId', 128) &&
+        optStr(data, 'dailyQuizTitle', 120) &&
+        optStr(data, 'dailyQuizSubtitle', 180) &&
+        optBool(data, 'calendarEnabled') &&
+        optBool(data, 'leaderboardEnabled') &&
+        optBool(data, 'passesEnabled') &&
+        optBool(data, 'doubtSolverEnabled') &&
+        optBool(data, 'chatbotEnabled') &&
+        optStr(data, 'chatbotWelcome', 300) &&
+        optStr(data, 'supportPhone', 40) &&
+        optStr(data, 'supportEmail', 120) &&
+        optStr(data, 'supportHours', 120) &&
         (!('chatbotFaqs' in data) || (data.chatbotFaqs is list && data.chatbotFaqs.size() <= 40)) &&
-        (!('referralEnabled' in data) || data.referralEnabled is bool) &&
-        (!('referralReferrerRewardInr' in data) || (data.referralReferrerRewardInr is int && data.referralReferrerRewardInr >= 0 && data.referralReferrerRewardInr <= 5000)) &&
-        (!('referralFriendRewardInr' in data) || (data.referralFriendRewardInr is int && data.referralFriendRewardInr >= 0 && data.referralFriendRewardInr <= 5000)) &&
-        (!('referralShareMessage' in data) || (data.referralShareMessage is string && data.referralShareMessage.size() <= 260)) &&
-        (!('gamificationEnabled' in data) || data.gamificationEnabled is bool) &&
+        optBool(data, 'referralEnabled') &&
+        optInt(data, 'referralReferrerRewardInr', 0, 5000) &&
+        optInt(data, 'referralFriendRewardInr', 0, 5000) &&
+        optStr(data, 'referralShareMessage', 260) &&
+        optBool(data, 'gamificationEnabled') &&
         (!('trackMoverStyle' in data) || data.trackMoverStyle in ['vault_cruiser', 'scholar_rocket', 'golden_compass', 'phoenix_glider']) &&
-        (!('trackTitle' in data) || (data.trackTitle is string && data.trackTitle.size() <= 80)) &&
-        (!('pointsPerTestCompletion' in data) || (data.pointsPerTestCompletion is int && data.pointsPerTestCompletion >= 0 && data.pointsPerTestCompletion <= 2000)) &&
-        (!('pointsPassBonus' in data) || (data.pointsPassBonus is int && data.pointsPassBonus >= 0 && data.pointsPassBonus <= 2000)) &&
-        (!('pointsPerCorrectAnswer' in data) || (data.pointsPerCorrectAnswer is int && data.pointsPerCorrectAnswer >= 0 && data.pointsPerCorrectAnswer <= 100)) &&
-        (!('minPassPercentage' in data) || (data.minPassPercentage is int && data.minPassPercentage >= 10 && data.minPassPercentage <= 95)) &&
-        (!('advanceWithoutPassing' in data) || data.advanceWithoutPassing is bool) &&
-        (!('pointsPerLevel' in data) || (data.pointsPerLevel is int && data.pointsPerLevel >= 50 && data.pointsPerLevel <= 5000)) &&
-        (!('totalTrackLevels' in data) || (data.totalTrackLevels is int && data.totalTrackLevels >= 5 && data.totalTrackLevels <= 20)) &&
-        (!('pointsToCashEnabled' in data) || data.pointsToCashEnabled is bool) &&
-        (!('pointsPerCashUnit' in data) || (data.pointsPerCashUnit is int && data.pointsPerCashUnit >= 10 && data.pointsPerCashUnit <= 10000)) &&
-        (!('rupeesPerCashUnit' in data) || (data.rupeesPerCashUnit is int && data.rupeesPerCashUnit >= 1 && data.rupeesPerCashUnit <= 1000)) &&
-        (!('minPointsToConvert' in data) || (data.minPointsToConvert is int && data.minPointsToConvert >= 10 && data.minPointsToConvert <= 50000)) &&
-        (!('maxMonthlyCashoutInr' in data) || (data.maxMonthlyCashoutInr is int && data.maxMonthlyCashoutInr >= 10 && data.maxMonthlyCashoutInr <= 50000)) &&
-        (!('requireMicPrePrompt' in data) || data.requireMicPrePrompt is bool) &&
-        (!('voiceInputEnabled' in data) || data.voiceInputEnabled is bool) &&
-        (!('allowAdminsViewUserLocations' in data) || data.allowAdminsViewUserLocations is bool) &&
+        optStr(data, 'trackTitle', 80) &&
+        optInt(data, 'pointsPerTestCompletion', 0, 2000) &&
+        optInt(data, 'pointsPassBonus', 0, 2000) &&
+        optInt(data, 'pointsPerCorrectAnswer', 0, 100) &&
+        optInt(data, 'minPassPercentage', 10, 95) &&
+        optBool(data, 'advanceWithoutPassing') &&
+        optInt(data, 'pointsPerLevel', 50, 5000) &&
+        optInt(data, 'totalTrackLevels', 5, 20) &&
+        optBool(data, 'pointsToCashEnabled') &&
+        optInt(data, 'pointsPerCashUnit', 10, 10000) &&
+        optInt(data, 'rupeesPerCashUnit', 1, 1000) &&
+        optInt(data, 'minPointsToConvert', 10, 50000) &&
+        optInt(data, 'maxMonthlyCashoutInr', 10, 50000) &&
+        optBool(data, 'requireMicPrePrompt') &&
+        optBool(data, 'voiceInputEnabled') &&
+        optBool(data, 'allowAdminsViewUserLocations') &&
+        optBool(data, 'freeSampleEnabled') &&
+        optStr(data, 'freeSampleTestId', 128) &&
+        optStr(data, 'freeSampleTitle', 140) &&
+        optStr(data, 'freeSampleSubtitle', 320) &&
+        optBool(data, 'monthlyFreeMockEnabled') &&
+        (!('monthlyFreeMockStatus' in data) || data.monthlyFreeMockStatus in ['scheduled', 'live', 'archived']) &&
+        optStr(data, 'monthlyFreeMockTestId', 128) &&
+        optStr(data, 'monthlyFreeMockExamName', 140) &&
+        optStr(data, 'monthlyFreeMockTitle', 140) &&
+        optStr(data, 'monthlyFreeMockOpenAt', 40) &&
+        optStr(data, 'monthlyFreeMockCloseAt', 40) &&
+        optBool(data, 'monthlyFreeMockResultsVisible') &&
+        optStr(data, 'businessBrandName', 80) &&
+        optStr(data, 'businessProprietor', 80) &&
+        optStr(data, 'businessUdyamNumber', 60) &&
+        optStr(data, 'businessAddress', 320) &&
+        (!('paymentGatewayStatus' in data) || data.paymentGatewayStatus in ['active', 'test_mode', 'maintenance']) &&
+        optStr(data, 'policyTermsNote', 2000) &&
+        optStr(data, 'policyPrivacyNote', 2000) &&
+        optStr(data, 'policyRefundNote', 2000) &&
         data.updatedAt is timestamp;
     }
 
@@ -440,23 +487,23 @@ service cloud.firestore {
         data.id is string && data.id == testId && isValidId(data.id) &&
         data.examId is string && isValidId(data.examId) &&
         data.subjectId is string && data.subjectId.size() <= 128 &&
-        (!('category' in data) || (data.category is string && data.category.size() <= 40)) &&
+        optStr(data, 'category', 40) &&
         data.title is string && data.title.size() >= 3 && data.title.size() <= 140 &&
         data.description is string && data.description.size() >= 5 && data.description.size() <= 400 &&
         data.testType in ['full', 'sectional', 'subject', 'pyp', 'gamified_sprint'] &&
         data.sectionLabel is string && data.sectionLabel.size() <= 80 &&
-        (!('topicLabel' in data) || (data.topicLabel is string && data.topicLabel.size() <= 100)) &&
+        optStr(data, 'topicLabel', 100) &&
         data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 360 &&
         data.positiveMarks is number && data.positiveMarks > 0 && data.positiveMarks <= 100 &&
         data.negativeMarks is number && data.negativeMarks >= 0 && data.negativeMarks <= 100 &&
         data.questionCount is int && data.questionCount >= 0 && data.questionCount <= 2000 &&
         data.isFreeSample is bool &&
-        (!('freePreviewCount' in data) || (data.freePreviewCount is int && data.freePreviewCount >= 0 && data.freePreviewCount <= 2000)) &&
-        (!('isDailyDose' in data) || data.isDailyDose is bool) &&
+        optInt(data, 'freePreviewCount', 0, 2000) &&
+        optBool(data, 'isDailyDose') &&
         data.isPublished is bool &&
-        (!('singlePriceINR' in data) || (data.singlePriceINR is int && data.singlePriceINR >= 0 && data.singlePriceINR <= 50000)) &&
-        (!('allowSectionSwitching' in data) || data.allowSectionSwitching is bool) &&
-        (!('xpReward' in data) || (data.xpReward is int && data.xpReward >= 0 && data.xpReward <= 5000)) &&
+        optInt(data, 'singlePriceINR', 0, 50000) &&
+        optBool(data, 'allowSectionSwitching') &&
+        optInt(data, 'xpReward', 0, 5000) &&
         (!('expectedCutoff' in data) || (data.expectedCutoff is number && data.expectedCutoff >= 0 && data.expectedCutoff <= 10000)) &&
         (!('sectionalTimers' in data) || (data.sectionalTimers is list && data.sectionalTimers.size() <= 12)) &&
         (!('liveWindow' in data) || isValidLiveWindow(data.liveWindow)) &&
@@ -535,27 +582,27 @@ service cloud.firestore {
         (!('username' in data) || (data.username is string && (data.username == '' || (data.username.size() >= 3 && data.username.size() <= 20 && data.username.matches('^[a-z0-9_]+$'))))) &&
         (!('usernameLower' in data) || (data.usernameLower is string && (data.usernameLower == '' || (data.usernameLower.size() >= 3 && data.usernameLower.size() <= 20 && data.usernameLower.matches('^[a-z0-9_]+$'))))) &&
         data.photoUrl is string && data.photoUrl.size() <= 500 &&
-        (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+        optStr(data, 'phone', 30) &&
         (!('authMethod' in data) || data.authMethod in ['google', 'phone', 'email']) &&
-        (!('state' in data) || (data.state is string && data.state.size() <= 80)) &&
-        (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+        optStr(data, 'state', 80) &&
+        optStr(data, 'city', 80) &&
         (!('targetExam' in data) || data.targetExam == '' || data.targetExam == null || data.targetExam in ['upsc_psc', 'banking', 'ssc', 'capf_ac', 'state_psc', 'railways_insurance', 'defence', 'other']) &&
-        (!('qualification' in data) || (data.qualification is string && data.qualification.size() <= 80)) &&
-        (!('registrationCompleted' in data) || data.registrationCompleted is bool) &&
-        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+        optStr(data, 'qualification', 80) &&
+        optBool(data, 'registrationCompleted') &&
+        optStr(data, 'notes', 300) &&
         (!('enrolledCategories' in data) || isValidAllowedCategories(data.enrolledCategories)) &&
-        (!('hasAllAccessPass' in data) || data.hasAllAccessPass is bool) &&
-        (!('referralCode' in data) || (data.referralCode is string && data.referralCode.size() <= 32)) &&
-        (!('walletEarnedInr' in data) || (data.walletEarnedInr is int && data.walletEarnedInr >= 0 && data.walletEarnedInr <= 1000000)) &&
-        (!('walletSpentInr' in data) || (data.walletSpentInr is int && data.walletSpentInr >= 0 && data.walletSpentInr <= 1000000)) &&
-        (!('pointsRedeemed' in data) || (data.pointsRedeemed is int && data.pointsRedeemed >= 0 && data.pointsRedeemed <= 10000000)) &&
-        (!('pointsCashEarnedInr' in data) || (data.pointsCashEarnedInr is int && data.pointsCashEarnedInr >= 0 && data.pointsCashEarnedInr <= 1000000)) &&
-        (!('xp' in data) || (data.xp is int && data.xp >= 0 && data.xp <= 10000000)) &&
-        (!('level' in data) || (data.level is int && data.level >= 1 && data.level <= 100)) &&
-        (!('currentStreakDays' in data) || (data.currentStreakDays is int && data.currentStreakDays >= 0 && data.currentStreakDays <= 3650)) &&
-        (!('longestStreakDays' in data) || (data.longestStreakDays is int && data.longestStreakDays >= 0 && data.longestStreakDays <= 3650)) &&
-        (!('lastActiveDate' in data) || (data.lastActiveDate is string && data.lastActiveDate.size() <= 32)) &&
-        (!('streakShields' in data) || (data.streakShields is int && data.streakShields >= 0 && data.streakShields <= 10)) &&
+        optBool(data, 'hasAllAccessPass') &&
+        optStr(data, 'referralCode', 32) &&
+        optInt(data, 'walletEarnedInr', 0, 1000000) &&
+        optInt(data, 'walletSpentInr', 0, 1000000) &&
+        optInt(data, 'pointsRedeemed', 0, 10000000) &&
+        optInt(data, 'pointsCashEarnedInr', 0, 1000000) &&
+        optInt(data, 'xp', 0, 10000000) &&
+        optInt(data, 'level', 1, 100) &&
+        optInt(data, 'currentStreakDays', 0, 3650) &&
+        optInt(data, 'longestStreakDays', 0, 3650) &&
+        optStr(data, 'lastActiveDate', 32) &&
+        optInt(data, 'streakShields', 0, 10) &&
         (!('badges' in data) || (data.badges is list && data.badges.size() <= 30)) &&
         (!('dailyQuestProgress' in data) || (data.dailyQuestProgress is map && data.dailyQuestProgress.keys().hasOnly(['date', 'solved', 'target']))) &&
         (!('dailyDoubtUsage' in data) || (
@@ -566,7 +613,7 @@ service cloud.firestore {
           data.dailyDoubtUsage.count is int && data.dailyDoubtUsage.count >= 0 && data.dailyDoubtUsage.count <= 500
         )) &&
         (!('lastSessionState' in data) || (data.lastSessionState is map && data.lastSessionState.keys().hasOnly(['lastVisitedRoute', 'activeExamId', 'inProgressAttemptId', 'activeTestTitle', 'lastActiveAt']))) &&
-        (!('totalStudySeconds' in data) || (data.totalStudySeconds is int && data.totalStudySeconds >= 0 && data.totalStudySeconds <= 1000000000)) &&
+        optInt(data, 'totalStudySeconds', 0, 1000000000) &&
         data.activePassPlanId is string && data.activePassPlanId.size() <= 128 &&
         data.activePassName is string && data.activePassName.size() <= 100 &&
         (data.validUntil == null || data.validUntil is timestamp) &&
@@ -803,12 +850,12 @@ service cloud.firestore {
         data.nodeType in ['board', 'exam', 'sub_exam', 'category', 'test'] &&
         data.parentId is string && (data.parentId == '' || isValidId(data.parentId)) &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
-        (!('shortCode' in data) || (data.shortCode is string && data.shortCode.size() <= 24)) &&
-        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        optStr(data, 'shortCode', 24) &&
+        optStr(data, 'description', 400) &&
         (!('categoryType' in data) || data.categoryType in ['full', 'sectional', 'pyp']) &&
-        (!('sectionTag' in data) || (data.sectionTag is string && data.sectionTag.size() <= 80)) &&
+        optStr(data, 'sectionTag', 80) &&
         (!('testStage' in data) || data.testStage in ['prelims_mcq', 'mains_qcab']) &&
-        (!('isLiveWindow' in data) || data.isLiveWindow is bool) &&
+        optBool(data, 'isLiveWindow') &&
         (!('liveWindow' in data) || isValidLiveWindow(data.liveWindow)) &&
         (!('defaultMarking' in data) || (
           data.defaultMarking is map &&
@@ -816,13 +863,13 @@ service cloud.firestore {
           data.defaultMarking.positive is number && data.defaultMarking.positive >= 0.25 && data.defaultMarking.positive <= 20 &&
           data.defaultMarking.negative is number && data.defaultMarking.negative >= 0 && data.defaultMarking.negative <= 10
         )) &&
-        (!('durationMinutes' in data) || (data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 360)) &&
+        optInt(data, 'durationMinutes', 1, 360) &&
         (!('totalMarks' in data) || (data.totalMarks is number && data.totalMarks >= 0 && data.totalMarks <= 2000)) &&
         (!('marksPerCorrect' in data) || (data.marksPerCorrect is number && data.marksPerCorrect >= 0.25 && data.marksPerCorrect <= 20)) &&
         (!('negativeMarks' in data) || (data.negativeMarks is number && data.negativeMarks >= 0 && data.negativeMarks <= 10)) &&
-        (!('isFree' in data) || data.isFree is bool) &&
-        (!('singlePriceINR' in data) || (data.singlePriceINR is int && data.singlePriceINR >= 0 && data.singlePriceINR <= 50000)) &&
-        (!('isPublished' in data) || data.isPublished is bool) &&
+        optBool(data, 'isFree') &&
+        optInt(data, 'singlePriceINR', 0, 50000) &&
+        optBool(data, 'isPublished') &&
         data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
         (!('questions' in data) || (data.questions is list && data.questions.size() <= 150)) &&
         (!('mainsPrompts' in data) || (data.mainsPrompts is list && data.mainsPrompts.size() <= 50)) &&
@@ -1051,6 +1098,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           hasAdminPerm('manage_appearance') ||
+          hasAdminPerm('manage_curriculum') ||
           hasAdminPerm('manage_gamification') ||
           hasAdminPerm('manage_chatbot') ||
           hasAdminPerm('manage_referrals')
@@ -3406,6 +3454,53 @@ service cloud.firestore {
         incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if false;
+    }
+
+    function isValidSupportQuery(data, queryId) {
+      return data.keys().hasAll([
+          'id', 'referenceId', 'category', 'message', 'contactInfo',
+          'userId', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'referenceId', 'category', 'message', 'contactInfo',
+          'userId', 'status', 'adminNote', 'resolvedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == queryId && isValidId(data.id) &&
+        data.referenceId is string && data.referenceId.size() >= 6 && data.referenceId.size() <= 24 &&
+        data.referenceId.matches('^#SV-[0-9]{4,8}$') &&
+        data.category in ['course_payment', 'test_technical', 'general', 'other'] &&
+        data.message is string && data.message.size() >= 5 && data.message.size() <= 1500 &&
+        data.contactInfo is string && data.contactInfo.size() <= 200 &&
+        data.userId is string && (data.userId == '' || isValidId(data.userId)) &&
+        data.status in ['open', 'in_review', 'resolved'] &&
+        data.adminNote is string && data.adminNote.size() <= 1500 &&
+        (!('resolvedBy' in data) || (data.resolvedBy is string && data.resolvedBy.size() <= 200)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection: /support_queries/{queryId} (Corner Query Widget Tickets)
+    // =========================================================================
+    match /support_queries/{queryId} {
+      allow get: if isAdmin() && isValidId(queryId);
+      allow list: if isAdmin();
+      allow create: if isValidId(queryId) &&
+        isValidSupportQuery(incoming(), queryId) &&
+        incoming().status == 'open' &&
+        incoming().adminNote == '' &&
+        !('resolvedBy' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          (!isSignedIn() && incoming().userId == '') ||
+          (isSignedIn() && incoming().userId == request.auth.uid)
+        );
+      allow update: if isAdmin() &&
+        isValidId(queryId) &&
+        isValidSupportQuery(incoming(), queryId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'resolvedBy', 'updatedAt']) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isOwner() && isValidId(queryId);
     }
   }
 }

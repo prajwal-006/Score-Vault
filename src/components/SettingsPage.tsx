@@ -851,18 +851,18 @@ export default function SettingsPage({
                       Social &amp; Privacy
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Control who can view your Focus Study Vault hours and send 1v1 duel invites.
+                      Control who can view your study profile and send friend connection requests.
                     </p>
                   </div>
 
                   <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {/* Study Hours Visibility */}
+                    {/* Study Profile Visibility */}
                     <div className="py-4 first:pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex items-start gap-3">
                         <Eye className="w-4 h-4 text-[#4A7C59] mt-0.5 shrink-0" />
                         <div>
                           <p className="text-sm font-bold text-[#0F172A] dark:text-white">
-                            Focus Study Hours Visibility
+                            Study Profile Visibility
                           </p>
                           <p className="text-xs text-slate-500 dark:text-slate-400">
                             Daily study hours are never public; restrict to accepted friends or keep strictly private.
@@ -975,10 +975,11 @@ export default function SettingsPage({
                       <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
                         <div>
                           <p className="text-sm font-bold text-[#0F172A] dark:text-white">
-                            Live Mock &amp; Daily Sprint Alerts
+                            Monthly Free All-India Live Mock Alerts
                           </p>
                           <p className="text-xs text-slate-500 dark:text-slate-400">
-                            Receive reminders before Weekly All-India Live Mocks and streak deadlines.
+                            Receive reminders before scheduled Monthly Free All-India Live Mocks and
+                            study planner targets.
                           </p>
                         </div>
                         <button

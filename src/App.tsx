@@ -1,20 +1,34 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { AlertTriangle, CheckCircle2, Loader2, MessageSquare, XCircle, Zap } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, HelpCircle, Loader2, MessageSquare, XCircle } from 'lucide-react';
 import type { AdminTabId } from './components/AdminControlPanel';
-import { FuelVaultModal } from './components/FuelVaultModal';
+import { CornerQueryWidget } from './components/CornerQueryWidget';
+import { DonateModal } from './components/DonateModal';
 import { EdTechSidebar } from './components/EdTechSidebar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import type { ExamSubmissionPayload } from './components/ExamRunner';
 import { HomePage } from './components/HomePage';
+import { LeftFaqDrawer } from './components/LeftFaqDrawer';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { BreathingVaultLoader, RouteProgressBar } from './components/MotionPrimitives';
 import { Navbar } from './components/Navbar';
 import { QuickSubExamSearch } from './components/QuickSubExamSearch';
+import { SEOHead } from './components/SEOHead';
 import { SiteFeedbackModal } from './components/SiteFeedbackModal';
 import type { ExplorerScreenView } from './components/UpscExplorerFlow';
+import {
+  buildExplorerSeoPath,
+  buildSeoMetaForState,
+  isDeepLinkExplorerPath,
+  resolveDeepLinkFromPath,
+} from './lib/seoDeepLinks';
 import { DEFAULT_SITE_SETTINGS } from './data/seedPlatform';
+import {
+  FIXED_BANKING_PRICING_PLANS,
+  SCORE_VAULT_BUSINESS,
+} from './data/scoreVaultCatalog';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import { useUserTierAndScope } from './hooks/useUserTierAndScope';
 import {
   buildUnionActivePasses,
   hasTestAccess,
@@ -373,6 +387,8 @@ const FALLBACK_DAILY_SPRINT_QUESTIONS: TestQuestion[] = [
 ];
 
 const VALID_LEGAL_SECTIONS: LegalSectionId[] = [
+  'about',
+  'contact',
   'terms',
   'privacy',
   'refund',
@@ -419,12 +435,33 @@ function parsePathToRoute(pathname: string): AppRoute {
   if (clean === '/notifications') return { view: 'notifications' };
   if (clean === '/profile') return { view: 'profile' };
   if (clean === '/settings') return { view: 'settings' };
-  if (clean === '/legal') return { view: 'legal', section: 'terms' };
+  if (clean === '/about' || clean === '/about-us') {
+    return { view: 'legal', section: 'about' };
+  }
+  if (clean === '/contact' || clean === '/contact-us') {
+    return { view: 'legal', section: 'contact' };
+  }
+  if (clean === '/terms' || clean === '/terms-and-conditions') {
+    return { view: 'legal', section: 'terms' };
+  }
+  if (clean === '/privacy' || clean === '/privacy-policy') {
+    return { view: 'legal', section: 'privacy' };
+  }
+  if (clean === '/refund' || clean === '/refund-policy' || clean === '/cancellation-policy') {
+    return { view: 'legal', section: 'refund' };
+  }
+  if (clean === '/grievance') {
+    return { view: 'legal', section: 'grievance' };
+  }
+  if (clean === '/disclaimer') {
+    return { view: 'legal', section: 'disclaimer' };
+  }
+  if (clean === '/legal') return { view: 'legal', section: 'about' };
   if (clean.startsWith('/legal/')) {
     const sec = clean.slice('/legal/'.length) as LegalSectionId;
     return {
       view: 'legal',
-      section: VALID_LEGAL_SECTIONS.includes(sec) ? sec : 'terms',
+      section: VALID_LEGAL_SECTIONS.includes(sec) ? sec : 'about',
     };
   }
   if (clean.startsWith('/results/')) {
@@ -621,6 +658,13 @@ export default function App() {
     initialRecallState.explorerView
   );
   const [explorerPathIds, setExplorerPathIds] = useState<string[]>([]);
+  const [explorerCategoryId, setExplorerCategoryId] = useState<string | null>(null);
+  const [highlightedTestId, setHighlightedTestId] = useState<string | null>(null);
+  const pendingDeepLinkPathRef = useRef<string | null>(
+    typeof window !== 'undefined' && isDeepLinkExplorerPath(window.location.pathname)
+      ? window.location.pathname
+      : null
+  );
   const [activeHubButtonId, setActiveHubButtonId] = useState<string | null>(null);
   const [recallPathIds, setRecallPathIds] = useState<string[]>([]);
   const [explorerMode, setExplorerMode] = useState<'test_series' | 'active_recall'>(
@@ -678,10 +722,20 @@ export default function App() {
   const [checkoutPlanId, setCheckoutPlanId] = useState<string | undefined>(undefined);
   const [checkoutRequiredCategory, setCheckoutRequiredCategory] = useState<ExamCategory | null>(null);
   const [lockedTestTitle, setLockedTestTitle] = useState<string | null>(null);
+  const [faqDrawerOpen, setFaqDrawerOpen] = useState(false);
+  const [cornerQueryOpen, setCornerQueryOpen] = useState(false);
 
   // Unified Email & Password + Google Auth & Profile Modal
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authModalMode, setAuthModalMode] = useState<'login' | 'register' | 'complete_profile'>('login');
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const p = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+    return p === '/login' || p === '/signin' || p === '/register' || p === '/signup';
+  });
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'register' | 'complete_profile'>(() => {
+    if (typeof window === 'undefined') return 'login';
+    const p = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+    return p === '/register' || p === '/signup' ? 'register' : 'login';
+  });
   const [profilePromptDismissed, setProfilePromptDismissed] = useState(false);
 
   // Global notice banner / toast
@@ -722,8 +776,11 @@ export default function App() {
     }
 
     if (next.view === 'home' && !options?.preserveExplorer) {
+      pendingDeepLinkPathRef.current = null;
       setExplorerView('portal');
       setExplorerPathIds([]);
+      setExplorerCategoryId(null);
+      setHighlightedTestId(null);
       setActiveHubButtonId(null);
       setRecallPathIds([]);
       setExplorerMode('test_series');
@@ -736,7 +793,12 @@ export default function App() {
       return next;
     });
     const path = routeToPath(next);
-    if (path && typeof window !== 'undefined' && window.location.pathname !== path) {
+    if (
+      path &&
+      typeof window !== 'undefined' &&
+      !(next.view === 'home' && options?.preserveExplorer) &&
+      window.location.pathname !== path
+    ) {
       window.history.pushState({}, '', path);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -769,8 +831,11 @@ export default function App() {
       setAdminInitialTab(undefined);
       const targetPath =
         entry.ancestorPathIds.length > 0 ? entry.ancestorPathIds : [entry.id];
+      pendingDeepLinkPathRef.current = null;
       setExplorerView('branch');
       setExplorerPathIds(targetPath);
+      setExplorerCategoryId(null);
+      setHighlightedTestId(null);
       setExplorerMode('test_series');
       setRecallExamId(undefined);
       navigate({ view: 'home' }, { preserveExplorer: true });
@@ -789,6 +854,8 @@ export default function App() {
           setExplorerView('hub');
         }
       } else if (explorerView === 'branch') {
+        setExplorerCategoryId(null);
+        setHighlightedTestId(null);
         if (explorerPathIds.length > 1) {
           setExplorerPathIds((prev) => prev.slice(0, -1));
         } else {
@@ -800,11 +867,15 @@ export default function App() {
       } else if (explorerView === 'exams') {
         setActiveHubButtonId(null);
         setExplorerPathIds([]);
+        setExplorerCategoryId(null);
+        setHighlightedTestId(null);
         setExplorerView('hub');
       } else {
         setExplorerView('portal');
         setActiveHubButtonId(null);
         setExplorerPathIds([]);
+        setExplorerCategoryId(null);
+        setHighlightedTestId(null);
         setRecallPathIds([]);
         setExplorerMode('test_series');
         setRecallExamId(undefined);
@@ -885,12 +956,30 @@ export default function App() {
         return;
       }
       if (next.view === 'home') {
-        const recallState = getInitialActiveRecallState(window.location.pathname);
-        setExplorerView(recallState.explorerView);
-        setExplorerMode(recallState.mode);
-        setRecallExamId(recallState.examId);
-        if (recallState.explorerView === 'portal') {
-          setExplorerPathIds([]);
+        if (isDeepLinkExplorerPath(window.location.pathname)) {
+          const resolved = resolveDeepLinkFromPath(window.location.pathname, upscNodes);
+          if (resolved) {
+            pendingDeepLinkPathRef.current = null;
+            setExplorerView(resolved.explorerView);
+            setExplorerPathIds(resolved.pathIds);
+            setExplorerCategoryId(resolved.categoryId);
+            setHighlightedTestId(resolved.highlightedTestId);
+            setExplorerMode('test_series');
+            setRecallExamId(undefined);
+          } else {
+            pendingDeepLinkPathRef.current = window.location.pathname;
+          }
+        } else {
+          const recallState = getInitialActiveRecallState(window.location.pathname);
+          pendingDeepLinkPathRef.current = null;
+          setExplorerView(recallState.explorerView);
+          setExplorerMode(recallState.mode);
+          setRecallExamId(recallState.examId);
+          setExplorerCategoryId(null);
+          setHighlightedTestId(null);
+          if (recallState.explorerView === 'portal') {
+            setExplorerPathIds([]);
+          }
         }
       }
       if (next.view === 'analysis' && next.attemptId) {
@@ -907,7 +996,7 @@ export default function App() {
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [upscNodes]);
 
   // Hydrate /results/:attemptId on page refresh or redirect cleanly if attempt lock triggered
   useEffect(() => {
@@ -1247,18 +1336,34 @@ export default function App() {
     return subscribeToVaultPatrons(setVaultPatrons);
   }, [fuelVaultModalOpen]);
 
-  const effectivePricingPlans = useMemo<PricingPlan[]>(
-    () =>
+  const effectivePricingPlans = useMemo<PricingPlan[]>(() => {
+    const merged = new Map<string, PricingPlan>();
+    FIXED_BANKING_PRICING_PLANS.forEach((plan) => merged.set(plan.id, plan));
+    const source =
       pricingPlans.length > 0
         ? pricingPlans
-        : passPlans.map((p) => passPlanToPricingPlan(p)),
-    [pricingPlans, passPlans]
-  );
+        : passPlans.map((p) => passPlanToPricingPlan(p));
+    source.forEach((plan) => {
+      if (!merged.has(plan.id)) merged.set(plan.id, plan);
+    });
+    return Array.from(merged.values());
+  }, [pricingPlans, passPlans]);
 
   const unionActivePasses = useMemo<ActiveUserPass[]>(
     () => buildUnionActivePasses(directActivePasses, userPasses, profile),
     [directActivePasses, userPasses, profile]
   );
+
+  const userTierScope = useUserTierAndScope({
+    user,
+    profile,
+    directActivePasses,
+    legacyPasses: userPasses,
+    userSubscriptions,
+    exams,
+    upscNodes,
+    isAdmin,
+  });
 
   // Silently attach signed-in user identity to any already-granted browser push subscription
   useEffect(() => {
@@ -1661,18 +1766,125 @@ export default function App() {
       setPreTestTarget(bundle.mockTest);
     },
     [
+      user,
       isAdmin,
-      profile,
-      userPasses,
+      upscNodes,
       unionActivePasses,
       unlockedItemIdSet,
+      profile,
+      userPasses,
       userSubscriptions,
-      user,
-      upscNodes,
-      showNotice,
       openAuthModal,
+      showNotice,
     ]
   );
+
+  // Launch the Permanent Free Sample Mock Test (1 full-length free sample per exam category)
+  const handleStartFreeSample = useCallback(() => {
+    const preferredId = siteSettings.freeSampleTestId?.trim();
+    const publishedUpscTests = upscNodes.filter(
+      (n) => n.nodeType === 'test' && (n.questions?.length ?? 0) > 0
+    );
+    const preferredUpsc = preferredId
+      ? publishedUpscTests.find((n) => n.id === preferredId)
+      : undefined;
+    const fallbackUpsc =
+      preferredUpsc ||
+      publishedUpscTests.find((n) => n.isFree !== false) ||
+      publishedUpscTests[0];
+
+    if (fallbackUpsc) {
+      handleStartUpscTest({ ...fallbackUpsc, isFree: true });
+      return;
+    }
+
+    const preferredLegacy = preferredId
+      ? tests.find((t) => t.id === preferredId && t.isPublished)
+      : undefined;
+    const fallbackLegacy =
+      preferredLegacy ||
+      tests.find((t) => t.isPublished && t.isFreeSample) ||
+      tests.find((t) => t.isPublished);
+
+    if (fallbackLegacy) {
+      handleRequestStartTest({ ...fallbackLegacy, isFreeSample: true });
+      return;
+    }
+
+    navigate({ view: 'home' });
+    setExplorerView('exams');
+    showNotice('Browse any exam category below to take your Free Sample Mock Test.');
+  }, [
+    siteSettings.freeSampleTestId,
+    upscNodes,
+    tests,
+    handleStartUpscTest,
+    handleRequestStartTest,
+    navigate,
+    showNotice,
+  ]);
+
+  // Launch the Monthly Free All-India Live Mock Test
+  const handleStartMonthlyMock = useCallback(() => {
+    const status = siteSettings.monthlyFreeMockStatus || 'scheduled';
+    if (status === 'scheduled' && !isAdmin) {
+      const openLabel = siteSettings.monthlyFreeMockOpenAt
+        ? new Date(siteSettings.monthlyFreeMockOpenAt).toLocaleString('en-IN', {
+            day: 'numeric',
+            month: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : 'the upcoming monthly window';
+      showNotice(`Monthly Free All-India Live Mock opens on ${openLabel}.`);
+      return;
+    }
+    if (status === 'archived' && siteSettings.monthlyFreeMockResultsVisible === false && !isAdmin) {
+      showNotice('This month’s All-India Live Mock window has closed. Next schedule opens soon.');
+      return;
+    }
+
+    const preferredId = siteSettings.monthlyFreeMockTestId?.trim();
+    const publishedUpscTests = upscNodes.filter(
+      (n) => n.nodeType === 'test' && (n.questions?.length ?? 0) > 0
+    );
+    const preferredUpsc = preferredId
+      ? publishedUpscTests.find((n) => n.id === preferredId)
+      : undefined;
+    const fallbackUpsc =
+      preferredUpsc ||
+      publishedUpscTests.find((n) => Boolean(n.liveWindow?.startsAt)) ||
+      publishedUpscTests[0];
+
+    if (fallbackUpsc) {
+      handleStartUpscTest({ ...fallbackUpsc, isFree: true });
+      return;
+    }
+
+    const preferredLegacy = preferredId
+      ? tests.find((t) => t.id === preferredId && t.isPublished)
+      : undefined;
+    const fallbackLegacy = preferredLegacy || tests.find((t) => t.isPublished);
+    if (fallbackLegacy) {
+      handleRequestStartTest({ ...fallbackLegacy, isFreeSample: true });
+      return;
+    }
+
+    navigate({ view: 'home' });
+    setExplorerView('exams');
+    showNotice('Select an exam category to view upcoming All-India Live Mock tests.');
+  }, [
+    siteSettings.monthlyFreeMockStatus,
+    siteSettings.monthlyFreeMockOpenAt,
+    siteSettings.monthlyFreeMockTestId,
+    isAdmin,
+    upscNodes,
+    tests,
+    handleStartUpscTest,
+    handleRequestStartTest,
+    navigate,
+    showNotice,
+  ]);
 
   // Single Mock Test / PYQ Pack Unlock via Unified Razorpay Checkout Engine
   const handleUnlockSingleTest = useCallback(
@@ -2306,9 +2518,99 @@ export default function App() {
     };
   }, [openAuthModal, showNotice]);
 
+  const upscNodesById = useMemo(() => new Map(upscNodes.map((n) => [n.id, n])), [upscNodes]);
+
+  // Resolve direct Google/bookmark deep links (e.g. /exams/sbi-clerk/pyq, /exams/upsc-cse, /mock-test/<slug>)
+  useEffect(() => {
+    const pendingPath = pendingDeepLinkPathRef.current;
+    if (!pendingPath || route.view !== 'home') return;
+    const lower = pendingPath.replace(/\/+$/, '').toLowerCase();
+    if (lower === '/explore' || lower === '/exams') {
+      const immediate = resolveDeepLinkFromPath(pendingPath, upscNodes);
+      if (immediate) {
+        pendingDeepLinkPathRef.current = null;
+        setExplorerView(immediate.explorerView);
+        setExplorerPathIds(immediate.pathIds);
+        setExplorerCategoryId(immediate.categoryId);
+        setHighlightedTestId(immediate.highlightedTestId);
+      }
+      return;
+    }
+    if (!upscLoaded) return;
+    const resolved = resolveDeepLinkFromPath(pendingPath, upscNodes);
+    pendingDeepLinkPathRef.current = null;
+    if (resolved) {
+      setExplorerView(resolved.explorerView);
+      setExplorerPathIds(resolved.pathIds);
+      setExplorerCategoryId(resolved.categoryId);
+      setHighlightedTestId(resolved.highlightedTestId);
+      setExplorerMode('test_series');
+      setRecallExamId(undefined);
+    } else {
+      setExplorerView('exams');
+      setExplorerPathIds([]);
+      setExplorerCategoryId(null);
+      setHighlightedTestId(null);
+    }
+  }, [upscLoaded, upscNodes, route.view]);
+
+  // Keep browser URL synced with clean, search-indexable paths for every Exam, Sub-Exam, PYQ & Test
+  useEffect(() => {
+    if (typeof window === 'undefined' || route.view !== 'home') return;
+    if (pendingDeepLinkPathRef.current) return;
+    const targetPath = buildExplorerSeoPath(
+      explorerView,
+      explorerPathIds,
+      explorerCategoryId,
+      upscNodesById,
+      highlightedTestId
+    );
+    const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
+    if (currentPath !== targetPath) {
+      window.history.replaceState({}, '', targetPath);
+    }
+  }, [route.view, explorerView, explorerPathIds, explorerCategoryId, highlightedTestId, upscNodesById]);
+
+  const seoMeta = useMemo(
+    () =>
+      buildSeoMetaForState({
+        route,
+        explorerView,
+        explorerPathIds,
+        explorerCategoryId,
+        highlightedTestId,
+        nodesById: upscNodesById,
+        origin:
+          typeof window !== 'undefined' && window.location.origin
+            ? window.location.origin
+            : 'https://scorevault.web.app',
+      }),
+    [route, explorerView, explorerPathIds, explorerCategoryId, highlightedTestId, upscNodesById]
+  );
+
   return (
     <ErrorBoundary>
-      <div className="min-h-screen bg-[#FFFDF7] dark:bg-[#0B1120] text-[#0F172A] dark:text-slate-100 flex flex-col transition-colors">
+      <SEOHead {...seoMeta} />
+      <div className="relative min-h-screen bg-[#FFFDF7] dark:bg-[#0B1120] text-[#0F172A] dark:text-slate-100 flex flex-col transition-colors overflow-x-clip">
+        {/* Refined Site-Wide Ambient Lighting Backdrop (hidden in live test runner) */}
+        {route.view !== 'runner' && route.view !== 'blitz' && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+          >
+            <div className="absolute -top-36 left-1/4 w-[36rem] h-[36rem] rounded-full bg-[#FACC15]/14 dark:bg-[#FACC15]/10 blur-[120px]" />
+            <div className="absolute top-1/3 -right-28 w-[30rem] h-[30rem] rounded-full bg-amber-300/12 dark:bg-indigo-500/12 blur-[120px]" />
+            <div className="absolute -bottom-32 -left-24 w-[28rem] h-[28rem] rounded-full bg-indigo-200/18 dark:bg-amber-400/8 blur-[110px]" />
+            <div
+              className="absolute inset-0 opacity-[0.22] dark:opacity-[0.1]"
+              style={{
+                backgroundImage:
+                  'radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.32) 1px, transparent 0)',
+                backgroundSize: '34px 34px',
+              }}
+            />
+          </div>
+        )}
         <RouteProgressBar routeKey={`${route.view}:${serializeRoute(route)}`} />
         {gmpQuotaExceeded && (
           <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900">
@@ -2380,7 +2682,7 @@ export default function App() {
         )}
 
         {/* Modern EdTech Shell: Sticky Left Sidebar + Complete Mobile/Tablet Drawer */}
-        <div className="flex-1 flex items-start min-w-0">
+        <div className="relative z-10 flex-1 flex items-start min-w-0">
           {route.view !== 'runner' &&
             route.view !== 'blitz' &&
             !isMaintenanceBlocked && (
@@ -2399,14 +2701,15 @@ export default function App() {
               collapsed={sidebarCollapsed}
               mobileOpen={mobileSidebarOpen}
               hideDesktopSidebar={route.view === 'admin' && isAdmin}
-              hasDailyQuiz={siteSettings.dailyQuizEnabled !== false}
+              hasDailyQuiz={false}
               onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
               onCloseMobile={() => setMobileSidebarOpen(false)}
               onNavigate={navigate}
               onSignIn={() => void handleSignIn()}
-              onLaunchDailyQuiz={handleLaunchDailySprint}
+              onLaunchDailyQuiz={handleStartFreeSample}
               onOpenPermissions={() => setPermissionsModalOpen(true)}
               onOpenFuelVault={() => setFuelVaultModalOpen(true)}
+              onOpenFaqDrawer={() => setFaqDrawerOpen(true)}
             />
           )}
 
@@ -2470,16 +2773,26 @@ export default function App() {
                   todaySprintCompleted={todaySprintCompleted}
                   explorerView={explorerView}
                   explorerPathIds={explorerPathIds}
+                  explorerCategoryId={explorerCategoryId}
+                  highlightedTestId={highlightedTestId}
                   activeHubButtonId={activeHubButtonId}
                   recallPathIds={recallPathIds}
                   exploreMode={explorerMode}
                   recallExamId={recallExamId}
                   onExplorerChange={(nextView, nextPathIds) => {
+                    pendingDeepLinkPathRef.current = null;
                     setExplorerView(nextView);
                     setExplorerPathIds(nextPathIds);
+                    setExplorerCategoryId(null);
+                    setHighlightedTestId(null);
                     if (nextView !== 'active_recall') {
                       setRecallExamId(undefined);
                     }
+                  }}
+                  onExplorerCategorySelect={(nextCatId) => {
+                    pendingDeepLinkPathRef.current = null;
+                    setExplorerCategoryId(nextCatId);
+                    setHighlightedTestId(null);
                   }}
                   onHubButtonSelect={(btn) => setActiveHubButtonId(btn?.id ?? null)}
                   onRecallPathChange={setRecallPathIds}
@@ -2508,8 +2821,11 @@ export default function App() {
                       ? openCheckoutForPlan(undefined, undefined, category)
                       : navigate({ view: 'passes' })
                   }
+                  onSelectCoursePlan={openCheckoutForPlanId}
                   onUnlockTest={openUnlockModalForTest}
                   onSeedUpscTree={() => void handleSeedUpscTree()}
+                  onStartFreeSample={handleStartFreeSample}
+                  onStartMonthlyMock={handleStartMonthlyMock}
                   onNotify={showNotice}
                 />
               )}
@@ -2731,6 +3047,11 @@ export default function App() {
                   onOpenPurchasedCourses={() => navigate({ view: 'purchased_courses' })}
                   onOpenManageSubscription={() => navigate({ view: 'profile' })}
                   onOpenRefer={() => navigate({ view: 'refer' })}
+                  onOpenLegal={(section) => navigate({ view: 'legal', section })}
+                  onStartFreeSample={handleStartFreeSample}
+                  onStartMonthlyMock={handleStartMonthlyMock}
+                  onRequireAuth={() => openAuthModal('login')}
+                  onSuccessToast={(msg) => showNotice(msg)}
                 />
               )}
 
@@ -2794,16 +3115,16 @@ export default function App() {
                   userAttempts={userAttempts}
                   isAdmin={isAdmin}
                   scheduledTests={scheduledTests}
+                  notifications={visibleNotifications}
+                  banners={broadcastBanners}
                   testNodes={upscNodes}
                   legacyTests={tests}
                   legacyExams={exams}
-                  onStudySecondsUpdated={(nextTotal) => {
-                    setProfile((prev) =>
-                      prev ? { ...prev, totalStudySeconds: nextTotal } : prev
-                    );
-                  }}
                   onEditCalendar={
                     canEditCalendar ? () => openAdminAtTab('test_calendar') : undefined
+                  }
+                  onEditNotifications={
+                    canEditCalendar ? () => openAdminAtTab('push_alerts') : undefined
                   }
                   onStartTestById={(testId) => {
                     const node = upscNodes.find((n) => n.id === testId && n.nodeType === 'test');
@@ -2820,7 +3141,6 @@ export default function App() {
                     }
                   }}
                   onNotify={(msg) => showNotice(msg)}
-                  onOpenFormulaSheet={() => setFormulaSheetOpen(true)}
                   onNavigatePasses={() => navigate({ view: 'passes' })}
                   onSignIn={() => void handleSignIn()}
                 />
@@ -2836,7 +3156,6 @@ export default function App() {
                   onBack={() => navigate({ view: 'home' })}
                   onOpenAuth={() => openAuthModal('login')}
                   onOpenRivals={() => navigate({ view: 'rivals' })}
-                  onOpenFuelVault={() => setFuelVaultModalOpen(true)}
                   onStartQuickRecall={(subject, questions) => {
                     setRoute({
                       view: 'blitz',
@@ -2889,7 +3208,6 @@ export default function App() {
                   adminAccess={adminAccess}
                   onNavigate={navigate}
                   onOpenPermissions={() => setPermissionsModalOpen(true)}
-                  onOpenFuelVault={() => setFuelVaultModalOpen(true)}
                   onSignIn={() => void handleSignIn()}
                   onSignOut={() => void handleSignOut()}
                   onNotify={showNotice}
@@ -2906,9 +3224,17 @@ export default function App() {
                   }
                 >
                   <SettingsPage
+                    userTier={userTierScope.tier}
+                    unlockedScopes={userTierScope.unlockedScopes}
+                    user={user}
+                    profile={profile}
+                    activeUserPasses={unionActivePasses}
+                    incomingRequestsCount={incomingFriendRequests.length}
+                    incomingRequests={incomingFriendRequests}
                     prefs={userPrefs}
                     onUpdatePrefs={handleUpdateUserPrefs}
                     onNavigate={navigate}
+                    onSignIn={() => void handleSignIn()}
                     onOpenPermissions={() => setPermissionsModalOpen(true)}
                     onNotify={showNotice}
                   />
@@ -2960,97 +3286,60 @@ export default function App() {
           )}
         </div>
 
-          {/* Balanced & Symmetrical Footer */}
+          {/* Clean, Uncrowded Minimal Footer */}
           {route.view !== 'runner' &&
             route.view !== 'blitz' &&
             !(route.view === 'admin' && isAdmin) && (
             <footer className="border-t border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-950 mt-12">
-              <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-6 text-xs text-slate-600 dark:text-slate-400">
-                  <div className="space-y-1.5 max-w-md">
-                    <p className="text-sm">
-                      <span className="font-display font-bold text-[#0F172A] dark:text-white">
-                        {siteSettings.siteTitle || 'Score Vault'}
-                      </span>{' '}
-                      <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
-                        · {siteSettings.domain || 'scorevault.in'}
-                      </span>
-                    </p>
-                    <p className="leading-relaxed text-slate-500 dark:text-slate-400">
-                      {siteSettings.footerDisclaimer?.trim() ||
-                        'Independent competitive exam preparation and mock test platform. Not affiliated with any government body.'}
-                    </p>
-                  </div>
+              <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  © {new Date().getFullYear()}{' '}
+                  <span className="font-bold text-[#0F172A] dark:text-white">
+                    {siteSettings.businessBrandName?.trim() || SCORE_VAULT_BUSINESS.brandName}
+                  </span>
+                  . All rights reserved.
+                </p>
 
-                  <nav
-                    aria-label="Legal links"
-                    className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium"
+                <nav
+                  aria-label="Footer navigation"
+                  className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-semibold"
+                >
+                  <button
+                    type="button"
+                    onClick={() => navigate({ view: 'legal', section: 'about' })}
+                    className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    <button
-                      type="button"
-                      onClick={() => navigate({ view: 'legal', section: 'terms' })}
-                      className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      Terms
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigate({ view: 'legal', section: 'privacy' })}
-                      className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      Privacy
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigate({ view: 'legal', section: 'refund' })}
-                      className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      Refund Policy
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigate({ view: 'legal', section: 'grievance' })}
-                      className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      Grievance
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigate({ view: 'legal', section: 'disclaimer' })}
-                      className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      Disclaimer
-                    </button>
-                    {user && (
-                      <button
-                        type="button"
-                        onClick={() => setFuelVaultModalOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#4A7C59] text-white font-bold hover:bg-[#3B6447] transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <Zap className="w-3.5 h-3.5" />
-                        Fuel the Vault
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setSiteFeedbackOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] font-bold hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      Leave Feedback
-                    </button>
-                  </nav>
-                </div>
-
-                <div className="pt-5 border-t border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                  <p>
-                    © {new Date().getFullYear()} {siteSettings.siteTitle || 'Score Vault'}. All
-                    rights reserved.
-                  </p>
-                  <p className="font-mono text-slate-500 dark:text-slate-400">
-                    {siteSettings.supportEmail || 'support@scorevault.in'}
-                  </p>
-                </div>
+                    About Us
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ view: 'legal', section: 'contact' })}
+                    className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Contact Us
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ view: 'legal', section: 'terms' })}
+                    className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Terms &amp; Conditions
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ view: 'legal', section: 'privacy' })}
+                    className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Privacy Policy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ view: 'legal', section: 'refund' })}
+                    className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Refund &amp; Cancellation Policy
+                  </button>
+                </nav>
               </div>
             </footer>
           )}
@@ -3323,12 +3612,10 @@ export default function App() {
           </Suspense>
         )}
 
-        {/* Gamified "Fuel the Vault" Patron Supporter Modal */}
-        <FuelVaultModal
+        {/* Voluntary Education Support Donate Modal (Preset ₹100 / ₹250 / ₹500 or Custom) */}
+        <DonateModal
           isOpen={fuelVaultModalOpen}
           profile={profile}
-          patronPerks={patronPerks}
-          vaultPatrons={vaultPatrons}
           onClose={() => setFuelVaultModalOpen(false)}
           onRequireAuth={() => {
             setFuelVaultModalOpen(false);
@@ -3347,6 +3634,49 @@ export default function App() {
           onSignIn={() => void handleSignIn()}
           onNotify={(msg, tone) => showNotice(msg, tone)}
         />
+
+        {/* Left Slide-Bar FAQ Drawer & Mobile Quick-Access Tab + Bottom-Right Query/Report Widget */}
+        {route.view !== 'runner' &&
+          route.view !== 'blitz' &&
+          !(route.view === 'admin' && isAdmin) &&
+          !isMaintenanceBlocked && (
+            <>
+              <button
+                type="button"
+                onClick={() => setFaqDrawerOpen(true)}
+                aria-label="Open FAQs Drawer"
+                className="lg:hidden fixed left-0 top-1/2 -translate-y-1/2 z-30 inline-flex items-center gap-1 px-2 py-2.5 rounded-r-xl bg-[#0F172A] text-[#FACC15] border border-l-0 border-slate-700 shadow-lg text-[11px] font-bold cursor-pointer print:hidden"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span>FAQs</span>
+              </button>
+
+              <LeftFaqDrawer
+                isOpen={faqDrawerOpen}
+                siteSettings={siteSettings}
+                onClose={() => setFaqDrawerOpen(false)}
+                onOpenDonate={() => {
+                  setFaqDrawerOpen(false);
+                  setFuelVaultModalOpen(true);
+                }}
+                onOpenQueryBox={() => {
+                  setFaqDrawerOpen(false);
+                  setCornerQueryOpen(true);
+                }}
+              />
+
+              <CornerQueryWidget
+                isOpen={cornerQueryOpen}
+                onToggle={setCornerQueryOpen}
+                onOpenFaqDrawer={() => {
+                  setCornerQueryOpen(false);
+                  setFaqDrawerOpen(true);
+                }}
+                profile={profile}
+                siteSettings={siteSettings}
+              />
+            </>
+          )}
 
         {/* Global Toast Notification */}
         {notice && (

@@ -370,11 +370,10 @@ export function RivalsFriendsPage({
             <Users className="w-7 h-7" />
           </div>
           <h1 className="text-2xl font-serif font-semibold text-[#2A2D34] dark:text-[#E8E6E1]">
-            Find Rivals & Study Friends
+            Find Study Friends
           </h1>
           <p className="mt-2 text-sm text-[#646A73] dark:text-[#A5A198] max-w-md mx-auto leading-relaxed">
-            Search aspirants by @username, compare public mock stats, and connect as Friends to
-            privately share Daily & Weekly Focus Hours.
+            Search aspirants by @username, view public mock progress, and connect as study friends.
           </p>
           <div className="mt-6 flex items-center justify-center gap-3">
             <button
@@ -421,14 +420,6 @@ export function RivalsFriendsPage({
               {incomingRequests.length} Pending Request{incomingRequests.length === 1 ? '' : 's'}
             </button>
           )}
-          <button
-            type="button"
-            onClick={onOpenFocusVault}
-            className="inline-flex items-center gap-2 rounded-full bg-[#EBF3ED] dark:bg-[#2B3A30] text-[#4A7C59] dark:text-[#87B596] px-4 py-2 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            Focus Study Vault
-          </button>
         </div>
       </div>
 
@@ -436,42 +427,42 @@ export function RivalsFriendsPage({
       <div className="rounded-3xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-6 sm:p-7 mb-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
           <div>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EDF2F6] dark:bg-[#27313A] text-[#526D82] dark:text-[#A6BDD0] px-3.5 py-1 text-xs font-semibold">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4A7C59] dark:text-[#87B596]">
               <Users className="w-3.5 h-3.5" />
-              Rivals & Study Circle
+              Find Friends &amp; Study Circle
             </span>
-            <h1 className="mt-3 text-2xl sm:text-3xl font-serif font-semibold text-[#2A2D34] dark:text-[#E8E6E1]">
-              Connect with serious aspirants
+            <h1 className="mt-2 text-2xl sm:text-3xl font-display font-bold text-[#2A2D34] dark:text-[#E8E6E1]">
+              Connect with fellow aspirants
             </h1>
             <p className="mt-1 text-sm text-[#646A73] dark:text-[#A5A198]">
-              Public search shows only competitive stats. Daily & Weekly Focus Hours stay private until you become Friends.
+              Search by @username or target exam and build your study circle.
             </p>
           </div>
 
-          <div className="inline-flex rounded-full bg-[#F3F1EC] dark:bg-[#1E2022] p-1 border border-[#E6E2D8] dark:border-[#35393D] self-start">
+          <div className="inline-flex rounded-xl bg-[#F3F1EC] dark:bg-[#1E2022] p-1 border border-[#E6E2D8] dark:border-[#35393D] self-start">
             <button
               type="button"
               onClick={() => setActiveTab('search')}
-              className={`rounded-full px-5 py-2 text-xs font-semibold transition-all duration-200 cursor-pointer ${
+              className={`rounded-lg px-5 py-2 text-xs font-semibold transition-all duration-200 cursor-pointer ${
                 activeTab === 'search'
                   ? 'bg-[#4A7C59] text-white shadow-sm'
                   : 'text-[#646A73] dark:text-[#A5A198] hover:text-[#2A2D34] dark:hover:text-[#E8E6E1]'
               }`}
             >
-              Find Rivals
+              Find Friends
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('friends')}
-              className={`inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold transition-all duration-200 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-5 py-2 text-xs font-semibold transition-all duration-200 cursor-pointer ${
                 activeTab === 'friends'
                   ? 'bg-[#4A7C59] text-white shadow-sm'
                   : 'text-[#646A73] dark:text-[#A5A198] hover:text-[#2A2D34] dark:hover:text-[#E8E6E1]'
               }`}
             >
-              Friends Study Hours
+              My Friends
               <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
                   activeTab === 'friends'
                     ? 'bg-white/20 text-white'
                     : 'bg-[#E6E2D8] dark:bg-[#35393D] text-[#2A2D34] dark:text-[#E8E6E1]'
@@ -771,8 +762,8 @@ export function RivalsFriendsPage({
                 No connected study friends yet
               </h2>
               <p className="mt-1.5 text-sm text-[#646A73] dark:text-[#A5A198] max-w-md mx-auto">
-                Search an aspirant’s @username in Find Rivals and send a Connect request. Once accepted,
-                both of you unlock mutual Daily Hours, Weekly Hours, and Focus Streaks here.
+                Search an aspirant’s @username in Find Friends and send a Connect request. Once accepted,
+                you can stay connected and share exam prep progress here.
               </p>
               <button
                 type="button"

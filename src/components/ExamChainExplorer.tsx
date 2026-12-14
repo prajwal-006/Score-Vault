@@ -649,47 +649,21 @@ export function ExamChainExplorer({
         </div>
       </div>
 
-      {/* Live Chain Breadcrumb Bar */}
-      {activeChainNodes.length > 0 && (
+      {/* Clean Selected Exam Header (No Arrow Breadcrumb Trails) */}
+      {deepestActiveNode && (
         <div className="bg-[#0F172A] text-white rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-[#FACC15] mr-1">
-              <Link2 className="w-3.5 h-3.5" />
-              ACTIVE CHAIN
-            </span>
-            {activeChainNodes.map((node, index) => {
-              const isLast = index === activeChainNodes.length - 1;
-              return (
-                <span key={node.id} className="inline-flex items-center gap-1.5">
-                  {index > 0 && <ChevronRight className="w-3.5 h-3.5 text-slate-500" />}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onOpenExam && !rootExamId) {
-                        onOpenExam(node.id);
-                      }
-                    }}
-                    className={`font-semibold transition-colors cursor-pointer ${
-                      isLast ? 'text-[#FACC15] font-bold' : 'text-slate-200 hover:text-white'
-                    }`}
-                  >
-                    <span className="font-mono text-[10px] text-slate-400 mr-1">
-                      0{index + 1}
-                    </span>
-                    {node.name}
-                  </button>
-                </span>
-              );
-            })}
+          <div className="flex items-center gap-2 text-xs">
+            <Link2 className="w-3.5 h-3.5 text-[#FACC15] shrink-0" />
+            <span className="font-bold text-white">{deepestActiveNode.name}</span>
           </div>
 
-          {deepestActiveNode && onOpenExam && !rootExamId && (
+          {onOpenExam && !rootExamId && (
             <button
               type="button"
               onClick={() => onOpenExam(deepestActiveNode.id)}
               className="inline-flex items-center gap-1 text-xs font-bold text-[#FACC15] hover:underline whitespace-nowrap cursor-pointer"
             >
-              Open Track Page
+              Open Exam Sections
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           )}

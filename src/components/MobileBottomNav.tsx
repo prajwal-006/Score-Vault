@@ -1,10 +1,10 @@
 import type { User } from 'firebase/auth';
 import {
   BookOpen,
+  Calendar,
   GraduationCap,
   Menu,
   ShoppingBag,
-  TrendingUp,
 } from 'lucide-react';
 import {
   getActivePassScopes,
@@ -31,7 +31,7 @@ interface MobileBottomNavProps {
 
 /**
  * Clean Thumb-zone Bottom Navigation Bar for Phone & Tablet (< lg).
- * Notifications remain strictly in the top-right Bell button.
+ * Keeps mobile navigation uncluttered: Exams, Courses, Calendar, and Menu.
  */
 export function MobileBottomNav({
   siteSettings,
@@ -54,12 +54,13 @@ export function MobileBottomNav({
   const hasCourseAccess =
     userTier !== undefined
       ? userTier === 'paid'
-      : isAdmin || (Boolean(user) && (hasDirectPass || getActivePassScopes(profile, userPasses).hasAnyActive));
+      : isAdmin ||
+        (Boolean(user) && (hasDirectPass || getActivePassScopes(profile, userPasses).hasAnyActive));
   const passesEnabled = siteSettings.passesEnabled !== false;
+  const calendarEnabled = siteSettings.calendarEnabled !== false;
 
   const isExamsActive =
     route.view === 'home' || route.view === 'exam' || route.view === 'analysis';
-  const isProgressActive = route.view === 'progress' || route.view === 'history';
 
   const items: Array<{
     id: string;
@@ -80,7 +81,7 @@ export function MobileBottomNav({
   if (user && hasCourseAccess) {
     items.push({
       id: 'purchased_courses',
-      label: 'Courses',
+      label: 'Unlocked',
       icon: GraduationCap,
       active: route.view === 'purchased_courses',
       onClick: () => onNavigate({ view: 'purchased_courses' }),
@@ -88,26 +89,26 @@ export function MobileBottomNav({
   } else if (passesEnabled) {
     items.push({
       id: 'store',
-      label: 'Store',
+      label: 'Courses',
       icon: ShoppingBag,
       active: route.view === 'passes',
       onClick: () => onNavigate({ view: 'passes' }),
     });
   }
 
-  if (user) {
+  if (calendarEnabled) {
     items.push({
-      id: 'progress',
-      label: 'Progress',
-      icon: TrendingUp,
-      active: isProgressActive,
-      onClick: () => onNavigate({ view: 'progress' }),
+      id: 'calendar',
+      label: 'Calendar',
+      icon: Calendar,
+      active: route.view === 'planner',
+      onClick: () => onNavigate({ view: 'planner' }),
     });
   }
 
   items.push({
     id: 'menu',
-    label: user ? 'Menu' : 'More',
+    label: 'Menu',
     icon: Menu,
     active: false,
     onClick: onOpenDrawer,
@@ -142,7 +143,11 @@ export function MobileBottomNav({
                 />
               )}
               <Icon className="w-5 h-5" />
-              <span className={`text-[10px] leading-none whitespace-nowrap ${item.active ? 'font-bold' : 'font-medium'}`}>
+              <span
+                className={`text-[10px] leading-none whitespace-nowrap ${
+                  item.active ? 'font-bold' : 'font-medium'
+                }`}
+              >
                 {item.label}
               </span>
             </button>

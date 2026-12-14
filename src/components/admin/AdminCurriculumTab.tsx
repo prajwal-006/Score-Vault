@@ -1394,25 +1394,17 @@ export function AdminCurriculumTab({
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                   <div className="space-y-1.5 min-w-0">
-                    {/* Clickable Breadcrumb */}
-                    <div className="flex flex-wrap items-center gap-1 text-xs text-slate-500">
-                      {selectedAncestors.map((anc, idx) => (
-                        <span key={anc.id} className="inline-flex items-center gap-1">
-                          {idx > 0 && <ChevronRight className="w-3 h-3 text-slate-400" />}
-                          <button
-                            type="button"
-                            onClick={() => setSelectedExamId(anc.id)}
-                            className={`cursor-pointer ${
-                              anc.id === selectedExam.id
-                                ? 'font-semibold text-[#1D4ED8]'
-                                : 'hover:text-slate-900'
-                            }`}
-                          >
-                            {anc.name}
-                          </button>
-                        </span>
-                      ))}
-                    </div>
+                    {selectedAncestors.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedExamId(selectedAncestors[selectedAncestors.length - 2].id)
+                        }
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
+                      >
+                        ← Back to {selectedAncestors[selectedAncestors.length - 2].name}
+                      </button>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-lg sm:text-xl font-bold text-slate-900">

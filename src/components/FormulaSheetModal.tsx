@@ -142,7 +142,7 @@ const QUADRATIC_SIGN_TABLE = [
 const QUANT_FORMULAS: FormulaCardItem[] = [
   {
     title: 'Quadratic Equations — 1-Second CND Golden Rule',
-    tag: '5 Marks Guaranteed',
+    tag: 'High-Weightage Prelims',
     formula: 'If constant term (c) is NEGATIVE in BOTH x and y equations → Answer is ALWAYS CND (Cannot Be Determined)!',
     example: 'x² − 7x − 18 = 0 & y² + 3y − 40 = 0 → Both c < 0 → Roots (+,−) & (−,+) → CND immediately!',
     tip: 'If a ≠ 1, cross-multiply coefficients instead of dividing fractions.',

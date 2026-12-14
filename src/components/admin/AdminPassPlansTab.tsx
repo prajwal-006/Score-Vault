@@ -57,13 +57,13 @@ const PASS_TYPE_OPTIONS: {
   label: string;
   desc: string;
 }[] = [
-  { id: 'single_exam', label: 'Single Exam', desc: 'Unlocks specific exam(s) only' },
-  { id: 'full_category', label: 'Full Category', desc: 'All exams inside 1 category (e.g. UPSC)' },
-  { id: 'combo', label: 'Multi-Category Combo', desc: 'Bundles 2+ categories or exams together' },
-  { id: 'all_access', label: 'All-Access Pass', desc: 'Unlocks every exam & Active Recall game' },
+  { id: 'single_exam', label: 'Single Exam', desc: 'Single Exam pass (e.g. SBI Clerk ₹499, IBPS Clerk ₹499)' },
+  { id: 'combo', label: 'Multiple Exam', desc: 'Multiple Exam pass (e.g. SBI PO & IBPS PO ₹999)' },
+  { id: 'all_access', label: 'Combo', desc: 'All-in-One Combo pass (e.g. Banking All-in-One Combo ₹1,499)' },
+  { id: 'full_category', label: 'Category Pack', desc: 'All exams inside 1 category' },
 ];
 
-const PRICE_PRESETS = [99, 199, 299, 499, 999];
+const PRICE_PRESETS = [499, 999, 1499];
 const DAY_PRESETS = [
   { label: '30d', days: 30 },
   { label: '90d', days: 90 },

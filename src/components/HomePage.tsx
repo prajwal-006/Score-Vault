@@ -43,11 +43,14 @@ interface HomePageProps {
   todaySprintCompleted?: boolean;
   explorerView?: ExplorerScreenView;
   explorerPathIds?: string[];
+  explorerCategoryId?: string | null;
+  highlightedTestId?: string | null;
   activeHubButtonId?: string | null;
   recallPathIds?: string[];
   exploreMode?: 'test_series' | 'active_recall';
   recallExamId?: string;
   onExplorerChange?: (view: ExplorerScreenView, pathIds: string[]) => void;
+  onExplorerCategorySelect?: (categoryId: string | null) => void;
   onHubButtonSelect?: (btn: HubButtonConfig | null) => void;
   onRecallPathChange?: (pathIds: string[]) => void;
   onExploreModeChange?: (mode: 'test_series' | 'active_recall') => void;
@@ -61,8 +64,11 @@ interface HomePageProps {
   onDismissResumeTarget?: () => void;
   onSignIn?: () => void;
   onNavigatePasses: (category?: ExamCategory) => void;
+  onSelectCoursePlan?: (planId: string) => void;
   onUnlockTest?: (descriptor: TestAccessDescriptor) => void;
   onSeedUpscTree: () => void;
+  onStartFreeSample?: () => void;
+  onStartMonthlyMock?: () => void;
   onNotify?: (message: string, tone?: 'success' | 'error') => void;
 }
 
@@ -88,11 +94,14 @@ export function HomePage({
   todaySprintCompleted = false,
   explorerView,
   explorerPathIds,
+  explorerCategoryId,
+  highlightedTestId,
   activeHubButtonId,
   recallPathIds,
   exploreMode,
   recallExamId,
   onExplorerChange,
+  onExplorerCategorySelect,
   onHubButtonSelect,
   onRecallPathChange,
   onExploreModeChange,
@@ -104,12 +113,15 @@ export function HomePage({
   onEditHubButtons,
   onSignIn,
   onNavigatePasses,
+  onSelectCoursePlan,
   onUnlockTest,
   onSeedUpscTree,
+  onStartFreeSample,
+  onStartMonthlyMock,
   onNotify,
 }: HomePageProps) {
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-[#FAF9F6] dark:bg-[#1E2022] transition-colors">
+    <div className="min-h-[calc(100vh-4rem)] bg-transparent transition-colors">
       <UpscExplorerFlow
         siteSettings={siteSettings}
         nodes={upscNodes}
@@ -132,11 +144,14 @@ export function HomePage({
         todaySprintCompleted={todaySprintCompleted}
         controlledView={explorerView}
         controlledPathIds={explorerPathIds}
+        controlledCategoryId={explorerCategoryId}
+        highlightedTestId={highlightedTestId}
         controlledHubButtonId={activeHubButtonId}
         controlledRecallPathIds={recallPathIds}
         controlledExploreMode={exploreMode}
         controlledRecallExamId={recallExamId}
         onNavigationChange={onExplorerChange}
+        onCategorySelect={onExplorerCategorySelect}
         onHubButtonSelect={onHubButtonSelect}
         onRecallPathChange={onRecallPathChange}
         onExploreModeChange={onExploreModeChange}
@@ -148,8 +163,11 @@ export function HomePage({
         onEditHubButtons={onEditHubButtons}
         onSignIn={onSignIn}
         onUnlockPass={(category) => onNavigatePasses(category)}
+        onSelectCoursePlan={onSelectCoursePlan}
         onUnlockTest={onUnlockTest}
         onSeedUpscTree={onSeedUpscTree}
+        onStartFreeSample={onStartFreeSample}
+        onStartMonthlyMock={onStartMonthlyMock}
         onNotify={onNotify}
       />
     </div>

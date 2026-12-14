@@ -977,54 +977,24 @@ export function ExamQuestTree({
                   Tree
                 </button>
 
-                <nav aria-label="Exam Catalog Breadcrumb" className="flex flex-wrap items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => handleJumpBreadcrumb(-1)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
-                      validPath.length === 0
-                        ? 'bg-[#0F172A] text-[#FACC15]'
-                        : 'text-slate-600 hover:bg-[#FEF9C3] hover:text-[#0F172A]'
-                    }`}
-                  >
-                    <Trophy className="w-3.5 h-3.5" />
-                    Exams
-                  </button>
-
-                  {validPath.map((node, idx) => {
-                    const isLast = idx === validPath.length - 1 && selectedStageToggle === 'all';
-                    return (
-                      <motion.span
-                        key={node.id}
-                        initial={{ opacity: 0, x: -5 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        className="inline-flex items-center gap-1"
-                      >
-                        <ChevronRight className="w-3.5 h-3.5 text-[#CA8A04]" />
-                        <button
-                          type="button"
-                          onClick={() => handleJumpBreadcrumb(idx)}
-                          className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
-                            isLast
-                              ? 'bg-[#FACC15] text-[#0F172A]'
-                              : 'text-[#0F172A] hover:bg-[#FEF9C3]'
-                          }`}
-                        >
-                          {node.name}
-                        </button>
-                      </motion.span>
-                    );
-                  })}
-
-                  {activeLeafExam && selectedStageToggle !== 'all' && (
-                    <span className="inline-flex items-center gap-1">
-                      <ChevronRight className="w-3.5 h-3.5 text-[#CA8A04]" />
-                      <span className="px-2.5 py-1 rounded-lg font-bold bg-[#FACC15] text-[#0F172A] capitalize">
-                        {selectedStageToggle}
-                      </span>
-                    </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {validPath.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleJumpBreadcrumb(validPath.length - 2)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-[#FEF9C3] hover:text-[#0F172A] font-bold transition-colors cursor-pointer"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5 -rotate-90" />
+                      Back
+                    </button>
                   )}
-                </nav>
+                  <span className="inline-flex items-center gap-1.5 font-extrabold text-[#0F172A]">
+                    <Trophy className="w-3.5 h-3.5 text-[#CA8A04]" />
+                    {validPath.length > 0
+                      ? validPath[validPath.length - 1].name
+                      : 'All Exams'}
+                  </span>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">

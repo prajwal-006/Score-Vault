@@ -1,21 +1,19 @@
 import type { User } from 'firebase/auth';
 import {
-  BarChart3,
   BookMarked,
   BookOpen,
-  CalendarCheck,
+  Calendar,
   ChevronLeft,
   ChevronRight,
   GraduationCap,
+  HeartHandshake,
+  HelpCircle,
   Settings,
   ShieldCheck,
   ShoppingBag,
-  Timer,
-  TrendingUp,
   User as UserIcon,
   Users,
   X,
-  Zap,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { TAB_SPRING, TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
@@ -54,6 +52,7 @@ interface EdTechSidebarProps {
   onOpenSearch?: () => void;
   onOpenPermissions?: () => void;
   onOpenFuelVault?: () => void;
+  onOpenFaqDrawer?: () => void;
 }
 
 interface SidebarActionItem {
@@ -68,11 +67,16 @@ interface SidebarActionItem {
 }
 
 /**
- * Left Slide-Bar (Desktop) + Phone/Tablet Slide-Over Drawer.
- * Strictly follows the 3-Tier Visibility System:
- * - guest: Pricing (Pass Store) & Settings only (no Sign In duplicate, no personal dashboards).
- * - free : Dashboard/Progress, Focus Vault (basic), Friends/Connect, Attempt History, Pass Store, Profile & Settings.
- * - paid : Full workspace including Purchased Courses, Mistake/Revision Vault, and Focus & Calendar.
+ * Clean, Intentional Left Slide-Bar (Desktop) + Slide-Over Drawer (Mobile/Tablet).
+ * Strictly includes ONLY:
+ * - Courses & Pricing
+ * - My Unlocked Exams
+ * - Mistake Vault
+ * - Find Friends (NO Rivals, NO Attempt History)
+ * - Calendar (upcoming schedules/updates/notifications — NO timers)
+ * - FAQs
+ * - Donate (simple preset amounts ₹100, ₹250, ₹500 or custom amount checkout)
+ * - Profile & Settings
  */
 export function EdTechSidebar({
   siteSettings,
@@ -81,15 +85,17 @@ export function EdTechSidebar({
   profile,
   userPasses,
   activeUserPasses = [],
+  unreadNotificationsCount = 0,
   isAdmin,
   collapsed,
   mobileOpen,
   hideDesktopSidebar = false,
-  userTier,
   onToggleCollapse,
   onCloseMobile,
   onNavigate,
+  onSignIn,
   onOpenFuelVault,
+  onOpenFaqDrawer,
 }: EdTechSidebarProps) {
   const calendarEnabled = siteSettings.calendarEnabled !== false;
   const passesEnabled = siteSettings.passesEnabled !== false;
@@ -100,10 +106,6 @@ export function EdTechSidebar({
     return ms > nowMs;
   }).length;
   const legacyActive = getActivePassScopes(profile, userPasses).hasAnyActive;
-  const resolvedTier: 'guest' | 'free' | 'paid' =
-    userTier ??
-    (!user ? 'guest' : isAdmin || liveDirectPassesCount > 0 || legacyActive ? 'paid' : 'free');
-  const hasCourseAccess = resolvedTier === 'paid';
   const activePassesBadge =
     liveDirectPassesCount > 0
       ? String(liveDirectPassesCount)
@@ -116,92 +118,55 @@ export function EdTechSidebar({
     onCloseMobile();
   };
 
-  const buildPrimaryItems = (): SidebarActionItem[] => {
+  const buildMainItems = (isMobileDrawer: boolean): SidebarActionItem[] => {
     const list: SidebarActionItem[] = [];
 
     if (passesEnabled) {
       list.push({
         id: 'store',
-        label: resolvedTier === 'paid' ? 'Explore More Passes' : 'Pricing & Passes',
+        label: 'Courses & Pricing',
         icon: ShoppingBag,
         active: route.view === 'passes',
         onClick: () => go({ view: 'passes' }),
       });
     }
 
-    if (resolvedTier === 'paid') {
-      list.push({
-        id: 'purchased_courses',
-        label: 'My Unlocked Exams',
-        icon: GraduationCap,
-        active: route.view === 'purchased_courses',
-        metaText: activePassesBadge,
-        metaTone: 'emerald',
-        onClick: () => go({ view: 'purchased_courses' }),
-      });
+    if (user) {
+      list.push(
+        {
+          id: 'purchased_courses',
+          label: 'My Unlocked Exams',
+          icon: GraduationCap,
+          active: route.view === 'purchased_courses',
+          metaText: activePassesBadge,
+          metaTone: 'emerald',
+          onClick: () => go({ view: 'purchased_courses' }),
+        },
+        {
+          id: 'revision',
+          label: 'Mistake Vault',
+          icon: BookMarked,
+          active: route.view === 'revision',
+          onClick: () => go({ view: 'revision' }),
+        },
+        {
+          id: 'friends',
+          label: 'Find Friends',
+          icon: Users,
+          active: route.view === 'rivals',
+          onClick: () => go({ view: 'rivals' }),
+        }
+      );
     }
 
-    return list;
-  };
-
-  const buildStudyItems = (isMobileDrawer: boolean): SidebarActionItem[] => {
-    // Level 1 (guest): Hide personal dashboards, Mistake Vault, Rivals/Duels, Focus Vault
-    if (resolvedTier === 'guest') return [];
-
-    const list: SidebarActionItem[] = [];
-
-    if (!isMobileDrawer) {
+    if (calendarEnabled) {
       list.push({
-        id: 'progress',
-        label: 'Progress',
-        icon: TrendingUp,
-        active: route.view === 'progress',
-        onClick: () => go({ view: 'progress' }),
-      });
-    }
-
-    list.push(
-      {
-        id: 'focus',
-        label: 'Focus Study Vault',
-        icon: Timer,
-        active: route.view === 'focus',
-        onClick: () => go({ view: 'focus' }),
-      },
-      {
-        id: 'rivals',
-        label: resolvedTier === 'free' ? 'Friends & Connect' : 'Rivals & Friends',
-        icon: Users,
-        active: route.view === 'rivals',
-        onClick: () => go({ view: 'rivals' }),
-      }
-    );
-
-    // Level 3 (paid) ONLY: Full Mistake / Revision Vault drills & Focus Calendar workspace
-    if (resolvedTier === 'paid') {
-      list.push({
-        id: 'revision',
-        label: 'Mistake Vault',
-        icon: BookMarked,
-        active: route.view === 'revision',
-        onClick: () => go({ view: 'revision' }),
-      });
-    }
-
-    list.push({
-      id: 'history',
-      label: 'Attempt History',
-      icon: BarChart3,
-      active: route.view === 'history',
-      onClick: () => go({ view: 'history' }),
-    });
-
-    if (hasCourseAccess && calendarEnabled) {
-      list.push({
-        id: 'planner',
-        label: 'Focus & Calendar',
-        icon: CalendarCheck,
+        id: 'calendar',
+        label: 'Calendar',
+        icon: Calendar,
         active: route.view === 'planner',
+        metaText: unreadNotificationsCount > 0 ? String(unreadNotificationsCount) : undefined,
+        metaTone: 'emerald',
         onClick: () => go({ view: 'planner' }),
       });
     }
@@ -219,35 +184,80 @@ export function EdTechSidebar({
     return list;
   };
 
-  const accountItems: SidebarActionItem[] =
-    resolvedTier === 'guest'
-      ? [
-          {
-            id: 'settings',
-            label: 'Settings',
-            englishOnly: true,
-            icon: Settings,
-            active: route.view === 'settings',
-            onClick: () => go({ view: 'settings' }),
-          },
-        ]
-      : [
-          {
-            id: 'profile',
-            label: 'Profile',
-            icon: UserIcon,
-            active: route.view === 'profile',
-            onClick: () => go({ view: 'profile' }),
-          },
-          {
-            id: 'settings',
-            label: 'Settings',
-            englishOnly: true,
-            icon: Settings,
-            active: route.view === 'settings',
-            onClick: () => go({ view: 'settings' }),
-          },
-        ];
+  const buildSupportItems = (): SidebarActionItem[] => {
+    const list: SidebarActionItem[] = [];
+
+    if (onOpenFaqDrawer) {
+      list.push({
+        id: 'faqs_drawer',
+        label: 'FAQs',
+        icon: HelpCircle,
+        active: false,
+        onClick: () => {
+          onCloseMobile();
+          onOpenFaqDrawer();
+        },
+      });
+    }
+
+    if (onOpenFuelVault) {
+      list.push({
+        id: 'donate',
+        label: 'Back the Vault',
+        icon: HeartHandshake,
+        active: false,
+        onClick: () => {
+          onCloseMobile();
+          onOpenFuelVault();
+        },
+      });
+    }
+
+    return list;
+  };
+
+  const accountItems: SidebarActionItem[] = !user
+    ? [
+        ...(onSignIn
+          ? [
+              {
+                id: 'login',
+                label: 'Sign In',
+                icon: UserIcon,
+                active: false,
+                onClick: () => {
+                  onCloseMobile();
+                  onSignIn();
+                },
+              },
+            ]
+          : []),
+        {
+          id: 'settings',
+          label: 'Settings',
+          englishOnly: true,
+          icon: Settings,
+          active: route.view === 'settings',
+          onClick: () => go({ view: 'settings' }),
+        },
+      ]
+    : [
+        {
+          id: 'profile',
+          label: 'Profile',
+          icon: UserIcon,
+          active: route.view === 'profile',
+          onClick: () => go({ view: 'profile' }),
+        },
+        {
+          id: 'settings',
+          label: 'Settings',
+          englishOnly: true,
+          icon: Settings,
+          active: route.view === 'settings',
+          onClick: () => go({ view: 'settings' }),
+        },
+      ];
 
   const renderActionButton = (
     item: SidebarActionItem,
@@ -316,58 +326,9 @@ export function EdTechSidebar({
     );
   };
 
-  const renderFuelVaultCard = (compact: boolean) => {
-    if (!user || !onOpenFuelVault) return null;
-    if (compact) {
-      return (
-        <motion.button
-          type="button"
-          whileHover={TACTILE_HOVER}
-          whileTap={TACTILE_TAP}
-          onClick={() => {
-            onCloseMobile();
-            onOpenFuelVault();
-          }}
-          title="Fuel the Vault ⚡ · Unlock Patron Perks"
-          aria-label="Fuel the Vault"
-          className="w-10 h-10 mx-auto rounded-xl bg-[#4A7C59] text-white flex items-center justify-center shadow-xs hover:bg-[#3d674a] transition-colors cursor-pointer"
-        >
-          <Zap className="w-[18px] h-[18px] fill-current" />
-        </motion.button>
-      );
-    }
-
-    return (
-      <motion.button
-        type="button"
-        whileHover={TACTILE_HOVER}
-        whileTap={TACTILE_TAP}
-        onClick={() => {
-          onCloseMobile();
-          onOpenFuelVault();
-        }}
-        className="w-full text-left rounded-2xl bg-[#0F172A] dark:bg-slate-900 border border-[#4A7C59]/45 p-3.5 text-white hover:border-[#4A7C59] transition-colors cursor-pointer group space-y-2 shadow-xs"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-300">
-            <Zap className="w-3.5 h-3.5 fill-current shrink-0" />
-            <span>Vault Patron</span>
-          </span>
-          <span className="text-xs">⚡</span>
-        </div>
-        <p className="text-xs font-extrabold text-white leading-snug">
-          Fuel the Vault ⚡
-        </p>
-        <p className="text-[11px] text-slate-300 leading-snug">
-          Voluntary server support — unlock badges, Rainy Library &amp; themes.
-        </p>
-      </motion.button>
-    );
-  };
-
   const renderSidebarBody = (compact: boolean, isMobileDrawer: boolean) => {
-    const primaryItems = buildPrimaryItems();
-    const studyItems = buildStudyItems(isMobileDrawer);
+    const mainItems = buildMainItems(isMobileDrawer);
+    const supportItems = buildSupportItems();
 
     return (
       <div
@@ -376,42 +337,36 @@ export function EdTechSidebar({
         }`}
       >
         <div className="space-y-5">
-          {primaryItems.length > 0 && (
+          {mainItems.length > 0 && (
             <div className="space-y-1">
               {!compact && (
                 <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-                  Passes
+                  Workspace
                 </p>
               )}
-              {primaryItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
+              {mainItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
             </div>
           )}
 
-          {studyItems.length > 0 && (
-            <div className="space-y-1">
+          {supportItems.length > 0 && (
+            <div className="space-y-1 pt-3 border-t border-slate-100 dark:border-slate-800/80">
               {!compact && (
                 <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-                  Study
+                  Support
                 </p>
               )}
-              {studyItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
+              {supportItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
             </div>
           )}
         </div>
 
-        <div className="space-y-3">
-          {renderFuelVaultCard(compact)}
-
-          {accountItems.length > 0 && (
-            <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-1">
-              {!compact && (
-                <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-                  Account
-                </p>
-              )}
-              {accountItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
-            </div>
+        <div className="space-y-1 pt-3 border-t border-slate-100 dark:border-slate-800/80">
+          {!compact && (
+            <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+              Account
+            </p>
           )}
+          {accountItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
         </div>
       </div>
     );
@@ -459,7 +414,7 @@ export function EdTechSidebar({
           <aside className="relative w-72 max-w-[84vw] bg-white dark:bg-slate-950 h-full shadow-2xl flex flex-col z-10 transition-transform duration-150">
             <div className="px-4 h-14 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
               <span className="font-display text-base font-bold text-slate-950 dark:text-white">
-                {siteSettings.siteTitle || 'Score Vault'}
+                {siteSettings.siteTitle || 'SCORE VAULT'}
               </span>
               <button
                 type="button"

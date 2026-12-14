@@ -1663,10 +1663,15 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
   const cleanFaqs: ChatbotFaqItem[] = (settings.chatbotFaqs ?? DEFAULT_CHATBOT_FAQS)
     .slice(0, 40)
     .map((item, idx) => ({
-      id: (item.id || `query_${idx + 1}`).trim().slice(0, 80),
-      question: item.question.trim().slice(0, 200),
-      keywords: [],
-      answer: '',
+      id: (item.id || `faq_${idx + 1}`).trim().slice(0, 80),
+      question: item.question.trim().slice(0, 220),
+      keywords: Array.isArray(item.keywords)
+        ? item.keywords
+            .map((k) => String(k).trim().slice(0, 40))
+            .filter(Boolean)
+            .slice(0, 10)
+        : [],
+      answer: (item.answer || '').trim().slice(0, 1500),
       isActive: Boolean(item.isActive),
     }))
     .filter((item) => item.question.length >= 2);
@@ -1705,27 +1710,18 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       showAnnouncement: Boolean(settings.showAnnouncement),
       freeTrialLimit: Math.max(0, Math.min(50, Math.floor(settings.freeTrialLimit))),
       maintenanceMode: Boolean(settings.maintenanceMode),
-      dailyQuizEnabled: settings.dailyQuizEnabled !== false,
-      dailyQuizTestId: (settings.dailyQuizTestId || '').trim().slice(0, 128),
-      dailyQuizTitle: (settings.dailyQuizTitle || "Take Today's Daily Quiz")
-        .trim()
-        .slice(0, 120),
-      dailyQuizSubtitle: (
-        settings.dailyQuizSubtitle ||
-        '5 quick exam-grade questions to keep your daily preparation sharp.'
-      )
-        .trim()
-        .slice(0, 180),
+      dailyQuizEnabled: false,
+      dailyQuizTestId: '',
+      dailyQuizTitle: '',
+      dailyQuizSubtitle: '',
       calendarEnabled: settings.calendarEnabled !== false,
       leaderboardEnabled: settings.leaderboardEnabled !== false,
       passesEnabled: settings.passesEnabled !== false,
-      doubtSolverEnabled: settings.doubtSolverEnabled !== false,
-      chatbotEnabled: settings.chatbotEnabled !== false,
+      doubtSolverEnabled: false,
+      chatbotEnabled: false,
       chatbotWelcome: '',
-      supportPhone: (settings.supportPhone ?? DEFAULT_SITE_SETTINGS.supportPhone ?? '')
-        .trim()
-        .slice(0, 40),
-      supportEmail: (settings.supportEmail ?? DEFAULT_SITE_SETTINGS.supportEmail ?? '')
+      supportPhone: '',
+      supportEmail: (settings.supportEmail ?? DEFAULT_SITE_SETTINGS.supportEmail ?? 'scorevault47@gmail.com')
         .trim()
         .slice(0, 120),
       supportHours: (settings.supportHours ?? DEFAULT_SITE_SETTINGS.supportHours ?? '')
@@ -1804,6 +1800,82 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       requireMicPrePrompt: settings.requireMicPrePrompt !== false,
       voiceInputEnabled: settings.voiceInputEnabled !== false,
       allowAdminsViewUserLocations: Boolean(settings.allowAdminsViewUserLocations),
+      freeSampleEnabled: settings.freeSampleEnabled !== false,
+      freeSampleTestId: (settings.freeSampleTestId || '').trim().slice(0, 128),
+      freeSampleTitle: (
+        settings.freeSampleTitle ??
+        DEFAULT_SITE_SETTINGS.freeSampleTitle ??
+        'Free Sample Full-Length Mock Test'
+      )
+        .trim()
+        .slice(0, 140),
+      freeSampleSubtitle: (
+        settings.freeSampleSubtitle ??
+        DEFAULT_SITE_SETTINGS.freeSampleSubtitle ??
+        ''
+      )
+        .trim()
+        .slice(0, 320),
+      monthlyFreeMockEnabled: settings.monthlyFreeMockEnabled !== false,
+      monthlyFreeMockStatus: (['scheduled', 'live', 'archived'] as const).includes(
+        settings.monthlyFreeMockStatus ?? 'scheduled'
+      )
+        ? settings.monthlyFreeMockStatus ?? 'scheduled'
+        : 'scheduled',
+      monthlyFreeMockTestId: (settings.monthlyFreeMockTestId || '').trim().slice(0, 128),
+      monthlyFreeMockExamName: (
+        settings.monthlyFreeMockExamName ??
+        DEFAULT_SITE_SETTINGS.monthlyFreeMockExamName ??
+        'SBI & IBPS Banking Combined Prelims'
+      )
+        .trim()
+        .slice(0, 140),
+      monthlyFreeMockTitle: (
+        settings.monthlyFreeMockTitle ??
+        DEFAULT_SITE_SETTINGS.monthlyFreeMockTitle ??
+        'Monthly Free All-India Live Mock Test'
+      )
+        .trim()
+        .slice(0, 140),
+      monthlyFreeMockOpenAt: (settings.monthlyFreeMockOpenAt || '').trim().slice(0, 40),
+      monthlyFreeMockCloseAt: (settings.monthlyFreeMockCloseAt || '').trim().slice(0, 40),
+      monthlyFreeMockResultsVisible: settings.monthlyFreeMockResultsVisible !== false,
+      businessBrandName: (
+        settings.businessBrandName ??
+        DEFAULT_SITE_SETTINGS.businessBrandName ??
+        'SCORE VAULT'
+      )
+        .trim()
+        .slice(0, 80),
+      businessProprietor: (
+        settings.businessProprietor ??
+        DEFAULT_SITE_SETTINGS.businessProprietor ??
+        'Varijakshi K'
+      )
+        .trim()
+        .slice(0, 80),
+      businessUdyamNumber: (
+        settings.businessUdyamNumber ??
+        DEFAULT_SITE_SETTINGS.businessUdyamNumber ??
+        'UDYAM-KR-24-0085814'
+      )
+        .trim()
+        .slice(0, 60),
+      businessAddress: (
+        settings.businessAddress ??
+        DEFAULT_SITE_SETTINGS.businessAddress ??
+        ''
+      )
+        .trim()
+        .slice(0, 320),
+      paymentGatewayStatus: (['active', 'test_mode', 'maintenance'] as const).includes(
+        settings.paymentGatewayStatus ?? 'active'
+      )
+        ? settings.paymentGatewayStatus ?? 'active'
+        : 'active',
+      policyTermsNote: (settings.policyTermsNote || '').trim().slice(0, 2000),
+      policyPrivacyNote: (settings.policyPrivacyNote || '').trim().slice(0, 2000),
+      policyRefundNote: (settings.policyRefundNote || '').trim().slice(0, 2000),
       updatedAt: serverTimestamp(),
     });
     void logAdminActivity({
@@ -5654,6 +5726,27 @@ export async function generateWeakAreaRemedialDrill(payload: {
     isFreeSample: true,
     isPublished: true,
   }));
+}
+
+export async function updateUserProfileFields(
+  uid: string,
+  fields: Partial<
+    Pick<UserProfile, 'displayName' | 'city' | 'state' | 'targetExam' | 'qualification'>
+  >
+): Promise<void> {
+  if (!uid) return;
+  try {
+    await setDoc(
+      doc(db, 'users', uid),
+      {
+        ...fields,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
+  }
 }
 
 

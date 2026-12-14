@@ -14,6 +14,10 @@ import {
 } from '../lib/platformService';
 import { launchScoreVaultCheckout } from '../utils/razorpayEngine';
 import {
+  FIXED_BANKING_PRICING_PLANS,
+  SCORE_VAULT_BUSINESS,
+} from '../data/scoreVaultCatalog';
+import {
   doesPlanCoverCategory,
   EXAM_CATEGORY_LABELS,
   getCouponScopeLabel,
@@ -71,11 +75,17 @@ export function RazorpayCheckoutModal({
   );
 
   const activePricingPlans = useMemo<PricingPlan[]>(() => {
+    // Always prioritize the 4 authoritative fixed banking exam courses with exact INR prices
+    const merged = new Map<string, PricingPlan>();
+    FIXED_BANKING_PRICING_PLANS.forEach((course) => merged.set(course.id, course));
     const source =
       pricingPlans.length > 0 ? pricingPlans : plans.map((p) => passPlanToPricingPlan(p));
-    return source
-      .filter((p) => p.isActive)
-      .sort((a, b) => a.sortOrder - b.sortOrder || a.priceINR - b.priceINR);
+    source
+      .filter((p) => p.isActive && !merged.has(p.id))
+      .forEach((p) => merged.set(p.id, p));
+    return Array.from(merged.values()).sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.priceINR - b.priceINR
+    );
   }, [pricingPlans, plans]);
 
   const activePlans = useMemo<PassPlan[]>(
@@ -487,13 +497,17 @@ export function RazorpayCheckoutModal({
             </label>
           )}
 
-          {/* Price Breakdown */}
+          {/* Transparent Fixed INR Price Breakdown */}
           <div className="border-t border-b border-slate-200 py-4 space-y-2 text-sm">
             <div className="flex items-center justify-between text-slate-600">
-              <span>{selectedPlan.name}</span>
+              <span>{selectedPlan.name} (Fixed Course Price)</span>
               <span className="font-mono text-slate-900 tabular-nums">
-                ₹{selectedPlan.priceInr}.00
+                ₹{selectedPlan.priceInr.toLocaleString('en-IN')}.00
               </span>
+            </div>
+            <div className="flex items-center justify-between text-slate-500 text-xs">
+              <span>Hidden Fees / Platform Surcharges</span>
+              <span className="font-mono text-emerald-700 font-semibold tabular-nums">₹0.00</span>
             </div>
             {couponDiscountInr > 0 && (
               <div className="flex items-center justify-between text-[#059669] text-xs font-semibold">
@@ -508,11 +522,13 @@ export function RazorpayCheckoutModal({
               </div>
             )}
             <div className="flex items-center justify-between text-slate-900 font-bold pt-2 border-t border-slate-100">
-              <span>Total Payable</span>
-              <span className="font-mono text-base tabular-nums">₹{finalPayableInr}.00</span>
+              <span>Total Payable (INR)</span>
+              <span className="font-mono text-base tabular-nums">
+                ₹{finalPayableInr.toLocaleString('en-IN')}.00
+              </span>
             </div>
             <div className="flex items-center justify-between text-slate-500 text-xs">
-              <span>Valid Through</span>
+              <span>Access Valid Through</span>
               <span className="font-mono text-slate-800 tabular-nums">
                 {projectedExpiry.toLocaleDateString('en-IN', {
                   day: 'numeric',
@@ -523,17 +539,27 @@ export function RazorpayCheckoutModal({
             </div>
           </div>
 
+          <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-[11px] text-slate-600 space-y-1">
+            <p className="font-bold text-slate-900">
+              Merchant: {SCORE_VAULT_BUSINESS.brandName} · {SCORE_VAULT_BUSINESS.legalEntityLine}
+            </p>
+            <p>
+              Udyam: <span className="font-mono">{SCORE_VAULT_BUSINESS.udyamNumber}</span> · Official
+              Support: <span className="font-mono">{SCORE_VAULT_BUSINESS.supportEmail}</span>
+            </p>
+          </div>
+
           <div className="text-xs text-slate-500 flex items-start gap-2">
             <ShieldCheck className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" />
             <span>
               {finalPayableInr === 0
                 ? '100% covered by your coupon & referral wallet — instant free activation!'
-                : 'Secured by Razorpay Checkout (UPI, Cards, NetBanking). One-time purchase — no auto-renewal.'}
+                : 'Secured checkout via Razorpay (UPI, Debit/Credit Cards, NetBanking). One-time fixed payment — no auto-renewal.'}
             </span>
           </div>
 
           <p className="text-[11px] text-slate-500 leading-relaxed">
-            By proceeding, you agree to our{' '}
+            By proceeding, you agree to {SCORE_VAULT_BUSINESS.brandName}&apos;s{' '}
             <button
               type="button"
               onClick={() => {
@@ -553,7 +579,7 @@ export function RazorpayCheckoutModal({
               }}
               className="text-[#1D4ED8] hover:underline font-medium cursor-pointer"
             >
-              Privacy Policy (DPDP Act)
+              Privacy Policy
             </button>
             , and{' '}
             <button
@@ -564,7 +590,7 @@ export function RazorpayCheckoutModal({
               }}
               className="text-[#1D4ED8] hover:underline font-medium cursor-pointer"
             >
-              Refund Policy
+              Refund &amp; Cancellation Policy
             </button>
             .
           </p>

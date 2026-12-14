@@ -455,7 +455,6 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
           <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0F172A] dark:text-white text-balance">
             {activeGame.title}
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400">{activeGame.description}</p>
         </div>
 
         {/* Collapsible Study Notes / Active Recall Sheet above Game */}
@@ -567,66 +566,33 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
 
   return (
     <div className={`${embedded ? '' : 'max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8'} space-y-7`}>
-      {/* Internal Breadcrumb (shown when standalone OR when drilled inside Active Recall) */}
+      {/* Clean Direct Header (No Breadcrumb Arrow Trails) */}
       {(!embedded || pathNodes.length > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200/80 dark:border-slate-800">
-          <nav aria-label="Active Recall hierarchy" className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm font-medium">
-            {!embedded && onBack && (
-              <>
-                <button
-                  type="button"
-                  onClick={onBack}
-                  className="text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Back
-                </button>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              </>
-            )}
-            <button
-              type="button"
-              onClick={() => jumpToPathIndex(-1)}
-              className={`transition-colors cursor-pointer whitespace-nowrap ${
-                pathNodes.length === 0
-                  ? 'text-[#0F172A] dark:text-white font-bold'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
-              }`}
-            >
-              {hubTitle}
-            </button>
-            {pathNodes.map((node, idx) => {
-              const isCurrent = idx === pathNodes.length - 1;
-              return (
-                <span key={node.id} className="inline-flex items-center gap-1.5">
-                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                  {isCurrent ? (
-                    <span className="text-[#0F172A] dark:text-white font-bold whitespace-nowrap">
-                      {node.title}
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => jumpToPathIndex(idx)}
-                      className="text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      {node.title}
-                    </button>
-                  )}
-                </span>
-              );
-            })}
-          </nav>
-
-          {pathNodes.length > 0 && (
-            <button
-              type="button"
-              onClick={() => jumpToPathIndex(pathNodes.length - 2)}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] cursor-pointer whitespace-nowrap"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Previous Level
-            </button>
-          )}
+          <div className="flex items-center gap-3 min-w-0">
+            {pathNodes.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => jumpToPathIndex(pathNodes.length - 2)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back
+              </button>
+            ) : !embedded && onBack ? (
+              <button
+                type="button"
+                onClick={onBack}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back
+              </button>
+            ) : null}
+            <span className="text-sm font-extrabold text-[#0F172A] dark:text-white truncate">
+              {pathNodes.length > 0 ? pathNodes[pathNodes.length - 1].title : hubTitle}
+            </span>
+          </div>
         </div>
       )}
 
@@ -641,9 +607,6 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
           <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#0F172A] dark:text-white text-balance">
             {currentNode ? levelLabel : hubTitle}
           </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            {currentNode?.description || hubSubtitle}
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -739,16 +702,9 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
                     </span>
                   </div>
 
-                  <div className="space-y-1">
-                    <h3 className="font-display text-xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors">
-                      {node.title}
-                    </h3>
-                    {node.description && (
-                      <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
-                        {node.description}
-                      </p>
-                    )}
-                  </div>
+                  <h3 className="font-display text-xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors">
+                    {node.title}
+                  </h3>
 
                   {formatsPresent && (
                     <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
@@ -890,11 +846,6 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           {bestScore}%
                         </span>
-                      ) : game.createdByBot ? (
-                        <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-[#FACC15]">
-                          <Sparkles className="w-3 h-3" />
-                          Gemini AI
-                        </span>
                       ) : null}
                     </div>
 
@@ -909,9 +860,6 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
                       <h3 className="font-display text-lg font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors">
                         {game.title}
                       </h3>
-                      <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
-                        {game.description}
-                      </p>
                     </div>
                   </div>
 
@@ -944,10 +892,7 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
           <Brain className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
           <p className="text-sm font-bold text-[#0F172A] dark:text-white">
-            No recall sheets added under {currentNode?.title || hubTitle} yet
-          </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Admins can create sub-exams, sections, and Gemini AI game sheets inside the Active Recall Studio.
+            No recall sheets added yet
           </p>
         </div>
       )}

@@ -2426,20 +2426,30 @@ async function startServer() {
 
     let authoritativeAmountINR = Math.round(Number(amountINR) || 0);
 
-    // Authoritative Firestore price lookup for exam_pass to prevent client tampering
+    // Authoritative fixed banking course prices + Firestore price lookup for exam_pass
+    const FIXED_BANKING_COURSE_PRICES: Record<string, number> = {
+      course_sbi_clerk_499: 499,
+      course_ibps_clerk_499: 499,
+      course_sbi_ibps_po_999: 999,
+      course_banking_combo_1499: 1499,
+    };
     if (paymentType === 'exam_pass' && typeof planId === 'string' && planId.trim()) {
       const cleanPlanId = sanitizeIdForFirestore(planId.trim(), 'plan');
-      const pricingDoc = await fetchFirestoreDocAsCaller(
-        'pricing_plans',
-        cleanPlanId,
-        caller.rawToken
-      );
-      const legacyPassDoc = !pricingDoc
-        ? await fetchFirestoreDocAsCaller('pass_plans', cleanPlanId, caller.rawToken)
-        : null;
-      const planPrice = Number(pricingDoc?.priceINR ?? legacyPassDoc?.priceInr ?? 0);
-      if (Number.isFinite(planPrice) && planPrice >= 10) {
-        authoritativeAmountINR = Math.round(planPrice);
+      if (FIXED_BANKING_COURSE_PRICES[cleanPlanId]) {
+        authoritativeAmountINR = FIXED_BANKING_COURSE_PRICES[cleanPlanId];
+      } else {
+        const pricingDoc = await fetchFirestoreDocAsCaller(
+          'pricing_plans',
+          cleanPlanId,
+          caller.rawToken
+        );
+        const legacyPassDoc = !pricingDoc
+          ? await fetchFirestoreDocAsCaller('pass_plans', cleanPlanId, caller.rawToken)
+          : null;
+        const planPrice = Number(pricingDoc?.priceINR ?? legacyPassDoc?.priceInr ?? 0);
+        if (Number.isFinite(planPrice) && planPrice >= 10) {
+          authoritativeAmountINR = Math.round(planPrice);
+        }
       }
     }
 
