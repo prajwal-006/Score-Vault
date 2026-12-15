@@ -429,6 +429,53 @@ export interface SiteSettings {
   policyTermsNote?: string;
   policyPrivacyNote?: string;
   policyRefundNote?: string;
+  // Temporary Manual QR + User Verification Mode (toggleable until Razorpay is live)
+  manualQrModeEnabled?: boolean;
+  manualQrImageDataUrl?: string;
+  manualQrPayeeName?: string;
+  manualQrUpiId?: string;
+  // Separate Sidebar Feedback Button Visibility (Admin-controlled)
+  showSidebarFeedbackButton?: boolean;
+  updatedAt?: Timestamp;
+}
+
+export type ManualQrVerificationStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ManualQrVerificationRequest {
+  id: string;
+  userUid: string;
+  userEmail: string;
+  userName: string;
+  username?: string;
+  planId: string;
+  planTitle: string;
+  originalAmountInr: number;
+  couponCode?: string;
+  couponDiscountInr?: number;
+  walletPointsUsedInr?: number;
+  finalAmountInr: number;
+  utrReference: string;
+  status: ManualQrVerificationStatus;
+  adminNote: string;
+  grantedByUid?: string;
+  grantedByEmail?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type PublicFeedbackCategory = 'general' | 'mock_tests' | 'feature_idea' | 'bug_report';
+
+export interface PublicFeedbackEntry {
+  id: string;
+  authorUid: string; // '' for guest visitor, uid for signed-in user
+  authorName: string;
+  category: PublicFeedbackCategory;
+  rating: number; // 1..5
+  message: string;
+  isPublic: boolean;
+  adminReply: string;
+  adminRepliedAt?: Timestamp | null;
+  createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
 
@@ -478,6 +525,7 @@ export interface ReferralCodeEntry {
   code: string;
   ownerUid: string;
   ownerName: string;
+  ownerUsername?: string;
   createdAt?: Timestamp;
 }
 
@@ -486,8 +534,10 @@ export interface ReferralRecord {
   referralCode: string;
   referrerUid: string;
   referrerName: string;
+  referrerUsername?: string;
   refereeUid: string;
   refereeName: string;
+  refereeUsername?: string;
   referrerRewardInr: number;
   refereeRewardInr: number;
   createdAt?: Timestamp;
@@ -1512,6 +1562,18 @@ export function formatDateShort(ts: Timestamp | null | undefined): string {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
+  });
+}
+
+export function formatDateTimeShort(ts: Timestamp | null | undefined): string {
+  if (!ts || typeof ts.toDate !== 'function') return '—';
+  return ts.toDate().toLocaleString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
   });
 }
 

@@ -9,6 +9,7 @@ import {
   GraduationCap,
   HeartHandshake,
   HelpCircle,
+  MessageSquarePlus,
   Settings,
   ShieldCheck,
   ShoppingBag,
@@ -54,6 +55,7 @@ interface EdTechSidebarProps {
   onOpenPermissions?: () => void;
   onOpenFuelVault?: () => void;
   onOpenFaqDrawer?: () => void;
+  onOpenFeedback?: () => void;
 }
 
 interface SidebarActionItem {
@@ -88,6 +90,7 @@ export function EdTechSidebar({
   activeUserPasses = [],
   unreadNotificationsCount = 0,
   isAdmin,
+  walletBalanceInr,
   collapsed,
   mobileOpen,
   hideDesktopSidebar = false,
@@ -96,6 +99,7 @@ export function EdTechSidebar({
   onNavigate,
   onOpenFuelVault,
   onOpenFaqDrawer,
+  onOpenFeedback,
 }: EdTechSidebarProps) {
   const calendarEnabled = siteSettings.calendarEnabled !== false;
   const passesEnabled = siteSettings.passesEnabled !== false;
@@ -160,12 +164,14 @@ export function EdTechSidebar({
       );
     }
 
-    if (referralEnabled) {
+    if (referralEnabled || walletBalanceInr > 0) {
       list.push({
         id: 'refer',
         label: 'Refer & Earn',
         icon: Gift,
         active: route.view === 'refer',
+        metaText: walletBalanceInr > 0 ? `₹${walletBalanceInr}` : undefined,
+        metaTone: 'emerald',
         onClick: () => go({ view: 'refer' }),
       });
     }
@@ -207,6 +213,19 @@ export function EdTechSidebar({
         onClick: () => {
           onCloseMobile();
           onOpenFaqDrawer();
+        },
+      });
+    }
+
+    if (onOpenFeedback && siteSettings.showSidebarFeedbackButton !== false) {
+      list.push({
+        id: 'sidebar_feedback',
+        label: 'Feedback',
+        icon: MessageSquarePlus,
+        active: false,
+        onClick: () => {
+          onCloseMobile();
+          onOpenFeedback();
         },
       });
     }
@@ -329,7 +348,7 @@ export function EdTechSidebar({
 
     return (
       <div
-        className={`flex-1 flex flex-col justify-between overflow-y-auto overscroll-contain px-3 py-4 gap-5 ${
+        className={`sv-scroll-pane flex-1 min-h-0 flex flex-col justify-between overflow-y-auto overscroll-contain px-3 py-4 gap-5 ${
           isMobileDrawer ? 'pb-safe' : ''
         }`}
       >
@@ -373,7 +392,7 @@ export function EdTechSidebar({
     <>
       {!hideDesktopSidebar && (
         <aside
-          className={`hidden lg:flex flex-col shrink-0 bg-white dark:bg-slate-950 border-r border-slate-200/80 dark:border-slate-800 sticky top-16 h-[calc(100vh-4rem)] transition-[width] duration-200 z-20 ${
+          className={`hidden lg:flex flex-col shrink-0 h-full min-h-0 overflow-hidden bg-white/95 dark:bg-[#090C14]/95 backdrop-blur-sm border-r border-slate-200/80 dark:border-slate-800/80 transition-[width] duration-200 z-20 ${
             collapsed ? 'w-[70px]' : 'w-60'
           }`}
           aria-label="Account navigation"
@@ -408,7 +427,7 @@ export function EdTechSidebar({
             onClick={onCloseMobile}
             className="fixed inset-0 bg-slate-950/55 backdrop-blur-[2px] transition-opacity duration-150"
           />
-          <aside className="relative w-72 max-w-[84vw] bg-white dark:bg-slate-950 h-full shadow-2xl flex flex-col z-10 transition-transform duration-150">
+          <aside className="relative w-72 max-w-[84vw] bg-white dark:bg-[#090C14] h-[100dvh] overflow-hidden shadow-2xl flex flex-col z-10 transition-transform duration-150">
             <div className="px-4 h-14 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
               <span className="font-display text-base font-bold text-slate-950 dark:text-white">
                 {siteSettings.siteTitle || 'SCORE VAULT'}

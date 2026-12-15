@@ -143,7 +143,7 @@ export function Navbar({
     route.view !== 'admin';
 
   return (
-    <div className="sticky top-0 z-30">
+    <div className="shrink-0 relative z-30">
       {/* Slim Database-Driven Top Announcement Bar (signed-in users only) */}
       {showAnnouncement && (
         <div className="bg-[#0F172A] text-slate-100 text-xs">

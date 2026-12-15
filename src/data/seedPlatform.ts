@@ -127,6 +127,11 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   maxMonthlyCashoutInr: 1000,
   requireMicPrePrompt: true,
   voiceInputEnabled: true,
+  manualQrModeEnabled: false,
+  manualQrImageDataUrl: '',
+  manualQrPayeeName: 'SCORE VAULT · Varijakshi K',
+  manualQrUpiId: '',
+  showSidebarFeedbackButton: true,
 };
 
 export const DEFAULT_COUPONS: Omit<CouponCode, 'createdAt' | 'updatedAt'>[] = [];

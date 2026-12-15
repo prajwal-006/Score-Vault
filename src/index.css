@@ -9,47 +9,78 @@
 
 @layer base {
   :root {
-    --sv-canvas: #FAF9F6;
+    --sv-canvas: #F7F9FC;
     --sv-surface: #FFFFFF;
-    --sv-surface-soft: #F3F1EC;
-    --sv-border: #E6E2D8;
-    --sv-ink: #2A2D34;
-    --sv-ink-muted: #646A73;
-    --sv-primary: #4A7C59;
-    --sv-primary-hover: #3D684A;
-    --sv-primary-tint: #EBF3ED;
-    --sv-secondary: #526D82;
-    --sv-secondary-tint: #EDF2F6;
+    --sv-surface-soft: #EEF3F9;
+    --sv-border: #E2E8F0;
+    --sv-ink: #0F172A;
+    --sv-ink-muted: #475569;
+    --sv-primary: #059669;
+    --sv-primary-hover: #047857;
+    --sv-primary-tint: #ECFDF5;
+    --sv-secondary: #0284C7;
+    --sv-secondary-tint: #F0F9FF;
     --sv-peach: #D98A6C;
     --sv-peach-tint: #FDF2EE;
-    --sv-rose: #C85A5A;
-    --sv-rose-tint: #FDF0F0;
-    --sv-accent: #4A7C59;
-    --sv-accent-hover: #3D684A;
-    --sv-sage: #4A7C59;
-    --sv-gold: #D98A6C;
+    --sv-rose: #E11D48;
+    --sv-rose-tint: #FFF1F2;
+    --sv-accent: #059669;
+    --sv-accent-hover: #047857;
+    --sv-sage: #059669;
+    --sv-gold: #FACC15;
+    --sv-radius-card: 16px;
+    --sv-radius-control: 12px;
+    --sv-radius-pill: 999px;
   }
 
   .dark {
-    --sv-canvas: #1E2022;
-    --sv-surface: #272A2D;
-    --sv-surface-soft: #2E3236;
-    --sv-border: #35393D;
-    --sv-ink: #E8E6E1;
-    --sv-ink-muted: #A5A198;
-    --sv-primary: #6FA680;
-    --sv-primary-hover: #5D926E;
-    --sv-primary-tint: #26342A;
-    --sv-secondary: #A6BDD0;
-    --sv-secondary-tint: #27313A;
+    --sv-canvas: #090C14;
+    --sv-surface: #0F1624;
+    --sv-surface-soft: #161F32;
+    --sv-border: #1E293B;
+    --sv-ink: #F1F5F9;
+    --sv-ink-muted: #94A3B8;
+    --sv-primary: #10B981;
+    --sv-primary-hover: #059669;
+    --sv-primary-tint: #06281F;
+    --sv-secondary: #22D3EE;
+    --sv-secondary-tint: #0B2533;
     --sv-peach: #E29B7F;
-    --sv-peach-tint: #332925;
-    --sv-rose: #D97A7A;
-    --sv-rose-tint: #3A2828;
+    --sv-peach-tint: #2B1F1B;
+    --sv-rose: #FB7185;
+    --sv-rose-tint: #311722;
   }
 
-  html, body {
-    overflow-x: clip;
+  html, body, #root {
+    height: 100dvh;
+    width: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  .sv-scroll-pane {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(100, 116, 139, 0.35) transparent;
+  }
+
+  .sv-scroll-pane::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .sv-scroll-pane::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .sv-scroll-pane::-webkit-scrollbar-thumb {
+    background-color: rgba(100, 116, 139, 0.32);
+    border-radius: 999px;
+  }
+
+  .sv-scroll-pane::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(100, 116, 139, 0.52);
   }
 
   body {
@@ -57,16 +88,17 @@
     background-color: var(--sv-canvas);
     color: var(--sv-ink);
     background-image:
-      radial-gradient(760px circle at 8% -6%, rgba(74, 124, 89, 0.06), transparent 62%),
-      radial-gradient(620px circle at 92% 4%, rgba(217, 138, 108, 0.05), transparent 58%);
+      radial-gradient(820px circle at 10% -8%, rgba(56, 189, 248, 0.08), transparent 62%),
+      radial-gradient(680px circle at 92% 4%, rgba(16, 185, 129, 0.07), transparent 58%);
     background-attachment: fixed;
-    transition: background-color 200ms ease-out, color 200ms ease-out;
+    transition: background-color 220ms cubic-bezier(0.16, 1, 0.3, 1), color 220ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .dark body {
     background-image:
-      radial-gradient(720px circle at 8% -6%, rgba(111, 166, 128, 0.06), transparent 62%),
-      radial-gradient(560px circle at 92% 4%, rgba(82, 109, 130, 0.05), transparent 58%);
+      radial-gradient(820px circle at 10% -8%, rgba(16, 185, 129, 0.09), transparent 60%),
+      radial-gradient(680px circle at 90% 8%, rgba(34, 211, 238, 0.08), transparent 58%),
+      radial-gradient(620px circle at 50% 100%, rgba(99, 102, 241, 0.07), transparent 62%);
   }
 
   h1, h2, h3, h4 {
@@ -85,27 +117,34 @@
 .sv-card {
   background-color: var(--sv-surface);
   border: 1px solid var(--sv-border);
-  border-radius: 1rem;
-  box-shadow: 0 8px 30px rgb(0, 0, 0, 0.04);
-  transition: transform 200ms ease-out, box-shadow 200ms ease-out, border-color 200ms ease-out;
+  border-radius: var(--sv-radius-card);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 10px 28px -12px rgba(15, 23, 42, 0.08);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms ease-out;
 }
 
 .dark .sv-card {
-  background-color: #272A2D;
-  border-color: #35393D;
-  box-shadow: 0 8px 30px rgb(0, 0, 0, 0.18);
+  background-color: #0F1624;
+  border-color: rgba(148, 163, 184, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 12px 32px -12px rgba(0, 0, 0, 0.45);
 }
 
 .sv-card-warm {
   background-color: #FFFFFF;
-  border: 1px solid #E6E2D8;
-  border-radius: 1.5rem;
-  box-shadow: 0 8px 30px rgb(0, 0, 0, 0.04);
+  border: 1px solid #E2E8F0;
+  border-radius: 1rem;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 10px 28px -14px rgba(15, 23, 42, 0.08);
 }
 
 .dark .sv-card-warm {
-  background-color: #272A2D;
-  border-color: #35393D;
+  background-color: #0F1624;
+  border-color: rgba(148, 163, 184, 0.14);
 }
 
 .sv-hero-wash {
@@ -511,6 +550,152 @@
   animation: sv-google-sheen-sweep 2.1s ease-in-out infinite;
 }
 
+/* =========================================================================
+   Dual-Theme Visual Architecture:
+   Dark Mode ("Obsidian Vault & Precision Telemetry")
+   Light Mode ("Daylight Studio & Tactile Prism")
+   ========================================================================= */
+.sv-obsidian-grid {
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    rgba(148, 163, 184, 0.16) 1px,
+    transparent 0
+  );
+  background-size: 24px 24px;
+  mask-image: radial-gradient(ellipse 88% 82% at 50% 35%, #000 45%, transparent 100%);
+}
+
+.sv-daylight-grid {
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.045) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: radial-gradient(ellipse 92% 86% at 50% 30%, #000 50%, transparent 100%);
+}
+
+/* Cursor-tracking specular border highlight (Dark) + Tactile Prism lift (Light) */
+.sv-specular-card {
+  position: relative;
+  border-radius: 16px;
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms ease-out;
+}
+
+.sv-specular-card::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease-out;
+  background: radial-gradient(
+    320px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(14, 165, 233, 0.45),
+    rgba(16, 185, 129, 0.25) 45%,
+    transparent 75%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+.dark .sv-specular-card::before {
+  background: radial-gradient(
+    340px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(16, 185, 129, 0.72),
+    rgba(34, 211, 238, 0.4) 44%,
+    transparent 74%
+  );
+}
+
+.sv-specular-card:hover::before {
+  opacity: 1;
+}
+
+.sv-tactile-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 10px 26px -14px rgba(15, 23, 42, 0.12);
+}
+
+.sv-tactile-card:hover {
+  transform: translate3d(0, -3px, 0);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 4px 10px rgba(15, 23, 42, 0.06),
+    0 20px 36px -16px rgba(15, 23, 42, 0.16);
+}
+
+.sv-tactile-card:active {
+  transform: translate3d(0, -1px, 0) scale(0.992);
+}
+
+.dark .sv-tactile-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 14px 34px -16px rgba(0, 0, 0, 0.65);
+}
+
+.dark .sv-tactile-card:hover {
+  transform: translate3d(0, -3px, 0);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 20px 42px -16px rgba(0, 0, 0, 0.78),
+    0 0 28px -10px rgba(16, 185, 129, 0.25);
+}
+
+.sv-tier-glow {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 0 0 1px rgba(16, 185, 129, 0.28),
+    0 18px 42px -18px rgba(16, 185, 129, 0.34);
+}
+
+.dark .sv-tier-glow {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 0 0 1px rgba(16, 185, 129, 0.42),
+    0 0 42px -12px rgba(16, 185, 129, 0.32),
+    0 16px 38px -14px rgba(0, 0, 0, 0.72);
+}
+
+/* Diagonal Sunlight-Sweep Shimmer on Light Mode Switch */
+@keyframes sv-daylight-sweep {
+  0% {
+    transform: translate3d(-120%, -10%, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(160%, 10%, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.sv-daylight-sweep-overlay {
+  position: fixed;
+  inset: -20%;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 32%,
+    rgba(255, 255, 255, 0.72) 48%,
+    rgba(224, 242, 254, 0.55) 54%,
+    transparent 68%
+  );
+  will-change: transform, opacity;
+  animation: sv-daylight-sweep 920ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 [data-protected-question="true"],
 .sv-protected-question {
   -webkit-user-select: none;
@@ -537,6 +722,10 @@
 }
 
 @media print {
+  html, body, #root {
+    height: auto !important;
+    overflow: visible !important;
+  }
   body {
     background: #ffffff !important;
     background-image: none !important;

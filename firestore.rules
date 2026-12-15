@@ -31,15 +31,7 @@ service cloud.firestore {
     function isNotDisposableEmail() {
       return !('email' in request.auth.token) ||
         !(request.auth.token.email is string) ||
-        request.auth.token.email.lower().split('@').size() != 2 ||
-        !(request.auth.token.email.lower().split('@')[1] in [
-          'mailinator.com', 'tempmail.com', 'temp-mail.org', '10minutemail.com',
-          'guerrillamail.com', 'guerrillamailblock.com', 'sharklasers.com',
-          'yopmail.com', 'yopmail.fr', 'yopmail.net', 'throwawaymail.com',
-          'getnada.com', 'trashmail.com', 'fakeinbox.com', 'maildrop.cc',
-          'dispostable.com', 'burnermail.io', 'moakt.com', 'minuteinbox.com',
-          'mohmal.com'
-        ]);
+        !request.auth.token.email.lower().matches('^.+@(mailinator\\.com|tempmail\\.com|temp-mail\\.org|10minutemail\\.com|guerrillamail\\.com|guerrillamailblock\\.com|sharklasers\\.com|yopmail\\.(com|fr|net)|throwawaymail\\.com|getnada\\.com|trashmail\\.com|fakeinbox\\.com|maildrop\\.cc|dispostable\\.com|burnermail\\.io|moakt\\.com|minuteinbox\\.com|mohmal\\.com)$');
     }
 
     function callerEmail() {
@@ -66,8 +58,20 @@ service cloud.firestore {
       return !(k in d) || (d[k] is int && d[k] >= lo && d[k] <= hi);
     }
 
+    function strRng(v, lo, hi) {
+      return v is string && v.size() >= lo && v.size() <= hi;
+    }
+
+    function strMax(v, hi) {
+      return v is string && v.size() <= hi;
+    }
+
+    function intRng(v, lo, hi) {
+      return v is int && v >= lo && v <= hi;
+    }
+
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.matches('^[a-zA-Z0-9_\\-]{1,128}$');
     }
 
     function isValidRazorpayPaymentId(id) {
@@ -81,9 +85,9 @@ service cloud.firestore {
       return w is map &&
         w.keys().hasAll(['startsAt', 'endsAt', 'resultsReleaseAt']) &&
         w.keys().hasOnly(['startsAt', 'endsAt', 'resultsReleaseAt']) &&
-        w.startsAt is string && w.startsAt.size() >= 10 && w.startsAt.size() <= 40 &&
-        w.endsAt is string && w.endsAt.size() >= 10 && w.endsAt.size() <= 40 &&
-        w.resultsReleaseAt is string && w.resultsReleaseAt.size() >= 10 && w.resultsReleaseAt.size() <= 40;
+        strRng(w.startsAt, 10, 40) &&
+        strRng(w.endsAt, 10, 40) &&
+        strRng(w.resultsReleaseAt, 10, 40);
     }
 
     function isValidCheckoutRateLimit(data, userId) {
@@ -91,13 +95,13 @@ service cloud.firestore {
         data.keys().hasOnly(['uid', 'windowStartMs', 'attemptCount', 'attemptTimestamps', 'updatedAt']) &&
         data.uid is string && data.uid == userId &&
         data.windowStartMs is int && data.windowStartMs >= 0 &&
-        data.attemptCount is int && data.attemptCount >= 1 && data.attemptCount <= 5 &&
+        intRng(data.attemptCount, 1, 5) &&
         data.attemptTimestamps is list && data.attemptTimestamps.size() >= 1 && data.attemptTimestamps.size() <= 5 &&
         data.updatedAt == request.time;
     }
 
     function isValidEmailId(id) {
-      return id is string && id.size() >= 5 && id.size() <= 200 &&
+      return strRng(id, 5, 200) &&
         id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
     }
 
@@ -124,35 +128,65 @@ service cloud.firestore {
         (!hasHierarchyDoc() || (myHierarchyDoc().isActive == true && myHierarchyDoc().level == 0));
     }
 
+    function myHierarchyOwner(email) {
+      let d = get(/databases/$(database)/documents/admin_hierarchy/$(email)).data;
+      return d.isActive == true && d.level == 0;
+    }
+
+    function myHierarchyPerm(email, perm) {
+      let d = get(/databases/$(database)/documents/admin_hierarchy/$(email)).data;
+      return d.isActive == true && (d.level == 0 || perm in d.permissions);
+    }
+
     function isOwner() {
+      let email = callerEmail();
       return isVerifiedEmail() && (
-        callerEmail() == 'scorevault47@gmail.com' ||
+        email == 'scorevault47@gmail.com' ||
         (
-          exists(/databases/$(database)/documents/admin_hierarchy/$(callerEmail()))
-            ? (myHierarchyDoc().isActive == true && myHierarchyDoc().level == 0)
-            : callerEmail() == 'prajwal.gkvk@gmail.com'
+          exists(/databases/$(database)/documents/admin_hierarchy/$(email))
+            ? myHierarchyOwner(email)
+            : email == 'prajwal.gkvk@gmail.com'
         )
       );
     }
 
     function isAdmin() {
+      let email = callerEmail();
       return isVerifiedEmail() && (
-        callerEmail() == 'scorevault47@gmail.com' ||
+        email == 'scorevault47@gmail.com' ||
         (
-          exists(/databases/$(database)/documents/admin_hierarchy/$(callerEmail()))
-            ? myHierarchyDoc().isActive == true
-            : (callerEmail() == 'prajwal.gkvk@gmail.com' || exists(/databases/$(database)/documents/admins/$(request.auth.uid)))
+          exists(/databases/$(database)/documents/admin_hierarchy/$(email))
+            ? get(/databases/$(database)/documents/admin_hierarchy/$(email)).data.isActive == true
+            : (email == 'prajwal.gkvk@gmail.com' || exists(/databases/$(database)/documents/admins/$(request.auth.uid)))
         )
       );
     }
 
+    function myHierarchyAnyPerm(email, perms) {
+      let d = get(/databases/$(database)/documents/admin_hierarchy/$(email)).data;
+      return d.isActive == true && (d.level == 0 || d.permissions.hasAny(perms));
+    }
+
     function hasAdminPerm(perm) {
+      let email = callerEmail();
       return isVerifiedEmail() && (
-        callerEmail() == 'scorevault47@gmail.com' ||
+        email == 'scorevault47@gmail.com' ||
         (
-          exists(/databases/$(database)/documents/admin_hierarchy/$(callerEmail()))
-            ? (myHierarchyDoc().isActive == true && (myHierarchyDoc().level == 0 || perm in myHierarchyDoc().permissions))
-            : callerEmail() == 'prajwal.gkvk@gmail.com'
+          exists(/databases/$(database)/documents/admin_hierarchy/$(email))
+            ? myHierarchyPerm(email, perm)
+            : (email == 'prajwal.gkvk@gmail.com' || exists(/databases/$(database)/documents/admins/$(request.auth.uid)))
+        )
+      );
+    }
+
+    function hasAnyAdminPerm(perms) {
+      let email = callerEmail();
+      return isVerifiedEmail() && (
+        email == 'scorevault47@gmail.com' ||
+        (
+          exists(/databases/$(database)/documents/admin_hierarchy/$(email))
+            ? myHierarchyAnyPerm(email, perms)
+            : (email == 'prajwal.gkvk@gmail.com' || exists(/databases/$(database)/documents/admins/$(request.auth.uid)))
         )
       );
     }
@@ -311,83 +345,40 @@ service cloud.firestore {
           'monthlyFreeMockCloseAt', 'monthlyFreeMockResultsVisible',
           'businessBrandName', 'businessProprietor', 'businessUdyamNumber', 'businessAddress',
           'paymentGatewayStatus', 'policyTermsNote', 'policyPrivacyNote', 'policyRefundNote',
+          'manualQrModeEnabled', 'manualQrImageDataUrl', 'manualQrPayeeName', 'manualQrUpiId',
+          'showSidebarFeedbackButton',
           'updatedAt'
         ]) &&
-        data.siteTitle is string && data.siteTitle.size() >= 2 && data.siteTitle.size() <= 60 &&
-        optStr(data, 'domain', 100) &&
-        optStr(data, 'heroKicker', 100) &&
-        data.heroHeadline is string && data.heroHeadline.size() >= 5 && data.heroHeadline.size() <= 160 &&
-        data.heroSubtitle is string && data.heroSubtitle.size() >= 10 && data.heroSubtitle.size() <= 400 &&
-        optStr(data, 'heroCtaLabel', 48) &&
-        optStr(data, 'heroCtaNote', 140) &&
-        optStr(data, 'footerDisclaimer', 300) &&
-        data.announcementText is string && data.announcementText.size() <= 240 &&
+        strRng(data.siteTitle, 2, 60) &&
+        strRng(data.heroHeadline, 5, 160) &&
+        strRng(data.heroSubtitle, 10, 400) &&
+        strMax(data.announcementText, 240) &&
         data.showAnnouncement is bool &&
-        data.freeTrialLimit is int && data.freeTrialLimit >= 0 && data.freeTrialLimit <= 50 &&
+        intRng(data.freeTrialLimit, 0, 50) &&
         data.maintenanceMode is bool &&
-        optBool(data, 'dailyQuizEnabled') &&
-        optStr(data, 'dailyQuizTestId', 128) &&
-        optStr(data, 'dailyQuizTitle', 120) &&
-        optStr(data, 'dailyQuizSubtitle', 180) &&
-        optBool(data, 'calendarEnabled') &&
-        optBool(data, 'leaderboardEnabled') &&
-        optBool(data, 'passesEnabled') &&
-        optBool(data, 'doubtSolverEnabled') &&
-        optBool(data, 'chatbotEnabled') &&
-        optStr(data, 'chatbotWelcome', 300) &&
-        optStr(data, 'supportPhone', 40) &&
-        optStr(data, 'supportEmail', 120) &&
-        optStr(data, 'supportHours', 120) &&
         (!('chatbotFaqs' in data) || (data.chatbotFaqs is list && data.chatbotFaqs.size() <= 40)) &&
-        optBool(data, 'referralEnabled') &&
         optInt(data, 'referralReferrerRewardInr', 0, 5000) &&
         optInt(data, 'referralFriendRewardInr', 0, 5000) &&
-        optStr(data, 'referralShareMessage', 260) &&
-        optBool(data, 'gamificationEnabled') &&
-        (!('trackMoverStyle' in data) || data.trackMoverStyle in ['vault_cruiser', 'scholar_rocket', 'golden_compass', 'phoenix_glider']) &&
-        optStr(data, 'trackTitle', 80) &&
         optInt(data, 'pointsPerTestCompletion', 0, 2000) &&
         optInt(data, 'pointsPassBonus', 0, 2000) &&
         optInt(data, 'pointsPerCorrectAnswer', 0, 100) &&
         optInt(data, 'minPassPercentage', 10, 95) &&
-        optBool(data, 'advanceWithoutPassing') &&
         optInt(data, 'pointsPerLevel', 50, 5000) &&
         optInt(data, 'totalTrackLevels', 5, 20) &&
-        optBool(data, 'pointsToCashEnabled') &&
         optInt(data, 'pointsPerCashUnit', 10, 10000) &&
         optInt(data, 'rupeesPerCashUnit', 1, 1000) &&
         optInt(data, 'minPointsToConvert', 10, 50000) &&
         optInt(data, 'maxMonthlyCashoutInr', 10, 50000) &&
-        optBool(data, 'requireMicPrePrompt') &&
-        optBool(data, 'voiceInputEnabled') &&
-        optBool(data, 'allowAdminsViewUserLocations') &&
-        optBool(data, 'freeSampleEnabled') &&
-        optStr(data, 'freeSampleTestId', 128) &&
-        optStr(data, 'freeSampleTitle', 140) &&
-        optStr(data, 'freeSampleSubtitle', 320) &&
-        optBool(data, 'monthlyFreeMockEnabled') &&
-        (!('monthlyFreeMockStatus' in data) || data.monthlyFreeMockStatus in ['scheduled', 'live', 'archived']) &&
-        optStr(data, 'monthlyFreeMockTestId', 128) &&
-        optStr(data, 'monthlyFreeMockExamName', 140) &&
-        optStr(data, 'monthlyFreeMockTitle', 140) &&
-        optStr(data, 'monthlyFreeMockOpenAt', 40) &&
-        optStr(data, 'monthlyFreeMockCloseAt', 40) &&
-        optBool(data, 'monthlyFreeMockResultsVisible') &&
-        optStr(data, 'businessBrandName', 80) &&
-        optStr(data, 'businessProprietor', 80) &&
-        optStr(data, 'businessUdyamNumber', 60) &&
-        optStr(data, 'businessAddress', 320) &&
-        (!('paymentGatewayStatus' in data) || data.paymentGatewayStatus in ['active', 'test_mode', 'maintenance']) &&
-        optStr(data, 'policyTermsNote', 2000) &&
-        optStr(data, 'policyPrivacyNote', 2000) &&
-        optStr(data, 'policyRefundNote', 2000) &&
+        optStr(data, 'manualQrImageDataUrl', 350000) &&
+        optStr(data, 'manualQrPayeeName', 100) &&
+        optStr(data, 'manualQrUpiId', 100) &&
         data.updatedAt is timestamp;
     }
 
     function isValidHighlights(items) {
       return items is list &&
         items.size() <= 8 &&
-        (items.size() == 0 || (items[0] is string && items[0].size() >= 1 && items[0].size() <= 160));
+        (items.size() == 0 || (strRng(items[0], 1, 160)));
     }
 
     function isValidAllowedCategories(items) {
@@ -413,15 +404,15 @@ service cloud.firestore {
           'isActive', 'isPopular', 'sortOrder', 'highlights', 'updatedAt'
         ]) &&
         data.id is string && data.id == planId && isValidId(data.id) &&
-        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
-        data.description is string && data.description.size() >= 5 && data.description.size() <= 260 &&
-        data.priceInr is int && data.priceInr >= 1 && data.priceInr <= 100000 &&
-        data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 3650 &&
+        strRng(data.name, 2, 80) &&
+        strRng(data.description, 5, 260) &&
+        intRng(data.priceInr, 1, 100000) &&
+        intRng(data.durationDays, 1, 3650) &&
         (!('allowedCategories' in data) || isValidAllowedCategories(data.allowedCategories)) &&
-        (!('scopeLabel' in data) || (data.scopeLabel is string && data.scopeLabel.size() <= 80)) &&
+        (!('scopeLabel' in data) || (strMax(data.scopeLabel, 80))) &&
         data.isActive is bool &&
         data.isPopular is bool &&
-        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        intRng(data.sortOrder, 0, 1000) &&
         isValidHighlights(data.highlights) &&
         data.updatedAt is timestamp;
     }
@@ -438,17 +429,17 @@ service cloud.firestore {
         data.id is string && data.id == examId && isValidId(data.id) &&
         (!('parentId' in data) || (data.parentId is string && (data.parentId == '' || (isValidId(data.parentId) && data.parentId != examId)))) &&
         (!('nodeType' in data) || data.nodeType in ['category', 'organization', 'exam']) &&
-        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
-        data.shortCode is string && data.shortCode.size() >= 2 && data.shortCode.size() <= 24 &&
-        (!('slug' in data) || (data.slug is string && data.slug.size() <= 100)) &&
-        (!('icon' in data) || (data.icon is string && data.icon.size() <= 40)) &&
-        data.description is string && data.description.size() >= 5 && data.description.size() <= 360 &&
-        data.badgeText is string && data.badgeText.size() <= 40 &&
-        data.coverKey is string && data.coverKey.size() >= 1 && data.coverKey.size() <= 100 &&
+        strRng(data.name, 2, 100) &&
+        strRng(data.shortCode, 2, 24) &&
+        (!('slug' in data) || (strMax(data.slug, 100))) &&
+        (!('icon' in data) || (strMax(data.icon, 40))) &&
+        strRng(data.description, 5, 360) &&
+        strMax(data.badgeText, 40) &&
+        strRng(data.coverKey, 1, 100) &&
         (!('category' in data) || data.category in ['upsc_psc', 'banking', 'ssc', 'capf_ac', 'state_psc', 'railways_insurance', 'defence', 'other']) &&
         (!('defaultMarking' in data) || (data.defaultMarking is map && data.defaultMarking.keys().hasOnly(['positive', 'negative']))) &&
         data.isActive is bool &&
-        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        intRng(data.sortOrder, 0, 1000) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -462,9 +453,9 @@ service cloud.firestore {
         ]) &&
         data.id is string && data.id == subjectId && isValidId(data.id) &&
         data.examId is string && isValidId(data.examId) &&
-        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
-        data.description is string && data.description.size() <= 260 &&
-        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        strRng(data.name, 2, 100) &&
+        strMax(data.description, 260) &&
+        intRng(data.sortOrder, 0, 1000) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -486,17 +477,17 @@ service cloud.firestore {
         ]) &&
         data.id is string && data.id == testId && isValidId(data.id) &&
         data.examId is string && isValidId(data.examId) &&
-        data.subjectId is string && data.subjectId.size() <= 128 &&
+        strMax(data.subjectId, 128) &&
         optStr(data, 'category', 40) &&
-        data.title is string && data.title.size() >= 3 && data.title.size() <= 140 &&
-        data.description is string && data.description.size() >= 5 && data.description.size() <= 400 &&
+        strRng(data.title, 3, 140) &&
+        strRng(data.description, 5, 400) &&
         data.testType in ['full', 'sectional', 'subject', 'pyp', 'gamified_sprint'] &&
-        data.sectionLabel is string && data.sectionLabel.size() <= 80 &&
+        strMax(data.sectionLabel, 80) &&
         optStr(data, 'topicLabel', 100) &&
-        data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 360 &&
+        intRng(data.durationMinutes, 1, 360) &&
         data.positiveMarks is number && data.positiveMarks > 0 && data.positiveMarks <= 100 &&
         data.negativeMarks is number && data.negativeMarks >= 0 && data.negativeMarks <= 100 &&
-        data.questionCount is int && data.questionCount >= 0 && data.questionCount <= 2000 &&
+        intRng(data.questionCount, 0, 2000) &&
         data.isFreeSample is bool &&
         optInt(data, 'freePreviewCount', 0, 2000) &&
         optBool(data, 'isDailyDose') &&
@@ -516,10 +507,10 @@ service cloud.firestore {
     function isValidQuestionOptions(opts) {
       return opts is list &&
         opts.size() == 4 &&
-        opts[0] is string && opts[0].size() >= 1 && opts[0].size() <= 500 &&
-        opts[1] is string && opts[1].size() >= 1 && opts[1].size() <= 500 &&
-        opts[2] is string && opts[2].size() >= 1 && opts[2].size() <= 500 &&
-        opts[3] is string && opts[3].size() >= 1 && opts[3].size() <= 500;
+        strRng(opts[0], 1, 500) &&
+        strRng(opts[1], 1, 500) &&
+        strRng(opts[2], 1, 500) &&
+        strRng(opts[3], 1, 500);
     }
 
     function isValidTestQuestion(data, testId, questionId) {
@@ -538,20 +529,20 @@ service cloud.firestore {
         data.id is string && data.id == questionId && isValidId(data.id) &&
         data.testId is string && data.testId == testId && isValidId(data.testId) &&
         data.examId is string && isValidId(data.examId) &&
-        data.subjectId is string && data.subjectId.size() <= 128 &&
-        data.topic is string && data.topic.size() >= 2 && data.topic.size() <= 80 &&
+        strMax(data.subjectId, 128) &&
+        strRng(data.topic, 2, 80) &&
         (!('questionType' in data) || data.questionType in ['single_mcq', 'multi_statement', 'pair_matching', 'assertion_reason', 'passage_set']) &&
-        (!('passageOrSetData' in data) || (data.passageOrSetData is string && data.passageOrSetData.size() <= 4000)) &&
+        (!('passageOrSetData' in data) || (strMax(data.passageOrSetData, 4000))) &&
         (!('statements' in data) || (data.statements is list && data.statements.size() <= 8)) &&
-        data.prompt is string && data.prompt.size() >= 5 && data.prompt.size() <= 2000 &&
+        strRng(data.prompt, 5, 2000) &&
         isValidQuestionOptions(data.options) &&
-        data.correctIndex is int && data.correctIndex >= 0 && data.correctIndex <= 3 &&
-        data.explanation is string && data.explanation.size() >= 5 && data.explanation.size() <= 2000 &&
-        (!('shortcutTip' in data) || (data.shortcutTip is string && data.shortcutTip.size() <= 600)) &&
-        (!('difficulty' in data) || (data.difficulty is int && data.difficulty >= 1 && data.difficulty <= 3)) &&
-        (!('pyqTag' in data) || (data.pyqTag is string && data.pyqTag.size() <= 80)) &&
+        intRng(data.correctIndex, 0, 3) &&
+        strRng(data.explanation, 5, 2000) &&
+        (!('shortcutTip' in data) || (strMax(data.shortcutTip, 600))) &&
+        (!('difficulty' in data) || (intRng(data.difficulty, 1, 3))) &&
+        (!('pyqTag' in data) || (strMax(data.pyqTag, 80))) &&
         (!('status' in data) || data.status in ['draft', 'approved']) &&
-        data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 2000 &&
+        intRng(data.orderIndex, 0, 2000) &&
         data.isFreeSample is bool &&
         data.isPublished is bool &&
         data.createdAt is timestamp &&
@@ -566,7 +557,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'uid', 'email', 'displayName', 'username', 'usernameLower', 'photoUrl', 'phone', 'authMethod',
           'state', 'city', 'targetExam', 'qualification', 'registrationCompleted',
-          'notes', 'activePassPlanId', 'activePassName', 'validUntil', 'lastPassId',
+          'notes', 'activePassPlanId', 'activePassName', 'validUntil', 'lastPassId', 'passExpiresAt',
           'enrolledCategories', 'hasAllAccessPass',
           'referralCode', 'walletEarnedInr', 'walletSpentInr',
           'pointsRedeemed', 'pointsCashEarnedInr',
@@ -578,10 +569,10 @@ service cloud.firestore {
         data.uid is string && data.uid == userId && isValidId(data.uid) &&
         data.email is string && (data.email == '' || (data.email.size() >= 3 && data.email.size() <= 200)) &&
         (data.email.size() >= 3 || ('phone' in data && data.phone is string && data.phone.size() >= 8)) &&
-        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        strRng(data.displayName, 1, 100) &&
         (!('username' in data) || (data.username is string && (data.username == '' || (data.username.size() >= 3 && data.username.size() <= 20 && data.username.matches('^[a-z0-9_]+$'))))) &&
         (!('usernameLower' in data) || (data.usernameLower is string && (data.usernameLower == '' || (data.usernameLower.size() >= 3 && data.usernameLower.size() <= 20 && data.usernameLower.matches('^[a-z0-9_]+$'))))) &&
-        data.photoUrl is string && data.photoUrl.size() <= 500 &&
+        strMax(data.photoUrl, 1200) &&
         optStr(data, 'phone', 30) &&
         (!('authMethod' in data) || data.authMethod in ['google', 'phone', 'email']) &&
         optStr(data, 'state', 80) &&
@@ -610,14 +601,14 @@ service cloud.firestore {
           data.dailyDoubtUsage.keys().hasAll(['date', 'count']) &&
           data.dailyDoubtUsage.keys().hasOnly(['date', 'count']) &&
           data.dailyDoubtUsage.date is string && data.dailyDoubtUsage.date.size() == 10 &&
-          data.dailyDoubtUsage.count is int && data.dailyDoubtUsage.count >= 0 && data.dailyDoubtUsage.count <= 500
+          intRng(data.dailyDoubtUsage.count, 0, 500)
         )) &&
         (!('lastSessionState' in data) || (data.lastSessionState is map && data.lastSessionState.keys().hasOnly(['lastVisitedRoute', 'activeExamId', 'inProgressAttemptId', 'activeTestTitle', 'lastActiveAt']))) &&
         optInt(data, 'totalStudySeconds', 0, 1000000000) &&
-        data.activePassPlanId is string && data.activePassPlanId.size() <= 128 &&
-        data.activePassName is string && data.activePassName.size() <= 100 &&
+        strMax(data.activePassPlanId, 128) &&
+        strMax(data.activePassName, 100) &&
         (data.validUntil == null || data.validUntil is timestamp) &&
-        data.lastPassId is string && data.lastPassId.size() <= 128 &&
+        strMax(data.lastPassId, 128) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -637,21 +628,21 @@ service cloud.firestore {
         ]) &&
         data.id is string && data.id == passId && isValidId(data.id) &&
         data.userId is string && isValidId(data.userId) &&
-        data.userEmail is string && data.userEmail.size() <= 200 &&
+        strMax(data.userEmail, 200) &&
         data.planId is string && isValidId(data.planId) &&
-        data.planName is string && data.planName.size() >= 2 && data.planName.size() <= 100 &&
+        strRng(data.planName, 2, 100) &&
         (!('allowedCategories' in data) || isValidAllowedCategories(data.allowedCategories)) &&
-        (!('scopeLabel' in data) || (data.scopeLabel is string && data.scopeLabel.size() <= 80)) &&
-        data.amountInr is int && data.amountInr >= 0 && data.amountInr <= 100000 &&
-        (!('originalAmountInr' in data) || (data.originalAmountInr is int && data.originalAmountInr >= 0 && data.originalAmountInr <= 100000)) &&
-        (!('couponId' in data) || (data.couponId is string && data.couponId.size() <= 128)) &&
-        (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() <= 40)) &&
-        (!('couponDiscountInr' in data) || (data.couponDiscountInr is int && data.couponDiscountInr >= 0 && data.couponDiscountInr <= 100000)) &&
-        (!('walletUsedInr' in data) || (data.walletUsedInr is int && data.walletUsedInr >= 0 && data.walletUsedInr <= 100000)) &&
-        data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 3650 &&
+        (!('scopeLabel' in data) || (strMax(data.scopeLabel, 80))) &&
+        intRng(data.amountInr, 0, 100000) &&
+        (!('originalAmountInr' in data) || (intRng(data.originalAmountInr, 0, 100000))) &&
+        (!('couponId' in data) || (strMax(data.couponId, 128))) &&
+        (!('couponCode' in data) || (strMax(data.couponCode, 40))) &&
+        (!('couponDiscountInr' in data) || (intRng(data.couponDiscountInr, 0, 100000))) &&
+        (!('walletUsedInr' in data) || (intRng(data.walletUsedInr, 0, 100000))) &&
+        intRng(data.durationDays, 1, 3650) &&
         data.paymentProvider in ['razorpay', 'demo', 'free_coupon', 'admin_grant'] &&
-        data.razorpayOrderId is string && data.razorpayOrderId.size() <= 128 &&
-        data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 128 &&
+        strMax(data.razorpayOrderId, 128) &&
+        strMax(data.razorpayPaymentId, 128) &&
         data.status == 'active' &&
         data.purchasedAt is timestamp &&
         data.validUntil is timestamp &&
@@ -671,15 +662,15 @@ service cloud.firestore {
           'expiresAt', 'isActive', 'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id == couponId && isValidId(data.id) &&
-        data.code is string && data.code.size() >= 3 && data.code.size() <= 32 &&
-        data.description is string && data.description.size() <= 200 &&
+        strRng(data.code, 3, 32) &&
+        strMax(data.description, 200) &&
         data.discountType in ['percent', 'flat'] &&
-        data.discountValue is int && data.discountValue >= 1 && data.discountValue <= 100000 &&
+        intRng(data.discountValue, 1, 100000) &&
         (data.discountType != 'percent' || data.discountValue <= 100) &&
-        data.maxDiscountInr is int && data.maxDiscountInr >= 0 && data.maxDiscountInr <= 100000 &&
-        data.minOrderInr is int && data.minOrderInr >= 0 && data.minOrderInr <= 100000 &&
-        data.usageLimit is int && data.usageLimit >= 0 && data.usageLimit <= 1000000 &&
-        data.usedCount is int && data.usedCount >= 0 && data.usedCount <= 1000000 &&
+        intRng(data.maxDiscountInr, 0, 100000) &&
+        intRng(data.minOrderInr, 0, 100000) &&
+        intRng(data.usageLimit, 0, 1000000) &&
+        intRng(data.usedCount, 0, 1000000) &&
         (!('allowedCategories' in data) || isValidAllowedCategories(data.allowedCategories)) &&
         (!('applicablePlanIds' in data) || isValidApplicablePlanIds(data.applicablePlanIds)) &&
         (data.expiresAt == null || data.expiresAt is timestamp) &&
@@ -690,10 +681,11 @@ service cloud.firestore {
 
     function isValidReferralCodeEntry(data, codeKey) {
       return data.keys().hasAll(['code', 'ownerUid', 'ownerName', 'createdAt']) &&
-        data.keys().hasOnly(['code', 'ownerUid', 'ownerName', 'createdAt']) &&
+        data.keys().hasOnly(['code', 'ownerUid', 'ownerName', 'ownerUsername', 'createdAt']) &&
         data.code is string && data.code == codeKey && data.code.size() >= 4 && data.code.size() <= 32 &&
         data.ownerUid is string && isValidId(data.ownerUid) &&
-        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 100 &&
+        strRng(data.ownerName, 1, 100) &&
+        optStr(data, 'ownerUsername', 40) &&
         data.createdAt is timestamp;
     }
 
@@ -703,18 +695,21 @@ service cloud.firestore {
           'refereeUid', 'refereeName', 'referrerRewardInr', 'refereeRewardInr', 'createdAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'referralCode', 'referrerUid', 'referrerName',
-          'refereeUid', 'refereeName', 'referrerRewardInr', 'refereeRewardInr', 'createdAt'
+          'id', 'referralCode', 'referrerUid', 'referrerName', 'referrerUsername',
+          'refereeUid', 'refereeName', 'refereeUsername',
+          'referrerRewardInr', 'refereeRewardInr', 'createdAt'
         ]) &&
         data.id is string && data.id == refId && isValidId(data.id) &&
-        data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 32 &&
+        strRng(data.referralCode, 4, 32) &&
         data.referrerUid is string && isValidId(data.referrerUid) &&
-        data.referrerName is string && data.referrerName.size() >= 1 && data.referrerName.size() <= 100 &&
+        strRng(data.referrerName, 1, 100) &&
+        optStr(data, 'referrerUsername', 40) &&
         data.refereeUid is string && data.refereeUid == refId && isValidId(data.refereeUid) &&
-        data.refereeName is string && data.refereeName.size() >= 1 && data.refereeName.size() <= 100 &&
+        strRng(data.refereeName, 1, 100) &&
+        optStr(data, 'refereeUsername', 40) &&
         data.referrerUid != data.refereeUid &&
-        data.referrerRewardInr is int && data.referrerRewardInr >= 0 && data.referrerRewardInr <= 5000 &&
-        data.refereeRewardInr is int && data.refereeRewardInr >= 0 && data.refereeRewardInr <= 5000 &&
+        intRng(data.referrerRewardInr, 0, 5000) &&
+        intRng(data.refereeRewardInr, 0, 5000) &&
         data.createdAt is timestamp;
     }
 
@@ -731,9 +726,9 @@ service cloud.firestore {
         ]) &&
         data.id is string && data.id == memberEmail && isValidEmailId(data.id) &&
         data.email is string && data.email == memberEmail &&
-        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
-        data.roleTitle is string && data.roleTitle.size() >= 2 && data.roleTitle.size() <= 80 &&
-        data.level is int && data.level >= 0 && data.level <= 3 &&
+        strRng(data.displayName, 1, 100) &&
+        strRng(data.roleTitle, 2, 80) &&
+        intRng(data.level, 0, 3) &&
         data.parentEmail is string && (data.parentEmail == '' || isValidEmailId(data.parentEmail)) &&
         data.ancestorPath is list && data.ancestorPath.size() <= 10 &&
         data.permissions is list && data.permissions.size() <= 16 &&
@@ -762,20 +757,20 @@ service cloud.firestore {
         ]) &&
         data.id is string && data.id == logId && isValidId(data.id) &&
         data.actorEmail is string && isValidEmailId(data.actorEmail) &&
-        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
-        data.actorRoleTitle is string && data.actorRoleTitle.size() >= 1 && data.actorRoleTitle.size() <= 80 &&
-        data.actorLevel is int && data.actorLevel >= 0 && data.actorLevel <= 3 &&
+        strRng(data.actorName, 1, 100) &&
+        strRng(data.actorRoleTitle, 1, 80) &&
+        intRng(data.actorLevel, 0, 3) &&
         data.parentEmail is string && (data.parentEmail == '' || isValidEmailId(data.parentEmail)) &&
         data.ancestorPath is list && data.ancestorPath.size() <= 10 &&
-        data.action is string && data.action.size() >= 2 && data.action.size() <= 64 &&
+        strRng(data.action, 2, 64) &&
         data.category in [
           'view_overview', 'manage_curriculum', 'manage_questions', 'manage_calendar',
           'manage_plans', 'manage_coupons', 'manage_referrals', 'manage_users',
           'manage_banners', 'manage_push', 'manage_chatbot', 'manage_appearance',
           'manage_gamification', 'view_user_locations', 'manage_team', 'system'
         ] &&
-        data.targetLabel is string && data.targetLabel.size() >= 1 && data.targetLabel.size() <= 160 &&
-        data.details is string && data.details.size() <= 500 &&
+        strRng(data.targetLabel, 1, 160) &&
+        strMax(data.details, 500) &&
         data.createdAt is timestamp;
     }
 
@@ -794,16 +789,16 @@ service cloud.firestore {
         data.slot in ['top_bar', 'urgent_alert', 'welcome_ad', 'promo_spotlight', 'floating_offer'] &&
         data.audience in ['all', 'new_visitors', 'free_users', 'pass_holders'] &&
         data.theme in ['royal', 'urgent', 'emerald', 'amber', 'slate'] &&
-        data.badgeText is string && data.badgeText.size() <= 48 &&
-        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
-        data.message is string && data.message.size() >= 2 && data.message.size() <= 360 &&
-        data.ctaLabel is string && data.ctaLabel.size() <= 40 &&
+        strMax(data.badgeText, 48) &&
+        strRng(data.title, 2, 120) &&
+        strRng(data.message, 2, 360) &&
+        strMax(data.ctaLabel, 40) &&
         data.ctaAction in ['none', 'passes', 'refer', 'exams', 'leaderboard', 'planner'] &&
-        data.highlightCode is string && data.highlightCode.size() <= 32 &&
+        strMax(data.highlightCode, 32) &&
         data.dismissible is bool &&
-        data.priority is int && data.priority >= 0 && data.priority <= 100 &&
+        intRng(data.priority, 0, 100) &&
         data.isActive is bool &&
-        (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 200)) &&
+        (!('createdBy' in data) || (strMax(data.createdBy, 200))) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -822,15 +817,15 @@ service cloud.firestore {
         data.id is string && data.id == commentId && isValidId(data.id) &&
         data.scopeType in ['site', 'exam', 'test'] &&
         data.scopeId is string && isValidId(data.scopeId) &&
-        data.scopeTitle is string && data.scopeTitle.size() >= 1 && data.scopeTitle.size() <= 160 &&
+        strRng(data.scopeTitle, 1, 160) &&
         data.authorUid is string && isValidId(data.authorUid) &&
-        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        strRng(data.authorName, 1, 80) &&
         data.category in ['feedback', 'tip', 'question_issue', 'site_feedback', 'doubt'] &&
-        data.body is string && data.body.size() >= 2 && data.body.size() <= 1000 &&
-        (!('rating' in data) || data.rating == null || (data.rating is int && data.rating >= 1 && data.rating <= 5)) &&
-        data.helpfulCount is int && data.helpfulCount >= 0 && data.helpfulCount <= 1000000 &&
+        strRng(data.body, 2, 1000) &&
+        (!('rating' in data) || data.rating == null || (intRng(data.rating, 1, 5))) &&
+        intRng(data.helpfulCount, 0, 1000000) &&
         data.isPinned is bool &&
-        data.facultyReply is string && data.facultyReply.size() <= 1000 &&
+        strMax(data.facultyReply, 1000) &&
         (!('facultyRepliedAt' in data) || data.facultyRepliedAt == null || data.facultyRepliedAt is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -849,7 +844,7 @@ service cloud.firestore {
         data.id is string && data.id == nodeId && isValidId(data.id) &&
         data.nodeType in ['board', 'exam', 'sub_exam', 'category', 'test'] &&
         data.parentId is string && (data.parentId == '' || isValidId(data.parentId)) &&
-        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        strRng(data.title, 2, 140) &&
         optStr(data, 'shortCode', 24) &&
         optStr(data, 'description', 400) &&
         (!('categoryType' in data) || data.categoryType in ['full', 'sectional', 'pyp']) &&
@@ -864,14 +859,14 @@ service cloud.firestore {
           data.defaultMarking.negative is number && data.defaultMarking.negative >= 0 && data.defaultMarking.negative <= 10
         )) &&
         optInt(data, 'durationMinutes', 1, 360) &&
-        (!('totalMarks' in data) || (data.totalMarks is number && data.totalMarks >= 0 && data.totalMarks <= 2000)) &&
+        (!('totalMarks' in data) || (data.totalMarks is number && data.totalMarks >= 0 && data.totalMarks <= 10000)) &&
         (!('marksPerCorrect' in data) || (data.marksPerCorrect is number && data.marksPerCorrect >= 0.25 && data.marksPerCorrect <= 20)) &&
         (!('negativeMarks' in data) || (data.negativeMarks is number && data.negativeMarks >= 0 && data.negativeMarks <= 10)) &&
         optBool(data, 'isFree') &&
         optInt(data, 'singlePriceINR', 0, 50000) &&
         optBool(data, 'isPublished') &&
-        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
-        (!('questions' in data) || (data.questions is list && data.questions.size() <= 150)) &&
+        intRng(data.sortOrder, 0, 10000) &&
+        (!('questions' in data) || (data.questions is list && data.questions.size() <= 200)) &&
         (!('mainsPrompts' in data) || (data.mainsPrompts is list && data.mainsPrompts.size() <= 50)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -893,23 +888,23 @@ service cloud.firestore {
         data.userId is string && data.userId == request.auth.uid && isValidId(data.userId) &&
         data.testId is string && isValidId(data.testId) &&
         data.examId is string && isValidId(data.examId) &&
-        data.testTitle is string && data.testTitle.size() >= 2 && data.testTitle.size() <= 140 &&
-        data.examName is string && data.examName.size() >= 2 && data.examName.size() <= 100 &&
+        strRng(data.testTitle, 2, 140) &&
+        strRng(data.examName, 2, 100) &&
         data.mode in ['timed', 'practice'] &&
         data.score is number && data.score >= -10000 && data.score <= 10000 &&
         data.maxScore is number && data.maxScore > 0 && data.maxScore <= 10000 &&
-        data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 500 &&
-        data.incorrectCount is int && data.incorrectCount >= 0 && data.incorrectCount <= 500 &&
-        data.skippedCount is int && data.skippedCount >= 0 && data.skippedCount <= 500 &&
+        intRng(data.correctCount, 0, 500) &&
+        intRng(data.incorrectCount, 0, 500) &&
+        intRng(data.skippedCount, 0, 500) &&
         data.accuracyPct is number && data.accuracyPct >= 0 && data.accuracyPct <= 100 &&
         data.percentile is number && data.percentile >= 0 && data.percentile <= 100 &&
-        data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 28800 &&
+        intRng(data.durationSeconds, 0, 28800) &&
         data.status in ['submitted', 'completed'] &&
         (!('paperHallMode' in data) || data.paperHallMode in ['cbt', 'paper_prelims', 'paper_mains']) &&
         (!('confidenceTags' in data) || (data.confidenceTags is map && data.confidenceTags.size() <= 150)) &&
         (!('perQuestionSeconds' in data) || (data.perQuestionSeconds is map && data.perQuestionSeconds.size() <= 150)) &&
         (!('duelEnabled' in data) || data.duelEnabled is bool) &&
-        (!('challengerName' in data) || (data.challengerName is string && data.challengerName.size() >= 1 && data.challengerName.size() <= 80)) &&
+        (!('challengerName' in data) || (strRng(data.challengerName, 1, 80))) &&
         data.completedAt is timestamp;
     }
 
@@ -928,29 +923,29 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id == questionId && isValidId(data.id) &&
-        data.questionId is string && data.questionId.size() >= 1 && data.questionId.size() <= 128 &&
-        data.examTag is string && data.examTag.size() >= 1 && data.examTag.size() <= 40 &&
-        data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 100 &&
-        data.testTitle is string && data.testTitle.size() >= 1 && data.testTitle.size() <= 160 &&
-        data.prompt is string && data.prompt.size() >= 2 && data.prompt.size() <= 2000 &&
+        strRng(data.questionId, 1, 128) &&
+        strRng(data.examTag, 1, 40) &&
+        strRng(data.topic, 1, 100) &&
+        strRng(data.testTitle, 1, 160) &&
+        strRng(data.prompt, 2, 2000) &&
         (!('statements' in data) || (data.statements is list && data.statements.size() <= 5)) &&
         data.options is list && data.options.size() == 4 &&
-        data.correctIndex is int && data.correctIndex >= 0 && data.correctIndex <= 3 &&
-        data.explanation is string && data.explanation.size() <= 2000 &&
-        (!('shortcutTip' in data) || (data.shortcutTip is string && data.shortcutTip.size() <= 500)) &&
+        intRng(data.correctIndex, 0, 3) &&
+        strMax(data.explanation, 2000) &&
+        (!('shortcutTip' in data) || (strMax(data.shortcutTip, 500))) &&
         data.confidenceTag in ['sure', 'fifty_fifty', 'guess', 'untagged'] &&
-        data.wrongCount is int && data.wrongCount >= 1 && data.wrongCount <= 1000 &&
+        intRng(data.wrongCount, 1, 1000) &&
         data.lastOutcome in ['incorrect', 'guess_correct', 'skipped'] &&
         data.mastered is bool &&
-        (!('doubtNotes' in data) || (data.doubtNotes is string && data.doubtNotes.size() <= 2000)) &&
-        (!('examId' in data) || (data.examId is string && data.examId.size() <= 128)) &&
-        (!('testId' in data) || (data.testId is string && data.testId.size() <= 128)) &&
-        (!('testNumber' in data) || data.testNumber == null || (data.testNumber is int && data.testNumber >= 1 && data.testNumber <= 500)) &&
+        (!('doubtNotes' in data) || (strMax(data.doubtNotes, 2000))) &&
+        (!('examId' in data) || (strMax(data.examId, 128))) &&
+        (!('testId' in data) || (strMax(data.testId, 128))) &&
+        (!('testNumber' in data) || data.testNumber == null || (intRng(data.testNumber, 1, 500))) &&
         (!('revisionTag' in data) || data.revisionTag in ['wild_guess', 'lack_of_knowledge', 'silly_mistake', 'time_trap', 'important']) &&
         (!('isBookmarked' in data) || data.isBookmarked is bool) &&
-        (!('lastSelectedOption' in data) || data.lastSelectedOption == null || (data.lastSelectedOption is int && data.lastSelectedOption >= 0 && data.lastSelectedOption <= 3)) &&
-        (!('timeSpentSeconds' in data) || (data.timeSpentSeconds is int && data.timeSpentSeconds >= 0 && data.timeSpentSeconds <= 7200)) &&
-        (!('note' in data) || (data.note is string && data.note.size() <= 1000)) &&
+        (!('lastSelectedOption' in data) || data.lastSelectedOption == null || (intRng(data.lastSelectedOption, 0, 3))) &&
+        (!('timeSpentSeconds' in data) || (intRng(data.timeSpentSeconds, 0, 7200))) &&
+        (!('note' in data) || (strMax(data.note, 1000))) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -988,7 +983,7 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'email', 'addedBy', 'createdAt']) &&
         data.keys().hasOnly(['uid', 'email', 'addedBy', 'createdAt']) &&
         data.uid is string && data.uid == adminId && isValidId(data.uid) &&
-        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        strRng(data.email, 3, 200) &&
         data.addedBy is string && data.addedBy == request.auth.uid && isValidId(data.addedBy) &&
         data.createdAt is timestamp;
     }
@@ -1003,16 +998,16 @@ service cloud.firestore {
           'deviceType', 'platformLabel', 'isActive', 'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id == subId && data.id.size() >= 8 && isValidId(data.id) &&
-        data.endpoint is string && data.endpoint.size() >= 12 && data.endpoint.size() <= 1200 &&
+        strRng(data.endpoint, 12, 1200) &&
         data.endpoint.matches('^https://.*') &&
-        data.p256dh is string && data.p256dh.size() >= 16 && data.p256dh.size() <= 256 &&
-        data.auth is string && data.auth.size() >= 8 && data.auth.size() <= 128 &&
-        data.userId is string && data.userId.size() <= 128 &&
+        strRng(data.p256dh, 16, 256) &&
+        strRng(data.auth, 8, 128) &&
+        strMax(data.userId, 128) &&
         (data.userId == '' || (isVerifiedSignedIn() && data.userId == request.auth.uid)) &&
-        data.userEmail is string && data.userEmail.size() <= 200 &&
+        strMax(data.userEmail, 200) &&
         (data.userEmail == '' || isVerifiedSignedIn()) &&
         data.deviceType in ['mobile', 'desktop', 'tablet', 'unknown'] &&
-        data.platformLabel is string && data.platformLabel.size() <= 80 &&
+        strMax(data.platformLabel, 80) &&
         data.isActive is bool &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -1030,20 +1025,20 @@ service cloud.firestore {
           'deliveredCount', 'failedCount', 'isActive', 'createdAt'
         ]) &&
         data.id is string && data.id == notifId && isValidId(data.id) &&
-        data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
-        data.body is string && data.body.size() >= 2 && data.body.size() <= 320 &&
-        data.actionUrl is string && data.actionUrl.size() >= 1 && data.actionUrl.size() <= 200 &&
+        strRng(data.title, 2, 100) &&
+        strRng(data.body, 2, 320) &&
+        strRng(data.actionUrl, 1, 200) &&
         data.actionUrl.matches('^/.*') &&
-        (!('actionLabel' in data) || (data.actionLabel is string && data.actionLabel.size() <= 40)) &&
+        (!('actionLabel' in data) || (strMax(data.actionLabel, 40))) &&
         (!('examCategory' in data) || data.examCategory in ['upsc_psc', 'banking', 'ssc', 'capf_ac', 'state_psc', 'railways_insurance', 'defence', 'other']) &&
         data.audience in ['all', 'signed_in', 'mobile_only'] &&
         data.priority in ['normal', 'urgent'] &&
-        data.ttlSeconds is int && data.ttlSeconds >= 3600 && data.ttlSeconds <= 259200 &&
-        data.sentByUid is string && data.sentByUid.size() >= 1 && data.sentByUid.size() <= 128 &&
-        data.sentByEmail is string && data.sentByEmail.size() >= 3 && data.sentByEmail.size() <= 200 &&
-        data.totalTargets is int && data.totalTargets >= 0 && data.totalTargets <= 100000 &&
-        data.deliveredCount is int && data.deliveredCount >= 0 && data.deliveredCount <= 100000 &&
-        data.failedCount is int && data.failedCount >= 0 && data.failedCount <= 100000 &&
+        intRng(data.ttlSeconds, 3600, 259200) &&
+        strRng(data.sentByUid, 1, 128) &&
+        strRng(data.sentByEmail, 3, 200) &&
+        intRng(data.totalTargets, 0, 100000) &&
+        intRng(data.deliveredCount, 0, 100000) &&
+        intRng(data.failedCount, 0, 100000) &&
         data.isActive is bool &&
         data.createdAt is timestamp;
     }
@@ -1064,24 +1059,24 @@ service cloud.firestore {
         ]) &&
         data.id is string && data.id == scheduleId && isValidId(data.id) &&
         data.testId is string && (data.testId == '' || isValidId(data.testId)) &&
-        data.testTitle is string && data.testTitle.size() >= 2 && data.testTitle.size() <= 140 &&
-        data.examLabel is string && data.examLabel.size() >= 1 && data.examLabel.size() <= 80 &&
+        strRng(data.testTitle, 2, 140) &&
+        strRng(data.examLabel, 1, 80) &&
         (!('examCategory' in data) || data.examCategory in ['upsc_psc', 'banking', 'ssc', 'capf_ac', 'state_psc', 'railways_insurance', 'defence', 'other']) &&
-        data.description is string && data.description.size() <= 400 &&
-        data.scheduledStartIso is string && data.scheduledStartIso.size() >= 10 && data.scheduledStartIso.size() <= 40 &&
-        data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 360 &&
-        data.reminderMinutes is int && data.reminderMinutes >= 0 && data.reminderMinutes <= 44640 &&
+        strMax(data.description, 400) &&
+        strRng(data.scheduledStartIso, 10, 40) &&
+        intRng(data.durationMinutes, 5, 360) &&
+        intRng(data.reminderMinutes, 0, 44640) &&
         (!('pushEnabled' in data) || data.pushEnabled is bool) &&
-        (!('pushLeadMinutes' in data) || (data.pushLeadMinutes is int && data.pushLeadMinutes >= 0 && data.pushLeadMinutes <= 44640)) &&
-        (!('pushSendAtIso' in data) || (data.pushSendAtIso is string && data.pushSendAtIso.size() <= 40)) &&
+        (!('pushLeadMinutes' in data) || (intRng(data.pushLeadMinutes, 0, 44640))) &&
+        (!('pushSendAtIso' in data) || (strMax(data.pushSendAtIso, 40))) &&
         data.audience in ['all', 'pass_holders', 'selected'] &&
-        data.invitedCount is int && data.invitedCount >= 0 && data.invitedCount <= 10000 &&
-        data.googleCalendarEventId is string && data.googleCalendarEventId.size() <= 200 &&
-        data.googleCalendarLink is string && data.googleCalendarLink.size() <= 500 &&
+        intRng(data.invitedCount, 0, 10000) &&
+        strMax(data.googleCalendarEventId, 200) &&
+        strMax(data.googleCalendarLink, 500) &&
         (data.googleCalendarLink == '' || data.googleCalendarLink.matches('^https://.*')) &&
         data.isActive is bool &&
-        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
-        data.createdByEmail is string && data.createdByEmail.size() >= 3 && data.createdByEmail.size() <= 200 &&
+        strRng(data.createdByUid, 1, 128) &&
+        strRng(data.createdByEmail, 3, 200) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -1096,13 +1091,15 @@ service cloud.firestore {
         settingId == 'global' &&
         isValidSiteSettings(incoming()) &&
         incoming().updatedAt == request.time &&
-        (
-          hasAdminPerm('manage_appearance') ||
-          hasAdminPerm('manage_curriculum') ||
-          hasAdminPerm('manage_gamification') ||
-          hasAdminPerm('manage_chatbot') ||
-          hasAdminPerm('manage_referrals')
-        );
+        hasAnyAdminPerm([
+          'manage_appearance',
+          'manage_curriculum',
+          'manage_gamification',
+          'manage_chatbot',
+          'manage_referrals',
+          'manage_plans',
+          'manage_users'
+        ]);
       allow delete: if false;
     }
 
@@ -1110,8 +1107,7 @@ service cloud.firestore {
     // Collection: /pass_plans/{planId}
     // =========================================================================
     match /pass_plans/{planId} {
-      allow get: if isValidId(planId) && (existing().isActive == true || isAdmin());
-      allow list: if existing().isActive == true || isAdmin();
+      allow read: if existing().isActive == true || isAdmin();
       allow create: if isVerifiedSignedIn() &&
         isValidId(planId) &&
         isValidPassPlan(incoming(), planId) &&
@@ -1135,8 +1131,7 @@ service cloud.firestore {
     // Collection: /exams/{examId}
     // =========================================================================
     match /exams/{examId} {
-      allow get: if isValidId(examId) && (existing().isActive == true || isAdmin());
-      allow list: if existing().isActive == true || isAdmin();
+      allow read: if existing().isActive == true || isAdmin();
       allow create: if isVerifiedSignedIn() &&
         isValidId(examId) &&
         isValidExam(incoming(), examId) &&
@@ -1191,8 +1186,7 @@ service cloud.firestore {
     // Collection: /tests/{testId} and /tests/{testId}/questions/{questionId}
     // =========================================================================
     match /tests/{testId} {
-      allow get: if isValidId(testId) && (existing().isPublished == true || isAdmin());
-      allow list: if existing().isPublished == true || isAdmin();
+      allow read: if existing().isPublished == true || isAdmin();
 
       allow create: if isVerifiedSignedIn() &&
         isValidId(testId) &&
@@ -1329,10 +1323,29 @@ service cloud.firestore {
 
       allow update: if isVerifiedSignedIn() &&
         isValidId(userId) &&
-        isValidUserProfile(incoming(), userId) &&
         incoming().uid == existing().uid &&
         (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
         incoming().updatedAt == request.time && (
+          (
+            hasAnyAdminPerm(['manage_users', 'manage_plans']) &&
+            isStrictlyAboveTargetEmail(('email' in existing() && existing().email is string) ? existing().email.lower() : '') &&
+            (
+              !('email' in existing()) || existing().email.lower() != 'scorevault47@gmail.com' ||
+              (isBootstrapAdmin() && incoming().email.lower() == 'scorevault47@gmail.com')
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'activePassPlanId', 'activePassName', 'validUntil', 'lastPassId',
+              'enrolledCategories', 'hasAllAccessPass', 'walletSpentInr', 'updatedAt'
+            ]) &&
+            strMax(incoming().activePassPlanId, 128) &&
+            strMax(incoming().activePassName, 100) &&
+            (incoming().validUntil == null || incoming().validUntil is timestamp) &&
+            strMax(incoming().lastPassId, 128) &&
+            (!('enrolledCategories' in incoming()) || isValidAllowedCategories(incoming().enrolledCategories)) &&
+            optBool(incoming(), 'hasAllAccessPass') &&
+            optInt(incoming(), 'walletSpentInr', 0, 1000000)
+          ) || (
+            isValidUserProfile(incoming(), userId) && (
           // Action 1: Sync Display Profile, complete coaching-institute registration, or assign own referralCode
           (
             request.auth.uid == userId &&
@@ -1526,7 +1539,7 @@ service cloud.firestore {
               (incoming().pointsCashEarnedInr - existingPointsCashEarned(existing())) &&
             incoming().pointsCashEarnedInr <= expectedMaxCashoutCapInr()
           )
-        );
+        )));
 
       allow delete: if isVerifiedSignedIn() &&
         isValidId(userId) &&
@@ -1578,9 +1591,7 @@ service cloud.firestore {
       match /active_passes/{passId} {
         allow get, list: if isSignedIn() && isValidId(userId) && (
           request.auth.uid == userId ||
-          hasAdminPerm('manage_plans') ||
-          hasAdminPerm('manage_users') ||
-          hasAdminPerm('view_overview')
+          hasAnyAdminPerm(['manage_plans', 'manage_users', 'view_overview'])
         );
 
         allow create: if isSignedIn() &&
@@ -1611,9 +1622,7 @@ service cloud.firestore {
               getAfter(/databases/$(database)/documents/payments/$(passId)).data.planId == incoming().planId &&
               getAfter(/databases/$(database)/documents/payments/$(passId)).data.amountINR == incoming().amountINR
             ) ||
-            hasAdminPerm('manage_plans') ||
-            hasAdminPerm('manage_users') ||
-            hasAdminPerm('view_overview')
+            hasAnyAdminPerm(['manage_plans', 'manage_users', 'view_overview'])
           );
 
         allow update: if isVerifiedSignedIn() &&
@@ -1634,8 +1643,7 @@ service cloud.firestore {
       match /unlocked_items/{itemId} {
         allow get, list: if isVerifiedSignedIn() && isValidId(userId) && (
           request.auth.uid == userId ||
-          hasAdminPerm('manage_users') ||
-          hasAdminPerm('view_overview')
+          hasAnyAdminPerm(['manage_users', 'view_overview'])
         );
 
         allow create: if isVerifiedSignedIn() &&
@@ -1660,8 +1668,7 @@ service cloud.firestore {
       match /patron_perks/{docId} {
         allow get: if isVerifiedSignedIn() && isValidId(userId) && docId == 'current' && (
           request.auth.uid == userId ||
-          hasAdminPerm('manage_users') ||
-          hasAdminPerm('view_overview')
+          hasAnyAdminPerm(['manage_users', 'view_overview'])
         );
         allow list: if false;
 
@@ -1707,10 +1714,10 @@ service cloud.firestore {
     // =========================================================================
     match /passes/{passId} {
       allow get: if isVerifiedSignedIn() && isValidId(passId) && (
-        existing().userId == request.auth.uid || hasAdminPerm('manage_users') || hasAdminPerm('view_overview')
+        existing().userId == request.auth.uid || hasAnyAdminPerm(['manage_users', 'view_overview'])
       );
       allow list: if isVerifiedSignedIn() && (
-        existing().userId == request.auth.uid || hasAdminPerm('manage_users') || hasAdminPerm('view_overview') || hasAdminPerm('manage_calendar') || hasAdminPerm('manage_push')
+        existing().userId == request.auth.uid || hasAnyAdminPerm(['manage_users', 'view_overview', 'manage_calendar', 'manage_push'])
       );
 
       allow create: if isVerifiedSignedIn() &&
@@ -1857,17 +1864,11 @@ service cloud.firestore {
     // Collection: /referrals/{refereeUid} (Immutable Referral Claims — Settings-Locked)
     // =========================================================================
     match /referrals/{refereeUid} {
-      allow get: if isVerifiedSignedIn() && isValidId(refereeUid) && (
+      allow read: if isVerifiedSignedIn() && (
         request.auth.uid == refereeUid ||
         existing().referrerUid == request.auth.uid ||
-        hasAdminPerm('manage_referrals') ||
-        hasAdminPerm('view_overview')
-      );
-      allow list: if isVerifiedSignedIn() && (
-        existing().referrerUid == request.auth.uid ||
         existing().refereeUid == request.auth.uid ||
-        hasAdminPerm('manage_referrals') ||
-        hasAdminPerm('view_overview')
+        hasAnyAdminPerm(['manage_referrals', 'view_overview'])
       );
 
       allow create: if isVerifiedSignedIn() &&
@@ -2042,28 +2043,11 @@ service cloud.firestore {
     // Collection: /admin_audit_logs/{logId} (Immutable Hierarchical Supervision Trail)
     // =========================================================================
     match /admin_audit_logs/{logId} {
-      allow get: if isVerifiedSignedIn() && isValidId(logId) && (
+      allow read: if isVerifiedSignedIn() && (
         isBootstrapAdmin() ||
         (
           isOwner() &&
           existing().actorEmail != 'scorevault47@gmail.com' && (
-            existing().actorEmail == callerEmail() ||
-            existing().actorLevel > 0 ||
-            callerEmail() in existing().ancestorPath
-          )
-        ) ||
-        (
-          isActiveHierarchyAdmin() && (
-            existing().actorEmail == callerEmail() ||
-            callerEmail() in existing().ancestorPath
-          )
-        )
-      );
-
-      allow list: if isVerifiedSignedIn() && (
-        isBootstrapAdmin() ||
-        (
-          isOwner() && (
             existing().actorEmail == callerEmail() ||
             existing().actorLevel > 0 ||
             callerEmail() in existing().ancestorPath
@@ -2144,8 +2128,7 @@ service cloud.firestore {
     // Collection: /test_scores/{scoreId} (Non-PII Benchmark Score Pool)
     // =========================================================================
     match /test_scores/{scoreId} {
-      allow get: if isValidId(scoreId) && existing().isPublicBenchmark == true;
-      allow list: if existing().isPublicBenchmark == true;
+      allow read: if existing().isPublicBenchmark == true;
       allow create: if isVerifiedSignedIn() &&
         isNotDisposableEmail() &&
         isValidId(scoreId) &&
@@ -2162,31 +2145,34 @@ service cloud.firestore {
     // Collection: /upscTree/{nodeId} (Dedicated 4-Level UPSC Exam Tree)
     // =========================================================================
     match /upscTree/{nodeId} {
-      allow get: if isValidId(nodeId) && (
-        !('isPublished' in existing()) || existing().isPublished == true || isAdmin()
-      );
-      allow list: if !('isPublished' in existing()) || existing().isPublished == true || isAdmin();
+      allow read: if !('isPublished' in existing()) || existing().isPublished == true || isAdmin();
 
       allow create: if isVerifiedSignedIn() &&
         isValidId(nodeId) &&
-        (hasAdminPerm('manage_curriculum') || hasAdminPerm('manage_questions')) &&
+        hasAnyAdminPerm(['manage_curriculum', 'manage_questions']) &&
         isValidUpscTreeNode(incoming(), nodeId) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
       allow update: if isVerifiedSignedIn() &&
         isValidId(nodeId) &&
-        (hasAdminPerm('manage_curriculum') || hasAdminPerm('manage_questions')) &&
-        isValidUpscTreeNode(incoming(), nodeId) &&
-        incoming().id == existing().id &&
-        incoming().nodeType == existing().nodeType &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
+        hasAnyAdminPerm(['manage_curriculum', 'manage_questions']) &&
+        incoming().updatedAt == request.time && (
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedAt']) &&
+            intRng(incoming().sortOrder, 0, 10000)
+          ) || (
+            isValidUpscTreeNode(incoming(), nodeId) &&
+            incoming().id == existing().id &&
+            incoming().nodeType == existing().nodeType &&
+            (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+          )
+        );
 
       allow delete: if isVerifiedSignedIn() &&
         isValidId(nodeId) &&
         nodeId != 'upsc_board' &&
-        (hasAdminPerm('manage_curriculum') || hasAdminPerm('manage_questions'));
+        hasAnyAdminPerm(['manage_curriculum', 'manage_questions']);
     }
 
     // =========================================================================
@@ -2213,8 +2199,7 @@ service cloud.firestore {
     // Collection: /test_comments/{commentId} (Learner Doubts, Tips & Educator Replies)
     // =========================================================================
     match /test_comments/{commentId} {
-      allow get: if isValidId(commentId);
-      allow list: if true;
+      allow read: if isValidId(commentId);
 
       allow create: if isVerifiedSignedIn() &&
         isNotDisposableEmail() &&
@@ -2309,26 +2294,18 @@ service cloud.firestore {
     // =========================================================================
     match /push_notifications/{notifId} {
       // Active notifications are readable by everyone (including guests not logged in)
-      allow get: if isValidId(notifId) && (
-        existing().isActive == true ||
-        (isVerifiedSignedIn() && (
-          hasAdminPerm('manage_push') || hasAdminPerm('manage_banners') || hasAdminPerm('manage_calendar')
-        ))
-      );
-      allow list: if existing().isActive == true ||
-        (isVerifiedSignedIn() && (
-          hasAdminPerm('manage_push') || hasAdminPerm('manage_banners') || hasAdminPerm('manage_calendar')
-        ));
+      allow read: if existing().isActive == true ||
+        (isVerifiedSignedIn() && hasAnyAdminPerm(['manage_push', 'manage_banners', 'manage_calendar']));
 
       allow create: if isVerifiedSignedIn() &&
-        (hasAdminPerm('manage_push') || hasAdminPerm('manage_banners') || hasAdminPerm('manage_calendar')) &&
+        hasAnyAdminPerm(['manage_push', 'manage_banners', 'manage_calendar']) &&
         isValidId(notifId) &&
         isValidPushNotification(incoming(), notifId) &&
         incoming().sentByUid == request.auth.uid &&
         incoming().createdAt == request.time;
 
       allow update: if isVerifiedSignedIn() &&
-        (hasAdminPerm('manage_push') || hasAdminPerm('manage_banners')) &&
+        hasAnyAdminPerm(['manage_push', 'manage_banners']) &&
         isValidId(notifId) &&
         isValidPushNotification(incoming(), notifId) &&
         incoming().id == existing().id &&
@@ -2336,18 +2313,14 @@ service cloud.firestore {
 
       allow delete: if isVerifiedSignedIn() &&
         isValidId(notifId) &&
-        (hasAdminPerm('manage_push') || hasAdminPerm('manage_banners') || hasAdminPerm('manage_calendar'));
+        hasAnyAdminPerm(['manage_push', 'manage_banners', 'manage_calendar']);
     }
 
     // =========================================================================
     // Collection: /scheduled_tests/{scheduleId} (Owner & Permitted Admins Calendar)
     // =========================================================================
     match /scheduled_tests/{scheduleId} {
-      allow get: if isValidId(scheduleId) && (
-        existing().isActive == true ||
-        (isVerifiedSignedIn() && hasAdminPerm('manage_calendar'))
-      );
-      allow list: if existing().isActive == true ||
+      allow read: if existing().isActive == true ||
         (isVerifiedSignedIn() && hasAdminPerm('manage_calendar'));
 
       allow create: if isVerifiedSignedIn() &&
@@ -2385,9 +2358,7 @@ service cloud.firestore {
     // /usernames/{usernameLower}, /public_profiles/{usernameLower}, /challenges/{challengeId}
     // =========================================================================
     function isValidUsername(handle) {
-      return handle is string &&
-        handle.size() >= 3 &&
-        handle.size() <= 20 &&
+      return strRng(handle, 3, 20) &&
         handle.matches('^[a-z0-9_]+$');
     }
 
@@ -2422,15 +2393,15 @@ service cloud.firestore {
           'duelsPlayed', 'duelsWon', 'currentStreak',
           'strongSubject', 'weakSubject', 'recentScores'
         ]) &&
-        stats.totalMocks is int && stats.totalMocks >= 0 && stats.totalMocks <= 100000 &&
+        intRng(stats.totalMocks, 0, 100000) &&
         stats.avgMarks is number && stats.avgMarks >= -500 && stats.avgMarks <= 2000 &&
         stats.bestMarks is number && stats.bestMarks >= -500 && stats.bestMarks <= 2000 &&
         stats.overallAccuracy is number && stats.overallAccuracy >= 0 && stats.overallAccuracy <= 100 &&
-        stats.duelsPlayed is int && stats.duelsPlayed >= 0 && stats.duelsPlayed <= 100000 &&
+        intRng(stats.duelsPlayed, 0, 100000) &&
         stats.duelsWon is int && stats.duelsWon >= 0 && stats.duelsWon <= stats.duelsPlayed &&
-        stats.currentStreak is int && stats.currentStreak >= 0 && stats.currentStreak <= 3650 &&
-        stats.strongSubject is string && stats.strongSubject.size() <= 60 &&
-        stats.weakSubject is string && stats.weakSubject.size() <= 60 &&
+        intRng(stats.currentStreak, 0, 3650) &&
+        strMax(stats.strongSubject, 60) &&
+        strMax(stats.weakSubject, 60) &&
         stats.recentScores is list && stats.recentScores.size() <= 10 &&
         (stats.recentScores.size() == 0 || stats.recentScores[0] is number);
     }
@@ -2451,20 +2422,20 @@ service cloud.firestore {
         data.uid is string && isValidId(data.uid) &&
         data.username is string && data.username == handle && isValidUsername(data.username) &&
         data.usernameLower is string && data.usernameLower == handle && isValidUsername(data.usernameLower) &&
-        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
-        data.avatarInitials is string && data.avatarInitials.size() >= 1 && data.avatarInitials.size() <= 4 &&
-        data.targetExam is string && data.targetExam.size() >= 1 && data.targetExam.size() <= 80 &&
+        strRng(data.displayName, 1, 100) &&
+        strRng(data.avatarInitials, 1, 4) &&
+        strRng(data.targetExam, 1, 80) &&
         data.isPublic is bool &&
         data.allowChallenges is bool &&
-        data.rating is int && data.rating >= 400 && data.rating <= 4000 &&
+        intRng(data.rating, 400, 4000) &&
         data.tier in ['Bronze', 'Silver', 'Gold', 'Platinum', 'Scholar'] &&
         isValidPublicProfileStats(data.stats) &&
         (!('lastChallengeId' in data) || (data.lastChallengeId is string && (data.lastChallengeId == '' || isValidId(data.lastChallengeId)))) &&
         (!('patronTier' in data) || data.patronTier in ['none', 'vault_backer', 'server_booster', 'mock_patron', 'vault_guardian']) &&
         (!('isOfficialAdmin' in data) || data.isOfficialAdmin is bool) &&
-        (!('adminTierLevel' in data) || (data.adminTierLevel is int && data.adminTierLevel >= 0 && data.adminTierLevel <= 3)) &&
+        (!('adminTierLevel' in data) || (intRng(data.adminTierLevel, 0, 3))) &&
         (!('isPrimaryFounder' in data) || data.isPrimaryFounder is bool) &&
-        (!('adminRoleTitle' in data) || (data.adminRoleTitle is string && data.adminRoleTitle.size() <= 80)) &&
+        (!('adminRoleTitle' in data) || (strMax(data.adminRoleTitle, 80))) &&
         data.updatedAt is timestamp;
     }
 
@@ -2493,30 +2464,30 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id == challengeId && isValidId(data.id) &&
-        data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 16 &&
+        strRng(data.inviteCode, 4, 16) &&
         data.challengerUid is string && isValidId(data.challengerUid) &&
         data.challengerUsername is string && isValidUsername(data.challengerUsername) &&
-        data.challengerName is string && data.challengerName.size() >= 1 && data.challengerName.size() <= 100 &&
+        strRng(data.challengerName, 1, 100) &&
         data.opponentUid is string && isValidId(data.opponentUid) &&
         data.opponentUsername is string && isValidUsername(data.opponentUsername) &&
-        data.opponentName is string && data.opponentName.size() >= 1 && data.opponentName.size() <= 100 &&
+        strRng(data.opponentName, 1, 100) &&
         data.participantUids is list && data.participantUids.size() >= 2 && data.participantUids.size() <= 10 &&
         data.participantUids[0] is string && isValidId(data.participantUids[0]) &&
         (!('readyUids' in data) || (data.readyUids is list && data.readyUids.size() <= 10 && (data.readyUids.size() == 0 || data.readyUids[0] is string))) &&
         (!('allowInviteJoin' in data) || data.allowInviteJoin is bool) &&
         data.format in ['blitz_1v1', 'subject_clash', 'full_mock_duel'] &&
-        data.questionCount is int && data.questionCount >= 1 && data.questionCount <= 200 &&
-        data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 300 &&
+        intRng(data.questionCount, 1, 200) &&
+        intRng(data.durationMinutes, 1, 300) &&
         data.subject in ['Full GS', 'Polity', 'Economy', 'History', 'Geography', 'Environment', 'Sci-Tech', 'CSAT'] &&
         data.mode in ['live_synced', 'async_24h'] &&
         data.status in ['pending', 'accepted', 'in_progress', 'completed', 'declined', 'expired'] &&
-        data.testId is string && data.testId.size() <= 128 &&
-        data.testTitle is string && data.testTitle.size() >= 1 && data.testTitle.size() <= 160 &&
+        strMax(data.testId, 128) &&
+        strRng(data.testTitle, 1, 160) &&
         data.markingPositive is number && data.markingPositive >= 0 && data.markingPositive <= 20 &&
         data.markingNegative is number && data.markingNegative >= 0 && data.markingNegative <= 20 &&
         data.results is map && data.results.size() <= 10 &&
-        (!('winnerUid' in data) || (data.winnerUid is string && data.winnerUid.size() <= 128)) &&
-        (!('ratingDelta' in data) || (data.ratingDelta is int && data.ratingDelta >= 0 && data.ratingDelta <= 64)) &&
+        (!('winnerUid' in data) || (strMax(data.winnerUid, 128))) &&
+        (!('ratingDelta' in data) || (intRng(data.ratingDelta, 0, 64))) &&
         (!('startedAt' in data) || data.startedAt == null || data.startedAt is timestamp) &&
         (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp) &&
         data.createdAt is timestamp &&
@@ -2660,18 +2631,18 @@ service cloud.firestore {
         ]) &&
         data.id is string && data.id == gameId && isValidId(data.id) &&
         data.examId is string && isValidId(data.examId) &&
-        data.examTitle is string && data.examTitle.size() >= 1 && data.examTitle.size() <= 100 &&
-        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80 &&
-        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
-        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        strRng(data.examTitle, 1, 100) &&
+        strRng(data.subject, 1, 80) &&
+        strRng(data.title, 2, 140) &&
+        (!('description' in data) || (strMax(data.description, 400))) &&
         data.gameType in ['crossword', 'puzzle', 'match_pairs', 'flashcards', 'cloze'] &&
         data.difficulty in ['foundation', 'moderate', 'advanced'] &&
-        data.estimatedMinutes is int && data.estimatedMinutes >= 1 && data.estimatedMinutes <= 120 &&
+        intRng(data.estimatedMinutes, 1, 120) &&
         data.isPublished is bool &&
-        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+        intRng(data.sortOrder, 0, 10000) &&
         (!('createdByBot' in data) || data.createdByBot is bool) &&
-        (!('botPrompt' in data) || (data.botPrompt is string && data.botPrompt.size() <= 500)) &&
-        data.payloadJson is string && data.payloadJson.size() >= 10 && data.payloadJson.size() <= 24000 &&
+        (!('botPrompt' in data) || (strMax(data.botPrompt, 500))) &&
+        strRng(data.payloadJson, 10, 24000) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -2686,14 +2657,14 @@ service cloud.firestore {
 
       allow create: if isVerifiedSignedIn() &&
         isValidId(gameId) &&
-        (hasAdminPerm('manage_curriculum') || hasAdminPerm('manage_questions')) &&
+        hasAnyAdminPerm(['manage_curriculum', 'manage_questions']) &&
         isValidActiveRecallGame(incoming(), gameId) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
       allow update: if isVerifiedSignedIn() &&
         isValidId(gameId) &&
-        (hasAdminPerm('manage_curriculum') || hasAdminPerm('manage_questions')) &&
+        hasAnyAdminPerm(['manage_curriculum', 'manage_questions']) &&
         isValidActiveRecallGame(incoming(), gameId) &&
         incoming().id == existing().id &&
         incoming().createdAt == existing().createdAt &&
@@ -2701,7 +2672,7 @@ service cloud.firestore {
 
       allow delete: if isVerifiedSignedIn() &&
         isValidId(gameId) &&
-        (hasAdminPerm('manage_curriculum') || hasAdminPerm('manage_questions'));
+        hasAnyAdminPerm(['manage_curriculum', 'manage_questions']);
     }
 
     // =========================================================================
@@ -2731,22 +2702,22 @@ service cloud.firestore {
           'latestLocality', 'latestRegion', 'latestCountry', 'latestPlusCode',
           'permissionStatus', 'totalCheckIns', 'lastCapturedAt', 'updatedAt'
         ]) &&
-        data.uid is string && data.uid == userId && isValidId(data.uid) &&
-        (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
-        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
-        (!('username' in data) || (data.username is string && data.username.size() <= 40)) &&
-        (!('enteredCity' in data) || (data.enteredCity is string && data.enteredCity.size() <= 80)) &&
-        (!('enteredState' in data) || (data.enteredState is string && data.enteredState.size() <= 80)) &&
+        data.uid == userId && isValidId(data.uid) &&
+        optStr(data, 'email', 200) &&
+        strRng(data.displayName, 1, 100) &&
+        optStr(data, 'username', 40) &&
+        optStr(data, 'enteredCity', 80) &&
+        optStr(data, 'enteredState', 80) &&
         (!('latestLat' in data) || (data.latestLat is number && data.latestLat >= -90 && data.latestLat <= 90)) &&
         (!('latestLng' in data) || (data.latestLng is number && data.latestLng >= -180 && data.latestLng <= 180)) &&
-        (!('latestAccuracyMeters' in data) || (data.latestAccuracyMeters is int && data.latestAccuracyMeters >= 1 && data.latestAccuracyMeters <= 100000)) &&
-        (!('latestFormattedAddress' in data) || (data.latestFormattedAddress is string && data.latestFormattedAddress.size() <= 260)) &&
-        (!('latestLocality' in data) || (data.latestLocality is string && data.latestLocality.size() <= 100)) &&
-        (!('latestRegion' in data) || (data.latestRegion is string && data.latestRegion.size() <= 100)) &&
-        (!('latestCountry' in data) || (data.latestCountry is string && data.latestCountry.size() <= 80)) &&
-        (!('latestPlusCode' in data) || (data.latestPlusCode is string && data.latestPlusCode.size() <= 64)) &&
+        optInt(data, 'latestAccuracyMeters', 1, 100000) &&
+        optStr(data, 'latestFormattedAddress', 260) &&
+        optStr(data, 'latestLocality', 100) &&
+        optStr(data, 'latestRegion', 100) &&
+        optStr(data, 'latestCountry', 80) &&
+        optStr(data, 'latestPlusCode', 64) &&
         data.permissionStatus in ['granted', 'denied', 'dismissed', 'unavailable'] &&
-        (!('totalCheckIns' in data) || (data.totalCheckIns is int && data.totalCheckIns >= 0 && data.totalCheckIns <= 1000000)) &&
+        optInt(data, 'totalCheckIns', 0, 1000000) &&
         (!('lastCapturedAt' in data) || data.lastCapturedAt is timestamp) &&
         data.updatedAt is timestamp;
     }
@@ -2764,15 +2735,15 @@ service cloud.firestore {
         data.uid is string && data.uid == userId && isValidId(data.uid) &&
         data.lat is number && data.lat >= -90 && data.lat <= 90 &&
         data.lng is number && data.lng >= -180 && data.lng <= 180 &&
-        data.accuracyMeters is int && data.accuracyMeters >= 1 && data.accuracyMeters <= 100000 &&
-        (!('formattedAddress' in data) || (data.formattedAddress is string && data.formattedAddress.size() <= 260)) &&
-        (!('locality' in data) || (data.locality is string && data.locality.size() <= 100)) &&
-        (!('region' in data) || (data.region is string && data.region.size() <= 100)) &&
-        (!('country' in data) || (data.country is string && data.country.size() <= 80)) &&
-        (!('plusCode' in data) || (data.plusCode is string && data.plusCode.size() <= 64)) &&
-        (!('enteredCity' in data) || (data.enteredCity is string && data.enteredCity.size() <= 80)) &&
-        (!('enteredState' in data) || (data.enteredState is string && data.enteredState.size() <= 80)) &&
-        (!('deviceSummary' in data) || (data.deviceSummary is string && data.deviceSummary.size() <= 100)) &&
+        intRng(data.accuracyMeters, 1, 100000) &&
+        (!('formattedAddress' in data) || (strMax(data.formattedAddress, 260))) &&
+        (!('locality' in data) || (strMax(data.locality, 100))) &&
+        (!('region' in data) || (strMax(data.region, 100))) &&
+        (!('country' in data) || (strMax(data.country, 80))) &&
+        (!('plusCode' in data) || (strMax(data.plusCode, 64))) &&
+        (!('enteredCity' in data) || (strMax(data.enteredCity, 80))) &&
+        (!('enteredState' in data) || (strMax(data.enteredState, 80))) &&
+        (!('deviceSummary' in data) || (strMax(data.deviceSummary, 100))) &&
         data.capturedAt is timestamp;
     }
 
@@ -2845,10 +2816,10 @@ service cloud.firestore {
         scope.isAllAccess is bool &&
         scope.allowedCategories is list &&
         scope.allowedCategories.size() <= 16 &&
-        (scope.allowedCategories.size() == 0 || (scope.allowedCategories[0] is string && scope.allowedCategories[0].size() >= 1 && scope.allowedCategories[0].size() <= 40)) &&
+        (scope.allowedCategories.size() == 0 || (strRng(scope.allowedCategories[0], 1, 40))) &&
         scope.allowedExams is list &&
         scope.allowedExams.size() <= 50 &&
-        (scope.allowedExams.size() == 0 || (scope.allowedExams[0] is string && scope.allowedExams[0].size() >= 1 && scope.allowedExams[0].size() <= 128));
+        (scope.allowedExams.size() == 0 || (strRng(scope.allowedExams[0], 1, 128)));
     }
 
     function isValidPricingPlan(data, planId) {
@@ -2862,16 +2833,16 @@ service cloud.firestore {
           'badgeText', 'updatedAt'
         ]) &&
         data.id is string && data.id == planId && isValidId(data.id) &&
-        data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
-        data.description is string && data.description.size() >= 2 && data.description.size() <= 260 &&
-        data.priceINR is int && data.priceINR >= 1 && data.priceINR <= 100000 &&
-        data.validityDays is int && data.validityDays >= 1 && data.validityDays <= 3650 &&
+        strRng(data.title, 2, 100) &&
+        strRng(data.description, 2, 260) &&
+        intRng(data.priceINR, 1, 100000) &&
+        intRng(data.validityDays, 1, 3650) &&
         data.isActive is bool &&
-        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        intRng(data.sortOrder, 0, 1000) &&
         data.passType in ['single_exam', 'full_category', 'category', 'combo', 'all_access'] &&
         isValidHighlights(data.highlights) &&
         isValidAccessScope(data.accessScope) &&
-        (!('badgeText' in data) || (data.badgeText is string && data.badgeText.size() <= 40)) &&
+        (!('badgeText' in data) || (strMax(data.badgeText, 40))) &&
         data.updatedAt is timestamp;
     }
 
@@ -2886,11 +2857,11 @@ service cloud.firestore {
         ]) &&
         data.id is string && data.id == passId && isValidId(data.id) &&
         data.planId is string && isValidId(data.planId) &&
-        data.planTitle is string && data.planTitle.size() >= 2 && data.planTitle.size() <= 100 &&
+        strRng(data.planTitle, 2, 100) &&
         isValidAccessScope(data.accessScope) &&
         data.paymentId is string && data.paymentId == passId && isValidId(data.paymentId) &&
-        data.orderId is string && data.orderId.size() >= 2 && data.orderId.size() <= 128 &&
-        data.amountINR is int && data.amountINR >= 0 && data.amountINR <= 100000 &&
+        strRng(data.orderId, 2, 128) &&
+        intRng(data.amountINR, 0, 100000) &&
         data.purchasedAt is timestamp &&
         data.expiresAt is timestamp &&
         data.status in ['active', 'expired', 'revoked'];
@@ -2906,8 +2877,8 @@ service cloud.firestore {
         data.id is string && data.id == itemId && isValidId(data.id) &&
         data.itemId is string && isValidId(data.itemId) &&
         data.paymentId is string && isValidId(data.paymentId) &&
-        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
-        data.amountINR is int && data.amountINR >= 1 && data.amountINR <= 100000 &&
+        strRng(data.title, 1, 140) &&
+        intRng(data.amountINR, 1, 100000) &&
         data.itemType in ['single_unlock', 'duel_flair'] &&
         data.unlockedAt is timestamp;
     }
@@ -2926,15 +2897,15 @@ service cloud.firestore {
         ]) &&
         data.uid is string && data.uid == userId && isValidId(data.uid) &&
         data.tierId in ['none', 'vault_backer', 'server_booster', 'mock_patron', 'vault_guardian'] &&
-        data.tierLabel is string && data.tierLabel.size() >= 1 && data.tierLabel.size() <= 60 &&
-        data.totalFuelINR is int && data.totalFuelINR >= 0 && data.totalFuelINR <= 10000000 &&
-        data.contributionsCount is int && data.contributionsCount >= 0 && data.contributionsCount <= 10000 &&
+        strRng(data.tierLabel, 1, 60) &&
+        intRng(data.totalFuelINR, 0, 10000000) &&
+        intRng(data.contributionsCount, 0, 10000) &&
         data.hasBackerBadge is bool &&
         data.hasSageAvatarRing is bool &&
         data.hasRainyLibraryAudio is bool &&
         data.hasGuardianThemes is bool &&
         data.isWallOfGuardians is bool &&
-        data.goldenDuelFrames is int && data.goldenDuelFrames >= 0 && data.goldenDuelFrames <= 1000 &&
+        intRng(data.goldenDuelFrames, 0, 1000) &&
         (!('lastPaymentId' in data) || (data.lastPaymentId is string && isValidId(data.lastPaymentId))) &&
         data.updatedAt is timestamp;
     }
@@ -2949,11 +2920,11 @@ service cloud.firestore {
         data.id is string && data.id == paymentId && isValidId(data.id) &&
         data.paymentId is string && data.paymentId == paymentId && isValidId(data.paymentId) &&
         data.uid is string && isValidId(data.uid) &&
-        data.username is string && data.username.size() <= 40 &&
-        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        strMax(data.username, 40) &&
+        strRng(data.displayName, 1, 80) &&
         data.tierId in ['vault_backer', 'server_booster', 'mock_patron', 'vault_guardian'] &&
-        data.tierLabel is string && data.tierLabel.size() >= 1 && data.tierLabel.size() <= 60 &&
-        data.amountINR is int && data.amountINR >= 10 && data.amountINR <= 100000 &&
+        strRng(data.tierLabel, 1, 60) &&
+        intRng(data.amountINR, 10, 100000) &&
         data.createdAt is timestamp;
     }
 
@@ -2973,31 +2944,31 @@ service cloud.firestore {
         ]) &&
         data.id is string && data.id == paymentId && isValidId(data.id) &&
         data.paymentId is string && data.paymentId == paymentId && isValidId(data.paymentId) &&
-        (!('razorpayPaymentId' in data) || (data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 128)) &&
-        (!('razorpaySubscriptionId' in data) || (data.razorpaySubscriptionId is string && data.razorpaySubscriptionId.size() <= 128)) &&
-        (!('orderId' in data) || (data.orderId is string && data.orderId.size() >= 2 && data.orderId.size() <= 128)) &&
+        (!('razorpayPaymentId' in data) || (strMax(data.razorpayPaymentId, 128))) &&
+        (!('razorpaySubscriptionId' in data) || (strMax(data.razorpaySubscriptionId, 128))) &&
+        (!('orderId' in data) || (strRng(data.orderId, 2, 128))) &&
         data.uid is string && isValidId(data.uid) &&
         (!('userId' in data) || (data.userId is string && data.userId == data.uid)) &&
-        (!('username' in data) || (data.username is string && data.username.size() <= 40)) &&
-        (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 200)) &&
+        (!('username' in data) || (strMax(data.username, 40))) &&
+        (!('userEmail' in data) || (strMax(data.userEmail, 200))) &&
         (!('paymentType' in data) || data.paymentType in ['exam_pass', 'subscription', 'single_unlock', 'vault_fuel', 'duel_flair', 'manual_grant']) &&
         (!('billingType' in data) || data.billingType in ['autopay', 'one_time']) &&
         (!('itemId' in data) || (data.itemId is string && isValidId(data.itemId))) &&
-        (!('title' in data) || (data.title is string && data.title.size() >= 1 && data.title.size() <= 140)) &&
+        (!('title' in data) || (strRng(data.title, 1, 140))) &&
         (!('planId' in data) || (data.planId is string && isValidId(data.planId))) &&
-        (!('planTitle' in data) || (data.planTitle is string && data.planTitle.size() >= 2 && data.planTitle.size() <= 100)) &&
+        (!('planTitle' in data) || (strRng(data.planTitle, 2, 100))) &&
         (!('accessScope' in data) || isValidAccessScope(data.accessScope)) &&
         (!('tierId' in data) || data.tierId in ['none', 'vault_backer', 'server_booster', 'mock_patron', 'vault_guardian']) &&
-        (!('tierLabel' in data) || (data.tierLabel is string && data.tierLabel.size() <= 60)) &&
+        (!('tierLabel' in data) || (strMax(data.tierLabel, 60))) &&
         (!('metadata' in data) || (data.metadata is map && data.metadata.size() <= 20)) &&
-        data.amountINR is int && data.amountINR >= 0 && data.amountINR <= 250000 &&
-        (!('amountPaise' in data) || (data.amountPaise is int && data.amountPaise >= 0 && data.amountPaise <= 25000000)) &&
+        intRng(data.amountINR, 0, 250000) &&
+        (!('amountPaise' in data) || (intRng(data.amountPaise, 0, 25000000))) &&
         data.currency == 'INR' &&
         data.provider in ['razorpay', 'demo', 'free_coupon', 'admin_grant'] &&
         data.status in ['test_captured', 'captured', 'demo', 'free_coupon', 'refunded', 'partially_refunded'] &&
-        (!('refundId' in data) || (data.refundId is string && data.refundId.size() <= 128)) &&
-        (!('refundedAmountPaise' in data) || (data.refundedAmountPaise is int && data.refundedAmountPaise >= 0 && data.refundedAmountPaise <= 25000000)) &&
-        (!('webhookEventId' in data) || (data.webhookEventId is string && data.webhookEventId.size() <= 160)) &&
+        (!('refundId' in data) || (strMax(data.refundId, 128))) &&
+        (!('refundedAmountPaise' in data) || (intRng(data.refundedAmountPaise, 0, 25000000))) &&
+        (!('webhookEventId' in data) || (strMax(data.webhookEventId, 160))) &&
         (data.createdAt is timestamp || data.createdAt is int) &&
         (!('updatedAt' in data) || data.updatedAt is timestamp || data.updatedAt is int);
     }
@@ -3018,46 +2989,36 @@ service cloud.firestore {
         data.id is string && data.id == subId && isValidId(data.id) &&
         data.userId is string && isValidId(data.userId) &&
         (!('uid' in data) || data.uid == data.userId) &&
-        (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 200)) &&
-        (!('userName' in data) || (data.userName is string && data.userName.size() <= 100)) &&
-        data.razorpaySubscriptionId is string && data.razorpaySubscriptionId.size() >= 2 && data.razorpaySubscriptionId.size() <= 128 &&
-        (!('razorpayPaymentId' in data) || (data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 128)) &&
-        (!('razorpayPlanId' in data) || (data.razorpayPlanId is string && data.razorpayPlanId.size() <= 128)) &&
+        (!('userEmail' in data) || (strMax(data.userEmail, 200))) &&
+        (!('userName' in data) || (strMax(data.userName, 100))) &&
+        strRng(data.razorpaySubscriptionId, 2, 128) &&
+        (!('razorpayPaymentId' in data) || (strMax(data.razorpayPaymentId, 128))) &&
+        (!('razorpayPlanId' in data) || (strMax(data.razorpayPlanId, 128))) &&
         data.planId is string && isValidId(data.planId) &&
-        data.planName is string && data.planName.size() >= 2 && data.planName.size() <= 100 &&
+        strRng(data.planName, 2, 100) &&
         data.billingType in ['autopay', 'one_time'] &&
         data.status in ['created', 'authenticated', 'active', 'pending', 'paused', 'halted', 'cancelled', 'completed'] &&
         data.currentPeriodEnd is int && data.currentPeriodEnd >= 0 &&
         (!('graceUntil' in data) || data.graceUntil == null || data.graceUntil is int) &&
         (!('cancelAtCycleEnd' in data) || data.cancelAtCycleEnd is bool) &&
-        data.amountPaise is int && data.amountPaise >= 0 && data.amountPaise <= 25000000 &&
-        data.amountINR is int && data.amountINR >= 0 && data.amountINR <= 250000 &&
+        intRng(data.amountPaise, 0, 25000000) &&
+        intRng(data.amountINR, 0, 250000) &&
         (!('interval' in data) || data.interval in ['monthly', 'quarterly', 'one_time']) &&
-        (!('webhookEventId' in data) || (data.webhookEventId is string && data.webhookEventId.size() <= 160)) &&
-        (!('manualAccessNote' in data) || (data.manualAccessNote is string && data.manualAccessNote.size() <= 200)) &&
+        (!('webhookEventId' in data) || (strMax(data.webhookEventId, 160))) &&
+        (!('manualAccessNote' in data) || (strMax(data.manualAccessNote, 200))) &&
         (!('createdAt' in data) || data.createdAt is timestamp || data.createdAt is int) &&
         (!('updatedAt' in data) || data.updatedAt is timestamp || data.updatedAt is int);
     }
 
     match /plans/{planId} {
-      allow get: if isValidId(planId) && (existing().isActive == true || isAdmin());
-      allow list: if existing().isActive == true || isAdmin();
-      allow create, update: if isVerifiedSignedIn() && isValidId(planId) && hasAdminPerm('manage_plans');
-      allow delete: if isVerifiedSignedIn() && isValidId(planId) && hasAdminPerm('manage_plans');
+      allow read: if existing().isActive == true || isAdmin();
+      allow write: if isVerifiedSignedIn() && isValidId(planId) && hasAdminPerm('manage_plans');
     }
 
     match /subscriptions/{subscriptionId} {
-      allow get: if isSignedIn() && isValidId(subscriptionId) && (
+      allow read: if isSignedIn() && (
         existing().userId == request.auth.uid ||
-        hasAdminPerm('manage_plans') ||
-        hasAdminPerm('manage_users') ||
-        hasAdminPerm('view_overview')
-      );
-      allow list: if isSignedIn() && (
-        existing().userId == request.auth.uid ||
-        hasAdminPerm('manage_plans') ||
-        hasAdminPerm('manage_users') ||
-        hasAdminPerm('view_overview')
+        hasAnyAdminPerm(['manage_plans', 'manage_users', 'view_overview'])
       );
       allow create: if isSignedIn() &&
         isNotDisposableEmail() &&
@@ -3065,9 +3026,7 @@ service cloud.firestore {
         isValidSubscriptionRecord(incoming(), subscriptionId) &&
         (
           incoming().userId == request.auth.uid ||
-          hasAdminPerm('manage_plans') ||
-          hasAdminPerm('manage_users') ||
-          hasAdminPerm('view_overview')
+          hasAnyAdminPerm(['manage_plans', 'manage_users', 'view_overview'])
         );
       allow update: if isSignedIn() &&
         isValidId(subscriptionId) &&
@@ -3076,9 +3035,7 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         (
           existing().userId == request.auth.uid ||
-          hasAdminPerm('manage_plans') ||
-          hasAdminPerm('manage_users') ||
-          hasAdminPerm('view_overview')
+          hasAnyAdminPerm(['manage_plans', 'manage_users', 'view_overview'])
         );
       allow delete: if false;
     }
@@ -3088,8 +3045,7 @@ service cloud.firestore {
     }
 
     match /pricing_plans/{planId} {
-      allow get: if isValidId(planId) && (existing().isActive == true || isAdmin());
-      allow list: if existing().isActive == true || isAdmin();
+      allow read: if existing().isActive == true || isAdmin();
       allow create: if isVerifiedSignedIn() &&
         isValidId(planId) &&
         isValidPricingPlan(incoming(), planId) &&
@@ -3118,17 +3074,9 @@ service cloud.firestore {
     // `/api/webhooks/razorpay` can create verified payment receipts.
     // =========================================================================
     match /payments/{paymentId} {
-      allow get: if isSignedIn() && isValidId(paymentId) && (
+      allow read: if isSignedIn() && (
         existing().uid == request.auth.uid ||
-        hasAdminPerm('manage_plans') ||
-        hasAdminPerm('manage_users') ||
-        hasAdminPerm('view_overview')
-      );
-      allow list: if isSignedIn() && (
-        existing().uid == request.auth.uid ||
-        hasAdminPerm('manage_plans') ||
-        hasAdminPerm('manage_users') ||
-        hasAdminPerm('view_overview')
+        hasAnyAdminPerm(['manage_plans', 'manage_users', 'view_overview'])
       );
       allow create: if isSignedIn() &&
         isNotDisposableEmail() &&
@@ -3229,16 +3177,16 @@ service cloud.firestore {
         ]) &&
         data.id is string && data.id == requestId && isValidId(data.id) &&
         data.fromUid is string && isValidId(data.fromUid) &&
-        data.fromUsername is string && data.fromUsername.size() >= 1 && data.fromUsername.size() <= 40 &&
-        data.fromDisplayName is string && data.fromDisplayName.size() >= 1 && data.fromDisplayName.size() <= 100 &&
-        data.fromRating is int && data.fromRating >= 0 && data.fromRating <= 5000 &&
+        strRng(data.fromUsername, 1, 40) &&
+        strRng(data.fromDisplayName, 1, 100) &&
+        intRng(data.fromRating, 0, 5000) &&
         data.fromTier in ['Bronze', 'Silver', 'Gold', 'Platinum', 'Scholar'] &&
         (!('fromPatronTier' in data) || data.fromPatronTier in ['none', 'vault_backer', 'server_booster', 'mock_patron', 'vault_guardian']) &&
         data.toUid is string && isValidId(data.toUid) && data.toUid != data.fromUid &&
-        data.toUsername is string && data.toUsername.size() >= 1 && data.toUsername.size() <= 40 &&
-        data.toDisplayName is string && data.toDisplayName.size() >= 1 && data.toDisplayName.size() <= 100 &&
+        strRng(data.toUsername, 1, 40) &&
+        strRng(data.toDisplayName, 1, 100) &&
         (!('hasGoldenFrame' in data) || data.hasGoldenFrame is bool) &&
-        (!('challengeNote' in data) || (data.challengeNote is string && data.challengeNote.size() <= 180)) &&
+        (!('challengeNote' in data) || (strMax(data.challengeNote, 180))) &&
         data.status in ['pending', 'accepted', 'rejected'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -3281,16 +3229,16 @@ service cloud.firestore {
           'lastFocusDateKey', 'currentFocusSubject', 'isFocusingNow', 'updatedAt'
         ]) &&
         data.uid is string && data.uid == userId && isValidId(data.uid) &&
-        data.usernameLower is string && data.usernameLower.size() <= 40 &&
-        data.todayDateKey is string && data.todayDateKey.size() <= 20 &&
-        data.todayMinutes is int && data.todayMinutes >= 0 && data.todayMinutes <= 1440 &&
-        data.weekKey is string && data.weekKey.size() <= 20 &&
-        data.weeklyMinutes is int && data.weeklyMinutes >= 0 && data.weeklyMinutes <= 10080 &&
-        data.totalFocusMinutes is int && data.totalFocusMinutes >= 0 && data.totalFocusMinutes <= 1000000 &&
-        data.totalFocusXp is int && data.totalFocusXp >= 0 && data.totalFocusXp <= 1000000 &&
-        data.focusStreak is int && data.focusStreak >= 0 && data.focusStreak <= 5000 &&
-        data.lastFocusDateKey is string && data.lastFocusDateKey.size() <= 20 &&
-        data.currentFocusSubject is string && data.currentFocusSubject.size() <= 40 &&
+        strMax(data.usernameLower, 40) &&
+        strMax(data.todayDateKey, 20) &&
+        intRng(data.todayMinutes, 0, 1440) &&
+        strMax(data.weekKey, 20) &&
+        intRng(data.weeklyMinutes, 0, 10080) &&
+        intRng(data.totalFocusMinutes, 0, 1000000) &&
+        intRng(data.totalFocusXp, 0, 1000000) &&
+        intRng(data.focusStreak, 0, 5000) &&
+        strMax(data.lastFocusDateKey, 20) &&
+        strMax(data.currentFocusSubject, 40) &&
         data.isFocusingNow is bool &&
         data.updatedAt is timestamp;
     }
@@ -3311,16 +3259,16 @@ service cloud.firestore {
         data.id is string && data.id == roomCode && isValidId(data.id) &&
         data.roomCode is string && data.roomCode == roomCode &&
         data.hostUid is string && isValidId(data.hostUid) &&
-        data.hostUsername is string && data.hostUsername.size() >= 1 && data.hostUsername.size() <= 40 &&
-        data.hostSubject is string && data.hostSubject.size() >= 1 && data.hostSubject.size() <= 40 &&
-        data.hostGoal is string && data.hostGoal.size() <= 160 &&
-        data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 240 &&
+        strRng(data.hostUsername, 1, 40) &&
+        strRng(data.hostSubject, 1, 40) &&
+        strMax(data.hostGoal, 160) &&
+        intRng(data.durationMinutes, 1, 240) &&
         data.strictMode is bool &&
         data.status in ['waiting', 'focusing', 'completed', 'interrupted'] &&
         data.startedAtMs is int && data.startedAtMs >= 0 &&
-        data.guestUid is string && data.guestUid.size() <= 128 &&
-        data.guestUsername is string && data.guestUsername.size() <= 40 &&
-        data.guestSubject is string && data.guestSubject.size() <= 40 &&
+        strMax(data.guestUid, 128) &&
+        strMax(data.guestUsername, 40) &&
+        strMax(data.guestSubject, 40) &&
         data.guestStatus in ['idle', 'focusing', 'completed', 'interrupted'] &&
         data.participantUids is list && data.participantUids.size() >= 1 && data.participantUids.size() <= 2 &&
         data.createdAt is timestamp &&
@@ -3415,14 +3363,14 @@ service cloud.firestore {
         ]) &&
         data.id is string && data.id == donationId && isValidId(data.id) &&
         data.userId is string && isValidId(data.userId) &&
-        data.donorName is string && data.donorName.size() >= 1 && data.donorName.size() <= 100 &&
-        data.donorEmail is string && data.donorEmail.size() <= 200 &&
-        data.amountInr is int && data.amountInr >= 1 && data.amountInr <= 100000 &&
-        data.message is string && data.message.size() <= 240 &&
-        data.receiptId is string && data.receiptId.size() >= 4 && data.receiptId.size() <= 64 &&
+        strRng(data.donorName, 1, 100) &&
+        strMax(data.donorEmail, 200) &&
+        intRng(data.amountInr, 1, 100000) &&
+        strMax(data.message, 240) &&
+        strRng(data.receiptId, 4, 64) &&
         data.provider in ['razorpay', 'demo'] &&
-        data.orderId is string && data.orderId.size() >= 4 && data.orderId.size() <= 128 &&
-        (!('paymentId' in data) || (data.paymentId is string && data.paymentId.size() <= 128)) &&
+        strRng(data.orderId, 4, 128) &&
+        (!('paymentId' in data) || (strMax(data.paymentId, 128))) &&
         (!('emailSent' in data) || data.emailSent is bool) &&
         data.createdAt is timestamp;
     }
@@ -3431,15 +3379,9 @@ service cloud.firestore {
     // Collection: /donations/{donationId} (Immutable User Donation Receipts)
     // =========================================================================
     match /donations/{donationId} {
-      allow get: if isVerifiedSignedIn() && isValidId(donationId) && (
+      allow read: if isVerifiedSignedIn() && (
         existing().userId == request.auth.uid ||
-        hasAdminPerm('manage_users') ||
-        hasAdminPerm('view_overview')
-      );
-      allow list: if isVerifiedSignedIn() && (
-        existing().userId == request.auth.uid ||
-        hasAdminPerm('manage_users') ||
-        hasAdminPerm('view_overview')
+        hasAnyAdminPerm(['manage_users', 'view_overview'])
       );
       allow create: if isVerifiedSignedIn() &&
         isNotDisposableEmail() &&
@@ -3461,15 +3403,15 @@ service cloud.firestore {
           'userId', 'status', 'adminNote', 'resolvedBy', 'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id == queryId && isValidId(data.id) &&
-        data.referenceId is string && data.referenceId.size() >= 6 && data.referenceId.size() <= 24 &&
+        strRng(data.referenceId, 6, 24) &&
         data.referenceId.matches('^#SV-[0-9]{4,8}$') &&
         data.category in ['course_payment', 'test_technical', 'general', 'other'] &&
-        data.message is string && data.message.size() >= 5 && data.message.size() <= 1500 &&
-        data.contactInfo is string && data.contactInfo.size() <= 200 &&
+        strRng(data.message, 5, 1500) &&
+        strMax(data.contactInfo, 200) &&
         data.userId is string && (data.userId == '' || isValidId(data.userId)) &&
         data.status in ['open', 'in_review', 'resolved'] &&
-        data.adminNote is string && data.adminNote.size() <= 1500 &&
-        (!('resolvedBy' in data) || (data.resolvedBy is string && data.resolvedBy.size() <= 200)) &&
+        strMax(data.adminNote, 1500) &&
+        (!('resolvedBy' in data) || (strMax(data.resolvedBy, 200))) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -3478,8 +3420,7 @@ service cloud.firestore {
     // Collection: /support_queries/{queryId} (Corner Query Widget Tickets)
     // =========================================================================
     match /support_queries/{queryId} {
-      allow get: if isAdmin() && isValidId(queryId);
-      allow list: if isAdmin();
+      allow read: if isAdmin();
       allow create: if isValidId(queryId) &&
         isValidSupportQuery(incoming(), queryId) &&
         incoming().status == 'open' &&
@@ -3496,6 +3437,123 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'resolvedBy', 'updatedAt']) &&
         incoming().updatedAt == request.time;
       allow delete: if isOwner() && isValidId(queryId);
+    }
+
+    function isValidManualQrVerification(data, reqId) {
+      return data.keys().hasAll([
+          'id', 'userUid', 'userEmail', 'userName', 'planId', 'planTitle',
+          'originalAmountInr', 'finalAmountInr', 'utrReference', 'status',
+          'adminNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userUid', 'userEmail', 'userName', 'username', 'planId', 'planTitle',
+          'originalAmountInr', 'couponCode', 'couponDiscountInr', 'walletPointsUsedInr',
+          'finalAmountInr', 'utrReference', 'status', 'adminNote',
+          'grantedByUid', 'grantedByEmail', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == reqId && isValidId(data.id) &&
+        isValidId(data.userUid) &&
+        strMax(data.userEmail, 200) &&
+        strRng(data.userName, 1, 100) &&
+        optStr(data, 'username', 40) &&
+        strRng(data.planId, 1, 100) &&
+        strRng(data.planTitle, 2, 120) &&
+        intRng(data.originalAmountInr, 0, 100000) &&
+        optStr(data, 'couponCode', 32) &&
+        optInt(data, 'couponDiscountInr', 0, 100000) &&
+        optInt(data, 'walletPointsUsedInr', 0, 100000) &&
+        intRng(data.finalAmountInr, 0, 100000) &&
+        strRng(data.utrReference, 4, 80) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        strMax(data.adminNote, 500) &&
+        optStr(data, 'grantedByUid', 128) &&
+        optStr(data, 'grantedByEmail', 200) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection: /manual_qr_verifications/{requestId} (Temporary Manual QR Mode)
+    // =========================================================================
+    match /manual_qr_verifications/{requestId} {
+      allow read: if isVerifiedSignedIn() && (existing().userUid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedSignedIn() &&
+        isValidManualQrVerification(incoming(), requestId) &&
+        incoming().userUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().adminNote == '' &&
+        !('grantedByUid' in incoming()) &&
+        !('grantedByEmail' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'grantedByUid', 'grantedByEmail', 'updatedAt']) &&
+        incoming().status in ['pending', 'approved', 'rejected'] &&
+        strMax(incoming().adminNote, 500) &&
+        optStr(incoming(), 'grantedByUid', 128) &&
+        optStr(incoming(), 'grantedByEmail', 200) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin();
+    }
+
+    function isValidSiteFeedback(data, feedbackId) {
+      return data.keys().hasAll([
+          'id', 'authorUid', 'authorName', 'category', 'rating',
+          'message', 'isPublic', 'adminReply', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'authorUid', 'authorName', 'category', 'rating',
+          'message', 'isPublic', 'adminReply', 'adminRepliedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == feedbackId && isValidId(data.id) &&
+        data.authorUid is string && (data.authorUid == '' || isValidId(data.authorUid)) &&
+        strRng(data.authorName, 1, 80) &&
+        data.category in ['general', 'mock_tests', 'feature_idea', 'bug_report'] &&
+        intRng(data.rating, 1, 5) &&
+        strRng(data.message, 3, 1200) &&
+        data.isPublic is bool &&
+        strMax(data.adminReply, 1000) &&
+        (!('adminRepliedAt' in data) || data.adminRepliedAt == null || data.adminRepliedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection: /site_feedback/{feedbackId} (Public Sidebar Feedback — Zero PII)
+    // =========================================================================
+    match /site_feedback/{feedbackId} {
+      allow read: if existing().isPublic == true ||
+        (isVerifiedSignedIn() && (existing().authorUid == request.auth.uid || isAdmin()));
+      allow create: if isValidSiteFeedback(incoming(), feedbackId) &&
+        incoming().adminReply == '' &&
+        !('adminRepliedAt' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          (!isSignedIn() && incoming().authorUid == '') ||
+          (isSignedIn() && incoming().authorUid == request.auth.uid)
+        );
+      allow update: if isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isPublic', 'adminReply', 'adminRepliedAt', 'updatedAt']) &&
+        incoming().isPublic is bool &&
+        strMax(incoming().adminReply, 1000) &&
+        (!('adminRepliedAt' in incoming()) || incoming().adminRepliedAt == null || incoming().adminRepliedAt is timestamp) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // Collection: /site_feedback_contacts/{feedbackId} (PII-Isolated Optional Email)
+    // =========================================================================
+    match /site_feedback_contacts/{feedbackId} {
+      allow read, delete: if isAdmin();
+      allow create: if isValidId(feedbackId) &&
+        incoming().keys().hasAll(['id', 'email', 'createdAt']) &&
+        incoming().keys().hasOnly(['id', 'email', 'createdAt']) &&
+        incoming().id == feedbackId &&
+        strRng(incoming().email, 3, 200) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
     }
   }
 }

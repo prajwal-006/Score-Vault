@@ -1,7 +1,7 @@
 import type { SEOHeadProps } from '../components/SEOHead';
 import type { ExplorerScreenView } from '../components/UpscExplorerFlow';
-import { SCORE_VAULT_BUSINESS } from '../data/scoreVaultCatalog';
-import type { AppRoute, UpscTreeNode } from '../types/platform';
+import { FIXED_BANKING_COURSES, SCORE_VAULT_BUSINESS } from '../data/scoreVaultCatalog';
+import type { AppRoute, PricingPlan, UpscTreeNode } from '../types/platform';
 
 export interface DeepLinkResolution {
   explorerView: ExplorerScreenView;
@@ -467,10 +467,25 @@ export function resolveDeepLinkFromPath(
   return null;
 }
 
+function buildBreadcrumbList(
+  origin: string,
+  items: Array<{ name: string; path: string }>
+): Record<string, unknown> {
+  return {
+    '@type': 'BreadcrumbList',
+    itemListElement: items.map((item, idx) => ({
+      '@type': 'ListItem',
+      position: idx + 1,
+      name: item.name,
+      item: `${origin}${item.path === '/' ? '/' : item.path}`,
+    })),
+  };
+}
+
 /**
  * Generates dynamic, search-optimized <title>, <meta name="description">, canonical path,
- * keywords, and Schema.org JSON-LD for every route, exam, PYQ section, and mock test.
- * Never includes any phone number.
+ * keywords, and Schema.org JSON-LD for every route, exam, PYQ section, pass, and test.
+ * All structured data strictly matches visible on-page content. Never includes any phone number.
  */
 export function buildSeoMetaForState(params: {
   route: AppRoute;
@@ -479,6 +494,7 @@ export function buildSeoMetaForState(params: {
   explorerCategoryId: string | null;
   highlightedTestId: string | null;
   nodesById: Map<string, UpscTreeNode>;
+  pricingPlans?: PricingPlan[];
   origin?: string;
 }): SEOHeadProps {
   const {
@@ -488,14 +504,22 @@ export function buildSeoMetaForState(params: {
     explorerCategoryId,
     highlightedTestId,
     nodesById,
+    pricingPlans = [],
     origin = 'https://scorevault.web.app',
   } = params;
 
+  const cleanOrigin = origin.replace(/\/+$/, '');
+
   const orgSchema = {
-    '@type': 'EducationalOrganization',
+    '@type': ['Organization', 'EducationalOrganization'],
     name: SCORE_VAULT_BUSINESS.brandName,
-    url: origin,
+    url: `${cleanOrigin}/`,
     email: SCORE_VAULT_BUSINESS.supportEmail,
+    founder: {
+      '@type': 'Person',
+      name: SCORE_VAULT_BUSINESS.proprietor,
+    },
+    areaServed: 'IN',
     address: {
       '@type': 'PostalAddress',
       streetAddress:
@@ -526,8 +550,23 @@ export function buildSeoMetaForState(params: {
         highlightedTestId
       );
 
+      const branchCrumbs: Array<{ name: string; path: string }> = [
+        { name: 'Home', path: '/' },
+        { name: 'Exams', path: '/exams' },
+      ];
+      let runningSegments = '';
+      for (const node of pathNodes) {
+        runningSegments += `/${getNodeSeoSlug(node)}`;
+        branchCrumbs.push({ name: node.title, path: `/exams${runningSegments}` });
+      }
+      if (catNode) {
+        const catSlug = getCategorySeoSlug(catNode);
+        branchCrumbs.push({ name: catNode.title, path: `/exams${runningSegments}/${catSlug}` });
+      }
+
       if (testNode) {
         const examLabel = leafNode?.title || 'Competitive Exam';
+        branchCrumbs.push({ name: testNode.title, path: canonicalPath });
         return {
           title: `${testNode.title} — ${examLabel}`,
           description: `Attempt ${testNode.title} for ${examLabel} on SCORE VAULT with real exam timer, negative marking, instant score analysis, and detailed solutions.`,
@@ -535,11 +574,17 @@ export function buildSeoMetaForState(params: {
           keywords: `${testNode.title}, ${examLabel} mock test, ${examLabel} PYQ, SCORE VAULT`,
           structuredData: {
             '@context': 'https://schema.org',
-            '@type': 'Quiz',
-            name: testNode.title,
-            educationalLevel: examLabel,
-            url: `${origin}${canonicalPath}`,
-            provider: orgSchema,
+            '@graph': [
+              orgSchema,
+              buildBreadcrumbList(cleanOrigin, branchCrumbs),
+              {
+                '@type': 'Quiz',
+                name: testNode.title,
+                educationalLevel: examLabel,
+                url: `${cleanOrigin}${canonicalPath}`,
+                provider: orgSchema,
+              },
+            ],
           },
         };
       }
@@ -552,11 +597,17 @@ export function buildSeoMetaForState(params: {
           keywords: `${leafNode.title}, ${leafNode.title} ${catNode.title}, ${leafNode.title} mock test, ${leafNode.title} PYQ, SCORE VAULT`,
           structuredData: {
             '@context': 'https://schema.org',
-            '@type': 'CollectionPage',
-            name: `${leafNode.title} ${catNode.title}`,
-            url: `${origin}${canonicalPath}`,
-            isPartOf: { '@type': 'WebSite', name: 'SCORE VAULT', url: origin },
-            publisher: orgSchema,
+            '@graph': [
+              orgSchema,
+              buildBreadcrumbList(cleanOrigin, branchCrumbs),
+              {
+                '@type': 'CollectionPage',
+                name: `${leafNode.title} ${catNode.title}`,
+                url: `${cleanOrigin}${canonicalPath}`,
+                isPartOf: { '@type': 'WebSite', name: 'SCORE VAULT', url: `${cleanOrigin}/` },
+                publisher: orgSchema,
+              },
+            ],
           },
         };
       }
@@ -569,11 +620,17 @@ export function buildSeoMetaForState(params: {
           keywords: `${leafNode.title} mock test, ${leafNode.title} PYQ, ${leafNode.title} test series, SCORE VAULT`,
           structuredData: {
             '@context': 'https://schema.org',
-            '@type': 'Course',
-            name: `${leafNode.title} Test Series & PYQs`,
-            description: `Online mock test series and previous year question papers for ${leafNode.title} on SCORE VAULT.`,
-            url: `${origin}${canonicalPath}`,
-            provider: orgSchema,
+            '@graph': [
+              orgSchema,
+              buildBreadcrumbList(cleanOrigin, branchCrumbs),
+              {
+                '@type': 'Course',
+                name: `${leafNode.title} Test Series & PYQs`,
+                description: `Online mock test series and previous year question papers for ${leafNode.title} on SCORE VAULT.`,
+                url: `${cleanOrigin}${canonicalPath}`,
+                provider: orgSchema,
+              },
+            ],
           },
         };
       }
@@ -589,10 +646,19 @@ export function buildSeoMetaForState(params: {
           'SBI Clerk mock test, IBPS PO mock test, UPSC CSE PYQ, competitive exam test series, SCORE VAULT',
         structuredData: {
           '@context': 'https://schema.org',
-          '@type': 'CollectionPage',
-          name: 'SCORE VAULT Exams & PYQ Directory',
-          url: `${origin}/exams`,
-          publisher: orgSchema,
+          '@graph': [
+            orgSchema,
+            buildBreadcrumbList(cleanOrigin, [
+              { name: 'Home', path: '/' },
+              { name: 'All Competitive Exams', path: '/exams' },
+            ]),
+            {
+              '@type': 'CollectionPage',
+              name: 'SCORE VAULT Exams & PYQ Directory',
+              url: `${cleanOrigin}/exams`,
+              publisher: orgSchema,
+            },
+          ],
         },
       };
     }
@@ -604,6 +670,16 @@ export function buildSeoMetaForState(params: {
           'Choose your preparation track on SCORE VAULT: full-length mock tests, PYQs, and Active Recall drills.',
         canonicalPath: '/explore',
         keywords: 'SCORE VAULT explore, mock tests, active recall, PYQs',
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@graph': [
+            orgSchema,
+            buildBreadcrumbList(cleanOrigin, [
+              { name: 'Home', path: '/' },
+              { name: 'Explore Tracks', path: '/explore' },
+            ]),
+          ],
+        },
       };
     }
 
@@ -614,6 +690,16 @@ export function buildSeoMetaForState(params: {
           'Sharpen retention with rapid Active Recall practice sets across Indian competitive exams on SCORE VAULT.',
         canonicalPath: '/active-recall',
         keywords: 'Active Recall, exam revision, SCORE VAULT',
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@graph': [
+            orgSchema,
+            buildBreadcrumbList(cleanOrigin, [
+              { name: 'Home', path: '/' },
+              { name: 'Active Recall Practice', path: '/active-recall' },
+            ]),
+          ],
+        },
       };
     }
 
@@ -631,10 +717,10 @@ export function buildSeoMetaForState(params: {
           {
             '@type': 'WebSite',
             name: 'SCORE VAULT',
-            url: origin,
+            url: `${cleanOrigin}/`,
             potentialAction: {
               '@type': 'SearchAction',
-              target: `${origin}/exams/{search_term_string}`,
+              target: `${cleanOrigin}/exams/{search_term_string}`,
               'query-input': 'required name=search_term_string',
             },
           },
@@ -645,14 +731,87 @@ export function buildSeoMetaForState(params: {
   }
 
   switch (route.view) {
-    case 'passes':
+    case 'passes': {
+      // Strictly synchronize Course + Offer JSON-LD with visible pass cards on /passes
+      const overrideById = new Map(pricingPlans.map((p) => [p.id, p]));
+      const visiblePassEntries: Array<{
+        id: string;
+        title: string;
+        priceINR: number;
+        description: string;
+      }> = [];
+      const seen = new Set<string>();
+
+      for (const fixed of FIXED_BANKING_COURSES) {
+        seen.add(fixed.id);
+        const override = overrideById.get(fixed.id);
+        if (override && override.isActive === false) continue;
+        const inclusions =
+          override?.highlights && override.highlights.length > 0
+            ? override.highlights
+            : fixed.inclusions;
+        visiblePassEntries.push({
+          id: fixed.id,
+          title: override?.title?.trim() || fixed.title,
+          priceINR: override?.priceINR ?? fixed.priceINR,
+          description: inclusions.join(' · '),
+        });
+      }
+      for (const plan of pricingPlans) {
+        if (seen.has(plan.id) || !plan.isActive) continue;
+        visiblePassEntries.push({
+          id: plan.id,
+          title: plan.title,
+          priceINR: plan.priceINR,
+          description:
+            plan.highlights?.length ? plan.highlights.join(' · ') : plan.description || plan.title,
+        });
+      }
+
+      const courseItems = visiblePassEntries.map((item, idx) => ({
+        '@type': 'ListItem',
+        position: idx + 1,
+        item: {
+          '@type': 'Course',
+          name: item.title,
+          description: item.description,
+          url: `${cleanOrigin}/passes`,
+          provider: orgSchema,
+          offers: {
+            '@type': 'Offer',
+            price: String(item.priceINR),
+            priceCurrency: 'INR',
+            availability: 'https://schema.org/InStock',
+            url: `${cleanOrigin}/passes`,
+            category: 'Exam Test Series Pass',
+          },
+        },
+      }));
+
       return {
-        title: 'Exam Passes & Pricing',
+        title: 'Courses & Passes — Banking Exam Test Series Pricing',
         description:
-          'Fixed INR exam passes for SBI Clerk, IBPS Clerk, SBI PO, IBPS PO, and Banking All-in-One Combo on SCORE VAULT.',
+          'SCORE VAULT exam passes in INR: SBI Clerk Pass (₹499), IBPS Clerk Pass (₹499), SBI PO & IBPS PO Pass (₹999), and Banking All-in-One Combo (₹1,499).',
         canonicalPath: '/passes',
-        keywords: 'SCORE VAULT passes, SBI Clerk pass, IBPS PO pass, banking combo pass',
+        keywords:
+          'SCORE VAULT passes, SBI Clerk Pass 499, IBPS Clerk Pass 499, SBI PO IBPS PO Pass 999, Banking All-in-One Combo 1499',
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@graph': [
+            orgSchema,
+            buildBreadcrumbList(cleanOrigin, [
+              { name: 'Home', path: '/' },
+              { name: 'Courses & Passes', path: '/passes' },
+            ]),
+            {
+              '@type': 'ItemList',
+              name: 'SCORE VAULT Exam Passes',
+              itemListElement: courseItems,
+            },
+          ],
+        },
       };
+    }
     case 'purchased_courses':
       return {
         title: 'My Unlocked Exams',
@@ -672,12 +831,52 @@ export function buildSeoMetaForState(params: {
         title: 'Exam Calendar & Updates',
         description: 'Track upcoming exam dates, mock schedules, and notifications on SCORE VAULT.',
         canonicalPath: '/planner',
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@graph': [
+            orgSchema,
+            buildBreadcrumbList(cleanOrigin, [
+              { name: 'Home', path: '/' },
+              { name: 'Exam Calendar', path: '/planner' },
+            ]),
+          ],
+        },
+      };
+    case 'refer':
+      return {
+        title: 'Refer & Earn — SCORE VAULT',
+        description: 'Invite fellow banking and competitive exam aspirants to SCORE VAULT.',
+        canonicalPath: '/refer',
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@graph': [
+            orgSchema,
+            buildBreadcrumbList(cleanOrigin, [
+              { name: 'Home', path: '/' },
+              { name: 'Refer & Earn', path: '/refer' },
+            ]),
+          ],
+        },
       };
     case 'rivals':
       return {
         title: 'Find Friends',
         description: 'Connect with fellow aspirants on SCORE VAULT.',
         canonicalPath: '/rivals',
+        noIndex: true,
+      };
+    case 'profile':
+    case 'settings':
+    case 'history':
+    case 'progress':
+    case 'notifications':
+    case 'runner':
+    case 'blitz':
+    case 'analysis':
+      return {
+        title: 'SCORE VAULT Workspace',
+        description: 'Personal study workspace inside SCORE VAULT.',
+        canonicalPath: `/${route.view}`,
         noIndex: true,
       };
     case 'legal': {
@@ -691,10 +890,21 @@ export function buildSeoMetaForState(params: {
         disclaimer: 'Disclaimer',
       };
       const sec = route.section || 'about';
+      const label = sectionTitles[sec] || 'Legal & Policies';
       return {
-        title: sectionTitles[sec] || 'Legal & Policies',
-        description: `${sectionTitles[sec] || 'Policy'} for SCORE VAULT (${SCORE_VAULT_BUSINESS.legalStructure}, ${SCORE_VAULT_BUSINESS.udyamNumber}).`,
+        title: label,
+        description: `${label} for SCORE VAULT (${SCORE_VAULT_BUSINESS.legalStructure}, Proprietor: ${SCORE_VAULT_BUSINESS.proprietor}, Shivamogga, Karnataka — ${SCORE_VAULT_BUSINESS.supportEmail}).`,
         canonicalPath: `/legal/${sec}`,
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@graph': [
+            orgSchema,
+            buildBreadcrumbList(cleanOrigin, [
+              { name: 'Home', path: '/' },
+              { name: label, path: `/legal/${sec}` },
+            ]),
+          ],
+        },
       };
     }
     case 'admin':
@@ -711,6 +921,10 @@ export function buildSeoMetaForState(params: {
         description:
           'SCORE VAULT — Indian competitive exam mock tests, previous year papers (PYQs), and structured exam passes.',
         canonicalPath: '/',
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@graph': [orgSchema],
+        },
       };
   }
 }

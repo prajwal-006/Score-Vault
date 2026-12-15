@@ -1,7 +1,8 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { AlertTriangle, CheckCircle2, HelpCircle, Loader2, MessageSquare, XCircle } from 'lucide-react';
 import type { AdminTabId } from './components/AdminControlPanel';
+import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { CornerQueryWidget } from './components/CornerQueryWidget';
 import { DonateModal } from './components/DonateModal';
 import { EdTechSidebar } from './components/EdTechSidebar';
@@ -242,8 +243,14 @@ const UnlockExamModal = lazyWithRetry(() =>
 const ProfilePage = lazyWithRetry(() =>
   import('./components/ProfilePage').then((m) => ({ default: m.ProfilePage }))
 );
+const ReferAndEarnPage = lazyWithRetry(() =>
+  import('./components/ReferAndEarnPage').then((m) => ({ default: m.ReferAndEarnPage }))
+);
 const RazorpayCheckoutModal = lazyWithRetry(() =>
   import('./components/RazorpayCheckoutModal').then((m) => ({ default: m.RazorpayCheckoutModal }))
+);
+const ManualQrCheckoutModal = lazyWithRetry(() =>
+  import('./components/ManualQrCheckoutModal').then((m) => ({ default: m.ManualQrCheckoutModal }))
 );
 const ResultAnalysisDashboard = lazyWithRetry(() =>
   import('./components/ResultAnalysisDashboard').then((m) => ({
@@ -544,6 +551,22 @@ export default function App() {
 
   const [fuelVaultModalOpen, setFuelVaultModalOpen] = useState(false);
   const [siteFeedbackOpen, setSiteFeedbackOpen] = useState(false);
+  const [lightSweepKey, setLightSweepKey] = useState(0);
+
+  // Delegated cursor-tracking specular border highlight for `.sv-specular-card` (zero React re-renders)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const onMove = (e: PointerEvent) => {
+      const target = (e.target as HTMLElement | null)?.closest?.('.sv-specular-card') as HTMLElement | null;
+      if (!target) return;
+      const rect = target.getBoundingClientRect();
+      target.style.setProperty('--mx', `${Math.round(e.clientX - rect.left)}px`);
+      target.style.setProperty('--my', `${Math.round(e.clientY - rect.top)}px`);
+    };
+    window.addEventListener('pointermove', onMove, { passive: true });
+    return () => window.removeEventListener('pointermove', onMove);
+  }, []);
 
   useEffect(() => {
     applyThemeToDocument(userPrefs.theme);
@@ -559,13 +582,21 @@ export default function App() {
     return () => mq.removeEventListener('change', onChange);
   }, [userPrefs.theme, userPrefs.fontScale]);
 
-  const handleUpdateUserPrefs = useCallback((next: UserPreferences) => {
-    setUserPrefs(next);
-    saveUserPreferences(next);
-    applyThemeToDocument(next.theme);
-    applyFontScaleToDocument(next.fontScale);
-    setEffectiveTheme(resolveEffectiveTheme(next.theme));
-  }, []);
+  const handleUpdateUserPrefs = useCallback(
+    (next: UserPreferences) => {
+      const prevEff = resolveEffectiveTheme(userPrefs.theme);
+      const nextEff = resolveEffectiveTheme(next.theme);
+      if (prevEff === 'dark' && nextEff === 'light') {
+        setLightSweepKey((k) => k + 1);
+      }
+      setUserPrefs(next);
+      saveUserPreferences(next);
+      applyThemeToDocument(next.theme);
+      applyFontScaleToDocument(next.fontScale);
+      setEffectiveTheme(nextEff);
+    },
+    [userPrefs.theme]
+  );
 
   const handleToggleTheme = useCallback(() => {
     const nextTheme = effectiveTheme === 'dark' ? 'light' : 'dark';
@@ -746,6 +777,10 @@ export default function App() {
   }, []);
 
   const routeHistoryRef = useRef<AppRoute[]>([]);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const scrollMainToTop = useCallback((smooth = true) => {
+    mainScrollRef.current?.scrollTo({ top: 0, behavior: smooth ? 'smooth' : 'auto' });
+  }, []);
 
   const navigate = useCallback((next: AppRoute, options?: { preserveExplorer?: boolean }) => {
     if (next.view === 'active_recall') {
@@ -768,7 +803,7 @@ export default function App() {
       if (typeof window !== 'undefined' && window.location.pathname !== '/') {
         window.history.pushState({}, '', '/');
       }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      scrollMainToTop(true);
       return;
     }
 
@@ -798,8 +833,8 @@ export default function App() {
     ) {
       window.history.pushState({}, '', path);
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+    scrollMainToTop(true);
+  }, [scrollMainToTop]);
 
   const navigateByPath = useCallback(
     (targetPath: string) => {
@@ -877,7 +912,7 @@ export default function App() {
         setExplorerMode('test_series');
         setRecallExamId(undefined);
       }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      scrollMainToTop(true);
       return;
     }
 
@@ -892,7 +927,7 @@ export default function App() {
       if (path && typeof window !== 'undefined' && window.location.pathname !== path) {
         window.history.replaceState({}, '', path);
       }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      scrollMainToTop(true);
       return;
     }
     setExplorerView('portal');
@@ -905,8 +940,8 @@ export default function App() {
     if (typeof window !== 'undefined' && window.location.pathname !== '/home') {
       window.history.replaceState({}, '', '/home');
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [latestResult, route.view, explorerView, explorerPathIds.length, recallPathIds.length]);
+    scrollMainToTop(true);
+  }, [latestResult, route.view, explorerView, explorerPathIds.length, recallPathIds.length, scrollMainToTop]);
 
   // Persist lightweight returning-user session snapshot on navigation
   useEffect(() => {
@@ -1585,10 +1620,61 @@ export default function App() {
     openAuthModal('login', false);
   }, [openAuthModal]);
 
-  const handleSwitchAccount = useCallback(() => {
-    setAuthPromptReason('Choose another Google or Email account to switch into');
-    openAuthModal('login', true);
-  }, [openAuthModal]);
+  const handleSwitchAccount = useCallback(async () => {
+    const prevUid = user?.uid ?? null;
+    try {
+      const switchProvider = new GoogleAuthProvider();
+      switchProvider.setCustomParameters({ prompt: 'select_account' });
+      const cred = await signInWithPopup(auth, switchProvider);
+      const nextUser = cred.user;
+
+      if (prevUid && prevUid !== nextUser.uid) {
+        setUserAttempts([]);
+        setUserPasses([]);
+        setDirectActivePasses([]);
+        setUserSubscriptions([]);
+        setUserPayments([]);
+        setUnlockedItems([]);
+        setPatronPerks(null);
+        setIncomingFriendRequests([]);
+        setOutgoingFriendRequests([]);
+        setFriendships([]);
+        setReferralSummary({ referredFriends: [], claimedByMe: null, totalEarnedInr: 0 });
+      }
+
+      let nextProfile: UserProfile | null = null;
+      try {
+        nextProfile = await ensureUserProfile(nextUser);
+      } catch {
+        nextProfile = null;
+      }
+
+      setUser(nextUser);
+      if (nextProfile) {
+        setProfile(nextProfile);
+      }
+      setProfilePromptDismissed(false);
+
+      const label =
+        nextProfile?.displayName || nextUser.displayName || nextUser.email || 'account';
+      showNotice(
+        prevUid && prevUid === nextUser.uid
+          ? `Signed in as ${label}.`
+          : `Switched account to ${label}.`
+      );
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      if (code === 'auth/popup-blocked') {
+        setAuthPromptReason('Pop-up was blocked — tap Continue with Google to pick another account');
+        openAuthModal('login', true);
+        return;
+      }
+      showNotice('Could not open account chooser. Please try again.', 'error');
+    }
+  }, [user?.uid, openAuthModal, showNotice]);
 
   const handleSignOut = useCallback(async () => {
     try {
@@ -1605,13 +1691,13 @@ export default function App() {
       setRoute({ view: 'home' });
       if (typeof window !== 'undefined') {
         window.history.replaceState({}, '', '/home');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        scrollMainToTop(true);
       }
       showNotice('Signed out.');
     } catch {
       showNotice('Could not sign out.', 'error');
     }
-  }, [showNotice]);
+  }, [showNotice, scrollMainToTop]);
 
   // Checkout helpers (course-category & dynamic plan scoped)
   const openCheckoutForPlan = useCallback(
@@ -2408,7 +2494,7 @@ export default function App() {
             `/results/${encodeURIComponent(resolvedAttemptKey)}`
           );
         }
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        scrollMainToTop(true);
       } catch (err) {
         showNotice(
           err instanceof Error ? err.message : 'Failed to grade test submission.',
@@ -2429,6 +2515,7 @@ export default function App() {
       userAttempts,
       route,
       showNotice,
+      scrollMainToTop,
     ]
   );
 
@@ -2631,68 +2718,33 @@ export default function App() {
         explorerCategoryId,
         highlightedTestId,
         nodesById: upscNodesById,
+        pricingPlans: effectivePricingPlans,
         origin:
           typeof window !== 'undefined' && window.location.origin
             ? window.location.origin
             : 'https://scorevault.web.app',
       }),
-    [route, explorerView, explorerPathIds, explorerCategoryId, highlightedTestId, upscNodesById]
+    [
+      route,
+      explorerView,
+      explorerPathIds,
+      explorerCategoryId,
+      highlightedTestId,
+      upscNodesById,
+      effectivePricingPlans,
+    ]
   );
 
   return (
     <ErrorBoundary>
       <SEOHead {...seoMeta} />
-      <div className="relative min-h-screen bg-[#FFFDF7] dark:bg-[#060B16] text-[#0F172A] dark:text-slate-100 flex flex-col transition-colors overflow-x-clip">
-        {/* Silky 60fps Dynamic Ambient Lighting & Floating Landing Backdrop (Pure Gradients, Zero Blur Lag) */}
-        {route.view !== 'runner' && route.view !== 'blitz' && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
-          >
-            <div className="absolute inset-0 sv-ambient-stage" />
-            <div className="absolute -inset-[6%] sv-ambient-drift" />
-            <div className="absolute -inset-[6%] sv-ambient-drift-2" />
-            {isLandingPortal && (
-              <>
-                <div className="absolute -inset-[10%] sv-ambient-rays" />
-
-                {/* Smooth GPU-Composited Floating Luminous Orbs & Architectural Outlines */}
-                <div className="sv-float-c absolute top-[12%] left-[6%] w-48 h-48 sm:w-64 sm:h-64 rounded-full bg-[radial-gradient(circle,rgba(250,204,21,0.22)_0%,rgba(250,204,21,0.05)_48%,transparent_72%)] dark:bg-[radial-gradient(circle,rgba(250,204,21,0.18)_0%,rgba(250,204,21,0.04)_48%,transparent_72%)]" />
-                <div className="sv-float-b absolute top-[18%] right-[5%] w-44 h-44 sm:w-60 sm:h-60 rounded-full bg-[radial-gradient(circle,rgba(56,189,248,0.18)_0%,rgba(56,189,248,0.04)_50%,transparent_72%)] dark:bg-[radial-gradient(circle,rgba(56,189,248,0.20)_0%,rgba(99,102,241,0.05)_50%,transparent_72%)]" />
-                <div className="sv-float-a absolute bottom-[10%] left-[10%] w-48 h-48 sm:w-64 sm:h-64 rounded-full bg-[radial-gradient(circle,rgba(16,185,129,0.17)_0%,rgba(16,185,129,0.04)_50%,transparent_72%)] dark:bg-[radial-gradient(circle,rgba(16,185,129,0.19)_0%,rgba(16,185,129,0.04)_50%,transparent_72%)]" />
-                <div className="sv-float-c absolute bottom-[12%] right-[9%] w-44 h-44 sm:w-56 sm:h-56 rounded-full bg-[radial-gradient(circle,rgba(250,204,21,0.16)_0%,rgba(245,158,11,0.04)_50%,transparent_72%)] dark:bg-[radial-gradient(circle,rgba(250,204,21,0.14)_0%,rgba(56,189,248,0.04)_50%,transparent_72%)]" />
-
-                {/* Floating Hairline Geometric Rings & Soft Rising Light Motes */}
-                <div className="sv-float-a hidden md:block absolute top-[22%] left-[9%] w-14 h-14 rounded-2xl rotate-12 border border-amber-400/35 dark:border-[#FACC15]/25 bg-gradient-to-br from-amber-200/20 to-transparent dark:from-[#FACC15]/10" />
-                <div className="sv-float-b hidden md:block absolute bottom-[22%] right-[10%] w-16 h-16 rounded-full border border-sky-400/30 dark:border-sky-400/25 bg-gradient-to-tr from-sky-200/18 to-transparent dark:from-sky-400/10" />
-                <span
-                  className="sv-mote-rise absolute bottom-[18%] left-[18%] w-2 h-2 rounded-full bg-[#FACC15]/80 shadow-[0_0_12px_3px_rgba(250,204,21,0.55)]"
-                  style={{ animationDelay: '0s', animationDuration: '12s' }}
-                />
-                <span
-                  className="sv-mote-rise absolute bottom-[26%] right-[18%] w-1.5 h-1.5 rounded-full bg-sky-400/80 shadow-[0_0_10px_2px_rgba(56,189,248,0.55)]"
-                  style={{ animationDelay: '3.2s', animationDuration: '14s' }}
-                />
-                <span
-                  className="sv-mote-rise absolute bottom-[14%] left-[44%] w-1.5 h-1.5 rounded-full bg-emerald-400/75 shadow-[0_0_10px_2px_rgba(16,185,129,0.5)]"
-                  style={{ animationDelay: '6.1s', animationDuration: '13s' }}
-                />
-                <span
-                  className="sv-mote-rise absolute bottom-[20%] right-[36%] w-2 h-2 rounded-full bg-amber-300/75 shadow-[0_0_12px_3px_rgba(251,191,36,0.5)]"
-                  style={{ animationDelay: '8.4s', animationDuration: '15s' }}
-                />
-              </>
-            )}
-            <div
-              className="absolute inset-0 opacity-[0.20] dark:opacity-[0.10]"
-              style={{
-                backgroundImage:
-                  'radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.30) 1px, transparent 0)',
-                backgroundSize: '36px 36px',
-              }}
-            />
-          </div>
-        )}
+      <div className="relative h-[100dvh] w-full overflow-hidden bg-[#F7F9FC] dark:bg-[#090C14] text-[#0F172A] dark:text-slate-100 flex flex-col transition-colors">
+        <AmbientBackdrop
+          effectiveTheme={effectiveTheme}
+          isLandingPortal={isLandingPortal}
+          examActive={route.view === 'runner' || route.view === 'blitz'}
+          lightSweepKey={lightSweepKey}
+        />
         <RouteProgressBar routeKey={`${route.view}:${serializeRoute(route)}`} />
         {gmpQuotaExceeded && (
           <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900">
@@ -2764,8 +2816,8 @@ export default function App() {
           </div>
         )}
 
-        {/* Modern EdTech Shell: Sticky Left Sidebar + Complete Mobile/Tablet Drawer */}
-        <div className="relative z-10 flex-1 flex items-start min-w-0">
+        {/* Split Shell: Completely Independent Scroll Containers for Left Sidebar & Main Content */}
+        <div className="relative z-10 flex-1 min-h-0 flex overflow-hidden">
           {route.view !== 'runner' &&
             route.view !== 'blitz' &&
             !isMaintenanceBlocked && (
@@ -2793,13 +2845,21 @@ export default function App() {
               onOpenPermissions={() => setPermissionsModalOpen(true)}
               onOpenFuelVault={() => setFuelVaultModalOpen(true)}
               onOpenFaqDrawer={() => setFaqDrawerOpen(true)}
+              onOpenFeedback={() => setSiteFeedbackOpen(true)}
             />
           )}
 
-          <div
-            className={`flex-1 min-w-0 flex flex-col min-h-[calc(100vh-3.5rem)] lg:min-h-[calc(100vh-4rem)] ${
+          <main
+            id="sv-main-scroll"
+            ref={mainScrollRef}
+            className={`flex-1 min-w-0 h-full min-h-0 flex flex-col ${
+              route.view === 'admin' && isAdmin
+                ? 'overflow-hidden'
+                : 'sv-scroll-pane overflow-y-auto overscroll-contain'
+            } ${
               route.view !== 'runner' &&
               route.view !== 'blitz' &&
+              !(route.view === 'admin' && isAdmin) &&
               !isMaintenanceBlocked
                 ? 'pb-16 lg:pb-0'
                 : ''
@@ -2812,7 +2872,7 @@ export default function App() {
                 focusSignal={searchFocusSignal}
               />
             )}
-            <div className="flex-1">
+            <div className={route.view === 'admin' && isAdmin ? 'flex-1 min-h-0 overflow-hidden' : 'flex-1'}>
           {isMaintenanceBlocked ? (
             <div className="max-w-xl mx-auto px-4 py-20">
               <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-4">
@@ -3255,7 +3315,29 @@ export default function App() {
                 />
               )}
 
-              {(route.view === 'profile' || route.view === 'refer') && (
+              {route.view === 'refer' && (
+                <ReferAndEarnPage
+                  user={user}
+                  profile={profile}
+                  siteSettings={siteSettings}
+                  referralSummary={referralSummary}
+                  walletBalanceInr={walletBalanceInr}
+                  initialPendingCode={pendingReferralCode}
+                  onSignIn={() => void handleSignIn()}
+                  onOpenPasses={() => navigate({ view: 'passes' })}
+                  onNotify={showNotice}
+                  onClearPendingCode={() => {
+                    setPendingReferralCode('');
+                    try {
+                      sessionStorage.removeItem('scorevault_pending_ref');
+                    } catch {
+                      // Ignore
+                    }
+                  }}
+                />
+              )}
+
+              {route.view === 'profile' && (
                 <ProfilePage
                   user={user}
                   profile={profile}
@@ -3266,7 +3348,7 @@ export default function App() {
                   walletBalanceInr={walletBalanceInr}
                   referralSummary={referralSummary}
                   initialPendingCode={pendingReferralCode}
-                  initialSection={route.view === 'refer' ? 'refer' : 'overview'}
+                  initialSection="overview"
                   onClearPendingCode={() => {
                     setPendingReferralCode('');
                     try {
@@ -3358,64 +3440,63 @@ export default function App() {
           )}
         </div>
 
-          {/* Clean, Uncrowded Minimal Footer */}
+          {/* Clean, Semantic Crawlable Footer (Zero Phone Numbers) */}
           {route.view !== 'runner' &&
             route.view !== 'blitz' &&
             !(route.view === 'admin' && isAdmin) && (
-            <footer className="border-t border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-950 mt-12">
-              <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  © {new Date().getFullYear()}{' '}
-                  <span className="font-bold text-[#0F172A] dark:text-white">
-                    {siteSettings.businessBrandName?.trim() || SCORE_VAULT_BUSINESS.brandName}
-                  </span>
-                  . All rights reserved.
-                </p>
+            <footer className="shrink-0 border-t border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#090C14] mt-12">
+              <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                      © {new Date().getFullYear()}{' '}
+                      <span className="font-bold text-[#0F172A] dark:text-white">
+                        {siteSettings.businessBrandName?.trim() || SCORE_VAULT_BUSINESS.brandName}
+                      </span>{' '}
+                      · Proprietor: {SCORE_VAULT_BUSINESS.proprietor}
+                    </p>
+                    <address className="not-italic text-[11px] text-slate-500 dark:text-slate-400">
+                      Shivamogga, Karnataka ({SCORE_VAULT_BUSINESS.udyamNumber}) · Support:{' '}
+                      <a
+                        href={`mailto:${SCORE_VAULT_BUSINESS.supportEmail}`}
+                        className="underline decoration-slate-300 dark:decoration-slate-700 hover:text-[#0F172A] dark:hover:text-[#FACC15]"
+                      >
+                        {SCORE_VAULT_BUSINESS.supportEmail}
+                      </a>
+                    </address>
+                  </div>
 
-                <nav
-                  aria-label="Footer navigation"
-                  className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-semibold"
-                >
-                  <button
-                    type="button"
-                    onClick={() => navigate({ view: 'legal', section: 'about' })}
-                    className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
+                  <nav
+                    aria-label="Footer navigation"
+                    className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-semibold"
                   >
-                    About Us
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate({ view: 'legal', section: 'contact' })}
-                    className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    Contact Us
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate({ view: 'legal', section: 'terms' })}
-                    className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    Terms &amp; Conditions
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate({ view: 'legal', section: 'privacy' })}
-                    className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    Privacy Policy
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate({ view: 'legal', section: 'refund' })}
-                    className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    Refund &amp; Cancellation Policy
-                  </button>
-                </nav>
+                    {(
+                      [
+                        { section: 'about', label: 'About Us' },
+                        { section: 'contact', label: 'Contact Us' },
+                        { section: 'terms', label: 'Terms & Conditions' },
+                        { section: 'privacy', label: 'Privacy Policy' },
+                        { section: 'refund', label: 'Refund & Cancellation Policy' },
+                      ] as const
+                    ).map((item) => (
+                      <a
+                        key={item.section}
+                        href={`/legal/${item.section}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          navigate({ view: 'legal', section: item.section });
+                        }}
+                        className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors whitespace-nowrap"
+                      >
+                        {item.label}
+                      </a>
+                    ))}
+                  </nav>
+                </div>
               </div>
             </footer>
           )}
-          </div>
+          </main>
         </div>
 
         {/* Thumb-zone Bottom Navigation for Phone & Tablet (< lg) */}
@@ -3619,46 +3700,65 @@ export default function App() {
           </Suspense>
         )}
 
-        {/* Razorpay / Demo Pass Checkout Modal — lazy mounted only when open */}
+        {/* Pass Checkout Modal: switches cleanly between Temporary Manual QR Verification Mode (ON) and Standard Razorpay Checkout (OFF) */}
         {checkoutOpen && (
           <Suspense fallback={null}>
-            <RazorpayCheckoutModal
-              isOpen={checkoutOpen}
-              plans={passPlans}
-              pricingPlans={effectivePricingPlans}
-              exams={exams}
-              upscNodes={upscNodes}
-              coupons={coupons}
-              walletBalanceInr={walletBalanceInr}
-              initialPlanId={checkoutPlanId}
-              requiredCategory={checkoutRequiredCategory}
-              profile={profile}
-              lockedTestTitle={lockedTestTitle}
-              onClose={() => setCheckoutOpen(false)}
-              onOpenLegal={(section) => navigate({ view: 'legal', section })}
-              onSuccess={(receipt) => {
-                setJustUnlockedPlanId(receipt.planId);
-                setJustUnlockedAt(Date.now());
-                window.setTimeout(() => {
-                  setJustUnlockedPlanId((cur) => (cur === receipt.planId ? null : cur));
-                }, 4800);
-                const coversCurrentRunner =
-                  route.view === 'runner' &&
-                  runnerTest &&
-                  (!receipt.allowedCategories ||
-                    receipt.allowedCategories.length === 0 ||
-                    receipt.allowedCategories.includes(
-                      resolveExamCategory(examsById.get(runnerTest.examId), exams)
-                    ));
-                showNotice(
-                  `${receipt.planName} activated! Your enrolled course tests are now unlocked.`
-                );
-                // If learner unlocked a matching Pass from inside a Free Preview exam, immediately unlock all questions!
-                if (coversCurrentRunner && runnerTest && runnerPreviewLocked) {
-                  void handleBeginTest(runnerTest, route.mode, true);
-                }
-              }}
-            />
+            {siteSettings.manualQrModeEnabled ? (
+              <ManualQrCheckoutModal
+                isOpen={checkoutOpen}
+                siteSettings={siteSettings}
+                plans={passPlans}
+                pricingPlans={effectivePricingPlans}
+                coupons={coupons}
+                walletBalanceInr={walletBalanceInr}
+                initialPlanId={checkoutPlanId}
+                profile={profile}
+                onClose={() => setCheckoutOpen(false)}
+                onSignIn={() => {
+                  setCheckoutOpen(false);
+                  openAuthModal('login');
+                }}
+                onNotify={(msg, tone) => showNotice(msg, tone)}
+              />
+            ) : (
+              <RazorpayCheckoutModal
+                isOpen={checkoutOpen}
+                plans={passPlans}
+                pricingPlans={effectivePricingPlans}
+                exams={exams}
+                upscNodes={upscNodes}
+                coupons={coupons}
+                walletBalanceInr={walletBalanceInr}
+                initialPlanId={checkoutPlanId}
+                requiredCategory={checkoutRequiredCategory}
+                profile={profile}
+                lockedTestTitle={lockedTestTitle}
+                onClose={() => setCheckoutOpen(false)}
+                onOpenLegal={(section) => navigate({ view: 'legal', section })}
+                onSuccess={(receipt) => {
+                  setJustUnlockedPlanId(receipt.planId);
+                  setJustUnlockedAt(Date.now());
+                  window.setTimeout(() => {
+                    setJustUnlockedPlanId((cur) => (cur === receipt.planId ? null : cur));
+                  }, 4800);
+                  const coversCurrentRunner =
+                    route.view === 'runner' &&
+                    runnerTest &&
+                    (!receipt.allowedCategories ||
+                      receipt.allowedCategories.length === 0 ||
+                      receipt.allowedCategories.includes(
+                        resolveExamCategory(examsById.get(runnerTest.examId), exams)
+                      ));
+                  showNotice(
+                    `${receipt.planName} activated! Your enrolled course tests are now unlocked.`
+                  );
+                  // If learner unlocked a matching Pass from inside a Free Preview exam, immediately unlock all questions!
+                  if (coversCurrentRunner && runnerTest && runnerPreviewLocked) {
+                    void handleBeginTest(runnerTest, route.mode, true);
+                  }
+                }}
+              />
+            )}
           </Suspense>
         )}
 

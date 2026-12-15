@@ -291,7 +291,18 @@ function getInFlightSet(langCode: string): Set<string> {
   return set;
 }
 
+let adminLockDepth = 0;
+
+function isAdminPanelLocked(): boolean {
+  if (adminLockDepth > 0) return true;
+  if (typeof document !== 'undefined' && document.querySelector('[data-admin-panel="true"]')) {
+    return true;
+  }
+  return false;
+}
+
 function shouldSkipElement(el: Element | null, allowFormInput = false): boolean {
+  if (isAdminPanelLocked()) return true;
   let cur: Element | null = el;
   while (cur) {
     if (SKIP_TAGS.has(cur.tagName)) return true;
@@ -301,6 +312,7 @@ function shouldSkipElement(el: Element | null, allowFormInput = false): boolean 
     if (
       cur.classList?.contains('notranslate') ||
       cur.getAttribute('translate') === 'no' ||
+      cur.getAttribute('data-admin-panel') === 'true' ||
       cur.id === 'sv_google_translate_element'
     ) {
       return true;
@@ -629,6 +641,29 @@ function startDomTranslator(targetLang: string, epoch: number): void {
 // -----------------------------------------------------------------------------
 // Public API
 // -----------------------------------------------------------------------------
+export function setAdminTranslationLock(locked: boolean): void {
+  if (locked) {
+    adminLockDepth += 1;
+    translationEpoch += 1;
+    stopObserver();
+    restoreAllNodesToEnglish();
+    applyDocumentLangAndDir('en');
+    return;
+  }
+
+  adminLockDepth = Math.max(0, adminLockDepth - 1);
+  if (adminLockDepth === 0) {
+    const saved = getSavedSiteLanguage();
+    if (saved && saved !== 'en') {
+      window.setTimeout(() => {
+        if (!isAdminPanelLocked()) {
+          void applySiteLanguage(saved);
+        }
+      }, 60);
+    }
+  }
+}
+
 export async function applySiteLanguage(langCode: string): Promise<{
   code: string;
   engine: 'indian-dom' | 'default';
@@ -636,19 +671,21 @@ export async function applySiteLanguage(langCode: string): Promise<{
   const opt = getLanguageOption(langCode);
   const myEpoch = ++translationEpoch;
   saveSiteLanguage(opt.code);
-  applyDocumentLangAndDir(opt.code);
   clearLegacyGoogleTranslateCookies();
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(LANGUAGE_EVENT, { detail: { code: opt.code } }));
   }
 
-  if (opt.code === 'en') {
+  // Always keep Admin Panel strictly in English
+  if (isAdminPanelLocked() || opt.code === 'en') {
+    applyDocumentLangAndDir('en');
     stopObserver();
     restoreAllNodesToEnglish();
     return { code: 'en', engine: 'default' };
   }
 
+  applyDocumentLangAndDir(opt.code);
   startDomTranslator(opt.code, myEpoch);
   await runTranslationPass(opt.code, myEpoch);
   return { code: opt.code, engine: 'indian-dom' };
@@ -656,11 +693,17 @@ export async function applySiteLanguage(langCode: string): Promise<{
 
 export function initSavedSiteLanguage(): void {
   const saved = getSavedSiteLanguage();
-  applyDocumentLangAndDir(saved);
   clearLegacyGoogleTranslateCookies();
+  if (isAdminPanelLocked()) {
+    applyDocumentLangAndDir('en');
+    return;
+  }
+  applyDocumentLangAndDir(saved);
   if (saved !== 'en') {
     window.setTimeout(() => {
-      void applySiteLanguage(saved);
+      if (!isAdminPanelLocked()) {
+        void applySiteLanguage(saved);
+      }
     }, 150);
   }
 }

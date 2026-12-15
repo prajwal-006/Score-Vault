@@ -42,11 +42,15 @@ function upsertCanonicalLink(href: string): void {
 
 function upsertJsonLd(data: Record<string, unknown> | null | undefined): void {
   if (typeof document === 'undefined') return;
+  const staticScript = document.getElementById('sv-static-seo-jsonld');
   const scriptId = 'sv-dynamic-seo-jsonld';
   const existing = document.getElementById(scriptId);
   if (!data) {
     if (existing) existing.remove();
     return;
+  }
+  if (staticScript) {
+    staticScript.remove();
   }
   let script = existing as HTMLScriptElement | null;
   if (!script) {

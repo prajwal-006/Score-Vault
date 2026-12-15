@@ -248,11 +248,21 @@ export async function saveUpscTestNode(input: {
         }
       : undefined;
 
+  const safeTitleRaw = (input.title || '').trim().slice(0, 140);
+  const safeTitle = safeTitleRaw.length >= 2 ? safeTitleRaw : `${safeTitleRaw || 'Practice'} Test`;
+  const safeDuration = Number.isFinite(Number(input.durationMinutes))
+    ? Math.max(1, Math.min(360, Math.floor(Number(input.durationMinutes))))
+    : 60;
+  const safeSortOrder = Number.isFinite(Number(input.sortOrder))
+    ? Math.max(0, Math.min(10000, Math.floor(Number(input.sortOrder))))
+    : 0;
+  const safeTotalMarks = Math.max(0, Math.min(10000, Number.isFinite(totalMarks) ? totalMarks : 0));
+
   await setDoc(doc(db, 'upscTree', id), {
     id,
     nodeType: 'test',
     parentId: input.parentId.trim(),
-    title: input.title.trim().slice(0, 140),
+    title: safeTitle,
     description: (input.description || 'UPSC CBT Mock Test with detailed explanations.')
       .trim()
       .slice(0, 400),
@@ -260,16 +270,16 @@ export async function saveUpscTestNode(input: {
     testStage,
     ...(input.isLiveWindow || cleanedLiveWindow ? { isLiveWindow: true } : {}),
     ...(cleanedLiveWindow ? { liveWindow: cleanedLiveWindow } : {}),
-    durationMinutes: Math.max(5, Math.min(360, Math.floor(Number(input.durationMinutes) || 60))),
-    totalMarks,
+    durationMinutes: safeDuration,
+    totalMarks: safeTotalMarks,
     marksPerCorrect,
     negativeMarks,
     isFree: Boolean(input.isFree),
-    ...(!input.isFree && typeof input.singlePriceINR === 'number' && input.singlePriceINR > 0
-      ? { singlePriceINR: Math.min(50000, Math.round(input.singlePriceINR)) }
+    ...(!input.isFree && typeof input.singlePriceINR === 'number' && Number.isFinite(input.singlePriceINR) && input.singlePriceINR > 0
+      ? { singlePriceINR: Math.max(1, Math.min(50000, Math.round(input.singlePriceINR))) }
       : {}),
     isPublished: input.isPublished !== false,
-    sortOrder: Math.max(0, Math.floor(Number(input.sortOrder) || 0)),
+    sortOrder: safeSortOrder,
     questions: cleanedQuestions,
     ...(cleanedMainsPrompts.length > 0 ? { mainsPrompts: cleanedMainsPrompts } : {}),
     createdAt: input.existingCreatedAt ?? serverTimestamp(),

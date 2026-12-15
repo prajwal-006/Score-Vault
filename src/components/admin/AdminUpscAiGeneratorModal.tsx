@@ -102,6 +102,7 @@ export default function AdminUpscAiGeneratorModal({
   const [publishing, setPublishing] = useState(false);
 
   const abortRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   if (!open || !categoryNode) return null;
 
@@ -148,11 +149,18 @@ export default function AdminUpscAiGeneratorModal({
     startNumber: number;
     excludeConcepts: string[];
     customTopicOverride?: string;
+    subjectsOverride?: string[];
+    signal?: AbortSignal;
   }) => {
     const token = await auth.currentUser?.getIdToken();
     if (!token) {
       throw new Error('Admin sign-in session expired. Please sign in again.');
     }
+
+    const activeSubjects =
+      params.subjectsOverride && params.subjectsOverride.length > 0
+        ? params.subjectsOverride
+        : selectedSubjects;
 
     const res = await fetch('/api/admin/upsc-tree/generate-questions', {
       method: 'POST',
@@ -160,11 +168,12 @@ export default function AdminUpscAiGeneratorModal({
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
+      signal: params.signal,
       body: JSON.stringify({
         examTitle: examLabel,
         categoryTitle: categoryNode.title,
-        sectionTag: selectedSubjects.join(', ') || 'General Studies',
-        subjects: selectedSubjects,
+        sectionTag: activeSubjects.join(', ') || 'General Studies',
+        subjects: activeSubjects,
         topic: params.customTopicOverride ?? customTopic.trim(),
         stage,
         count: params.count,
@@ -196,10 +205,14 @@ export default function AdminUpscAiGeneratorModal({
         ? Math.max(1, Math.min(30, Math.floor(questionCount) || 5))
         : Math.max(1, Math.min(100, Math.floor(questionCount) || 10));
 
-    const batchSize = stage === 'mains_qcab' ? 5 : 20;
+    const batchSize = stage === 'mains_qcab' ? 8 : 25;
     const totalBatches = Math.ceil(targetCount / batchSize);
 
     abortRef.current = false;
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setGenerating(true);
     setEditingIndex(null);
     setProgressDone(0);
@@ -213,63 +226,148 @@ export default function AdminUpscAiGeneratorModal({
       setMainsItems([]);
     }
 
-    const collectedPrelims: UpscTreeQuestion[] = [];
-    const collectedMains: MainsPromptItem[] = [];
+    const batches: Array<{
+      batchIdx: number;
+      count: number;
+      startNumber: number;
+      subjectsOverride: string[];
+    }> = [];
+    let remaining = targetCount;
+    let startNum = 1;
+    for (let b = 0; b < totalBatches; b += 1) {
+      const count = Math.min(batchSize, remaining);
+      remaining -= count;
+      const rotatedSubjects =
+        selectedSubjects.length > 1
+          ? [
+              ...selectedSubjects.slice(b % selectedSubjects.length),
+              ...selectedSubjects.slice(0, b % selectedSubjects.length),
+            ]
+          : selectedSubjects;
+      batches.push({
+        batchIdx: b,
+        count,
+        startNumber: startNum,
+        subjectsOverride: rotatedSubjects,
+      });
+      startNum += count;
+    }
+
+    const prelimsSlots: UpscTreeQuestion[][] = Array.from({ length: batches.length }, () => []);
+    const mainsSlots: MainsPromptItem[][] = Array.from({ length: batches.length }, () => []);
     const excludeList: string[] = [];
     const allSources: Array<{ title: string; uri: string }> = [];
+    let completedBatches = 0;
+    let nextIdx = 0;
+    const workerCount = Math.min(3, Math.max(1, batches.length));
 
-    try {
-      for (let b = 0; b < totalBatches; b += 1) {
-        if (abortRef.current) break;
-        const already = stage === 'prelims_mcq' ? collectedPrelims.length : collectedMains.length;
-        const remaining = targetCount - already;
-        if (remaining <= 0) break;
-        const thisBatchCount = Math.min(batchSize, remaining);
-
-        setBatchStatus(
-          `Generating batch ${b + 1} of ${totalBatches} (${thisBatchCount} ${
-            stage === 'mains_qcab' ? 'Mains prompts' : 'Prelims MCQs'
-          }) via ${model}${useLiveSearch ? ' + Live 2026 Search' : ''}...`
-        );
-
-        const data = await fetchBatch({
-          count: thisBatchCount,
-          startNumber: already + 1,
-          excludeConcepts: excludeList.slice(-40),
-        });
-
-        if (data.model) setUsedModelLabel(data.model);
-        if (Array.isArray(data.groundingSources) && data.groundingSources.length > 0) {
-          data.groundingSources.forEach((s) => {
-            if (!allSources.some((existing) => existing.uri === s.uri && existing.title === s.title)) {
-              allSources.push(s);
-            }
-          });
-          setGroundingSources([...allSources].slice(0, 10));
-        }
-
-        if (stage === 'prelims_mcq' && Array.isArray(data.questions)) {
-          data.questions.forEach((q) => {
-            collectedPrelims.push(q);
-            excludeList.push(q.conceptTitle || q.prompt.slice(0, 75));
-          });
-          setPrelimsItems([...collectedPrelims]);
-          setProgressDone(collectedPrelims.length);
-        } else if (stage === 'mains_qcab' && Array.isArray(data.mainsPrompts)) {
-          data.mainsPrompts.forEach((m, i) => {
-            collectedMains.push({ ...m, number: collectedMains.length + i + 1 });
-            excludeList.push(m.conceptTitle || m.prompt.slice(0, 75));
-          });
-          // Re-index cleanly
-          const renumbered = collectedMains.map((m, idx) => ({ ...m, number: idx + 1 }));
-          collectedMains.splice(0, collectedMains.length, ...renumbered);
-          setMainsItems([...collectedMains]);
-          setProgressDone(collectedMains.length);
+    const mergeUniquePrelims = (): UpscTreeQuestion[] => {
+      const out: UpscTreeQuestion[] = [];
+      const seen = new Set<string>();
+      for (const slot of prelimsSlots) {
+        for (const q of slot) {
+          const key = (q.prompt || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 120);
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          out.push(q);
         }
       }
+      return out;
+    };
+
+    const mergeUniqueMains = (): MainsPromptItem[] => {
+      const out: MainsPromptItem[] = [];
+      const seen = new Set<string>();
+      for (const slot of mainsSlots) {
+        for (const m of slot) {
+          const key = (m.prompt || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 120);
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          out.push({ ...m, number: out.length + 1 });
+        }
+      }
+      return out;
+    };
+
+    setBatchStatus(
+      batches.length > 1
+        ? `Generating ${batches.length} batches in parallel (${workerCount}× speed)${
+            useLiveSearch ? ' + Live 2026 Search' : ''
+          }...`
+        : `Generating ${targetCount} ${
+            stage === 'mains_qcab' ? 'Mains prompts' : 'Prelims MCQs'
+          }${useLiveSearch ? ' + Live 2026 Search' : ''}...`
+    );
+
+    try {
+      const runWorker = async () => {
+        while (true) {
+          if (abortRef.current) return;
+          const myIdx = nextIdx;
+          if (myIdx >= batches.length) return;
+          nextIdx += 1;
+          const batch = batches[myIdx];
+
+          let data;
+          try {
+            data = await fetchBatch({
+              count: batch.count,
+              startNumber: batch.startNumber,
+              excludeConcepts: excludeList.slice(-40),
+              subjectsOverride: batch.subjectsOverride,
+              signal: controller.signal,
+            });
+          } catch (batchErr) {
+            if (
+              abortRef.current ||
+              (batchErr instanceof DOMException && batchErr.name === 'AbortError')
+            ) {
+              return;
+            }
+            throw batchErr;
+          }
+
+          if (data.model) setUsedModelLabel(data.model);
+          if (Array.isArray(data.groundingSources) && data.groundingSources.length > 0) {
+            data.groundingSources.forEach((s) => {
+              if (!allSources.some((existing) => existing.uri === s.uri && existing.title === s.title)) {
+                allSources.push(s);
+              }
+            });
+            setGroundingSources([...allSources].slice(0, 10));
+          }
+
+          completedBatches += 1;
+          if (stage === 'prelims_mcq' && Array.isArray(data.questions)) {
+            prelimsSlots[batch.batchIdx] = data.questions;
+            data.questions.forEach((q) => {
+              excludeList.push(q.conceptTitle || q.prompt.slice(0, 75));
+            });
+            const merged = mergeUniquePrelims();
+            setPrelimsItems(merged);
+            setProgressDone(merged.length);
+          } else if (stage === 'mains_qcab' && Array.isArray(data.mainsPrompts)) {
+            mainsSlots[batch.batchIdx] = data.mainsPrompts;
+            data.mainsPrompts.forEach((m) => {
+              excludeList.push(m.conceptTitle || m.prompt.slice(0, 75));
+            });
+            const merged = mergeUniqueMains();
+            setMainsItems(merged);
+            setProgressDone(merged.length);
+          }
+
+          setBatchStatus(
+            `Completed ${completedBatches}/${batches.length} batches${
+              useLiveSearch ? ' · Live Search' : ''
+            }...`
+          );
+        }
+      };
+
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 
       const finalCount =
-        stage === 'prelims_mcq' ? collectedPrelims.length : collectedMains.length;
+        stage === 'prelims_mcq' ? mergeUniquePrelims().length : mergeUniqueMains().length;
       if (abortRef.current) {
         onNotify(`Stopped generation. Kept ${finalCount} generated items for review.`);
       } else {
@@ -280,8 +378,11 @@ export default function AdminUpscAiGeneratorModal({
         );
       }
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'AI generation failed.', 'error');
+      if (!abortRef.current) {
+        onNotify(err instanceof Error ? err.message : 'AI generation failed.', 'error');
+      }
     } finally {
+      abortControllerRef.current = null;
       setGenerating(false);
       setBatchStatus('');
     }
@@ -702,6 +803,7 @@ export default function AdminUpscAiGeneratorModal({
                     type="button"
                     onClick={() => {
                       abortRef.current = true;
+                      abortControllerRef.current?.abort();
                     }}
                     className="inline-flex items-center gap-1 px-3 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
                   >

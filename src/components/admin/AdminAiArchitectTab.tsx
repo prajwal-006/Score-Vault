@@ -146,6 +146,7 @@ export function AdminAiArchitectTab({
   const [savingBundle, setSavingBundle] = useState(false);
 
   const stopRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // --- Mode 2: Add Questions to Existing Test State ---
   const [appendTargetKind, setAppendTargetKind] = useState<'upsc_node' | 'mock_test'>('upsc_node');
@@ -356,6 +357,10 @@ export function AdminAiArchitectTab({
   const handleGenerateFullTest = async () => {
     if (!blueprint) return;
     stopRef.current = false;
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setGenerating(true);
     setGeneratedQuestions([]);
     setGeneratedMains([]);
@@ -365,43 +370,125 @@ export function AdminAiArchitectTab({
     const isMains = blueprint.stage === 'mains_qcab';
     const totalTarget = blueprint.sections.reduce((sum, s) => sum + s.questionCount, 0);
     setProgressCounts({ generated: 0, target: totalTarget });
-    setProgressMsg('Initializing structured latest-trend generation...');
+    setProgressMsg('Launching fast parallel generation...');
 
-    const collectedQs: AiStudioGeneratedQuestion[] = [];
-    const collectedMains: MainsPromptItem[] = [];
     const excludeConcepts: string[] = [];
     const allSources = [...(blueprint.groundingSources || [])];
 
+    interface StudioTask {
+      slotIndex: number;
+      sectionName: string;
+      topics: string[];
+      questionFormats: QuestionType[];
+      batchCount: number;
+      startNumber: number;
+    }
+
+    const maxPerCall = isMains ? 6 : 20;
+    const tasks: StudioTask[] = [];
+    let runningStart = 1;
+
+    blueprint.sections.forEach((sec) => {
+      const formats =
+        sec.questionTypes && sec.questionTypes.length > 0 ? sec.questionTypes : questionFormats;
+      let doneInSec = 0;
+      let chunkIdx = 0;
+      while (doneInSec < sec.questionCount) {
+        const batchCount = Math.min(maxPerCall, sec.questionCount - doneInSec);
+        const rotatedTopics =
+          sec.topics.length > 1
+            ? [
+                ...sec.topics.slice(chunkIdx % sec.topics.length),
+                ...sec.topics.slice(0, chunkIdx % sec.topics.length),
+              ]
+            : sec.topics;
+        tasks.push({
+          slotIndex: tasks.length,
+          sectionName: sec.name,
+          topics: rotatedTopics,
+          questionFormats: formats,
+          batchCount,
+          startNumber: runningStart,
+        });
+        runningStart += batchCount;
+        doneInSec += batchCount;
+        chunkIdx += 1;
+      }
+    });
+
+    const mcqSlots: AiStudioGeneratedQuestion[][] = Array.from({ length: tasks.length }, () => []);
+    const mainsSlots: MainsPromptItem[][] = Array.from({ length: tasks.length }, () => []);
+    let completedTasks = 0;
+    let nextIdx = 0;
+    const workerCount = Math.min(3, Math.max(1, tasks.length));
+
+    const flattenUniqueMcq = (): AiStudioGeneratedQuestion[] => {
+      const out: AiStudioGeneratedQuestion[] = [];
+      const seen = new Set<string>();
+      for (const slot of mcqSlots) {
+        for (const q of slot) {
+          const key = (q.prompt || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 120);
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          out.push(q);
+        }
+      }
+      return out;
+    };
+
+    const flattenUniqueMains = (): MainsPromptItem[] => {
+      const out: MainsPromptItem[] = [];
+      const seen = new Set<string>();
+      for (const slot of mainsSlots) {
+        for (const p of slot) {
+          const key = (p.prompt || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 120);
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          out.push({ ...p, number: out.length + 1 });
+        }
+      }
+      return out;
+    };
+
+    if (tasks.length > 1) {
+      setProgressMsg(
+        `Generating ${tasks.length} batches in parallel (${workerCount}× speed)${
+          blueprint.useSearchGrounding ? ' · Live 2025–26 Web Grounding' : ''
+        }...`
+      );
+    }
+
     try {
-      const maxPerCall = isMains ? 5 : 15;
-      for (let sIdx = 0; sIdx < blueprint.sections.length; sIdx += 1) {
-        if (stopRef.current) break;
-        const sec = blueprint.sections[sIdx];
-        let doneInSec = 0;
-        while (doneInSec < sec.questionCount) {
-          if (stopRef.current) break;
-          const batchCount = Math.min(maxPerCall, sec.questionCount - doneInSec);
-          const alreadyTotal = isMains ? collectedMains.length : collectedQs.length;
+      const runWorker = async () => {
+        while (true) {
+          if (stopRef.current) return;
+          const myIdx = nextIdx;
+          if (myIdx >= tasks.length) return;
+          nextIdx += 1;
+          const task = tasks[myIdx];
 
-          setProgressMsg(
-            `Crafting ${sec.name} (${doneInSec + 1}–${doneInSec + batchCount} of ${
-              sec.questionCount
-            })${blueprint.useSearchGrounding ? ' · Live 2025–26 Web Grounding' : ''}...`
-          );
-
-          const res = await generateAiStudioBatch({
-            blueprint,
-            sectionName: sec.name,
-            topics: sec.topics,
-            questionFormats:
-              sec.questionTypes && sec.questionTypes.length > 0
-                ? sec.questionTypes
-                : questionFormats,
-            count: batchCount,
-            startNumber: alreadyTotal + 1,
-            reasoningDepth,
-            excludeConcepts: excludeConcepts.slice(-45),
-          });
+          let res;
+          try {
+            res = await generateAiStudioBatch({
+              blueprint,
+              sectionName: task.sectionName,
+              topics: task.topics,
+              questionFormats: task.questionFormats,
+              count: task.batchCount,
+              startNumber: task.startNumber,
+              reasoningDepth,
+              excludeConcepts: excludeConcepts.slice(-45),
+              signal: controller.signal,
+            });
+          } catch (batchErr) {
+            if (
+              stopRef.current ||
+              (batchErr instanceof DOMException && batchErr.name === 'AbortError')
+            ) {
+              return;
+            }
+            throw batchErr;
+          }
 
           if (res.groundingSources.length > 0) {
             for (const src of res.groundingSources) {
@@ -412,27 +499,36 @@ export function AdminAiArchitectTab({
             setGroundingSources(allSources.slice(0, 12));
           }
 
+          completedTasks += 1;
           if (isMains) {
-            res.mainsPrompts.forEach((p) => {
-              collectedMains.push({ ...p, number: collectedMains.length + 1 });
-              excludeConcepts.push(p.conceptTitle || p.prompt.slice(0, 70));
-            });
-            setGeneratedMains([...collectedMains]);
-            setProgressCounts({ generated: collectedMains.length, target: totalTarget });
+            mainsSlots[task.slotIndex] = res.mainsPrompts;
+            res.mainsPrompts.forEach((p) =>
+              excludeConcepts.push(p.conceptTitle || p.prompt.slice(0, 70))
+            );
+            const merged = flattenUniqueMains();
+            setGeneratedMains(merged);
+            setProgressCounts({ generated: merged.length, target: totalTarget });
           } else {
-            res.questions.forEach((q) => {
-              collectedQs.push(q);
-              excludeConcepts.push(q.conceptTitle || q.prompt.slice(0, 70));
-            });
-            setGeneratedQuestions([...collectedQs]);
-            setProgressCounts({ generated: collectedQs.length, target: totalTarget });
+            mcqSlots[task.slotIndex] = res.questions;
+            res.questions.forEach((q) =>
+              excludeConcepts.push(q.conceptTitle || q.prompt.slice(0, 70))
+            );
+            const merged = flattenUniqueMcq();
+            setGeneratedQuestions(merged);
+            setProgressCounts({ generated: merged.length, target: totalTarget });
           }
 
-          doneInSec += batchCount;
+          setProgressMsg(
+            `Completed ${completedTasks}/${tasks.length} batches (${task.sectionName})${
+              blueprint.useSearchGrounding ? ' · Web Grounded' : ''
+            }...`
+          );
         }
-      }
+      };
 
-      const finalTotal = isMains ? collectedMains.length : collectedQs.length;
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+      const finalTotal = isMains ? flattenUniqueMains().length : flattenUniqueMcq().length;
       if (stopRef.current) {
         onNotify(`Stopped generation. Kept ${finalTotal} generated items for review.`);
       } else {
@@ -443,8 +539,11 @@ export function AdminAiArchitectTab({
         );
       }
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Question generation failed.', 'error');
+      if (!stopRef.current) {
+        onNotify(err instanceof Error ? err.message : 'Question generation failed.', 'error');
+      }
     } finally {
+      abortControllerRef.current = null;
       setGenerating(false);
     }
   };
@@ -1408,6 +1507,7 @@ export function AdminAiArchitectTab({
                         type="button"
                         onClick={() => {
                           stopRef.current = true;
+                          abortControllerRef.current?.abort();
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-sans font-bold bg-red-600 hover:bg-red-700 text-white rounded-lg cursor-pointer"
                       >

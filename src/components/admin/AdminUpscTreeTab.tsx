@@ -4,6 +4,7 @@ import {
   ArrowUp,
   BookOpen,
   CheckCircle2,
+  Code2,
   Download,
   Edit3,
   FileSpreadsheet,
@@ -16,12 +17,21 @@ import {
   Plus,
   Shield,
   Sparkles,
+  Table2,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { auth } from '../../lib/firebase';
+import {
+  parseDelimitedQuestionsAsync,
+  parseJsonQuestionsAsync,
+  parseSmartTextQuestionsAsync,
+  SAMPLE_QUESTIONS_JSON,
+  SAMPLE_SMART_TEXT,
+  SAMPLE_SPREADSHEET_TSV,
+} from '../../lib/questionParsers';
 import {
   UPSC_BOARD_ID,
   deleteUpscTreeNodeCascade,
@@ -38,6 +48,13 @@ import type {
   UpscTreeNode,
   UpscTreeQuestion,
 } from '../../types/platform';
+import {
+  appendOperationStep,
+  createStartOperation,
+  IDLE_OPERATION,
+  QuestionProgressMonitor,
+  type LiveOperationState,
+} from './QuestionProgressMonitor';
 import {
   VisualDataTree,
   type VisualTreeAction,
@@ -58,7 +75,7 @@ type ModalScreen =
   | { type: 'category'; parentExamId: string; editing?: UpscTreeNode }
   | { type: 'test'; parentCategoryId: string; editing?: UpscTreeNode };
 
-type QuestionCreatorMode = 'ai' | 'csv' | 'manual';
+type QuestionCreatorMode = 'ai' | 'csv' | 'json' | 'smart_text' | 'sheets' | 'manual';
 
 const SAMPLE_QUESTIONS_CSV = [
   'topic,prompt,optionA,optionB,optionC,optionD,correctIndex,explanation,shortcutTip',
@@ -66,62 +83,6 @@ const SAMPLE_QUESTIONS_CSV = [
   '"Indian Economy","Which institution regulates the Repo Rate in India?","SEBI","Reserve Bank of India (RBI)","NITI Aayog","Ministry of Finance","B","The Monetary Policy Committee (MPC) of the RBI determines the policy repo rate.","Repo = RBI lends to banks against government securities."',
   '"Modern History","The Dandi March (Salt Satyagraha) was launched in which year?","1920","1928","1930","1942","C","Mahatma Gandhi began the 24-day Dandi March from Sabarmati Ashram on 12 March 1930.","1930 marks the launch of the Civil Disobedience Movement."',
 ].join('\n');
-
-function parseCsvRows(csvText: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cell = '';
-  let inQuotes = false;
-  const text = csvText.replace(/^\uFEFF/, '');
-
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') {
-          cell += '"';
-          i++;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        cell += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ',') {
-      row.push(cell);
-      cell = '';
-    } else if (ch === '\r') {
-      if (text[i + 1] === '\n') i++;
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = '';
-    } else if (ch === '\n') {
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = '';
-    } else {
-      cell += ch;
-    }
-  }
-  if (cell.length > 0 || row.length > 0) {
-    row.push(cell);
-    rows.push(row);
-  }
-  return rows.filter((r) => r.some((v) => v.trim().length > 0));
-}
-
-function parseCorrectOptionIndex(raw: string): number {
-  const v = raw.trim().toUpperCase();
-  if (v === 'A' || v === '0') return 0;
-  if (v === 'B' || v === '1') return 1;
-  if (v === 'C' || v === '2') return 2;
-  if (v === 'D' || v === '3') return 3;
-  return 0;
-}
 
 export function AdminUpscTreeTab({
   nodes,
@@ -157,6 +118,26 @@ export function AdminUpscTreeTab({
   const [questionMode, setQuestionMode] = useState<QuestionCreatorMode>('ai');
   const [csvImportSummary, setCsvImportSummary] = useState<string | null>(null);
   const csvFileInputRef = useRef<HTMLInputElement | null>(null);
+  const jsonFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [jsonPasteText, setJsonPasteText] = useState('');
+  const [smartPasteText, setSmartPasteText] = useState('');
+  const [sheetsPasteText, setSheetsPasteText] = useState('');
+  const [creatorOps, setCreatorOps] = useState<Record<QuestionCreatorMode, LiveOperationState>>({
+    ai: IDLE_OPERATION,
+    csv: IDLE_OPERATION,
+    json: IDLE_OPERATION,
+    smart_text: IDLE_OPERATION,
+    sheets: IDLE_OPERATION,
+    manual: IDLE_OPERATION,
+  });
+  const aiAbortRef = useRef<AbortController | null>(null);
+
+  const updateCreatorOp = (
+    modeKey: QuestionCreatorMode,
+    updater: (prev: LiveOperationState) => LiveOperationState
+  ) => {
+    setCreatorOps((prev) => ({ ...prev, [modeKey]: updater(prev[modeKey]) }));
+  };
 
   // Screen 1 — Exam / Sub-Exam Node form state
   const [examParentId, setExamParentId] = useState(UPSC_BOARD_ID);
@@ -403,6 +384,17 @@ export function AdminUpscTreeTab({
     setTestQuestions(Array.isArray(editing?.questions) ? [...editing.questions] : []);
     setQuestionMode('ai');
     setCsvImportSummary(null);
+    setJsonPasteText('');
+    setSmartPasteText('');
+    setSheetsPasteText('');
+    setCreatorOps({
+      ai: IDLE_OPERATION,
+      csv: IDLE_OPERATION,
+      json: IDLE_OPERATION,
+      smart_text: IDLE_OPERATION,
+      sheets: IDLE_OPERATION,
+      manual: IDLE_OPERATION,
+    });
     setModal({ type: 'test', parentCategoryId: resolvedCatId, editing });
   };
 
@@ -421,73 +413,121 @@ export function AdminUpscTreeTab({
 
   const handleCsvFileUpload = async (file: File | null) => {
     if (!file) return;
+    updateCreatorOp('csv', () =>
+      createStartOperation(`CSV Upload (${file.name})`, `Reading ${file.name}`, `${(file.size / 1024).toFixed(1)} KB`)
+    );
     try {
       const text = await file.text();
-      const rows = parseCsvRows(text);
-      if (rows.length < 2) {
-        onNotify('CSV must include a header row and at least 1 question row.', 'error');
-        return;
-      }
-
-      const headers = rows[0].map((h) => h.trim().toLowerCase());
-      const col = (names: string[], fallbackIdx: number): number => {
-        const found = headers.findIndex((h) => names.includes(h));
-        return found >= 0 ? found : fallbackIdx;
-      };
-
-      const idxTopic = col(['topic', 'subject', 'tag'], 0);
-      const idxPrompt = col(['prompt', 'question', 'question_text'], 1);
-      const idxA = col(['optiona', 'option_a', 'a', 'opt_a'], 2);
-      const idxB = col(['optionb', 'option_b', 'b', 'opt_b'], 3);
-      const idxC = col(['optionc', 'option_c', 'c', 'opt_c'], 4);
-      const idxD = col(['optiond', 'option_d', 'd', 'opt_d'], 5);
-      const idxCorrect = col(['correctindex', 'correct_index', 'answer', 'correct'], 6);
-      const idxExpl = col(['explanation', 'solution'], 7);
-      const idxTip = col(['shortcuttip', 'shortcut_tip', 'tip'], 8);
-
-      const imported: UpscTreeQuestion[] = [];
-      let skipped = 0;
-
-      for (let r = 1; r < rows.length; r++) {
-        const cells = rows[r];
-        const prompt = (cells[idxPrompt] || '').trim();
-        const optA = (cells[idxA] || '').trim();
-        const optB = (cells[idxB] || '').trim();
-        const optC = (cells[idxC] || '').trim();
-        const optD = (cells[idxD] || '').trim();
-
-        if (!prompt || !optA || !optB || !optC || !optD) {
-          skipped++;
-          continue;
-        }
-
-        imported.push({
-          id: `csv_q_${Date.now()}_${r}`,
-          questionType: 'single_mcq',
-          topic: (cells[idxTopic] || testSectionTag || 'General Studies').trim(),
-          prompt,
-          options: [optA, optB, optC, optD],
-          correctIndex: parseCorrectOptionIndex(cells[idxCorrect] || 'A'),
-          explanation: (cells[idxExpl] || 'Verified solution.').trim(),
-          shortcutTip: (cells[idxTip] || '').trim() || undefined,
-        });
-      }
-
-      if (imported.length === 0) {
-        onNotify('No valid question rows found. Download the sample CSV to check columns.', 'error');
-        return;
-      }
-
-      setTestQuestions((prev) => [...prev, ...imported]);
-      const summary = `Imported ${imported.length} question${imported.length === 1 ? '' : 's'} from ${file.name}${skipped > 0 ? ` (${skipped} incomplete row${skipped === 1 ? '' : 's'} skipped)` : ''}.`;
+      const result = await parseDelimitedQuestionsAsync(text, {
+        defaultTopic: testSectionTag || 'General Studies',
+        sourceLabel: 'CSV',
+        onProgress: (pct, label, detail) => {
+          updateCreatorOp('csv', (prev) => appendOperationStep(prev, Math.min(92, pct), label, detail));
+        },
+      });
+      setTestQuestions((prev) => [...prev, ...result.questions]);
+      const summary = `Imported ${result.questions.length} question${result.questions.length === 1 ? '' : 's'} from ${file.name}${result.skippedCount > 0 ? ` (${result.skippedCount} incomplete row${result.skippedCount === 1 ? '' : 's'} skipped)` : ''}.`;
       setCsvImportSummary(summary);
+      updateCreatorOp('csv', (prev) =>
+        appendOperationStep(prev, 100, `Appended ${result.questions.length} questions to test draft`, summary, 'success')
+      );
       onNotify(summary);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not read CSV file.', 'error');
+      const msg = err instanceof Error ? err.message : 'Could not read CSV file.';
+      updateCreatorOp('csv', (prev) => appendOperationStep(prev, prev.percent, 'CSV import failed', msg, 'error'));
+      onNotify(msg, 'error');
     } finally {
       if (csvFileInputRef.current) {
         csvFileInputRef.current.value = '';
       }
+    }
+  };
+
+  const handleJsonImportModal = async (raw: string, label = 'JSON Input') => {
+    updateCreatorOp('json', () =>
+      createStartOperation(`JSON Import (${label})`, 'Reading JSON payload', `${(raw.length / 1024).toFixed(1)} KB`)
+    );
+    try {
+      const result = await parseJsonQuestionsAsync(raw, {
+        defaultTopic: testSectionTag || 'General Studies',
+        onProgress: (pct, stepLabel, detail) => {
+          updateCreatorOp('json', (prev) => appendOperationStep(prev, Math.min(92, pct), stepLabel, detail));
+        },
+      });
+      setTestQuestions((prev) => [...prev, ...result.questions]);
+      updateCreatorOp('json', (prev) =>
+        appendOperationStep(
+          prev,
+          100,
+          `Appended ${result.questions.length} JSON question${result.questions.length === 1 ? '' : 's'}`,
+          result.skippedCount > 0 ? `${result.skippedCount} skipped` : 'All entries validated',
+          'success'
+        )
+      );
+      onNotify(`Imported ${result.questions.length} question(s) from JSON.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'JSON import failed.';
+      updateCreatorOp('json', (prev) => appendOperationStep(prev, prev.percent, 'JSON import failed', msg, 'error'));
+      onNotify(msg, 'error');
+    }
+  };
+
+  const handleSmartTextImportModal = async () => {
+    updateCreatorOp('smart_text', () =>
+      createStartOperation('Smart Text Extractor', 'Scanning pasted questions', `${smartPasteText.length} characters`)
+    );
+    try {
+      const result = await parseSmartTextQuestionsAsync(smartPasteText, {
+        defaultTopic: testSectionTag || 'General Studies',
+        onProgress: (pct, stepLabel, detail) => {
+          updateCreatorOp('smart_text', (prev) => appendOperationStep(prev, Math.min(92, pct), stepLabel, detail));
+        },
+      });
+      setTestQuestions((prev) => [...prev, ...result.questions]);
+      updateCreatorOp('smart_text', (prev) =>
+        appendOperationStep(
+          prev,
+          100,
+          `Extracted & appended ${result.questions.length} MCQ${result.questions.length === 1 ? '' : 's'}`,
+          result.skippedCount > 0 ? `${result.skippedCount} block(s) skipped` : 'All blocks parsed',
+          'success'
+        )
+      );
+      onNotify(`Extracted ${result.questions.length} MCQ(s) from text.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Text extraction failed.';
+      updateCreatorOp('smart_text', (prev) => appendOperationStep(prev, prev.percent, 'Text extraction failed', msg, 'error'));
+      onNotify(msg, 'error');
+    }
+  };
+
+  const handleSheetsImportModal = async () => {
+    updateCreatorOp('sheets', () =>
+      createStartOperation('Excel / Sheets Paste', 'Reading pasted spreadsheet rows', `${sheetsPasteText.length} characters`)
+    );
+    try {
+      const result = await parseDelimitedQuestionsAsync(sheetsPasteText, {
+        defaultTopic: testSectionTag || 'General Studies',
+        sourceLabel: 'Spreadsheet',
+        onProgress: (pct, stepLabel, detail) => {
+          updateCreatorOp('sheets', (prev) => appendOperationStep(prev, Math.min(92, pct), stepLabel, detail));
+        },
+      });
+      setTestQuestions((prev) => [...prev, ...result.questions]);
+      updateCreatorOp('sheets', (prev) =>
+        appendOperationStep(
+          prev,
+          100,
+          `Appended ${result.questions.length} spreadsheet question${result.questions.length === 1 ? '' : 's'}`,
+          result.skippedCount > 0 ? `${result.skippedCount} row(s) skipped` : 'All rows parsed cleanly',
+          'success'
+        )
+      );
+      onNotify(`Imported ${result.questions.length} question(s) from spreadsheet.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Spreadsheet parse failed.';
+      updateCreatorOp('sheets', (prev) => appendOperationStep(prev, prev.percent, 'Spreadsheet parse failed', msg, 'error'));
+      onNotify(msg, 'error');
     }
   };
 
@@ -706,48 +746,122 @@ export function AdminUpscTreeTab({
       onNotify('Please sign in as an Admin to generate questions.', 'error');
       return;
     }
+    const requestedCount = Math.max(3, Math.min(20, Number(aiCount) || 5));
+    const topicLabel = aiTopic.trim() || testSectionTag || 'Indian Polity';
+    aiAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+
     setAiGenerating(true);
+    updateCreatorOp('ai', () =>
+      createStartOperation(`AI Generator (${requestedCount} MCQs)`, 'Authenticating admin session', `Topic: ${topicLabel}`)
+    );
+
     try {
       const token = await user.getIdToken();
       const cat = nodesById.get(testParentCatId);
       const exam = cat ? findNearestExamAncestor(cat.parentId) : undefined;
       const examBreadcrumb = cat ? getNodeBreadcrumb(cat.parentId) : 'UPSC CSE (Civil Services)';
 
-      const res = await fetch('/api/admin/upsc-tree/generate-questions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          examTitle: examBreadcrumb || exam?.title || 'UPSC CSE (Civil Services)',
-          categoryTitle: cat?.title || 'Full-Length Tests',
-          sectionTag: testSectionTag || 'General Studies',
-          topic: aiTopic.trim() || testSectionTag || 'Indian Polity',
-          count: Math.max(3, Math.min(20, Number(aiCount) || 5)),
-          difficulty: aiDifficulty,
-        }),
+      updateCreatorOp('ai', (prev) =>
+        appendOperationStep(
+          prev,
+          35,
+          `Requesting ${requestedCount} structured MCQs from Gemini`,
+          `${examBreadcrumb || exam?.title || 'Exam'} · Difficulty: ${aiDifficulty}`
+        )
+      );
+
+      const requestPayload = JSON.stringify({
+        examTitle: examBreadcrumb || exam?.title || 'UPSC CSE (Civil Services)',
+        categoryTitle: cat?.title || 'Full-Length Tests',
+        sectionTag: testSectionTag || 'General Studies',
+        topic: topicLabel,
+        count: requestedCount,
+        difficulty: aiDifficulty,
       });
-      const data = (await res.json()) as {
-        questions?: UpscTreeQuestion[];
-        error?: string;
-      };
-      if (!res.ok || !Array.isArray(data.questions)) {
+
+      let res: Response | null = null;
+      let data: { questions?: UpscTreeQuestion[]; error?: string } = {};
+
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (attempt > 0) {
+          updateCreatorOp('ai', (prev) =>
+            appendOperationStep(
+              prev,
+              48,
+              'AI model momentarily busy — retrying automatically',
+              'Switching to fast backup capacity'
+            )
+          );
+          await new Promise((r) => setTimeout(r, 900));
+        }
+
+        res = await fetch('/api/admin/upsc-tree/generate-questions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          signal: controller.signal,
+          body: requestPayload,
+        });
+
+        data = (await res.json().catch(() => ({}))) as {
+          questions?: UpscTreeQuestion[];
+          error?: string;
+        };
+
+        if (res.ok && Array.isArray(data.questions)) {
+          break;
+        }
+        const isTransient = res.status === 502 || res.status === 503 || res.status === 504;
+        if (!isTransient || attempt === 1) {
+          throw new Error(data.error || `AI question generation failed (HTTP ${res.status}).`);
+        }
+      }
+
+      updateCreatorOp('ai', (prev) =>
+        appendOperationStep(prev, 78, 'Parsing & validating structured JSON response', 'Checking options and solutions')
+      );
+
+      if (!res?.ok || !Array.isArray(data.questions)) {
         throw new Error(data.error || 'AI question generation failed.');
       }
       setTestQuestions((prev) => [...prev, ...data.questions!]);
       if (!testTitle.trim()) {
         setTestTitle(`${exam?.shortCode || 'UPSC'} — ${aiTopic.trim() || testSectionTag} Mock`);
       }
+      updateCreatorOp('ai', (prev) =>
+        appendOperationStep(
+          prev,
+          100,
+          `Appended ${data.questions!.length} AI question${data.questions!.length === 1 ? '' : 's'} to test draft`,
+          'Click Save / Publish Test below to commit to Firestore',
+          'success'
+        )
+      );
       onNotify(`Generated ${data.questions.length} authentic MCQs!`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'AI generation failed.', 'error');
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        updateCreatorOp('ai', (prev) =>
+          appendOperationStep(prev, prev.percent, 'Generation stopped by admin', undefined, 'cancelled')
+        );
+      } else {
+        const msg = err instanceof Error ? err.message : 'AI generation failed.';
+        updateCreatorOp('ai', (prev) => appendOperationStep(prev, prev.percent, 'AI generation failed', msg, 'error'));
+        onNotify(msg, 'error');
+      }
     } finally {
+      aiAbortRef.current = null;
       setAiGenerating(false);
     }
   };
 
   const handleAddManualQuestion = () => {
+    updateCreatorOp('manual', () =>
+      createStartOperation('Manual Question Entry', 'Validating stem and 4 options')
+    );
     if (
       !manualPrompt.trim() ||
       !manualOptA.trim() ||
@@ -755,6 +869,9 @@ export function AdminUpscTreeTab({
       !manualOptC.trim() ||
       !manualOptD.trim()
     ) {
+      updateCreatorOp('manual', (prev) =>
+        appendOperationStep(prev, 35, 'Validation failed', 'Fill in the question prompt and all 4 options.', 'error')
+      );
       onNotify('Fill in the question prompt and all 4 options.', 'error');
       return;
     }
@@ -782,6 +899,15 @@ export function AdminUpscTreeTab({
     setManualOptD('');
     setManualExplanation('');
     setManualTip('');
+    updateCreatorOp('manual', (prev) =>
+      appendOperationStep(
+        prev,
+        100,
+        'Added manual question to test draft',
+        `Option ${['A', 'B', 'C', 'D'][manualCorrect]} marked correct`,
+        'success'
+      )
+    );
     onNotify('Question added to test draft.');
   };
 
@@ -1824,54 +1950,56 @@ export function AdminUpscTreeTab({
                       </span>
 
                       <div
-                        className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
                         role="tablist"
                         aria-label="Question creation modes"
                       >
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={questionMode === 'ai'}
-                          onClick={() => setQuestionMode('ai')}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                            questionMode === 'ai'
-                              ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
-                              : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
-                          }`}
-                        >
-                          <Sparkles className="w-3.5 h-3.5" />
-                          AI Generator
-                        </button>
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={questionMode === 'csv'}
-                          onClick={() => setQuestionMode('csv')}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                            questionMode === 'csv'
-                              ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
-                              : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
-                          }`}
-                        >
-                          <FileSpreadsheet className="w-3.5 h-3.5" />
-                          CSV Upload
-                        </button>
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={questionMode === 'manual'}
-                          onClick={() => setQuestionMode('manual')}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                            questionMode === 'manual'
-                              ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
-                              : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
-                          }`}
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          Manual Entry
-                        </button>
+                        {(
+                          [
+                            { id: 'ai', label: 'AI', icon: Sparkles },
+                            { id: 'csv', label: 'CSV', icon: FileSpreadsheet },
+                            { id: 'json', label: 'JSON', icon: Code2 },
+                            { id: 'smart_text', label: 'Paste Text', icon: FileText },
+                            { id: 'sheets', label: 'Excel/Sheets', icon: Table2 },
+                            { id: 'manual', label: 'Manual', icon: Plus },
+                          ] as const
+                        ).map((opt) => {
+                          const Icon = opt.icon;
+                          const active = questionMode === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="tab"
+                              aria-selected={active}
+                              onClick={() => setQuestionMode(opt.id)}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                                active
+                                  ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
+                                  : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
+                              }`}
+                            >
+                              <Icon className="w-3.5 h-3.5" />
+                              {opt.label}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
+
+                    {/* Dedicated Live Progress Bar for Active Creation Mode */}
+                    {creatorOps[questionMode].status !== 'idle' && (
+                      <QuestionProgressMonitor
+                        compact
+                        operation={creatorOps[questionMode]}
+                        onStop={
+                          questionMode === 'ai' && aiGenerating
+                            ? () => aiAbortRef.current?.abort()
+                            : undefined
+                        }
+                        onDismiss={() => updateCreatorOp(questionMode, () => IDLE_OPERATION)}
+                      />
+                    )}
 
                     {/* MODE 1: AI GENERATOR */}
                     {questionMode === 'ai' && (
@@ -1997,7 +2125,133 @@ export function AdminUpscTreeTab({
                       </div>
                     )}
 
-                    {/* MODE 3: MANUAL ENTRY */}
+                    {/* MODE 3: JSON IMPORT */}
+                    {questionMode === 'json' && (
+                      <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-extrabold text-[#0F172A] dark:text-white">
+                            Import Structured JSON Questions
+                          </p>
+                          <div className="flex items-center gap-2">
+                            <input
+                              ref={jsonFileInputRef}
+                              type="file"
+                              accept=".json,application/json"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                const txt = await file.text();
+                                setJsonPasteText(txt);
+                                await handleJsonImportModal(txt, file.name);
+                                if (jsonFileInputRef.current) jsonFileInputRef.current.value = '';
+                              }}
+                              className="hidden"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setJsonPasteText(SAMPLE_QUESTIONS_JSON)}
+                              className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-bold text-[#0F172A] dark:text-white cursor-pointer"
+                            >
+                              Load Sample
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => jsonFileInputRef.current?.click()}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-700 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              <Upload className="w-3 h-3" />
+                              Upload .json
+                            </button>
+                          </div>
+                        </div>
+                        <textarea
+                          rows={4}
+                          value={jsonPasteText}
+                          onChange={(e) => setJsonPasteText(e.target.value)}
+                          placeholder='{"questions": [{"topic": "Polity", "prompt": "...", "options": ["A","B","C","D"], "correctIndex": 1, "explanation": "..."}]}'
+                          className="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={!jsonPasteText.trim()}
+                          onClick={() => void handleJsonImportModal(jsonPasteText)}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold disabled:opacity-40 cursor-pointer"
+                        >
+                          <Code2 className="w-3.5 h-3.5" />
+                          Parse &amp; Append JSON
+                        </button>
+                      </div>
+                    )}
+
+                    {/* MODE 4: SMART TEXT / PDF PASTE */}
+                    {questionMode === 'smart_text' && (
+                      <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-extrabold text-[#0F172A] dark:text-white">
+                            Smart Text / PDF Copy-Paste Extractor
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setSmartPasteText(SAMPLE_SMART_TEXT)}
+                            className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-bold text-[#0F172A] dark:text-white cursor-pointer"
+                          >
+                            Load Sample Text
+                          </button>
+                        </div>
+                        <textarea
+                          rows={5}
+                          value={smartPasteText}
+                          onChange={(e) => setSmartPasteText(e.target.value)}
+                          placeholder={`Q1. Question text?\nA) Option A\nB) Option B\nC) Option C\nD) Option D\nAnswer: B\nExplanation: Brief solution.`}
+                          className="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={!smartPasteText.trim()}
+                          onClick={() => void handleSmartTextImportModal()}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold disabled:opacity-40 cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          Extract &amp; Append MCQs
+                        </button>
+                      </div>
+                    )}
+
+                    {/* MODE 5: EXCEL / GOOGLE SHEETS PASTE */}
+                    {questionMode === 'sheets' && (
+                      <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-extrabold text-[#0F172A] dark:text-white">
+                            Paste Rows from Excel or Google Sheets
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setSheetsPasteText(SAMPLE_SPREADSHEET_TSV)}
+                            className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-bold text-[#0F172A] dark:text-white cursor-pointer"
+                          >
+                            Load Sample Rows
+                          </button>
+                        </div>
+                        <textarea
+                          rows={4}
+                          value={sheetsPasteText}
+                          onChange={(e) => setSheetsPasteText(e.target.value)}
+                          placeholder={'topic\tprompt\toptionA\toptionB\toptionC\toptionD\tcorrectIndex\texplanation'}
+                          className="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white whitespace-pre"
+                        />
+                        <button
+                          type="button"
+                          disabled={!sheetsPasteText.trim()}
+                          onClick={() => void handleSheetsImportModal()}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold disabled:opacity-40 cursor-pointer"
+                        >
+                          <Table2 className="w-3.5 h-3.5" />
+                          Parse &amp; Append Sheet Rows
+                        </button>
+                      </div>
+                    )}
+
+                    {/* MODE 6: MANUAL ENTRY */}
                     {questionMode === 'manual' && (
                       <div className="rounded-2xl border border-amber-200 dark:border-amber-800/60 bg-[#FFFDF7] dark:bg-slate-800/70 p-4 space-y-3">
                         <div className="grid grid-cols-2 gap-2.5">

@@ -1,0 +1,37 @@
+# SCORE VAULT
+
+> Online competitive exam preparation platform for Indian banking and government exam aspirants, offering full-length mock tests, sectional drills, previous year question papers (PYQs), and structured test passes.
+
+## Entity & Official Details
+- Brand Name: SCORE VAULT
+- Legal Structure: Sole Proprietorship (Proprietor: Varijakshi K)
+- Udyam Registration: UDYAM-KR-24-0085814 (NIC 85500 - Educational support services)
+- Registered Address: 677/A, Sri Laxminarayana Nilaya, Near Nagalingeshwara Temple, KHB Colony, 2nd Stage, Vinoba Nagar, Shivamogga - 577204, Karnataka, India
+- Support Email: scorevault47@gmail.com
+- Independence Notice: SCORE VAULT is an independent private educational preparation platform and is not affiliated with SBI, IBPS, UPSC, or any government body.
+
+## Exam Passes & Pricing (INR)
+- [SBI Clerk Pass](https://scorevault.web.app/passes): ₹499 (Single Exam, 180 Days Validity) — Complete SBI Clerk Prelims & Mains Full-Length Mocks, Sectional Tests, Previous Year Papers (PYQs), and detailed step-by-step solutions with performance analytics.
+- [IBPS Clerk Pass](https://scorevault.web.app/passes): ₹499 (Single Exam, 180 Days Validity) — Complete IBPS Clerk Prelims & Mains Full-Length Mocks, Sectional Tests, Previous Year Papers (PYQs), and detailed step-by-step solutions with performance analytics.
+- [SBI PO & IBPS PO Pass](https://scorevault.web.app/passes): ₹999 (Multiple Exam, 180 Days Validity) — Complete SBI PO & IBPS PO Prelims + Mains Full-Length Mocks, High-Level Sectional & DI/Reasoning Tests, PO Previous Year Papers (PYQs), and instant analytics.
+- [Banking All-in-One Combo](https://scorevault.web.app/passes): ₹1,499 (Combo, 365 Days Validity) — Full access to SBI Clerk, IBPS Clerk, SBI PO & IBPS PO test series, all Prelims & Mains Full-Length, Sectional & PYQ papers, and 1-year validity.
+
+## Public Indexable Routes
+- [Home](https://scorevault.web.app/): SCORE VAULT entry portal
+- [Explore Tracks](https://scorevault.web.app/explore): Exam tracks and practice modes
+- [All Competitive Exams](https://scorevault.web.app/exams): Directory of available exam test series and PYQs
+- [SBI Clerk Tests & PYQs](https://scorevault.web.app/exams/sbi-clerk): SBI Clerk mock tests and previous year papers
+- [SBI Clerk PYQs](https://scorevault.web.app/exams/sbi-clerk/pyq): Direct access to SBI Clerk previous year question papers
+- [IBPS Clerk Tests & PYQs](https://scorevault.web.app/exams/ibps-clerk): IBPS Clerk mock tests and previous year papers
+- [SBI PO Tests & PYQs](https://scorevault.web.app/exams/sbi-po): SBI PO mock tests and previous year papers
+- [IBPS PO Tests & PYQs](https://scorevault.web.app/exams/ibps-po): IBPS PO mock tests and previous year papers
+- [UPSC CSE Tests & PYQs](https://scorevault.web.app/exams/upsc-cse): UPSC CSE mock tests and previous year papers
+- [Courses & Passes](https://scorevault.web.app/passes): Fixed INR exam passes and inclusions
+- [Exam Calendar](https://scorevault.web.app/planner): Upcoming exam schedules and notifications
+- [About Us](https://scorevault.web.app/legal/about): Platform overview and proprietor information
+- [Contact Us](https://scorevault.web.app/legal/contact): Support email and Shivamogga registered office address
+- [Terms & Conditions](https://scorevault.web.app/legal/terms): Platform usage terms
+- [Privacy Policy](https://scorevault.web.app/legal/privacy): Data privacy and protection policy
+- [Refund & Cancellation Policy](https://scorevault.web.app/legal/refund): Digital pass refund terms
+- [Disclaimer](https://scorevault.web.app/legal/disclaimer): Non-affiliation and educational disclaimer
+- [Grievance Redressal](https://scorevault.web.app/legal/grievance): Grievance contact and escalation timeline

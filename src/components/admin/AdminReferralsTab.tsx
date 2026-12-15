@@ -3,7 +3,7 @@ import { Gift, IndianRupee, Save, Users } from 'lucide-react';
 import { DEFAULT_SITE_SETTINGS } from '../../data/seedPlatform';
 import { saveSiteSettings } from '../../lib/platformService';
 import {
-  formatDateShort,
+  formatDateTimeShort,
   type ReferralRecord,
   type SiteSettings,
 } from '../../types/platform';
@@ -290,12 +290,19 @@ export function AdminReferralsTab({
                 <div key={r.id} className="px-5 py-3 flex items-center justify-between text-xs">
                   <div className="min-w-0">
                     <p className="font-semibold text-slate-900 truncate">
-                      {r.refereeName}{' '}
+                      {r.refereeName}
+                      {r.refereeUsername ? (
+                        <span className="ml-1 font-mono text-[11px] text-amber-700">
+                          @{r.refereeUsername}
+                        </span>
+                      ) : null}{' '}
                       <span className="font-normal text-slate-500">used</span>{' '}
                       <span className="font-mono text-[#1D4ED8]">{r.referralCode}</span>
                     </p>
                     <p className="text-slate-400">
-                      Referred by {r.referrerName} · {formatDateShort(r.createdAt)}
+                      Referred by {r.referrerName}
+                      {r.referrerUsername ? ` (@${r.referrerUsername})` : ''} ·{' '}
+                      {formatDateTimeShort(r.createdAt)}
                     </p>
                   </div>
                   <span className="font-mono font-semibold text-[#059669] shrink-0">

@@ -373,6 +373,12 @@ export function ExamQuestTree({
   const [showBackToTop, setShowBackToTop] = useState(false);
 
   useEffect(() => {
+    const scroller = document.getElementById('sv-main-scroll');
+    if (scroller) {
+      const onScroll = () => setShowBackToTop(scroller.scrollTop > 360);
+      scroller.addEventListener('scroll', onScroll, { passive: true });
+      return () => scroller.removeEventListener('scroll', onScroll);
+    }
     const onScroll = () => setShowBackToTop(window.scrollY > 360);
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
@@ -1743,7 +1749,11 @@ export function ExamQuestTree({
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 16 }}
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            onClick={() => {
+              const scroller = document.getElementById('sv-main-scroll');
+              if (scroller) scroller.scrollTo({ top: 0, behavior: 'smooth' });
+              else window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             aria-label="Back to top"
             className="fixed bottom-20 left-5 z-40 inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl bg-[#0F172A] text-[#FACC15] border-2 border-[#FACC15] text-xs font-extrabold shadow-lg hover:bg-slate-800 transition-colors cursor-pointer"
           >

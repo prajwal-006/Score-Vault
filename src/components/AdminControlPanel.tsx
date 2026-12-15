@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BellRing,
@@ -16,9 +16,12 @@ import {
   Megaphone,
   MessageCircle,
   Palette,
+  PenLine,
+  QrCode,
   Radio,
   Search,
   ShieldCheck,
+  Sparkles,
   Tag,
   Ticket,
   Users,
@@ -29,6 +32,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { FIXED_BANKING_PRICING_PLANS } from '../data/scoreVaultCatalog';
 import { pricingPlanToPassPlan } from '../lib/accessControl';
+import { setAdminTranslationLock } from '../lib/siteTranslation';
 import {
   getGovernanceTierMeta,
   type ActiveRecallGame,
@@ -58,6 +62,7 @@ import {
 } from '../types/platform';
 import { AdminActiveRecallTab } from './admin/AdminActiveRecallTab';
 import { AdminAppearanceTab } from './admin/AdminAppearanceTab';
+import { AdminAutoBatchGeneratorTab } from './admin/AdminAutoBatchGeneratorTab';
 import { AdminBannersTab } from './admin/AdminBannersTab';
 import { AdminCalendarScheduleTab } from './admin/AdminCalendarScheduleTab';
 import { AdminCommentsTab } from './admin/AdminCommentsTab';
@@ -66,11 +71,13 @@ import { AdminFaqManagerTab } from './admin/AdminFaqManagerTab';
 import { AdminFreeMocksTab } from './admin/AdminFreeMocksTab';
 import { AdminHierarchyTab } from './admin/AdminHierarchyTab';
 import { AdminLocationsTab } from './admin/AdminLocationsTab';
+import { AdminManualQrTab } from './admin/AdminManualQrTab';
 import { AdminOverviewTab } from './admin/AdminOverviewTab';
 import { AdminPassPlansTab } from './admin/AdminPassPlansTab';
 import { AdminPaymentsTab } from './admin/AdminPaymentsTab';
 import { AdminPushNotificationsTab } from './admin/AdminPushNotificationsTab';
 import { AdminQueriesInboxTab } from './admin/AdminQueriesInboxTab';
+import { AdminQuestionStudioTab } from './admin/AdminQuestionStudioTab';
 import { AdminReferralsTab } from './admin/AdminReferralsTab';
 import { AdminUpscTreeTab } from './admin/AdminUpscTreeTab';
 import { AdminUsersTab } from './admin/AdminUsersTab';
@@ -79,6 +86,8 @@ export type AdminTabId =
   | 'overview'
   | 'hub_buttons'
   | 'upsc_tree'
+  | 'question_studio'
+  | 'batch_generator'
   | 'free_mocks'
   | 'active_recall'
   | 'active_recall_create'
@@ -89,6 +98,7 @@ export type AdminTabId =
   | 'questions'
   | 'ai_factory'
   | 'plans'
+  | 'manual_qr'
   | 'payments_ledger'
   | 'coupons'
   | 'referrals'
@@ -171,12 +181,10 @@ function normalizeInitialTab(tab?: AdminTabId): AdminTabId | undefined {
   if (tab === 'active_recall_create' || tab === 'active_recall_tree' || tab === 'hub_buttons') {
     return 'active_recall';
   }
-  if (
-    tab === 'curriculum' ||
-    tab === 'ai_factory' ||
-    tab === 'questions' ||
-    tab === 'ai_architect'
-  ) {
+  if (tab === 'questions' || tab === 'ai_factory') {
+    return 'question_studio';
+  }
+  if (tab === 'curriculum' || tab === 'ai_architect') {
     return 'upsc_tree';
   }
   return tab;
@@ -212,6 +220,22 @@ const ADMIN_WORKSPACES: WorkspaceDef[] = [
         icon: Layers,
         requiredPerms: ['manage_curriculum', 'manage_questions'],
         keywords: 'exams banking upsc ssc pyq sections mock tests ai csv upload manual',
+      },
+      {
+        id: 'question_studio',
+        label: 'Question Creation Studio',
+        shortLabel: 'Question Studio',
+        icon: PenLine,
+        requiredPerms: ['manage_curriculum', 'manage_questions'],
+        keywords: 'question studio create ai csv json paste text pdf excel sheets manual upload loading bar progress',
+      },
+      {
+        id: 'batch_generator',
+        label: 'Auto Test Generator',
+        shortLabel: 'Auto Generator',
+        icon: Sparkles,
+        requiredPerms: ['manage_curriculum', 'manage_questions'],
+        keywords: 'zero touch automated bulk batch queue generator gemini draft review publish pyq sectional full length',
       },
       {
         id: 'free_mocks',
@@ -252,6 +276,14 @@ const ADMIN_WORKSPACES: WorkspaceDef[] = [
         icon: Ticket,
         requiredPerms: ['manage_plans'],
         keywords: 'pricing plans pass courses checkout grant revoke unlock',
+      },
+      {
+        id: 'manual_qr',
+        label: 'Manual QR & Access',
+        shortLabel: 'Manual QR',
+        icon: QrCode,
+        requiredPerms: ['manage_plans', 'manage_users'],
+        keywords: 'manual qr code upi utr payment verification grant access add user razorpay toggle',
       },
       {
         id: 'coupons',
@@ -501,6 +533,8 @@ export function AdminControlPanel({
     return activeWorkspace?.tabs.find((t) => t.id === activeTab) || activeWorkspace?.tabs[0];
   }, [activeWorkspace, activeTab]);
 
+  const adminScrollRef = useRef<HTMLDivElement | null>(null);
+
   const selectTab = useCallback(
     (tabId: AdminTabId) => {
       const normalized = normalizeInitialTab(tabId) || tabId;
@@ -508,7 +542,7 @@ export function AdminControlPanel({
       if (!targetWs) return;
       setActiveTab(normalized);
       setLastTabByWorkspace((prev) => ({ ...prev, [targetWs.id]: normalized }));
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      adminScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     },
     [allowedWorkspaces]
   );
@@ -522,7 +556,7 @@ export function AdminControlPanel({
         remembered && ws.tabs.some((t) => t.id === remembered) ? remembered : ws.tabs[0].id;
       setActiveTab(nextTab);
       setLastTabByWorkspace((prev) => ({ ...prev, [wsId]: nextTab }));
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      adminScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     },
     [allowedWorkspaces, lastTabByWorkspace]
   );
@@ -636,11 +670,24 @@ export function AdminControlPanel({
     }, 3600);
   }, []);
 
+  // Permanently lock Admin Panel UI to English while mounted; restore student language on exit
+  useEffect(() => {
+    setAdminTranslationLock(true);
+    return () => {
+      setAdminTranslationLock(false);
+    };
+  }, []);
+
   return (
-    <div className="w-full min-h-[calc(100vh-4rem)] flex flex-col lg:flex-row items-stretch bg-[#FFFDF7] dark:bg-slate-950">
-      {/* UNIFIED DESKTOP ADMIN RAIL — 6 COHESIVE GROUPS, ZERO SCATTERED BUTTONS */}
+    <div
+      lang="en"
+      translate="no"
+      data-admin-panel="true"
+      className="notranslate w-full h-full min-h-0 flex flex-col lg:flex-row items-stretch overflow-hidden bg-[#FFFDF7] dark:bg-slate-950"
+    >
+      {/* UNIFIED DESKTOP ADMIN RAIL — INDEPENDENT SCROLL CONTAINER */}
       <aside
-        className="hidden lg:flex lg:flex-col w-68 shrink-0 bg-[#0F172A] text-slate-200 border-r border-slate-800 sticky top-16 h-[calc(100vh-4rem)] z-20"
+        className="hidden lg:flex lg:flex-col w-68 shrink-0 h-full min-h-0 overflow-hidden bg-[#0F172A] text-slate-200 border-r border-slate-800 z-20"
         aria-label="Admin navigation"
       >
         {(() => {
@@ -690,7 +737,7 @@ export function AdminControlPanel({
           );
         })()}
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1.5">
+        <nav className="sv-scroll-pane flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-4 space-y-1.5">
           {navSearch.trim() ? (
             searchMatches.length === 0 ? (
               <p className="px-3 py-5 text-xs text-slate-400 text-center">
@@ -804,8 +851,8 @@ export function AdminControlPanel({
         </div>
       </aside>
 
-      {/* STICKY MOBILE / TABLET ADMIN BAR */}
-      <div className="lg:hidden sticky top-14 z-20 w-full bg-[#0F172A] text-white border-b border-slate-800">
+      {/* PINNED MOBILE / TABLET ADMIN BAR */}
+      <div className="lg:hidden shrink-0 z-20 w-full bg-[#0F172A] text-white border-b border-slate-800">
         <div className="px-3.5 py-2.5 flex items-center justify-between gap-2.5">
           <p className="text-xs font-bold text-[#FACC15] truncate">
             {activeWorkspace?.title}
@@ -863,9 +910,9 @@ export function AdminControlPanel({
         )}
       </div>
 
-      {/* MAIN ADMIN CONTENT CANVAS */}
-      <main className="flex-1 min-w-0 flex flex-col">
-        <div className="hidden lg:block bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200/80 dark:border-slate-800 sticky top-16 z-10">
+      {/* MAIN ADMIN CONTENT CANVAS — INDEPENDENT SCROLL CONTAINER */}
+      <main className="flex-1 min-w-0 h-full min-h-0 flex flex-col overflow-hidden">
+        <div className="hidden lg:block shrink-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200/80 dark:border-slate-800 z-10">
           <div className="flex items-center justify-between gap-6 px-8 py-3.5">
             <h2 className="text-base font-extrabold text-[#0F172A] dark:text-white truncate">
               {activeWorkspace?.title || 'Admin Panel'}
@@ -932,8 +979,12 @@ export function AdminControlPanel({
           )}
         </div>
 
-        {/* Active Module Viewport */}
-        <div className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        {/* Active Module Viewport (Independently Scrollable) */}
+        <div
+          ref={adminScrollRef}
+          className="sv-scroll-pane flex-1 min-h-0 overflow-y-auto overscroll-contain"
+        >
+          <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
           <AnimatePresence mode="wait">
             <motion.div
               key={activeTab}
@@ -1013,6 +1064,20 @@ export function AdminControlPanel({
                 />
               )}
 
+              {activeTab === 'question_studio' && (
+                <AdminQuestionStudioTab
+                  upscNodes={upscNodes}
+                  onNotify={notify}
+                />
+              )}
+
+              {activeTab === 'batch_generator' && (
+                <AdminAutoBatchGeneratorTab
+                  upscNodes={upscNodes}
+                  onNotify={notify}
+                />
+              )}
+
               {activeTab === 'free_mocks' && (
                 <AdminFreeMocksTab
                   siteSettings={siteSettings}
@@ -1048,6 +1113,17 @@ export function AdminControlPanel({
                   exams={exams}
                   upscNodes={upscNodes}
                   users={users}
+                  onNotify={notify}
+                />
+              )}
+
+              {activeTab === 'manual_qr' && (
+                <AdminManualQrTab
+                  siteSettings={siteSettings}
+                  adminAccess={adminAccess}
+                  users={users}
+                  pricingPlans={pricingPlans}
+                  coupons={coupons}
                   onNotify={notify}
                 />
               )}
@@ -1127,7 +1203,11 @@ export function AdminControlPanel({
               )}
 
               {activeTab === 'comments' && (
-                <AdminCommentsTab comments={comments} onNotify={notify} />
+                <AdminCommentsTab
+                  siteSettings={siteSettings}
+                  comments={comments}
+                  onNotify={notify}
+                />
               )}
 
               {activeTab === 'appearance' && (
@@ -1140,6 +1220,7 @@ export function AdminControlPanel({
               )}
             </motion.div>
           </AnimatePresence>
+          </div>
         </div>
       </main>
 

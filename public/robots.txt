@@ -1,5 +1,116 @@
+# SCORE VAULT — Crawler & AI Search Access Policy
+# Public exam pages, passes, and legal pages are open for search & AI indexing.
+# Private account, admin, test runner, and API endpoints are disallowed.
+
 User-agent: *
 Allow: /
+Allow: /explore
+Allow: /exams
+Allow: /passes
+Allow: /planner
+Allow: /legal/
+Allow: /llms.txt
 Disallow: /admin
+Disallow: /settings
+Disallow: /profile
+Disallow: /courses
+Disallow: /revision
+Disallow: /rivals
+Disallow: /runner
+Disallow: /result
+Disallow: /results
+Disallow: /api/
+
+User-agent: Googlebot
+Allow: /
+Disallow: /admin
+Disallow: /settings
+Disallow: /profile
+Disallow: /courses
+Disallow: /revision
+Disallow: /rivals
+Disallow: /runner
+Disallow: /result
+Disallow: /results
+Disallow: /api/
+
+User-agent: Bingbot
+Allow: /
+Disallow: /admin
+Disallow: /settings
+Disallow: /profile
+Disallow: /courses
+Disallow: /revision
+Disallow: /rivals
+Disallow: /runner
+Disallow: /result
+Disallow: /results
+Disallow: /api/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /admin
+Disallow: /settings
+Disallow: /profile
+Disallow: /courses
+Disallow: /revision
+Disallow: /rivals
+Disallow: /runner
+Disallow: /result
+Disallow: /results
+Disallow: /api/
+
+User-agent: GPTBot
+Allow: /
+Disallow: /admin
+Disallow: /settings
+Disallow: /profile
+Disallow: /courses
+Disallow: /revision
+Disallow: /rivals
+Disallow: /runner
+Disallow: /result
+Disallow: /results
+Disallow: /api/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /admin
+Disallow: /settings
+Disallow: /profile
+Disallow: /courses
+Disallow: /revision
+Disallow: /rivals
+Disallow: /runner
+Disallow: /result
+Disallow: /results
+Disallow: /api/
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /admin
+Disallow: /settings
+Disallow: /profile
+Disallow: /courses
+Disallow: /revision
+Disallow: /rivals
+Disallow: /runner
+Disallow: /result
+Disallow: /results
+Disallow: /api/
+
+User-agent: Applebot
+Allow: /
+Disallow: /admin
+Disallow: /settings
+Disallow: /profile
+Disallow: /courses
+Disallow: /revision
+Disallow: /rivals
+Disallow: /runner
+Disallow: /result
+Disallow: /results
+Disallow: /api/
 
 Sitemap: https://scorevault.web.app/sitemap.xml
+# LLMs Summary: https://scorevault.web.app/llms.txt

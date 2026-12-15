@@ -54,6 +54,7 @@ import {
 import { DEFAULT_SITE_SETTINGS } from '../data/seedPlatform';
 import {
   formatDateShort,
+  formatDateTimeShort,
   getDaysRemaining,
   getGovernanceTierMeta,
   hasActivePass,
@@ -1251,17 +1252,21 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             )}
           </div>
 
-          {/* Invited Friends List */}
-          {referralSummary.referredFriends.length > 0 && (
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Invited Friends
-                </h3>
-                <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                  +₹{referralSummary.totalEarnedInr} earned
-                </span>
+          {/* Earnings & Invited Friends List */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Earnings History ({referralSummary.referredFriends.length})
+              </h3>
+              <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                +₹{Math.max(profile?.walletEarnedInr ?? 0, referralSummary.totalEarnedInr)} total
+              </span>
+            </div>
+            {referralSummary.referredFriends.length === 0 ? (
+              <div className="px-5 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                No friend referrals yet. Share your code to earn +₹{referrerReward} per friend.
               </div>
+            ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
                 {referralSummary.referredFriends.map((r) => (
                   <div
@@ -1271,9 +1276,14 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                     <div className="min-w-0">
                       <p className="font-semibold text-slate-900 dark:text-white truncate">
                         {r.refereeName}
+                        {r.refereeUsername && (
+                          <span className="ml-1.5 font-mono text-[11px] text-amber-700 dark:text-[#FACC15]">
+                            @{r.refereeUsername}
+                          </span>
+                        )}
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {formatDateShort(r.createdAt)}
+                      <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                        {formatDateTimeShort(r.createdAt)}
                       </p>
                     </div>
                     <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
@@ -1282,8 +1292,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                   </div>
                 ))}
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
     </div>

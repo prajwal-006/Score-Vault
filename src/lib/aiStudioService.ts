@@ -274,17 +274,20 @@ export async function generateAiStudioBatch(params: {
   startNumber: number;
   reasoningDepth: AiStudioReasoningDepth;
   excludeConcepts: string[];
+  signal?: AbortSignal;
 }): Promise<{
   questions: AiStudioGeneratedQuestion[];
   mainsPrompts: MainsPromptItem[];
   model: string;
   groundingSources: Array<{ title: string; uri: string }>;
 }> {
+  const { signal, ...payload } = params;
   const headers = await getAdminAuthHeaders();
   const res = await fetch('/api/admin/ai-studio/generate-batch', {
     method: 'POST',
     headers,
-    body: JSON.stringify(params),
+    signal,
+    body: JSON.stringify(payload),
   });
   const data = (await res.json().catch(() => ({}))) as {
     questions?: AiStudioGeneratedQuestion[];

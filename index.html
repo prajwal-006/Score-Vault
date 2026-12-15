@@ -20,6 +20,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="SCORE VAULT" />
     <link rel="manifest" href="/manifest.json" />
+    <link rel="alternate" type="text/plain" href="/llms.txt" title="SCORE VAULT LLMs Summary" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -29,7 +30,7 @@
     <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
     <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
     <noscript><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
-    <script type="application/ld+json">
+    <script id="sv-static-seo-jsonld" type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@graph": [
@@ -44,10 +45,15 @@
             }
           },
           {
-            "@type": "EducationalOrganization",
+            "@type": ["Organization", "EducationalOrganization"],
             "name": "SCORE VAULT",
             "url": "https://scorevault.web.app/",
             "email": "scorevault47@gmail.com",
+            "founder": {
+              "@type": "Person",
+              "name": "Varijakshi K"
+            },
+            "areaServed": "IN",
             "address": {
               "@type": "PostalAddress",
               "streetAddress": "677/A, Sri Laxminarayana Nilaya, Near Nagalingeshwara Temple, KHB Colony, 2nd Stage, Vinoba Nagar",
@@ -56,13 +62,13 @@
               "postalCode": "577204",
               "addressCountry": "IN"
             },
-            "description": "Indian competitive exam preparation, mock test series, and previous year question papers (PYQs)."
+            "description": "Indian competitive exam preparation platform for banking and government exams, offering mock test series, sectional drills, and previous year question papers (PYQs)."
           }
         ]
       }
     </script>
   </head>
-  <body class="bg-[#FFFDF7] text-[#0F172A] antialiased selection:bg-[#FEF08A] selection:text-[#0F172A]">
+  <body class="bg-[#F7F9FC] dark:bg-[#090C14] text-[#0F172A] dark:text-slate-100 antialiased selection:bg-[#FEF08A] selection:text-[#0F172A]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

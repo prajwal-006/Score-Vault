@@ -1,7 +1,5 @@
 import type { User } from 'firebase/auth';
 import {
-  Bell,
-  Eye,
   Languages,
   Monitor,
   Moon,
@@ -61,37 +59,6 @@ export function SettingsPage({
   onOpenPermissions,
   onNotify,
 }: SettingsPageProps) {
-  const isStudyVisible = prefs.socialPrivacy.studyHoursVisibility !== 'private';
-  const alertsEnabled = prefs.socialPrivacy.alertPushEnabled;
-
-  const handleTogglePrivacy = () => {
-    const nextVisibility = isStudyVisible ? 'private' : 'friends_only';
-    onUpdatePrefs({
-      ...prefs,
-      socialPrivacy: {
-        ...prefs.socialPrivacy,
-        studyHoursVisibility: nextVisibility,
-      },
-    });
-    onNotify(
-      nextVisibility === 'friends_only'
-        ? 'Study visibility set to Friends.'
-        : 'Study visibility set to Private.'
-    );
-  };
-
-  const handleToggleAlerts = () => {
-    const next = !alertsEnabled;
-    onUpdatePrefs({
-      ...prefs,
-      socialPrivacy: {
-        ...prefs.socialPrivacy,
-        alertPushEnabled: next,
-      },
-    });
-    onNotify(next ? 'Notifications enabled.' : 'Notifications muted.');
-  };
-
   const handleResetDefaults = () => {
     onUpdatePrefs({ ...DEFAULT_USER_PREFERENCES });
     onNotify('Settings reset to defaults.');
@@ -179,55 +146,11 @@ export function SettingsPage({
         <LanguageSelector variant="settings" onLanguageChanged={onNotify} />
       </section>
 
-      {/* Privacy & Alerts */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
+      {/* Browser Permissions */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
         <div className="p-5 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-900 dark:text-white">
-            <Eye className="w-4 h-4 text-slate-400" />
-            <span>Share Study Activity with Friends</span>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isStudyVisible}
-            onClick={handleTogglePrivacy}
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-              isStudyVisible ? 'bg-[#059669]' : 'bg-slate-300 dark:bg-slate-700'
-            }`}
-          >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                isStudyVisible ? 'translate-x-6' : 'translate-x-1'
-              }`}
-            />
-          </button>
-        </div>
-
-        <div className="p-5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-900 dark:text-white">
-            <Bell className="w-4 h-4 text-slate-400" />
-            <span>Exam &amp; Update Alerts</span>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={alertsEnabled}
-            onClick={handleToggleAlerts}
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-              alertsEnabled ? 'bg-[#059669]' : 'bg-slate-300 dark:bg-slate-700'
-            }`}
-          >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                alertsEnabled ? 'translate-x-6' : 'translate-x-1'
-              }`}
-            />
-          </button>
-        </div>
-
-        <div className="p-5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-900 dark:text-white">
-            <Shield className="w-4 h-4 text-slate-400" />
+            <Shield className="w-4 h-4 text-amber-500" />
             <span>Browser Permissions</span>
           </div>
           <button

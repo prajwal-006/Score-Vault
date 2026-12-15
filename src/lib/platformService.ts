@@ -1707,9 +1707,31 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
     }))
     .filter((item) => item.question.length >= 2);
 
+  const safeInt = (val: unknown, fallback: number, min: number, max: number): number => {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, Math.floor(n)));
+  };
+
+  const cleanSiteTitle = (settings.siteTitle || '').trim().slice(0, LIMITS.siteTitleMax);
+  const safeSiteTitle =
+    cleanSiteTitle.length >= LIMITS.siteTitleMin ? cleanSiteTitle : DEFAULT_SITE_SETTINGS.siteTitle;
+
+  const cleanHeroHeadline = (settings.heroHeadline || '').trim().slice(0, LIMITS.heroHeadlineMax);
+  const safeHeroHeadline =
+    cleanHeroHeadline.length >= LIMITS.heroHeadlineMin
+      ? cleanHeroHeadline
+      : DEFAULT_SITE_SETTINGS.heroHeadline;
+
+  const cleanHeroSubtitle = (settings.heroSubtitle || '').trim().slice(0, LIMITS.heroSubtitleMax);
+  const safeHeroSubtitle =
+    cleanHeroSubtitle.length >= LIMITS.heroSubtitleMin
+      ? cleanHeroSubtitle
+      : DEFAULT_SITE_SETTINGS.heroSubtitle;
+
   try {
     await setDoc(doc(db, 'site_settings', 'global'), {
-      siteTitle: settings.siteTitle.trim().slice(0, LIMITS.siteTitleMax),
+      siteTitle: safeSiteTitle,
       domain: (settings.domain || 'scorevault.in').trim().slice(0, 100),
       heroKicker: (
         settings.heroKicker ??
@@ -1718,8 +1740,8 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       )
         .trim()
         .slice(0, 100),
-      heroHeadline: settings.heroHeadline.trim().slice(0, LIMITS.heroHeadlineMax),
-      heroSubtitle: settings.heroSubtitle.trim().slice(0, LIMITS.heroSubtitleMax),
+      heroHeadline: safeHeroHeadline,
+      heroSubtitle: safeHeroSubtitle,
       heroCtaLabel: (settings.heroCtaLabel ?? DEFAULT_SITE_SETTINGS.heroCtaLabel ?? 'Explore Exams')
         .trim()
         .slice(0, 48),
@@ -1737,9 +1759,9 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       )
         .trim()
         .slice(0, 300),
-      announcementText: settings.announcementText.trim().slice(0, LIMITS.announcementMax),
+      announcementText: (settings.announcementText || '').trim().slice(0, LIMITS.announcementMax),
       showAnnouncement: Boolean(settings.showAnnouncement),
-      freeTrialLimit: Math.max(0, Math.min(50, Math.floor(settings.freeTrialLimit))),
+      freeTrialLimit: safeInt(settings.freeTrialLimit, DEFAULT_SITE_SETTINGS.freeTrialLimit, 0, 50),
       maintenanceMode: Boolean(settings.maintenanceMode),
       dailyQuizEnabled: false,
       dailyQuizTestId: '',
@@ -1760,27 +1782,17 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
         .slice(0, 120),
       chatbotFaqs: cleanFaqs,
       referralEnabled: settings.referralEnabled !== false,
-      referralReferrerRewardInr: Math.max(
+      referralReferrerRewardInr: safeInt(
+        settings.referralReferrerRewardInr,
+        DEFAULT_SITE_SETTINGS.referralReferrerRewardInr ?? 30,
         0,
-        Math.min(
-          5000,
-          Math.floor(
-            settings.referralReferrerRewardInr ??
-              DEFAULT_SITE_SETTINGS.referralReferrerRewardInr ??
-              30
-          )
-        )
+        5000
       ),
-      referralFriendRewardInr: Math.max(
+      referralFriendRewardInr: safeInt(
+        settings.referralFriendRewardInr,
+        DEFAULT_SITE_SETTINGS.referralFriendRewardInr ?? 20,
         0,
-        Math.min(
-          5000,
-          Math.floor(
-            settings.referralFriendRewardInr ??
-              DEFAULT_SITE_SETTINGS.referralFriendRewardInr ??
-              20
-          )
-        )
+        5000
       ),
       referralShareMessage: (
         settings.referralShareMessage ??
@@ -1798,36 +1810,18 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       trackTitle: (settings.trackTitle ?? DEFAULT_SITE_SETTINGS.trackTitle ?? 'Officer Rank Circuit')
         .trim()
         .slice(0, 80),
-      pointsPerTestCompletion: Math.max(
-        0,
-        Math.min(2000, Math.floor(settings.pointsPerTestCompletion ?? 100))
-      ),
-      pointsPassBonus: Math.max(0, Math.min(2000, Math.floor(settings.pointsPassBonus ?? 60))),
-      pointsPerCorrectAnswer: Math.max(
-        0,
-        Math.min(100, Math.floor(settings.pointsPerCorrectAnswer ?? 5))
-      ),
-      minPassPercentage: Math.max(10, Math.min(95, Math.floor(settings.minPassPercentage ?? 40))),
+      pointsPerTestCompletion: safeInt(settings.pointsPerTestCompletion, 100, 0, 2000),
+      pointsPassBonus: safeInt(settings.pointsPassBonus, 60, 0, 2000),
+      pointsPerCorrectAnswer: safeInt(settings.pointsPerCorrectAnswer, 5, 0, 100),
+      minPassPercentage: safeInt(settings.minPassPercentage, 40, 10, 95),
       advanceWithoutPassing: settings.advanceWithoutPassing !== false,
-      pointsPerLevel: Math.max(50, Math.min(5000, Math.floor(settings.pointsPerLevel ?? 150))),
-      totalTrackLevels: Math.max(5, Math.min(20, Math.floor(settings.totalTrackLevels ?? 10))),
+      pointsPerLevel: safeInt(settings.pointsPerLevel, 150, 50, 5000),
+      totalTrackLevels: safeInt(settings.totalTrackLevels, 10, 5, 20),
       pointsToCashEnabled: false,
-      pointsPerCashUnit: Math.max(
-        10,
-        Math.min(10000, Math.floor(settings.pointsPerCashUnit ?? 100))
-      ),
-      rupeesPerCashUnit: Math.max(
-        1,
-        Math.min(1000, Math.floor(settings.rupeesPerCashUnit ?? 10))
-      ),
-      minPointsToConvert: Math.max(
-        10,
-        Math.min(50000, Math.floor(settings.minPointsToConvert ?? 100))
-      ),
-      maxMonthlyCashoutInr: Math.max(
-        10,
-        Math.min(50000, Math.floor(settings.maxMonthlyCashoutInr ?? 1000))
-      ),
+      pointsPerCashUnit: safeInt(settings.pointsPerCashUnit, 100, 10, 10000),
+      rupeesPerCashUnit: safeInt(settings.rupeesPerCashUnit, 10, 1, 1000),
+      minPointsToConvert: safeInt(settings.minPointsToConvert, 100, 10, 50000),
+      maxMonthlyCashoutInr: safeInt(settings.maxMonthlyCashoutInr, 1000, 10, 50000),
       requireMicPrePrompt: settings.requireMicPrePrompt !== false,
       voiceInputEnabled: settings.voiceInputEnabled !== false,
       allowAdminsViewUserLocations: Boolean(settings.allowAdminsViewUserLocations),
@@ -1907,6 +1901,17 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       policyTermsNote: (settings.policyTermsNote || '').trim().slice(0, 2000),
       policyPrivacyNote: (settings.policyPrivacyNote || '').trim().slice(0, 2000),
       policyRefundNote: (settings.policyRefundNote || '').trim().slice(0, 2000),
+      manualQrModeEnabled: Boolean(settings.manualQrModeEnabled),
+      manualQrImageDataUrl: (settings.manualQrImageDataUrl || '').trim().slice(0, 350000),
+      manualQrPayeeName: (
+        settings.manualQrPayeeName ??
+        DEFAULT_SITE_SETTINGS.manualQrPayeeName ??
+        ''
+      )
+        .trim()
+        .slice(0, 100),
+      manualQrUpiId: (settings.manualQrUpiId || '').trim().slice(0, 100),
+      showSidebarFeedbackButton: settings.showSidebarFeedbackButton !== false,
       updatedAt: serverTimestamp(),
     });
     void logAdminActivity({
@@ -3258,6 +3263,11 @@ function buildDeterministicReferralCode(displayName: string, uid: string): strin
 }
 
 export async function ensureUserReferralCode(profile: UserProfile): Promise<string> {
+  const ownerUsername = (profile.usernameLower || profile.username || '')
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase()
+    .slice(0, 40);
   const existingCode = profile.referralCode?.trim().toUpperCase();
   if (existingCode && existingCode.length >= 4) {
     // Ensure lookup document exists in /referral_codes/{code}
@@ -3269,6 +3279,7 @@ export async function ensureUserReferralCode(profile: UserProfile): Promise<stri
           code: existingCode,
           ownerUid: profile.uid,
           ownerName: (profile.displayName || 'ScoreVault Learner').trim().slice(0, 100),
+          ...(ownerUsername ? { ownerUsername } : {}),
           createdAt: serverTimestamp(),
         });
       }
@@ -3293,6 +3304,7 @@ export async function ensureUserReferralCode(profile: UserProfile): Promise<stri
         code: candidate,
         ownerUid: profile.uid,
         ownerName: (profile.displayName || 'ScoreVault Learner').trim().slice(0, 100),
+        ...(ownerUsername ? { ownerUsername } : {}),
         createdAt: serverTimestamp(),
       });
     }
@@ -3338,7 +3350,12 @@ export async function claimReferralCode(
     throw new Error(`Referral code "${normalized}" was not found. Please check the spelling.`);
   }
 
-  const entry = codeSnap.data() as { code: string; ownerUid: string; ownerName: string };
+  const entry = codeSnap.data() as {
+    code: string;
+    ownerUid: string;
+    ownerName: string;
+    ownerUsername?: string;
+  };
   if (entry.ownerUid === profile.uid) {
     throw new Error('You cannot use your own referral code—share it with a friend instead!');
   }
@@ -3358,13 +3375,26 @@ export async function claimReferralCode(
   // Referring multiple friends rewards the referrer each time.
   const refereeRewardInr = 0;
 
+  const referrerUsername = (entry.ownerUsername || '')
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase()
+    .slice(0, 40);
+  const refereeUsername = (profile.usernameLower || profile.username || '')
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase()
+    .slice(0, 40);
+
   const recordData = {
     id: profile.uid,
     referralCode: normalized,
     referrerUid: entry.ownerUid,
     referrerName: (entry.ownerName || 'ScoreVault Friend').slice(0, 100),
+    ...(referrerUsername ? { referrerUsername } : {}),
     refereeUid: profile.uid,
     refereeName: (profile.displayName || profile.email.split('@')[0] || 'Learner').slice(0, 100),
+    ...(refereeUsername ? { refereeUsername } : {}),
     referrerRewardInr,
     refereeRewardInr,
     createdAt: serverTimestamp(),

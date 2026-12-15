@@ -449,8 +449,10 @@
         "referralCode": { "type": "string", "minLength": 4, "maxLength": 32 },
         "referrerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "referrerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "referrerUsername": { "type": "string", "maxLength": 40 },
         "refereeUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "refereeName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "refereeUsername": { "type": "string", "maxLength": 40 },
         "referrerRewardInr": { "type": "number" },
         "refereeRewardInr": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -1134,6 +1136,63 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "referenceId", "category", "message", "contactInfo", "userId", "status", "adminNote", "createdAt", "updatedAt"]
+    },
+    "ManualQrVerificationRequest": {
+      "title": "ManualQrVerificationRequest",
+      "description": "User payment verification submission (selected pass, UTR/transaction reference, coupon/wallet points) reviewed by Admin to unlock passes during temporary Manual QR Mode.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userEmail": { "type": "string", "maxLength": 200 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "username": { "type": "string", "maxLength": 40 },
+        "planId": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "planTitle": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "originalAmountInr": { "type": "number" },
+        "couponCode": { "type": "string", "maxLength": 32 },
+        "couponDiscountInr": { "type": "number" },
+        "walletPointsUsedInr": { "type": "number" },
+        "finalAmountInr": { "type": "number" },
+        "utrReference": { "type": "string", "minLength": 4, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "grantedByUid": { "type": "string", "maxLength": 128 },
+        "grantedByEmail": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userUid", "userEmail", "userName", "planId", "planTitle", "originalAmountInr", "finalAmountInr", "utrReference", "status", "adminNote", "createdAt", "updatedAt"]
+    },
+    "SiteFeedbackEntry": {
+      "title": "SiteFeedbackEntry",
+      "description": "Publicly submittable website feedback entry (zero PII) readable when public and moderated by authorized admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["general", "mock_tests", "feature_idea", "bug_report"] },
+        "rating": { "type": "number" },
+        "message": { "type": "string", "minLength": 3, "maxLength": 1200 },
+        "isPublic": { "type": "boolean" },
+        "adminReply": { "type": "string", "maxLength": 1000 },
+        "adminRepliedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorUid", "authorName", "category", "rating", "message", "isPublic", "adminReply", "createdAt", "updatedAt"]
+    },
+    "SiteFeedbackContact": {
+      "title": "SiteFeedbackContact",
+      "description": "PII-isolated optional contact email associated with a SiteFeedbackEntry; readable only by authorized admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "createdAt"]
     }
   },
   "firestore": {
@@ -1316,6 +1375,18 @@
     "/support_queries/{queryId}": {
       "schema": { "$ref": "#/entities/SupportQueryTicket" },
       "description": "Queries and issue reports submitted via the corner Query widget; create-only for visitors/learners, read and triaged strictly by authorized admins."
+    },
+    "/manual_qr_verifications/{requestId}": {
+      "schema": { "$ref": "#/entities/ManualQrVerificationRequest" },
+      "description": "Temporary Manual QR payment verification requests submitted by learners and approved/rejected by admins to unlock passes."
+    },
+    "/site_feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/SiteFeedbackEntry" },
+      "description": "Publicly submittable feedback entries (guests and signed-in users, zero PII); public entries readable by everyone, moderated by admins."
+    },
+    "/site_feedback_contacts/{feedbackId}": {
+      "schema": { "$ref": "#/entities/SiteFeedbackContact" },
+      "description": "PII-isolated optional contact emails submitted with public feedback; create-only for visitors, readable and deletable strictly by authorized admins."
     }
   }
 }

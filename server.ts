@@ -804,13 +804,191 @@ async function generateWithRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Prom
       return await fn();
     } catch (err) {
       lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      // Do not burn 30s+ retrying hard 503/overload/auth errors when a fallback model is available
+      if (/503|service_unavailable|high demand|overloaded|403|PERMISSION_DENIED|API_KEY_INVALID/i.test(msg)) {
+        throw err;
+      }
       if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 800 * attempt));
+        await new Promise((r) => setTimeout(r, 600 * attempt));
       }
     }
   }
   throw lastError;
 }
+
+// Short circuit-breaker when gemini-4-hydrogen reports temporary 503 high-demand spikes
+let hydrogenCooldownUntilMs = 0;
+
+function isTransientCapacityOrTimeoutError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  const status =
+    typeof err === 'object' && err !== null
+      ? Number((err as { status?: number; statusCode?: number }).status ?? (err as { statusCode?: number }).statusCode ?? 0)
+      : 0;
+  return (
+    status === 503 ||
+    status === 429 ||
+    status === 504 ||
+    status === 500 ||
+    /503|504|429|service_unavailable|high demand|overloaded|timed out|timeout|aborted|fetch failed/i.test(msg)
+  );
+}
+
+function withHardTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise.finally(() => {
+      if (timer) clearTimeout(timer);
+    }),
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`));
+      }, ms);
+    }),
+  ]);
+}
+
+function getFastGeminiClient(timeoutMs = 22000): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      timeout: timeoutMs,
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function formatGeminiErrorForUser(err: unknown, fallback = 'AI generation failed. Please retry.'): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  let extracted = raw.trim();
+
+  // Attempt to unwrap JSON error payloads like {"error":{"code":503,"message":"..."}}
+  const jsonStart = extracted.indexOf('{');
+  if (jsonStart !== -1) {
+    try {
+      const parsed = JSON.parse(extracted.slice(jsonStart)) as {
+        error?: { code?: number; message?: string; status?: string };
+        message?: string;
+      };
+      const innerMsg = parsed?.error?.message || parsed?.message;
+      if (typeof innerMsg === 'string' && innerMsg.trim()) {
+        extracted = innerMsg.trim();
+      }
+    } catch {
+      // Keep original text if not valid JSON
+    }
+  }
+
+  if (
+    /503|UNAVAILABLE|high demand|overloaded|temporarily unavailable|service unavailable/i.test(raw) ||
+    /high demand|overloaded/i.test(extracted)
+  ) {
+    return 'Gemini AI is temporarily busy due to high demand. Please retry in a few seconds.';
+  }
+  if (/429|RESOURCE_EXHAUSTED|rate limit|quota/i.test(raw)) {
+    return 'AI rate limit reached momentarily. Please wait a few seconds and retry.';
+  }
+  if (/timed out|timeout|ETIMEDOUT|ECONNRESET|AbortError/i.test(raw)) {
+    return 'AI generation timed out under heavy load. Please retry or use a smaller batch (5–10 questions).';
+  }
+  if (/API_KEY_INVALID|PERMISSION_DENIED|403/i.test(raw)) {
+    return 'Server Gemini API key is invalid or lacks permission.';
+  }
+  if (!extracted || extracted.startsWith('{')) {
+    return fallback;
+  }
+  return extracted.slice(0, 220);
+}
+
+/**
+ * Runs a structured JSON Interactions API request with hard per-attempt timeouts
+ * and instant failover from gemini-4-hydrogen to gemini-3.5-flash-lite whenever
+ * upstream capacity spikes occur—preventing reverse-proxy HTTP 502 timeouts.
+ */
+async function createStructuredJsonWithFailover(params: {
+  input: string;
+  systemInstruction: string;
+  schema: Record<string, unknown>;
+  preferFast?: boolean;
+}): Promise<{ text: string; model: string }> {
+  const now = Date.now();
+  const hydrogenHealthy = now >= hydrogenCooldownUntilMs;
+
+  const plan: Array<{
+    model: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite';
+    thinkingLevel: 'low' | 'minimal';
+    timeoutMs: number;
+  }> =
+    params.preferFast || !hydrogenHealthy
+      ? [
+          { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 24000 },
+          { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 22000 },
+        ]
+      : [
+          { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 15000 },
+          { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 22000 },
+          { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 20000 },
+        ];
+
+  let lastErr: unknown = null;
+
+  for (let i = 0; i < plan.length; i += 1) {
+    const step = plan[i];
+    const client = getFastGeminiClient(step.timeoutMs);
+    if (!client) {
+      throw new Error('GEMINI_API_KEY is not configured on the server.');
+    }
+    try {
+      const interaction = await withHardTimeout(
+        client.interactions.create({
+          model: step.model,
+          input: params.input,
+          system_instruction: params.systemInstruction,
+          store: false,
+          generation_config: {
+            thinking_level: step.thinkingLevel,
+          },
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: params.schema,
+          },
+        }),
+        step.timeoutMs + 1500,
+        step.model
+      );
+      const text = (interaction.output_text ?? '').trim();
+      if (text) {
+        return { text, model: step.model };
+      }
+      throw new Error(`${step.model} returned an empty response.`);
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const isHardAuth =
+        msg.includes('API_KEY_INVALID') ||
+        msg.includes('PERMISSION_DENIED') ||
+        msg.includes('403');
+      if (isHardAuth) throw err;
+
+      if (step.model === 'gemini-4-hydrogen' && isTransientCapacityOrTimeoutError(err)) {
+        hydrogenCooldownUntilMs = Date.now() + 90_000;
+      }
+      if (i < plan.length - 1) {
+        const delayMs = step.model === 'gemini-3.5-flash-lite' ? 850 : 250;
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
+    }
+  }
+
+  throw lastErr instanceof Error ? lastErr : new Error('AI generation failed. Please retry.');
+}
+
 
 async function startServer() {
   const app = express();
@@ -3249,7 +3427,7 @@ Match the LATEST UPSC Prelims (2023-2026) and top competitive exam trend by mixi
 Rules:
 - Every single question must have exactly 4 distinct options (indices 0, 1, 2, 3) and one unambiguous correctIndex (0..3).
 - Double-check factual accuracy carefully before setting correctIndex so the explanation and correctIndex match 100%.
-- Keep each prompt under 1500 characters, each option under 350 characters, and each explanation concise yet thorough (under 1200 characters).
+- Keep each prompt concise (under 900 chars), each option under 220 chars, and each explanation crisp (2-4 lines, under 450 chars).
 - Never copy past papers verbatim; write fresh, original analytical items.`;
 
     const promptText = `Generate exactly ${safeCount} original multiple-choice questions for:
@@ -3261,55 +3439,52 @@ Rules:
 Return a JSON array of ${safeCount} questions adhering strictly to the response schema.`;
 
     try {
-      const response = await generateWithRetry(() =>
-        ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: promptText,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  topic: {
-                    type: Type.STRING,
-                    description: 'Short topic tag (e.g., Polity, Economy, Quant)',
-                  },
-                  questionStyle: {
-                    type: Type.STRING,
-                    description:
-                      'Pattern label such as Pair-Elimination, Statement-I/II, Match-the-Pairs, or Analytical MCQ',
-                  },
-                  prompt: {
-                    type: Type.STRING,
-                    description: 'Full question text including numbered statements where applicable.',
-                  },
-                  options: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                    description: 'Exactly 4 answer choices.',
-                  },
-                  correctIndex: {
-                    type: Type.INTEGER,
-                    description: 'Zero-based index (0, 1, 2, or 3) of the single correct option.',
-                  },
-                  explanation: {
-                    type: Type.STRING,
-                    description:
-                      'Clear statement-by-statement explanation justifying the correct option.',
-                  },
-                },
-                required: ['topic', 'prompt', 'options', 'correctIndex', 'explanation'],
+      const { text: rawText, model: usedModel } = await createStructuredJsonWithFailover({
+        input: promptText,
+        systemInstruction,
+        schema: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              topic: {
+                type: 'string',
+                description: 'Short topic tag (e.g., Polity, Economy, Quant)',
+              },
+              questionStyle: {
+                type: 'string',
+                description:
+                  'Pattern label: Pair-Elimination, Statement-I/II, Match-the-Pairs, or Analytical MCQ',
+              },
+              prompt: {
+                type: 'string',
+                description: 'Complete question text including numbered statements if applicable.',
+              },
+              options: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Exactly 4 answer choices.',
+              },
+              correctIndex: {
+                type: 'integer',
+                description: '0-based index (0, 1, 2, or 3) of the single correct option.',
+              },
+              explanation: {
+                type: 'string',
+                description: 'Concise 2-4 line explanation proving the correct option.',
               },
             },
+            required: ['topic', 'prompt', 'options', 'correctIndex', 'explanation'],
           },
-        })
-      );
+        },
+      });
 
-      const rawText = (response.text ?? '[]').trim();
-      const parsed = JSON.parse(rawText) as Array<{
+      const cleanedRaw = rawText
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/```$/i, '')
+        .trim();
+      const parsed = JSON.parse(cleanedRaw || '[]') as Array<{
         topic?: string;
         questionStyle?: string;
         prompt?: string;
@@ -3349,10 +3524,10 @@ Return a JSON array of ${safeCount} questions adhering strictly to the response 
             .slice(0, 1950),
         }));
 
-      res.json({ questions: cleaned, model: 'gemini-4-hydrogen' });
+      res.json({ questions: cleaned, model: usedModel });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Question generation failed.';
-      res.status(502).json({ error: `Gemini generation error: ${msg}` });
+      const msg = formatGeminiErrorForUser(err, 'Question generation failed. Please retry.');
+      res.status(503).json({ error: msg });
     }
   });
 
@@ -3475,21 +3650,74 @@ Return a JSON array of ${safeCount} questions adhering strictly to the response 
       groundingSources: Array<{ title: string; uri: string }>;
     }> => {
       const isDeepMode = requestedModel === 'gemini-2.5-pro';
-      const candidateModels = ['gemini-4-hydrogen'];
+
+      // Fast path when live search grounding is not needed: use Interactions API structured JSON failover
+      if (!useLiveSearch) {
+        try {
+          const toLowerJsonSchema = (node: unknown): unknown => {
+            if (Array.isArray(node)) return node.map(toLowerJsonSchema);
+            if (!node || typeof node !== 'object') return node;
+            const out: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+              if (k === 'type' && typeof v === 'string') {
+                out[k] = v.toLowerCase();
+              } else {
+                out[k] = toLowerJsonSchema(v);
+              }
+            }
+            return out;
+          };
+          const normalizedSchema = toLowerJsonSchema(responseSchema) as Record<string, unknown>;
+          const wrappedSchema: Record<string, unknown> =
+            normalizedSchema.type === 'object'
+              ? normalizedSchema
+              : {
+                  type: 'object',
+                  properties: { items: normalizedSchema },
+                  required: ['items'],
+                };
+          const res = await createStructuredJsonWithFailover({
+            input: promptText,
+            systemInstruction,
+            schema: wrappedSchema,
+            preferFast: !isDeepMode,
+          });
+          return { text: res.text, usedModel: res.model, groundingSources: [] };
+        } catch (interErr) {
+          // Fall through to generateContent fallback below unless it's a hard auth failure
+          const interMsg = interErr instanceof Error ? interErr.message : String(interErr);
+          if (/API_KEY_INVALID|PERMISSION_DENIED|403/i.test(interMsg)) {
+            throw interErr;
+          }
+        }
+      }
+
+      const candidateModels =
+        Date.now() < hydrogenCooldownUntilMs
+          ? ['gemini-3.5-flash-lite', 'gemini-3.5-flash-lite']
+          : ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.5-flash-lite'];
 
       let lastErr: unknown = null;
 
-      for (const modelName of candidateModels) {
+      for (let mIdx = 0; mIdx < candidateModels.length; mIdx += 1) {
+        const modelName = candidateModels[mIdx];
         const attempts: Array<{ withSchema: boolean }> = useLiveSearch
           ? [{ withSchema: true }, { withSchema: false }]
           : [{ withSchema: true }];
 
         for (const attempt of attempts) {
           try {
+            const isLite = modelName === 'gemini-3.5-flash-lite';
+            const stepTimeoutMs = isLite ? 22000 : 15000;
+            const fastClient = getFastGeminiClient(stepTimeoutMs) || ai;
             const config: Record<string, unknown> = {
               systemInstruction,
               thinkingConfig: {
-                thinkingLevel: isDeepMode ? ThinkingLevel.HIGH : ThinkingLevel.MEDIUM,
+                thinkingLevel: isLite
+                  ? ThinkingLevel.MINIMAL
+                  : isDeepMode
+                  ? ThinkingLevel.MEDIUM
+                  : ThinkingLevel.LOW,
               },
             };
             if (useLiveSearch) {
@@ -3504,12 +3732,14 @@ Return a JSON array of ${safeCount} questions adhering strictly to the response 
               ? promptText
               : `${promptText}\n\nCRITICAL OUTPUT RULE: Respond ONLY with a valid raw JSON array (no markdown fences, no commentary before or after).`;
 
-            const response = await generateWithRetry(() =>
-              ai.models.generateContent({
+            const response = await withHardTimeout(
+              fastClient.models.generateContent({
                 model: modelName,
                 contents: finalPrompt,
                 config,
-              })
+              }),
+              stepTimeoutMs + 1500,
+              modelName
             );
 
             const chunks =
@@ -3529,11 +3759,20 @@ Return a JSON array of ${safeCount} questions adhering strictly to the response 
           } catch (err) {
             lastErr = err;
             const msg = err instanceof Error ? err.message : String(err);
-            // If model not found, break inner attempts and try next model
+            if (/API_KEY_INVALID|PERMISSION_DENIED|403/i.test(msg)) {
+              throw err;
+            }
+            if (modelName === 'gemini-4-hydrogen' && isTransientCapacityOrTimeoutError(err)) {
+              hydrogenCooldownUntilMs = Date.now() + 90_000;
+              break;
+            }
             if (/404|not found|not_found|unsupported model/i.test(msg)) {
               break;
             }
-            // Otherwise if search+schema rejected, continue to next attempt without schema
+            if (isTransientCapacityOrTimeoutError(err)) {
+              await new Promise((r) => setTimeout(r, 850));
+              break;
+            }
           }
         }
       }
@@ -3803,8 +4042,8 @@ Return a JSON array adhering strictly to the response schema.`;
         groundingSources,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'UPSC question generation failed.';
-      res.status(502).json({ error: `Gemini generation error: ${msg}` });
+      const msg = formatGeminiErrorForUser(err, 'UPSC question generation failed. Please retry.');
+      res.status(503).json({ error: msg });
     }
   });
 
@@ -4008,8 +4247,8 @@ ${
 }
 - Every question MUST have exactly 4 distinct options (optionA, optionB, optionC, optionD) and one verified correctIndex (0 for optionA, 1 for optionB, 2 for optionC, 3 for optionD).
 - Double-check all arithmetic, logic, and factual calculations BEFORE setting correctIndex so the explanation and correctIndex agree 100%.
-- In "explanation", ALWAYS include a clear, step-by-step shortcut method or trick so aspirants learn to solve it in under 35 seconds.
-- Keep prompt under 1500 chars, each option under 350 chars, and explanation under 1400 chars.
+- In "explanation", give a crisp 2-4 line step-by-step shortcut method (under 450 chars) so aspirants learn to solve it in under 35 seconds.
+- Keep prompt concise (under 900 chars), each option under 220 chars, and explanation under 450 chars.
 - Set "testId" on every item to "${testId}".
 - NEVER repeat or slightly rephrase any previously generated question.`;
 
@@ -4031,7 +4270,7 @@ ${
           },
           explanation: {
             type: Type.STRING,
-            description: 'Step-by-step shortcut solution verifying the correct answer.',
+            description: 'Crisp 2-4 line shortcut solution verifying the correct answer.',
           },
         },
         required: [
@@ -4061,27 +4300,48 @@ ${
       explanation: string;
     };
 
+    type RawBulkItem = {
+      testId?: string;
+      topic?: string;
+      prompt?: string;
+      optionA?: string;
+      optionB?: string;
+      optionC?: string;
+      optionD?: string;
+      correctIndex?: number;
+      explanation?: string;
+    };
+
     let totalSaved = 0;
     let totalSkippedDuplicates = 0;
     const allSavedPreview: SavedPreviewItem[] = [];
+    const WAVE_CONCURRENCY = 3;
 
     try {
-      for (let batchIdx = 0; batchIdx < totalBatches; batchIdx += 1) {
+      for (let waveStart = 0; waveStart < totalBatches; waveStart += WAVE_CONCURRENCY) {
         if (aborted) break;
+        const remainingBeforeWave = totalQuestions - totalSaved;
+        if (remainingBeforeWave <= 0) break;
 
-        const remaining = totalQuestions - totalSaved;
-        if (remaining <= 0) break;
-        const batchCount = Math.min(BATCH_SIZE, remaining);
+        const waveIndices: Array<{ batchIdx: number; batchCount: number }> = [];
+        let plannedInWave = 0;
+        for (
+          let idx = waveStart;
+          idx < Math.min(totalBatches, waveStart + WAVE_CONCURRENCY);
+          idx += 1
+        ) {
+          const left = remainingBeforeWave - plannedInWave;
+          if (left <= 0) break;
+          const cnt = Math.min(BATCH_SIZE, left);
+          waveIndices.push({ batchIdx: idx, batchCount: cnt });
+          plannedInWave += cnt;
+        }
+        if (waveIndices.length === 0) break;
 
-        // Rotate topic distribution across batches so every selected topic is well represented
-        const rotatedTopics = safeTopics.map(
-          (_, i) => safeTopics[(i + batchIdx) % safeTopics.length]
-        );
-
+        const avoidSnapshot = recentPromptSnippets.slice(-24);
         const avoidBlock =
-          recentPromptSnippets.length > 0
-            ? `\nDO NOT repeat or closely paraphrase any of these already-used questions:\n${recentPromptSnippets
-                .slice(-30)
+          avoidSnapshot.length > 0
+            ? `\nDO NOT repeat or closely paraphrase any of these already-used questions:\n${avoidSnapshot
                 .map((s, i) => `${i + 1}. ${s}`)
                 .join('\n')}`
             : '';
@@ -4090,170 +4350,174 @@ ${
           ? `\nVERIFIED 2026 LIVE TRENDS & UPDATES TO INCORPORATE WHERE RELEVANT:\n${groundedTrendsBrief}\n`
           : '';
 
-        const batchPrompt = `Batch ${batchIdx + 1} of ${totalBatches}.
+        // Execute up to 3 Gemini batches concurrently per wave (~3x faster throughput)
+        const waveResults = await Promise.all(
+          waveIndices.map(async ({ batchIdx, batchCount }, workerOffset) => {
+            const rotatedTopics = safeTopics.map(
+              (_, i) => safeTopics[(i + batchIdx) % safeTopics.length]
+            );
+            const focusTopic = safeTopics[batchIdx % safeTopics.length];
+            const batchPrompt = `Batch ${batchIdx + 1} of ${totalBatches} (Distinct Variation Seed #${batchIdx + 1}-${workerOffset + 1}).
 Generate exactly ${batchCount} fresh, unique, exam-ready MCQs for:
 - Exam Path: ${safeExamPath}
 - Subject: ${safeSubject}
 - Target Test ID: ${testId}
-- Distribute questions cleanly across these topics: ${rotatedTopics.join(', ')}
+- Primary Focus Topic: ${focusTopic} (also cover: ${rotatedTopics.join(', ')})
 ${trendsBlock}${avoidBlock}
 
 Return strictly a JSON array of ${batchCount} question objects matching the exact schema.`;
 
-        const response = await generateWithRetry(
-          () =>
-            ai.models.generateContent({
-              model: 'gemini-4-hydrogen',
-              contents: batchPrompt,
-              config: {
-                systemInstruction,
-                responseMimeType: 'application/json',
-                responseSchema: batchSchema,
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-              },
-            }),
-          3
+            const response = await generateWithRetry(
+              () =>
+                ai.models.generateContent({
+                  model: 'gemini-4-hydrogen',
+                  contents: batchPrompt,
+                  config: {
+                    systemInstruction,
+                    responseMimeType: 'application/json',
+                    responseSchema: batchSchema,
+                    thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  },
+                }),
+              3
+            );
+
+            let parsed: RawBulkItem[] = [];
+            try {
+              const rawJson = (response.text ?? '[]').trim();
+              const decoded = JSON.parse(rawJson);
+              if (Array.isArray(decoded)) {
+                parsed = decoded as RawBulkItem[];
+              }
+            } catch {
+              parsed = [];
+            }
+            return { batchIdx, batchCount, parsed };
+          })
         );
 
         if (aborted) break;
 
-        let parsed: Array<{
-          testId?: string;
-          topic?: string;
-          prompt?: string;
-          optionA?: string;
-          optionB?: string;
-          optionC?: string;
-          optionD?: string;
-          correctIndex?: number;
-          explanation?: string;
-        }> = [];
+        for (const { batchIdx, batchCount, parsed } of waveResults) {
+          if (aborted) break;
 
-        try {
-          const rawJson = (response.text ?? '[]').trim();
-          const decoded = JSON.parse(rawJson);
-          if (Array.isArray(decoded)) {
-            parsed = decoded;
-          }
-        } catch {
-          parsed = [];
-        }
+          const batchWrites: Array<Record<string, unknown>> = [];
+          const batchPreview: SavedPreviewItem[] = [];
+          let batchDuplicates = 0;
 
-        const batchWrites: Array<Record<string, unknown>> = [];
-        const batchPreview: SavedPreviewItem[] = [];
-        let batchDuplicates = 0;
+          for (const item of parsed) {
+            if (batchPreview.length >= batchCount) break;
+            if (totalSaved + batchPreview.length >= totalQuestions) break;
+            if (currentTestCount + batchPreview.length >= 2000) break;
 
-        for (const item of parsed) {
-          if (batchPreview.length >= batchCount) break;
-          if (currentTestCount + batchPreview.length >= 2000) break;
+            const prompt = typeof item?.prompt === 'string' ? item.prompt.trim().slice(0, 1950) : '';
+            const optA = typeof item?.optionA === 'string' ? item.optionA.trim().slice(0, 480) : '';
+            const optB = typeof item?.optionB === 'string' ? item.optionB.trim().slice(0, 480) : '';
+            const optC = typeof item?.optionC === 'string' ? item.optionC.trim().slice(0, 480) : '';
+            const optD = typeof item?.optionD === 'string' ? item.optionD.trim().slice(0, 480) : '';
+            if (prompt.length < 5 || !optA || !optB || !optC || !optD) continue;
 
-          const prompt = typeof item?.prompt === 'string' ? item.prompt.trim().slice(0, 1950) : '';
-          const optA = typeof item?.optionA === 'string' ? item.optionA.trim().slice(0, 480) : '';
-          const optB = typeof item?.optionB === 'string' ? item.optionB.trim().slice(0, 480) : '';
-          const optC = typeof item?.optionC === 'string' ? item.optionC.trim().slice(0, 480) : '';
-          const optD = typeof item?.optionD === 'string' ? item.optionD.trim().slice(0, 480) : '';
-          if (prompt.length < 5 || !optA || !optB || !optC || !optD) continue;
+            const key = normalizePromptKey(prompt);
+            if (seenPromptKeys.has(key)) {
+              batchDuplicates += 1;
+              continue;
+            }
+            seenPromptKeys.add(key);
+            recentPromptSnippets.push(prompt.slice(0, 95));
 
-          const key = normalizePromptKey(prompt);
-          if (seenPromptKeys.has(key)) {
-            batchDuplicates += 1;
-            continue;
-          }
-          seenPromptKeys.add(key);
-          recentPromptSnippets.push(prompt.slice(0, 95));
+            const rawTopic =
+              typeof item?.topic === 'string' && item.topic.trim().length >= 2
+                ? item.topic.trim().slice(0, 80)
+                : safeTopics[batchIdx % safeTopics.length].slice(0, 80);
+            const safeTopicTag = rawTopic.length >= 2 ? rawTopic : 'General';
+            const correctIndex = Math.max(0, Math.min(3, Math.floor(Number(item.correctIndex) || 0)));
+            const rawExpl =
+              typeof item?.explanation === 'string' && item.explanation.trim().length >= 5
+                ? item.explanation.trim().slice(0, 1950)
+                : 'Apply the standard exam shortcut to verify the correct choice.';
 
-          const rawTopic =
-            typeof item?.topic === 'string' && item.topic.trim().length >= 2
-              ? item.topic.trim().slice(0, 80)
-              : safeTopics[batchIdx % safeTopics.length].slice(0, 80);
-          const safeTopicTag = rawTopic.length >= 2 ? rawTopic : 'General';
-          const correctIndex = Math.max(0, Math.min(3, Math.floor(Number(item.correctIndex) || 0)));
-          const rawExpl =
-            typeof item?.explanation === 'string' && item.explanation.trim().length >= 5
-              ? item.explanation.trim().slice(0, 1950)
-              : 'Apply the standard exam shortcut to verify the correct choice.';
+            const qId = `q_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+            const orderIndex = Math.min(2000, nextOrderIndex);
+            nextOrderIndex += 1;
 
-          const qId = `q_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-          const orderIndex = Math.min(2000, nextOrderIndex);
-          nextOrderIndex += 1;
+            const fields: Record<string, FirestoreRestValue> = {
+              id: encodeFirestoreValue(qId),
+              testId: encodeFirestoreValue(testId),
+              examId: encodeFirestoreValue(examId),
+              subjectId: encodeFirestoreValue(subjectId),
+              topic: encodeFirestoreValue(safeTopicTag),
+              prompt: encodeFirestoreValue(prompt),
+              options: encodeFirestoreValue([optA, optB, optC, optD]),
+              correctIndex: encodeFirestoreValue(correctIndex),
+              explanation: encodeFirestoreValue(rawExpl),
+              orderIndex: encodeFirestoreValue(orderIndex),
+              isFreeSample: encodeFirestoreValue(isFreeSample),
+              isPublished: encodeFirestoreValue(isPublished),
+            };
 
-          const fields: Record<string, FirestoreRestValue> = {
-            id: encodeFirestoreValue(qId),
-            testId: encodeFirestoreValue(testId),
-            examId: encodeFirestoreValue(examId),
-            subjectId: encodeFirestoreValue(subjectId),
-            topic: encodeFirestoreValue(safeTopicTag),
-            prompt: encodeFirestoreValue(prompt),
-            options: encodeFirestoreValue([optA, optB, optC, optD]),
-            correctIndex: encodeFirestoreValue(correctIndex),
-            explanation: encodeFirestoreValue(rawExpl),
-            orderIndex: encodeFirestoreValue(orderIndex),
-            isFreeSample: encodeFirestoreValue(isFreeSample),
-            isPublished: encodeFirestoreValue(isPublished),
-          };
-
-          batchWrites.push({
-            update: {
-              name: getFirestoreDocResourceName(`tests/${testId}/questions/${qId}`),
-              fields,
-            },
-            updateTransforms: [
-              { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
-              { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-            ],
-          });
-
-          batchPreview.push({
-            id: qId,
-            testId,
-            topic: safeTopicTag,
-            prompt,
-            optionA: optA,
-            optionB: optB,
-            optionC: optC,
-            optionD: optD,
-            correctIndex,
-            explanation: rawExpl,
-          });
-        }
-
-        if (batchWrites.length > 0) {
-          const updatedCount = Math.min(2000, currentTestCount + batchWrites.length);
-          batchWrites.push({
-            update: {
-              name: getFirestoreDocResourceName(`tests/${testId}`),
-              fields: {
-                questionCount: encodeFirestoreValue(updatedCount),
+            batchWrites.push({
+              update: {
+                name: getFirestoreDocResourceName(`tests/${testId}/questions/${qId}`),
+                fields,
               },
-            },
-            updateMask: { fieldPaths: ['questionCount'] },
-            updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
-          });
+              updateTransforms: [
+                { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+                { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+              ],
+            });
 
-          const commitRes = await commitFirestoreWritesAsCaller(batchWrites, admin.rawToken);
-          if (!commitRes.ok) {
-            throw new Error(commitRes.error || 'Could not save batch to Firestore.');
+            batchPreview.push({
+              id: qId,
+              testId,
+              topic: safeTopicTag,
+              prompt,
+              optionA: optA,
+              optionB: optB,
+              optionC: optC,
+              optionD: optD,
+              correctIndex,
+              explanation: rawExpl,
+            });
           }
-          currentTestCount = updatedCount;
-          totalSaved += batchPreview.length;
-        }
 
-        totalSkippedDuplicates += batchDuplicates;
-        if (!wantsSSE) {
-          allSavedPreview.push(...batchPreview);
-        }
+          if (batchWrites.length > 0) {
+            const updatedCount = Math.min(2000, currentTestCount + batchWrites.length);
+            batchWrites.push({
+              update: {
+                name: getFirestoreDocResourceName(`tests/${testId}`),
+                fields: {
+                  questionCount: encodeFirestoreValue(updatedCount),
+                },
+              },
+              updateMask: { fieldPaths: ['questionCount'] },
+              updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+            });
 
-        emitSSE({
-          type: 'batch',
-          batchIndex: batchIdx + 1,
-          totalBatches,
-          batchSaved: batchPreview.length,
-          savedCount: totalSaved,
-          totalRequested: totalQuestions,
-          skippedDuplicates: totalSkippedDuplicates,
-          newTestQuestionCount: currentTestCount,
-          questions: batchPreview,
-        });
+            const commitRes = await commitFirestoreWritesAsCaller(batchWrites, admin.rawToken);
+            if (!commitRes.ok) {
+              throw new Error(commitRes.error || 'Could not save batch to Firestore.');
+            }
+            currentTestCount = updatedCount;
+            totalSaved += batchPreview.length;
+          }
+
+          totalSkippedDuplicates += batchDuplicates;
+          if (!wantsSSE) {
+            allSavedPreview.push(...batchPreview);
+          }
+
+          emitSSE({
+            type: 'batch',
+            batchIndex: batchIdx + 1,
+            totalBatches,
+            batchSaved: batchPreview.length,
+            savedCount: totalSaved,
+            totalRequested: totalQuestions,
+            skippedDuplicates: totalSkippedDuplicates,
+            newTestQuestionCount: currentTestCount,
+            questions: batchPreview,
+          });
+        }
       }
 
       if (wantsSSE) {
@@ -8325,7 +8589,7 @@ Official Pattern Guardrails (2025-2026):
     const safeFormats = formats.length > 0 ? formats : ['single_mcq'];
     const useSearchGrounding = Boolean(bp.useSearchGrounding);
     const thinkingLevel =
-      body.reasoningDepth === 'deep' ? ThinkingLevel.HIGH : ThinkingLevel.MEDIUM;
+      body.reasoningDepth === 'deep' ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW;
     const excludeConcepts = Array.isArray(body.excludeConcepts)
       ? body.excludeConcepts.map((c) => String(c).trim()).filter(Boolean).slice(0, 60)
       : [];
@@ -8545,24 +8809,69 @@ STRICT FORMAT & STRUCTURE STANDARDS (2025-2026 Latest Exam Trend):
       };
       if (useSearchGrounding) config.tools = [{ googleSearch: {} }];
 
-      let response;
-      try {
-        response = await generateWithRetry(() =>
-          ai.models.generateContent({ model: 'gemini-4-hydrogen', contents: mcqPrompt, config })
-        );
-      } catch (err) {
-        if (!useSearchGrounding) throw err;
-        response = await generateWithRetry(() =>
-          ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: `${mcqPrompt}\n\nCRITICAL: Return ONLY a valid raw JSON array of ${count} question objects.`,
-            config: {
-              systemInstruction: config.systemInstruction as string,
-              tools: [{ googleSearch: {} }],
-              thinkingConfig: { thinkingLevel },
-            },
-          })
-        );
+      const studioModels: Array<'gemini-4-hydrogen' | 'gemini-3.5-flash-lite'> =
+        Date.now() < hydrogenCooldownUntilMs
+          ? ['gemini-3.5-flash-lite']
+          : ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+
+      let response: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
+      let studioLastErr: unknown = null;
+
+      for (const studioModel of studioModels) {
+        const isLite = studioModel === 'gemini-3.5-flash-lite';
+        const stepTimeoutMs = isLite ? 24000 : 16000;
+        const fastClient = getFastGeminiClient(stepTimeoutMs) || ai;
+        const modelConfig: Record<string, unknown> = {
+          ...config,
+          thinkingConfig: { thinkingLevel: isLite ? ThinkingLevel.MINIMAL : thinkingLevel },
+        };
+        try {
+          response = await withHardTimeout(
+            fastClient.models.generateContent({
+              model: studioModel,
+              contents: mcqPrompt,
+              config: modelConfig,
+            }),
+            stepTimeoutMs + 1500,
+            studioModel
+          );
+          break;
+        } catch (err) {
+          studioLastErr = err;
+          if (studioModel === 'gemini-4-hydrogen' && isTransientCapacityOrTimeoutError(err)) {
+            hydrogenCooldownUntilMs = Date.now() + 90_000;
+            continue;
+          }
+          if (useSearchGrounding) {
+            try {
+              response = await withHardTimeout(
+                fastClient.models.generateContent({
+                  model: studioModel,
+                  contents: `${mcqPrompt}\n\nCRITICAL: Return ONLY a valid raw JSON array of ${count} question objects.`,
+                  config: {
+                    systemInstruction: config.systemInstruction as string,
+                    tools: [{ googleSearch: {} }],
+                    thinkingConfig: { thinkingLevel: isLite ? ThinkingLevel.MINIMAL : thinkingLevel },
+                  },
+                }),
+                stepTimeoutMs + 1500,
+                studioModel
+              );
+              break;
+            } catch (innerErr) {
+              studioLastErr = innerErr;
+              if (studioModel === 'gemini-4-hydrogen' && isTransientCapacityOrTimeoutError(innerErr)) {
+                hydrogenCooldownUntilMs = Date.now() + 90_000;
+              }
+            }
+          }
+        }
+      }
+
+      if (!response) {
+        throw studioLastErr instanceof Error
+          ? studioLastErr
+          : new Error('AI Studio batch generation failed. Please retry.');
       }
 
       const parsed = extractJsonBlock(response.text || '[]', true);
@@ -8683,7 +8992,7 @@ Return ONE upgraded, factually verified, properly formatted question matching 20
               'You are a Senior Competitive Exam Editor. Refine or regenerate the requested question with 100% factual accuracy and crisp exam-hall formatting.',
             responseMimeType: 'application/json',
             responseSchema: singleSchema,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
         })
       );
@@ -10622,9 +10931,415 @@ ${JSON.stringify(compactForAudit)}`,
     }
   });
 
+  // ---------------------------------------------------------------------------
+  // Zero-Touch Automated Batch Test & Question/Solution Generator (Draft-Only)
+  // Uses Gemini Interactions API with strict JSON Schema output matching ScoreVault's test runner
+  // ---------------------------------------------------------------------------
+  app.post('/api/admin/auto-batch-generate-test', async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_questions', 'manage_curriculum']);
+    if (!admin) {
+      res.status(403).json({
+        error: 'Verified administrator sign-in with Exam or Question permission is required.',
+      });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'GEMINI_API_KEY is not configured in the server environment. Please add it in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      examName?: string;
+      mode?: 'full' | 'sectional' | 'pyq';
+      section?: string;
+      allSections?: string[];
+      difficulty?: 'easy' | 'moderate' | 'hard' | 'exam_exact';
+      questionCount?: number;
+      marksPerCorrect?: number;
+      negativeMarks?: number;
+      testIndex?: number;
+      totalTests?: number;
+      chunkIndex?: number;
+      includeMeta?: boolean;
+      pyqSourceText?: string;
+      pyqYearHint?: string;
+    };
+
+    const safeExam =
+      typeof body.examName === 'string' && body.examName.trim()
+        ? body.examName.trim().slice(0, 100)
+        : 'SBI Clerk Prelims';
+    const safeMode: 'full' | 'sectional' | 'pyq' =
+      body.mode === 'sectional' || body.mode === 'pyq' ? body.mode : 'full';
+    const safeSection =
+      typeof body.section === 'string' && body.section.trim()
+        ? body.section.trim().slice(0, 90)
+        : 'Quantitative Aptitude';
+    const safeDifficulty: 'easy' | 'moderate' | 'hard' | 'exam_exact' =
+      body.difficulty === 'easy' ||
+      body.difficulty === 'moderate' ||
+      body.difficulty === 'hard'
+        ? body.difficulty
+        : 'exam_exact';
+    const safeCount = Math.max(1, Math.min(30, Math.floor(Number(body.questionCount) || 10)));
+    const safeMarks = Math.max(0.25, Math.min(20, Number(body.marksPerCorrect) || 1));
+    const safeNegative = Math.max(0, Math.min(10, Number(body.negativeMarks) || 0.25));
+    const safeTestIndex = Math.max(1, Math.min(50, Math.floor(Number(body.testIndex) || 1)));
+    const safeTotalTests = Math.max(1, Math.min(50, Math.floor(Number(body.totalTests) || 1)));
+    const safeChunkIndex = Math.max(1, Math.min(20, Math.floor(Number(body.chunkIndex) || 1)));
+    const includeMeta = body.includeMeta !== false;
+    const safePyqSource =
+      typeof body.pyqSourceText === 'string' && body.pyqSourceText.trim()
+        ? body.pyqSourceText.trim().slice(0, 14000)
+        : '';
+    const safePyqYear =
+      typeof body.pyqYearHint === 'string' && body.pyqYearHint.trim()
+        ? body.pyqYearHint.trim().slice(0, 40)
+        : '';
+
+    const modeLabel =
+      safeMode === 'full'
+        ? 'Full-Length Mock Test'
+        : safeMode === 'sectional'
+        ? 'Sectional Practice Test'
+        : 'Previous Year Question (PYQ) Test';
+
+    const systemInstruction = `Expert Indian competitive exam paper-setter for SCORE VAULT (${safeExam}).
+Produce original, factually verified, unambiguous MCQs matching SCORE VAULT's CBT schema.
+Rules:
+1. Exactly 4 distinct options (array of 4 strings) and a verified 0-based correctIndex (0..3).
+2. Verify all calculations and facts BEFORE setting correctIndex so explanation matches 100%.
+3. Keep explanation concise & crisp (2-4 short steps, max 420 chars) and shortcutTip ultra-brief (max 110 chars).
+4. Set accurate section, topic, marks (${safeMarks}), and difficulty ("easy" | "moderate" | "hard").
+5. Ensure fresh, non-repetitive questions for Test #${safeTestIndex}/${safeTotalTests}, Part #${safeChunkIndex}.
+6. If PYQ reference text is provided, adapt questions faithfully to those exam patterns and topics.`;
+
+    const userPrompt = `Generate exactly ${safeCount} ${safeExam} questions:
+- Mode: ${modeLabel} | Section: ${safeSection} | Difficulty: ${safeDifficulty}
+- Marks: +${safeMarks} / -${safeNegative} | Set: Test ${safeTestIndex}/${safeTotalTests}, Part ${safeChunkIndex}
+${safePyqYear ? `- PYQ Focus: ${safePyqYear}` : ''}${
+      safePyqSource ? `\nPYQ Reference:\n"""\n${safePyqSource}\n"""` : ''
+    }
+Return ONLY valid JSON matching the schema.`;
+
+    const questionItemSchema = {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'Concise question stem.' },
+        statements: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional numbered statements for statement-based questions.',
+        },
+        options: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Exactly 4 distinct choices.',
+        },
+        correctIndex: {
+          type: 'integer',
+          description: '0-based verified correct option index (0..3).',
+        },
+        explanation: {
+          type: 'string',
+          description: 'Concise 2-4 line step-by-step solution (<= 420 chars).',
+        },
+        shortcutTip: {
+          type: 'string',
+          description: 'Brief shortcut or trap note (<= 110 chars).',
+        },
+        section: { type: 'string' },
+        topic: { type: 'string' },
+        marks: { type: 'number' },
+        difficulty: {
+          type: 'string',
+          enum: ['easy', 'moderate', 'hard'],
+        },
+        pyqTag: { type: 'string' },
+      },
+      required: [
+        'prompt',
+        'options',
+        'correctIndex',
+        'explanation',
+        'section',
+        'topic',
+        'marks',
+        'difficulty',
+      ],
+    };
+
+    const responseSchema = includeMeta
+      ? {
+          type: 'object',
+          properties: {
+            suggestedTitle: { type: 'string' },
+            suggestedDescription: { type: 'string' },
+            questions: { type: 'array', items: questionItemSchema },
+          },
+          required: ['suggestedTitle', 'suggestedDescription', 'questions'],
+        }
+      : {
+          type: 'object',
+          properties: {
+            questions: { type: 'array', items: questionItemSchema },
+          },
+          required: ['questions'],
+        };
+
+    try {
+      const { text: rawText, model: usedModel } = await createStructuredJsonWithFailover({
+        input: userPrompt,
+        systemInstruction,
+        schema: responseSchema,
+      });
+
+      const cleanedJson = rawText
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/```$/i, '')
+        .trim();
+
+      const parsed = JSON.parse(cleanedJson) as {
+        suggestedTitle?: string;
+        suggestedDescription?: string;
+        questions?: Array<{
+          prompt?: string;
+          statements?: string[];
+          options?: string[];
+          correctIndex?: number;
+          explanation?: string;
+          shortcutTip?: string;
+          section?: string;
+          topic?: string;
+          marks?: number;
+          difficulty?: string;
+          pyqTag?: string;
+        }>;
+      };
+
+      const rawList = Array.isArray(parsed.questions) ? parsed.questions : [];
+      if (rawList.length === 0) {
+        res.status(502).json({ error: 'Model returned 0 valid questions. Please retry this batch.' });
+        return;
+      }
+
+      const normalizedQuestions = rawList.slice(0, safeCount).map((q, idx) => {
+        const opts = Array.isArray(q.options) ? q.options.map((o) => String(o || '').trim()) : [];
+        while (opts.length < 4) opts.push(`Option ${String.fromCharCode(65 + opts.length)}`);
+        const safeOpts: [string, string, string, string] = [
+          (opts[0] || 'Option A').slice(0, 480),
+          (opts[1] || 'Option B').slice(0, 480),
+          (opts[2] || 'Option C').slice(0, 480),
+          (opts[3] || 'Option D').slice(0, 480),
+        ];
+        const diff =
+          q.difficulty === 'easy' || q.difficulty === 'hard' ? q.difficulty : 'moderate';
+        const statements = Array.isArray(q.statements)
+          ? q.statements
+              .map((s) => String(s || '').trim().slice(0, 420))
+              .filter(Boolean)
+              .slice(0, 8)
+          : [];
+        return {
+          id: `q_${safeTestIndex}_${Date.now().toString(36)}_${idx + 1}`,
+          prompt: String(q.prompt || `Question ${idx + 1}`).trim().slice(0, 1950),
+          ...(statements.length > 0 ? { statements } : {}),
+          options: safeOpts,
+          correctIndex: Math.max(0, Math.min(3, Math.floor(Number(q.correctIndex) || 0))),
+          explanation: String(
+            q.explanation || 'Step-by-step verification based on exam concepts.'
+          )
+            .trim()
+            .slice(0, 1950),
+          ...(q.shortcutTip && String(q.shortcutTip).trim()
+            ? { shortcutTip: String(q.shortcutTip).trim().slice(0, 500) }
+            : {}),
+          section: String(q.section || safeSection).trim().slice(0, 80),
+          topic: String(q.topic || safeSection).trim().slice(0, 80),
+          marks: Number.isFinite(Number(q.marks)) ? Number(q.marks) : safeMarks,
+          difficulty: diff as 'easy' | 'moderate' | 'hard',
+          ...(q.pyqTag && String(q.pyqTag).trim()
+            ? { pyqTag: String(q.pyqTag).trim().slice(0, 60) }
+            : safeMode === 'pyq' && safePyqYear
+            ? { pyqTag: `${safeExam} ${safePyqYear}`.slice(0, 60) }
+            : {}),
+          questionType: statements.length > 0 ? ('multi_statement' as const) : ('single_mcq' as const),
+        };
+      });
+
+      res.json({
+        model: usedModel,
+        suggestedTitle:
+          (parsed.suggestedTitle || `${safeExam} ${modeLabel} #${safeTestIndex}`)
+            .trim()
+            .slice(0, 120),
+        suggestedDescription:
+          (parsed.suggestedDescription || `${modeLabel} for ${safeExam} (${safeSection}).`)
+            .trim()
+            .slice(0, 320),
+        questions: normalizedQuestions,
+      });
+    } catch (err) {
+      console.error('Auto-batch test generation error:', err);
+      const message = formatGeminiErrorForUser(
+        err,
+        'Gemini test generation failed. Please retry.'
+      );
+      res.status(503).json({ error: message });
+    }
+  });
+
   // JSON 404 for unknown API routes (never return HTML for mistyped /api/* calls)
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  // ---------------------------------------------------------------------------
+  // 4.5 Search Engine & AI Crawler Endpoints (/robots.txt, /sitemap.xml, /llms.txt)
+  // ---------------------------------------------------------------------------
+  const resolvePublicOrigin = (req: Request): string => {
+    const configured = process.env.APP_URL?.trim();
+    if (configured) return configured.replace(/\/+$/, '');
+    const proto = (req.header('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+    const host = (req.header('x-forwarded-host') || req.get('host') || 'scorevault.web.app').split(',')[0].trim();
+    return `${proto}://${host}`;
+  };
+
+  app.get('/robots.txt', (req: Request, res: Response) => {
+    const origin = resolvePublicOrigin(req);
+    const disallowRules = [
+      'Disallow: /admin',
+      'Disallow: /settings',
+      'Disallow: /profile',
+      'Disallow: /courses',
+      'Disallow: /revision',
+      'Disallow: /rivals',
+      'Disallow: /runner',
+      'Disallow: /result',
+      'Disallow: /results',
+      'Disallow: /api/',
+    ].join('\n');
+    const crawlers = [
+      '*',
+      'Googlebot',
+      'Bingbot',
+      'OAI-SearchBot',
+      'GPTBot',
+      'PerplexityBot',
+      'ClaudeBot',
+      'Applebot',
+    ];
+    const blocks = crawlers
+      .map((ua) => `User-agent: ${ua}\nAllow: /\n${disallowRules}`)
+      .join('\n\n');
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(
+      `# SCORE VAULT — Search & AI Crawler Access Policy\n${blocks}\n\nSitemap: ${origin}/sitemap.xml\n# LLMs Summary: ${origin}/llms.txt\n`
+    );
+  });
+
+  app.get('/sitemap.xml', (req: Request, res: Response) => {
+    const origin = resolvePublicOrigin(req);
+    const today = new Date().toISOString().slice(0, 10);
+    const publicRoutes: Array<{ path: string; changefreq: string; priority: string }> = [
+      { path: '/', changefreq: 'daily', priority: '1.0' },
+      { path: '/explore', changefreq: 'weekly', priority: '0.9' },
+      { path: '/exams', changefreq: 'daily', priority: '0.95' },
+      { path: '/exams/sbi-clerk', changefreq: 'weekly', priority: '0.9' },
+      { path: '/exams/sbi-clerk/pyq', changefreq: 'weekly', priority: '0.88' },
+      { path: '/exams/ibps-clerk', changefreq: 'weekly', priority: '0.9' },
+      { path: '/exams/ibps-clerk/pyq', changefreq: 'weekly', priority: '0.88' },
+      { path: '/exams/sbi-po', changefreq: 'weekly', priority: '0.9' },
+      { path: '/exams/sbi-po/pyq', changefreq: 'weekly', priority: '0.88' },
+      { path: '/exams/ibps-po', changefreq: 'weekly', priority: '0.9' },
+      { path: '/exams/ibps-po/pyq', changefreq: 'weekly', priority: '0.88' },
+      { path: '/exams/upsc-cse', changefreq: 'weekly', priority: '0.88' },
+      { path: '/exams/upsc-cse/pyq', changefreq: 'weekly', priority: '0.86' },
+      { path: '/passes', changefreq: 'weekly', priority: '0.95' },
+      { path: '/planner', changefreq: 'weekly', priority: '0.75' },
+      { path: '/refer', changefreq: 'monthly', priority: '0.65' },
+      { path: '/legal/about', changefreq: 'monthly', priority: '0.7' },
+      { path: '/legal/contact', changefreq: 'monthly', priority: '0.7' },
+      { path: '/legal/terms', changefreq: 'yearly', priority: '0.45' },
+      { path: '/legal/privacy', changefreq: 'yearly', priority: '0.45' },
+      { path: '/legal/refund', changefreq: 'yearly', priority: '0.45' },
+      { path: '/legal/disclaimer', changefreq: 'yearly', priority: '0.35' },
+      { path: '/legal/grievance', changefreq: 'yearly', priority: '0.35' },
+    ];
+    const escapeXml = (str: string) =>
+      str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
+    const urls = publicRoutes
+      .map(
+        (r) => `  <url>
+    <loc>${escapeXml(`${origin}${r.path === '/' ? '/' : r.path}`)}</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>${r.changefreq}</changefreq>
+    <priority>${r.priority}</priority>
+  </url>`
+      )
+      .join('\n');
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(
+      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`
+    );
+  });
+
+  app.get('/llms.txt', (req: Request, res: Response) => {
+    const origin = resolvePublicOrigin(req);
+    const body = `# SCORE VAULT
+
+> Online competitive exam preparation platform for Indian banking and government exam aspirants, offering full-length mock tests, sectional drills, previous year question papers (PYQs), and structured test passes.
+
+## Entity & Official Details
+- Brand Name: SCORE VAULT
+- Legal Structure: Sole Proprietorship (Proprietor: Varijakshi K)
+- Udyam Registration: UDYAM-KR-24-0085814 (NIC 85500 - Educational support services)
+- Registered Address: 677/A, Sri Laxminarayana Nilaya, Near Nagalingeshwara Temple, KHB Colony, 2nd Stage, Vinoba Nagar, Shivamogga - 577204, Karnataka, India
+- Support Email: scorevault47@gmail.com
+- Independence Notice: SCORE VAULT is an independent private educational preparation platform and is not affiliated with SBI, IBPS, UPSC, or any government body.
+
+## Exam Passes & Pricing (INR)
+- [SBI Clerk Pass](${origin}/passes): ₹499 (Single Exam, 180 Days Validity) — Complete SBI Clerk Prelims & Mains Full-Length Mocks, Sectional Tests, Previous Year Papers (PYQs), and detailed step-by-step solutions with performance analytics.
+- [IBPS Clerk Pass](${origin}/passes): ₹499 (Single Exam, 180 Days Validity) — Complete IBPS Clerk Prelims & Mains Full-Length Mocks, Sectional Tests, Previous Year Papers (PYQs), and detailed step-by-step solutions with performance analytics.
+- [SBI PO & IBPS PO Pass](${origin}/passes): ₹999 (Multiple Exam, 180 Days Validity) — Complete SBI PO & IBPS PO Prelims + Mains Full-Length Mocks, High-Level Sectional & DI/Reasoning Tests, PO Previous Year Papers (PYQs), and instant analytics.
+- [Banking All-in-One Combo](${origin}/passes): ₹1,499 (Combo, 365 Days Validity) — Full access to SBI Clerk, IBPS Clerk, SBI PO & IBPS PO test series, all Prelims & Mains Full-Length, Sectional & PYQ papers, and 1-year validity.
+
+## Public Indexable Routes
+- [Home](${origin}/): SCORE VAULT entry portal
+- [Explore Tracks](${origin}/explore): Exam tracks and practice modes
+- [All Competitive Exams](${origin}/exams): Directory of available exam test series and PYQs
+- [SBI Clerk Tests & PYQs](${origin}/exams/sbi-clerk): SBI Clerk mock tests and previous year papers
+- [SBI Clerk PYQs](${origin}/exams/sbi-clerk/pyq): Direct access to SBI Clerk previous year question papers
+- [IBPS Clerk Tests & PYQs](${origin}/exams/ibps-clerk): IBPS Clerk mock tests and previous year papers
+- [SBI PO Tests & PYQs](${origin}/exams/sbi-po): SBI PO mock tests and previous year papers
+- [IBPS PO Tests & PYQs](${origin}/exams/ibps-po): IBPS PO mock tests and previous year papers
+- [UPSC CSE Tests & PYQs](${origin}/exams/upsc-cse): UPSC CSE mock tests and previous year papers
+- [Courses & Passes](${origin}/passes): Fixed INR exam passes and inclusions
+- [Exam Calendar](${origin}/planner): Upcoming exam schedules and notifications
+- [About Us](${origin}/legal/about): Platform overview and proprietor information
+- [Contact Us](${origin}/legal/contact): Support email and Shivamogga registered office address
+- [Terms & Conditions](${origin}/legal/terms): Platform usage terms
+- [Privacy Policy](${origin}/legal/privacy): Data privacy and protection policy
+- [Refund & Cancellation Policy](${origin}/legal/refund): Digital pass refund terms
+- [Disclaimer](${origin}/legal/disclaimer): Non-affiliation and educational disclaimer
+- [Grievance Redressal](${origin}/legal/grievance): Grievance contact and escalation timeline
+`;
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(body);
   });
 
   // ---------------------------------------------------------------------------

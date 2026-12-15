@@ -1,0 +1,555 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Loader2,
+  QrCode,
+  Send,
+  ShieldCheck,
+  Tag,
+  Wallet,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { FIXED_BANKING_PRICING_PLANS, SCORE_VAULT_BUSINESS } from '../data/scoreVaultCatalog';
+import { passPlanToPricingPlan, pricingPlanToPassPlan } from '../lib/accessControl';
+import {
+  submitManualQrVerification,
+  subscribeToMyQrVerifications,
+} from '../lib/manualQrService';
+import { evaluateCouponForOrder } from '../lib/platformService';
+import {
+  formatDateShort,
+  type CouponCode,
+  type ManualQrVerificationRequest,
+  type PassPlan,
+  type PricingPlan,
+  type SiteSettings,
+  type UserProfile,
+} from '../types/platform';
+
+interface ManualQrCheckoutModalProps {
+  isOpen: boolean;
+  siteSettings: SiteSettings;
+  plans: PassPlan[];
+  pricingPlans?: PricingPlan[];
+  coupons: CouponCode[];
+  walletBalanceInr: number;
+  initialPlanId?: string;
+  profile: UserProfile | null;
+  onClose: () => void;
+  onSignIn: () => void;
+  onNotify?: (msg: string, tone?: 'success' | 'error') => void;
+}
+
+export function ManualQrCheckoutModal({
+  isOpen,
+  siteSettings,
+  plans,
+  pricingPlans = [],
+  coupons,
+  walletBalanceInr,
+  initialPlanId,
+  profile,
+  onClose,
+  onSignIn,
+  onNotify,
+}: ManualQrCheckoutModalProps) {
+  const activePricingPlans = useMemo<PricingPlan[]>(() => {
+    const merged = new Map<string, PricingPlan>();
+    FIXED_BANKING_PRICING_PLANS.forEach((course) => merged.set(course.id, course));
+    const source =
+      pricingPlans.length > 0 ? pricingPlans : plans.map((p) => passPlanToPricingPlan(p));
+    source
+      .filter((p) => p.isActive && !merged.has(p.id))
+      .forEach((p) => merged.set(p.id, p));
+    return Array.from(merged.values()).sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.priceINR - b.priceINR
+    );
+  }, [pricingPlans, plans]);
+
+  const [selectedPlanId, setSelectedPlanId] = useState<string>(
+    initialPlanId || activePricingPlans[0]?.id || ''
+  );
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<CouponCode | null>(null);
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [useWallet, setUseWallet] = useState(false);
+
+  const [utrReference, setUtrReference] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [justSubmittedId, setJustSubmittedId] = useState<string | null>(null);
+  const [copiedUpi, setCopiedUpi] = useState(false);
+  const [myRequests, setMyRequests] = useState<ManualQrVerificationRequest[]>([]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setSubmitError(null);
+    setCouponError(null);
+    setJustSubmittedId(null);
+    setUtrReference('');
+    setUseWallet(walletBalanceInr > 0);
+    if (initialPlanId && activePricingPlans.some((p) => p.id === initialPlanId)) {
+      setSelectedPlanId(initialPlanId);
+    } else if (activePricingPlans[0]) {
+      setSelectedPlanId(activePricingPlans[0].id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialPlanId]);
+
+  useEffect(() => {
+    if (!isOpen || !profile?.uid) {
+      setMyRequests([]);
+      return;
+    }
+    return subscribeToMyQrVerifications(profile.uid, setMyRequests);
+  }, [isOpen, profile?.uid]);
+
+  const selectedPlan =
+    activePricingPlans.find((p) => p.id === selectedPlanId) ?? activePricingPlans[0];
+  const selectedLegacyPlan = useMemo(
+    () => (selectedPlan ? pricingPlanToPassPlan(selectedPlan) : null),
+    [selectedPlan]
+  );
+
+  const couponEval = useMemo(() => {
+    if (!selectedLegacyPlan || !appliedCoupon) {
+      return { valid: false, discountInr: 0, reason: undefined };
+    }
+    return evaluateCouponForOrder(appliedCoupon, selectedLegacyPlan.priceInr, selectedLegacyPlan);
+  }, [appliedCoupon, selectedLegacyPlan]);
+
+  useEffect(() => {
+    if (appliedCoupon && selectedLegacyPlan && !couponEval.valid) {
+      setCouponError(couponEval.reason || 'Coupon does not apply to this pass.');
+      setAppliedCoupon(null);
+    }
+  }, [appliedCoupon, selectedLegacyPlan, couponEval]);
+
+  if (!isOpen) return null;
+
+  const originalAmountInr = selectedPlan?.priceINR || 0;
+  const couponDiscountInr = couponEval.valid ? couponEval.discountInr : 0;
+  const afterCoupon = Math.max(0, originalAmountInr - couponDiscountInr);
+  const walletUsedInr = useWallet ? Math.min(Math.max(0, Math.floor(walletBalanceInr)), afterCoupon) : 0;
+  const finalAmountInr = Math.max(0, afterCoupon - walletUsedInr);
+
+  const handleApplyCoupon = () => {
+    setCouponError(null);
+    const code = couponInput.trim().toUpperCase();
+    if (!code || !selectedLegacyPlan) return;
+    const found = coupons.find((c) => c.code.trim().toUpperCase() === code);
+    if (!found) {
+      setCouponError('Invalid coupon code.');
+      return;
+    }
+    const res = evaluateCouponForOrder(found, selectedLegacyPlan.priceInr, selectedLegacyPlan);
+    if (!res.valid) {
+      setCouponError(res.reason || 'Coupon cannot be applied to this pass.');
+      return;
+    }
+    setAppliedCoupon(found);
+  };
+
+  const handleCopyUpi = () => {
+    const upi = siteSettings.manualQrUpiId?.trim();
+    if (!upi) return;
+    void navigator.clipboard?.writeText(upi);
+    setCopiedUpi(true);
+    window.setTimeout(() => setCopiedUpi(false), 1800);
+  };
+
+  const handleSubmitVerification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile) {
+      onSignIn();
+      return;
+    }
+    if (!selectedPlan) return;
+    const cleanUtr = utrReference.trim();
+    if (cleanUtr.length < 4) {
+      setSubmitError('Enter your UTR / UPI transaction reference ID (minimum 4 characters).');
+      return;
+    }
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      const id = await submitManualQrVerification({
+        profile,
+        plan: selectedPlan,
+        utrReference: cleanUtr,
+        originalAmountInr,
+        finalAmountInr,
+        couponCode: appliedCoupon?.code,
+        couponDiscountInr,
+        walletPointsUsedInr: walletUsedInr,
+      });
+      setJustSubmittedId(id);
+      setUtrReference('');
+      onNotify?.(
+        'Verification request submitted. Your pass will unlock in My Unlocked Exams once verified.',
+        'success'
+      );
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Unable to submit verification request.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const qrImage = siteSettings.manualQrImageDataUrl?.trim() || '';
+  const payeeName = siteSettings.manualQrPayeeName?.trim() || 'SCORE VAULT · Varijakshi K';
+  const upiId = siteSettings.manualQrUpiId?.trim() || '';
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="manual-qr-checkout-title"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-2xl max-h-[92vh] flex flex-col rounded-2xl bg-white dark:bg-[#0F1624] border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
+      >
+        {/* Header */}
+        <div className="bg-[#090C14] text-white px-6 py-4 flex items-center justify-between gap-4 border-b border-slate-800 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-400 shrink-0">
+              <QrCode className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h2 id="manual-qr-checkout-title" className="text-base font-bold text-white truncate">
+                QR Payment &amp; Pass Verification
+              </h2>
+              <p className="text-[11px] text-slate-400 truncate">
+                {SCORE_VAULT_BUSINESS.brandName} · {SCORE_VAULT_BUSINESS.legalEntityLine}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close checkout"
+            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="p-6 overflow-y-auto space-y-6">
+          {/* 1. Select Pass */}
+          <div className="space-y-2.5">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              1. Select Pass
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {activePricingPlans.map((plan) => {
+                const selected = plan.id === selectedPlan?.id;
+                return (
+                  <button
+                    key={plan.id}
+                    type="button"
+                    onClick={() => setSelectedPlanId(plan.id)}
+                    className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                      selected
+                        ? 'bg-emerald-50/70 dark:bg-emerald-500/10 border-emerald-500 ring-1 ring-emerald-500/30'
+                        : 'bg-slate-50 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                        {plan.title}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        {plan.validityDays} Days Validity
+                      </p>
+                    </div>
+                    <span className="font-mono text-sm font-extrabold text-slate-950 dark:text-white tabular-nums shrink-0">
+                      ₹{plan.priceINR.toLocaleString('en-IN')}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2. Coupon & Referral Wallet */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2 bg-slate-50/60 dark:bg-slate-900/40">
+              <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1.5">
+                <Tag className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                Discount Coupon
+              </label>
+              {appliedCoupon ? (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-xs">
+                  <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                    {appliedCoupon.code} (-₹{couponDiscountInr})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAppliedCoupon(null);
+                      setCouponInput('');
+                    }}
+                    className="text-slate-500 hover:text-rose-600 font-semibold cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={couponInput}
+                    onChange={(e) => {
+                      setCouponInput(e.target.value.toUpperCase());
+                      setCouponError(null);
+                    }}
+                    placeholder="Enter code"
+                    className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono uppercase bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleApplyCoupon}
+                    className="px-3 py-1.5 text-xs font-bold bg-slate-900 dark:bg-white text-white dark:text-slate-950 rounded-lg cursor-pointer shrink-0"
+                  >
+                    Apply
+                  </button>
+                </div>
+              )}
+              {couponError && <p className="text-[11px] text-rose-600 dark:text-rose-400">{couponError}</p>}
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 flex flex-col justify-between gap-2 bg-slate-50/60 dark:bg-slate-900/40">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1.5">
+                  <Wallet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  Referral Points
+                </span>
+                <span className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  ₹{Math.floor(walletBalanceInr)}
+                </span>
+              </div>
+              <label className="flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <span>Apply available points</span>
+                <input
+                  type="checkbox"
+                  checked={useWallet && walletBalanceInr > 0}
+                  disabled={walletBalanceInr <= 0}
+                  onChange={(e) => setUseWallet(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600 cursor-pointer"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* 3. Scan QR & Amount Summary */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-4 flex flex-col items-center justify-center text-center gap-3">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                2. Scan Payment QR
+              </p>
+              {qrImage ? (
+                <div className="bg-white p-3.5 rounded-2xl shadow-sm border border-slate-200">
+                  <img
+                    src={qrImage}
+                    alt="SCORE VAULT Payment QR Code"
+                    className="w-48 h-48 object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="w-48 h-48 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 flex flex-col items-center justify-center gap-2 text-slate-400 p-4">
+                  <QrCode className="w-8 h-8 opacity-60" />
+                  <p className="text-xs">QR image not uploaded yet by Admin</p>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <p className="text-xs font-bold text-slate-900 dark:text-white">{payeeName}</p>
+                {upiId && (
+                  <button
+                    type="button"
+                    onClick={handleCopyUpi}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-mono text-slate-700 dark:text-slate-200 hover:border-emerald-500 cursor-pointer"
+                  >
+                    <span>{upiId}</span>
+                    {copiedUpi ? (
+                      <Check className="w-3 h-3 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-3 h-3 text-slate-400" />
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 4. Verification Submission Form */}
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4 flex flex-col justify-between gap-4">
+              <div className="space-y-2 pb-3 border-b border-slate-100 dark:border-slate-800 text-xs">
+                <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
+                  <span>Pass Price</span>
+                  <span className="font-mono tabular-nums">₹{originalAmountInr.toLocaleString('en-IN')}</span>
+                </div>
+                {couponDiscountInr > 0 && (
+                  <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400">
+                    <span>Coupon ({appliedCoupon?.code})</span>
+                    <span className="font-mono tabular-nums">-₹{couponDiscountInr.toLocaleString('en-IN')}</span>
+                  </div>
+                )}
+                {walletUsedInr > 0 && (
+                  <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400">
+                    <span>Referral Points</span>
+                    <span className="font-mono tabular-nums">-₹{walletUsedInr.toLocaleString('en-IN')}</span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 font-bold text-sm text-slate-950 dark:text-white">
+                  <span>Payable Amount</span>
+                  <span className="font-mono text-base tabular-nums text-emerald-600 dark:text-emerald-400">
+                    ₹{finalAmountInr.toLocaleString('en-IN')}
+                  </span>
+                </div>
+              </div>
+
+              {profile ? (
+                <form onSubmit={(e) => void handleSubmitVerification(e)} className="space-y-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                      Account Email
+                    </label>
+                    <input
+                      type="text"
+                      readOnly
+                      value={profile.email || profile.username || profile.displayName}
+                      className="w-full px-3 py-2 text-xs font-mono bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-600 dark:text-slate-300"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="manual-qr-utr"
+                      className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1"
+                    >
+                      3. UTR / Transaction Reference ID
+                    </label>
+                    <input
+                      id="manual-qr-utr"
+                      type="text"
+                      required
+                      maxLength={80}
+                      value={utrReference}
+                      onChange={(e) => {
+                        setUtrReference(e.target.value);
+                        setSubmitError(null);
+                      }}
+                      placeholder="e.g. 429812345678"
+                      className="w-full px-3 py-2.5 text-xs font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+
+                  {submitError && (
+                    <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                      {submitError}
+                    </p>
+                  )}
+
+                  {justSubmittedId && (
+                    <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>Submitted! Pending admin verification.</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={submitting || utrReference.trim().length < 4}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    {submitting ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    {submitting ? 'Submitting...' : 'Submit Payment Verification'}
+                  </button>
+                </form>
+              ) : (
+                <div className="space-y-3 text-center py-3">
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    Sign in to submit your UTR reference and unlock your pass.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onSignIn}
+                    className="w-full py-2.5 rounded-xl bg-slate-950 dark:bg-emerald-500 text-white dark:text-slate-950 text-xs font-bold cursor-pointer"
+                  >
+                    Sign In to Continue
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* User's Recent Verification Requests */}
+          {myRequests.length > 0 && (
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+              <p className="text-xs font-bold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                Your Verification Requests
+              </p>
+              <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                {myRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 dark:text-white truncate">
+                        {req.planTitle} · <span className="font-mono tabular-nums">₹{req.finalAmountInr}</span>
+                      </p>
+                      <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                        UTR: {req.utrReference} · {formatDateShort(req.createdAt)}
+                      </p>
+                      {req.adminNote && (
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                          {req.adminNote}
+                        </p>
+                      )}
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 ${
+                        req.status === 'approved'
+                          ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                          : req.status === 'rejected'
+                          ? 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300'
+                          : 'bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      {req.status === 'approved' ? (
+                        <CheckCircle2 className="w-3 h-3" />
+                      ) : req.status === 'rejected' ? (
+                        <XCircle className="w-3 h-3" />
+                      ) : (
+                        <Clock className="w-3 h-3" />
+                      )}
+                      {req.status === 'approved'
+                        ? 'Unlocked'
+                        : req.status === 'rejected'
+                        ? 'Rejected'
+                        : 'Pending Verification'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
