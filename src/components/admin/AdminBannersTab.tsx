@@ -262,8 +262,10 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-900">Banners, Alerts &amp; Entry Ads</h2>
-          <p className="text-sm text-slate-600 mt-0.5">
+          <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+            Banners, Alerts &amp; Entry Ads
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
             Segregated broadcast channels for Top Bar updates, Urgent Alerts, New-User Entry Ads,
             Homepage Spotlights, and Floating Offers.
           </p>
@@ -275,7 +277,7 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
               type="button"
               disabled={seeding}
               onClick={() => void handleSeedStarters()}
-              className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+              className="px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
             >
               {seeding ? 'Adding...' : 'Load Starter Ads'}
             </button>
@@ -308,23 +310,29 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
               }}
               className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
                 selected
-                  ? 'border-[#1D4ED8] bg-blue-50/50 ring-1 ring-[#1D4ED8]'
-                  : 'border-slate-200 bg-white hover:border-slate-300'
+                  ? 'border-[#1D4ED8] bg-blue-50/50 dark:bg-blue-950/40 ring-1 ring-[#1D4ED8]'
+                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
                 <Icon
-                  className={`w-4 h-4 shrink-0 ${selected ? 'text-[#1D4ED8]' : 'text-slate-500'}`}
+                  className={`w-4 h-4 shrink-0 ${
+                    selected ? 'text-[#1D4ED8] dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'
+                  }`}
                 />
-                <span className="font-mono text-[11px] tabular-nums text-slate-500">
-                  <strong className={stats.live > 0 ? 'text-[#059669]' : 'text-slate-400'}>
+                <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                  <strong
+                    className={
+                      stats.live > 0 ? 'text-[#059669] dark:text-emerald-400' : 'text-slate-400'
+                    }
+                  >
                     {stats.live} live
                   </strong>{' '}
                   / {stats.total}
                 </span>
               </div>
-              <p className="mt-2.5 text-xs font-bold text-slate-900">{ch.label}</p>
-              <p className="mt-1 text-[11px] text-slate-500 line-clamp-2 leading-relaxed">
+              <p className="mt-2.5 text-xs font-bold text-slate-900 dark:text-white">{ch.label}</p>
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-relaxed">
                 {ch.description}
               </p>
             </button>
@@ -336,19 +344,21 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
       {draft && (
         <form
           onSubmit={(e) => void handleSave(e)}
-          className="bg-white border border-[#1D4ED8]/40 rounded-xl p-6 space-y-5"
+          className="bg-white dark:bg-slate-900 border border-[#1D4ED8]/40 dark:border-blue-500/40 rounded-xl p-6 space-y-5"
         >
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 {draft.id ? 'Edit Broadcast Banner' : `Create ${activeMeta.label}`}
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">{activeMeta.description}</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {activeMeta.description}
+              </p>
             </div>
             <button
               type="button"
               onClick={() => setDraft(null)}
-              className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -356,7 +366,7 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="md:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Headline / Main Announcement
               </label>
               <input
@@ -365,12 +375,12 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
                 value={draft.title}
                 onChange={(e) => setDraft({ ...draft, title: e.target.value })}
                 placeholder="e.g., SBI Clerk 2026 Mega Mock Live — Get 20% Off with WELCOME20"
-                className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3.5 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
 
             <div className="md:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Supporting Message / Details (Optional)
               </label>
               <textarea
@@ -378,18 +388,18 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
                 value={draft.message}
                 onChange={(e) => setDraft({ ...draft, message: e.target.value })}
                 placeholder="Add concise offer terms, exam dates, or benefit highlights..."
-                className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3.5 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Broadcast Channel (Segregation Slot)
               </label>
               <select
                 value={draft.slot}
                 onChange={(e) => setDraft({ ...draft, slot: e.target.value as BannerSlot })}
-                className="w-full px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg"
+                className="w-full px-3 py-2 text-xs font-medium bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg"
               >
                 {BANNER_CHANNELS.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -400,13 +410,13 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Target Audience
               </label>
               <select
                 value={draft.audience}
                 onChange={(e) => setDraft({ ...draft, audience: e.target.value as BannerAudience })}
-                className="w-full px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg"
+                className="w-full px-3 py-2 text-xs font-medium bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg"
               >
                 {(Object.keys(AUDIENCE_LABELS) as BannerAudience[]).map((aud) => (
                   <option key={aud} value={aud}>
@@ -417,7 +427,7 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 CTA Button Action
               </label>
               <select
@@ -425,7 +435,7 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
                 onChange={(e) =>
                   setDraft({ ...draft, ctaAction: e.target.value as BannerCtaAction })
                 }
-                className="w-full px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg"
+                className="w-full px-3 py-2 text-xs font-medium bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg"
               >
                 {(Object.keys(CTA_LABELS) as BannerCtaAction[]).map((act) => (
                   <option key={act} value={act}>
@@ -436,7 +446,7 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 CTA Button Label
               </label>
               <input
@@ -445,12 +455,12 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
                 disabled={draft.ctaAction === 'none'}
                 onChange={(e) => setDraft({ ...draft, ctaLabel: e.target.value })}
                 placeholder="e.g., Claim Offer, Start Free Test"
-                className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg disabled:bg-slate-50 focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3.5 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg disabled:bg-slate-50 dark:disabled:bg-slate-800/60 focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Attach Copyable Coupon Code (Optional)
               </label>
               <div className="flex gap-2">
@@ -461,7 +471,7 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
                     setDraft({ ...draft, highlightCode: e.target.value.toUpperCase() })
                   }
                   placeholder="e.g., WELCOME20"
-                  className="flex-1 px-3 py-2 text-xs font-mono uppercase border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                  className="flex-1 px-3 py-2 text-xs font-mono uppercase bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
                 />
                 {coupons.length > 0 && (
                   <select
@@ -469,7 +479,7 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
                     onChange={(e) => {
                       if (e.target.value) setDraft({ ...draft, highlightCode: e.target.value });
                     }}
-                    className="px-2.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg"
+                    className="px-2.5 py-2 text-xs bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg"
                   >
                     <option value="">Pick coupon...</option>
                     {coupons
@@ -486,13 +496,13 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Color Theme
                 </label>
                 <select
                   value={draft.theme}
                   onChange={(e) => setDraft({ ...draft, theme: e.target.value as BannerTheme })}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg"
                 >
                   {(Object.keys(THEME_LABELS) as BannerTheme[]).map((t) => (
                     <option key={t} value={t}>
@@ -502,7 +512,7 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Priority (Higher shows first)
                 </label>
                 <input
@@ -511,7 +521,7 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
                   max={100}
                   value={draft.priority}
                   onChange={(e) => setDraft({ ...draft, priority: Number(e.target.value) || 0 })}
-                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg"
                 />
               </div>
             </div>
@@ -525,7 +535,9 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
                 onChange={(e) => setDraft({ ...draft, isActive: e.target.checked })}
                 className="accent-[#1D4ED8]"
               />
-              <span className="font-semibold text-slate-800">Active (Show live on website)</span>
+              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                Active (Show live on website)
+              </span>
             </label>
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
@@ -534,15 +546,17 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
                 onChange={(e) => setDraft({ ...draft, dismissible: e.target.checked })}
                 className="accent-[#1D4ED8]"
               />
-              <span className="font-semibold text-slate-800">Allow users to dismiss</span>
+              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                Allow users to dismiss
+              </span>
             </label>
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
             <button
               type="button"
               onClick={() => setDraft(null)}
-              className="px-4 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
             >
               Cancel
             </button>
@@ -558,18 +572,20 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
       )}
 
       {/* Channel List */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-bold text-slate-900">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               {activeMeta.label} ({slotBanners.length})
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">{activeMeta.description}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {activeMeta.description}
+            </p>
           </div>
           <button
             type="button"
             onClick={() => openNewDraftForSlot(activeSlot)}
-            className="text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer whitespace-nowrap"
+            className="text-xs font-semibold text-[#1D4ED8] dark:text-blue-400 hover:underline cursor-pointer whitespace-nowrap"
           >
             + Add to {activeMeta.shortLabel}
           </button>
@@ -577,7 +593,7 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
 
         {slotBanners.length === 0 ? (
           <div className="p-10 text-center space-y-3">
-            <p className="text-sm text-slate-600">
+            <p className="text-sm text-slate-600 dark:text-slate-400">
               No banners configured in <strong>{activeMeta.label}</strong> yet.
             </p>
             <button
@@ -590,11 +606,11 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
             </button>
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {slotBanners.map((b) => (
               <div
                 key={b.id}
-                className="p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4 hover:bg-slate-50/70"
+                className="p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
               >
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2 text-[11px]">
@@ -605,31 +621,39 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
                     />
                     <span
                       className={`font-semibold ${
-                        b.isActive ? 'text-[#059669]' : 'text-slate-400'
+                        b.isActive ? 'text-[#059669] dark:text-emerald-400' : 'text-slate-400'
                       }`}
                     >
                       {b.isActive ? 'LIVE' : 'PAUSED'}
                     </span>
-                    <span className="text-slate-300">·</span>
-                    <span className="text-slate-600">{AUDIENCE_LABELS[b.audience]}</span>
-                    <span className="text-slate-300">·</span>
-                    <span className="font-mono text-slate-500">Priority {b.priority}</span>
+                    <span className="text-slate-300 dark:text-slate-600">·</span>
+                    <span className="text-slate-600 dark:text-slate-300">
+                      {AUDIENCE_LABELS[b.audience]}
+                    </span>
+                    <span className="text-slate-300 dark:text-slate-600">·</span>
+                    <span className="font-mono text-slate-500 dark:text-slate-400">
+                      Priority {b.priority}
+                    </span>
                     {b.highlightCode && (
                       <>
-                        <span className="text-slate-300">·</span>
-                        <span className="inline-flex items-center gap-1 font-mono font-bold text-[#1D4ED8]">
+                        <span className="text-slate-300 dark:text-slate-600">·</span>
+                        <span className="inline-flex items-center gap-1 font-mono font-bold text-[#1D4ED8] dark:text-blue-400">
                           <Tag className="w-3 h-3" />
                           {b.highlightCode}
                         </span>
                       </>
                     )}
                   </div>
-                  <p className="text-sm font-bold text-slate-900">{b.title}</p>
-                  {b.message && <p className="text-xs text-slate-600 leading-relaxed">{b.message}</p>}
+                  <p className="text-sm font-bold text-slate-900 dark:text-white">{b.title}</p>
+                  {b.message && (
+                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {b.message}
+                    </p>
+                  )}
                   {b.ctaAction !== 'none' && b.ctaLabel && (
-                    <p className="text-[11px] text-slate-500">
-                      Button: <strong className="text-slate-700">{b.ctaLabel}</strong> →{' '}
-                      {CTA_LABELS[b.ctaAction] ?? 'Go to Mock Tests'}
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Button: <strong className="text-slate-700 dark:text-slate-200">{b.ctaLabel}</strong>{' '}
+                      → {CTA_LABELS[b.ctaAction] ?? 'Go to Mock Tests'}
                     </p>
                   )}
                 </div>
@@ -639,16 +663,16 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
                     type="button"
                     onClick={() => void handleToggleActive(b)}
                     title={b.isActive ? 'Pause banner' : 'Activate banner'}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer"
                   >
                     {b.isActive ? (
                       <>
-                        <EyeOff className="w-3.5 h-3.5 text-slate-500" />
+                        <EyeOff className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                         Pause
                       </>
                     ) : (
                       <>
-                        <Eye className="w-3.5 h-3.5 text-[#059669]" />
+                        <Eye className="w-3.5 h-3.5 text-[#059669] dark:text-emerald-400" />
                         Go Live
                       </>
                     )}
@@ -673,26 +697,26 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
                         dismissible: b.dismissible,
                       })
                     }
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#1D4ED8] bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#1D4ED8] dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 rounded-lg cursor-pointer"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
                     Edit
                   </button>
 
                   {confirmDeleteId === b.id ? (
-                    <div className="flex items-center gap-1 bg-red-50 border border-red-200 rounded-md px-2 py-1 text-[11px]">
+                    <div className="flex items-center gap-1 bg-red-50 dark:bg-rose-950/60 border border-red-200 dark:border-rose-800 rounded-md px-2 py-1 text-[11px]">
                       <button
                         type="button"
                         onClick={() => void handleDelete(b)}
-                        className="font-semibold text-[#DC2626] cursor-pointer"
+                        className="font-semibold text-[#DC2626] dark:text-rose-400 cursor-pointer"
                       >
                         Confirm
                       </button>
-                      <span className="text-slate-300">|</span>
+                      <span className="text-slate-300 dark:text-slate-600">|</span>
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(null)}
-                        className="text-slate-600 cursor-pointer"
+                        className="text-slate-600 dark:text-slate-300 cursor-pointer"
                       >
                         No
                       </button>
@@ -701,7 +725,7 @@ export function AdminBannersTab({ banners, coupons, onNotify }: AdminBannersTabP
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteId(b.id)}
-                      className="p-1.5 text-slate-400 hover:text-[#DC2626] hover:bg-red-50 rounded-lg cursor-pointer"
+                      className="p-1.5 text-slate-400 hover:text-[#DC2626] hover:bg-red-50 dark:hover:bg-rose-950/50 rounded-lg cursor-pointer"
                       title="Delete banner"
                     >
                       <Trash2 className="w-3.5 h-3.5" />

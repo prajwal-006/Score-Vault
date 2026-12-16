@@ -382,7 +382,7 @@ export function BroadcastBannerRenderer({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
               transition={{ duration: 0.2 }}
-              className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden"
+              className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
             >
               <div
                 className={`px-6 py-5 relative ${
@@ -408,27 +408,29 @@ export function BroadcastBannerRenderer({
 
               <div className="p-6 space-y-5">
                 {welcomeBanner.message && (
-                  <p className="text-sm text-slate-600 leading-relaxed">{welcomeBanner.message}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {welcomeBanner.message}
+                  </p>
                 )}
 
                 {welcomeBanner.highlightCode && (
-                  <div className="p-3.5 rounded-xl bg-slate-50 border border-dashed border-[#1D4ED8]/50 flex items-center justify-between gap-3">
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-dashed border-[#1D4ED8]/50 flex items-center justify-between gap-3">
                     <div>
                       <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                         Use Promo Code at Checkout
                       </p>
-                      <p className="font-mono text-lg font-bold text-[#1D4ED8] tracking-wider">
+                      <p className="font-mono text-lg font-bold text-[#1D4ED8] dark:text-blue-400 tracking-wider">
                         {welcomeBanner.highlightCode}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => void handleCopyCode(welcomeBanner.highlightCode)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0F172A] hover:bg-slate-800 rounded-lg cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] dark:text-[#0F172A] rounded-lg cursor-pointer"
                     >
                       {copiedCode === welcomeBanner.highlightCode ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          <Check className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-700" />
                           Copied
                         </>
                       ) : (
@@ -445,7 +447,7 @@ export function BroadcastBannerRenderer({
                   <button
                     type="button"
                     onClick={() => dismissBanner(welcomeBanner)}
-                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                    className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                   >
                     Maybe Later
                   </button>
@@ -476,7 +478,7 @@ export function BroadcastBannerRenderer({
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 16 }}
-            className="fixed left-4 bottom-4 z-30 w-72 max-w-[calc(100vw-6rem)] bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden hidden sm:block"
+            className="fixed left-4 bottom-4 z-30 w-72 max-w-[calc(100vw-6rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-lg overflow-hidden hidden sm:block"
           >
             <div
               className={`px-3.5 py-2 flex items-center justify-between gap-2 text-[11px] font-bold ${
@@ -499,9 +501,11 @@ export function BroadcastBannerRenderer({
               )}
             </div>
             <div className="p-3.5 space-y-2.5">
-              <p className="text-xs font-bold text-slate-900 leading-snug">{floatingOffer.title}</p>
+              <p className="text-xs font-bold text-slate-900 dark:text-white leading-snug">
+                {floatingOffer.title}
+              </p>
               {floatingOffer.message && (
-                <p className="text-[11px] text-slate-600 leading-relaxed line-clamp-2">
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-2">
                   {floatingOffer.message}
                 </p>
               )}
@@ -510,11 +514,11 @@ export function BroadcastBannerRenderer({
                   <button
                     type="button"
                     onClick={() => void handleCopyCode(floatingOffer.highlightCode)}
-                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono font-bold text-[#1D4ED8] bg-blue-50 border border-dashed border-[#1D4ED8]/50 rounded cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono font-bold text-[#1D4ED8] dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 border border-dashed border-[#1D4ED8]/50 rounded cursor-pointer"
                   >
                     {floatingOffer.highlightCode}
                     {copiedCode === floatingOffer.highlightCode ? (
-                      <Check className="w-3 h-3 text-[#059669]" />
+                      <Check className="w-3 h-3 text-[#059669] dark:text-emerald-400" />
                     ) : (
                       <Copy className="w-3 h-3" />
                     )}
@@ -526,7 +530,7 @@ export function BroadcastBannerRenderer({
                   <button
                     type="button"
                     onClick={() => onAction(floatingOffer.ctaAction, floatingOffer.highlightCode)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0F172A] hover:bg-slate-800 rounded-md cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] dark:text-[#0F172A] rounded-md cursor-pointer"
                   >
                     {floatingOffer.ctaLabel}
                     <ArrowRight className="w-3 h-3" />

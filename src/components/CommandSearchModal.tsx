@@ -164,9 +164,9 @@ export function CommandSearchModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl bg-white border border-slate-200 rounded-xl shadow-2xl overflow-hidden"
+        className="w-full max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden"
       >
-        <div className="px-4 py-3.5 border-b border-slate-200 flex items-center gap-3">
+        <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3">
           <Search className="w-4 h-4 text-slate-400 shrink-0" />
           <input
             ref={inputRef}
@@ -174,21 +174,21 @@ export function CommandSearchModal({
             value={queryText}
             onChange={(e) => setQueryText(e.target.value)}
             placeholder="Jump to any exam, subject, or mock test..."
-            className="flex-1 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+            className="flex-1 text-sm bg-transparent text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
-            className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+            className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded cursor-pointer"
             aria-label="Close search"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="max-h-[55vh] overflow-y-auto divide-y divide-slate-100">
+        <div className="max-h-[55vh] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
           {results.length === 0 ? (
-            <p className="p-8 text-center text-sm text-slate-500">
+            <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
               No exams, subjects, or tests matched "{queryText}".
             </p>
           ) : (
@@ -201,22 +201,28 @@ export function CommandSearchModal({
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => handleSelect(item)}
                   className={`w-full px-4 py-3 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
-                    isSelected ? 'bg-blue-50/70' : 'bg-white hover:bg-slate-50'
+                    isSelected
+                      ? 'bg-blue-50/70 dark:bg-slate-800'
+                      : 'bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/70'
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     {item.kind === 'exam' ? (
-                      <Layers className="w-4 h-4 text-[#1D4ED8] shrink-0" />
+                      <Layers className="w-4 h-4 text-[#1D4ED8] dark:text-blue-400 shrink-0" />
                     ) : item.kind === 'subject' ? (
-                      <BookOpen className="w-4 h-4 text-slate-500 shrink-0" />
+                      <BookOpen className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
                     ) : item.free || hasPass ? (
-                      <Unlock className="w-4 h-4 text-[#059669] shrink-0" />
+                      <Unlock className="w-4 h-4 text-[#059669] dark:text-emerald-400 shrink-0" />
                     ) : (
                       <Lock className="w-4 h-4 text-slate-400 shrink-0" />
                     )}
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 truncate">{item.title}</p>
-                      <p className="text-xs text-slate-500 truncate">{item.subtitle}</p>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                        {item.title}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {item.subtitle}
+                      </p>
                     </div>
                   </div>
                   <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -226,7 +232,7 @@ export function CommandSearchModal({
           )}
         </div>
 
-        <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
+        <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-900/90 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
           <span>Use ↑ ↓ arrows to navigate · Enter to open</span>
           <span className="font-mono">Esc to close</span>
         </div>

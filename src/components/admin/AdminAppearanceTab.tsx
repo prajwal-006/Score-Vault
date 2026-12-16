@@ -97,10 +97,6 @@ export function AdminAppearanceTab({
       await saveSiteSettings({
         ...siteSettings,
         ...form,
-        supportPhone: '',
-        dailyQuizEnabled: false,
-        doubtSolverEnabled: false,
-        chatbotEnabled: false,
       });
       onNotify('Site identity, business details, payment status, and policies saved live!');
     } catch (err) {

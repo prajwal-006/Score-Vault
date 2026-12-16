@@ -203,10 +203,14 @@ export async function approveManualQrVerificationAdmin(params: {
   // 2. Honor wallet points deduction if recorded on the verification request
   const walletUsed = Math.max(0, Math.round(params.request.walletPointsUsedInr || 0));
   if (walletUsed > 0) {
-    await updateDoc(doc(db, 'users', params.targetUser.uid), {
-      walletSpentInr: increment(walletUsed),
-      updatedAt: serverTimestamp(),
-    }).catch(() => {});
+    try {
+      await updateDoc(doc(db, 'users', params.targetUser.uid), {
+        walletSpentInr: increment(walletUsed),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      console.warn('Manual QR wallet deduction update failed:', err);
+    }
   }
 
   // 3. Honor coupon usage count if a valid coupon code was applied
@@ -214,10 +218,14 @@ export async function approveManualQrVerificationAdmin(params: {
     const codeUpper = params.request.couponCode.trim().toUpperCase();
     const matchedCoupon = params.coupons.find((c) => c.code.trim().toUpperCase() === codeUpper);
     if (matchedCoupon) {
-      await updateDoc(doc(db, 'coupons', matchedCoupon.id), {
-        usedCount: increment(1),
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
+      try {
+        await updateDoc(doc(db, 'coupons', matchedCoupon.id), {
+          usedCount: increment(1),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        console.warn('Manual QR coupon increment failed:', err);
+      }
     }
   }
 

@@ -431,16 +431,14 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     if (!unlocked) {
       return (
         <div className={`${embedded ? '' : 'max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8'} space-y-6`}>
-          {!embedded && (
-            <button
-              type="button"
-              onClick={() => setSelectedGameId(null)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] cursor-pointer whitespace-nowrap"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              Back to {currentNode?.title || rootExamTitle}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setSelectedGameId(null)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] cursor-pointer whitespace-nowrap"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Back to {currentNode?.title || rootExamTitle}
+          </button>
 
           <div className="rounded-3xl border border-amber-300 dark:border-[#FACC15]/40 bg-white dark:bg-slate-900 p-8 sm:p-10 text-center space-y-5 shadow-sm">
             <div className="w-14 h-14 rounded-2xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center mx-auto">
@@ -494,20 +492,14 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     return (
       <div className={`${embedded ? '' : 'max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8'} space-y-6`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {!embedded ? (
-            <button
-              type="button"
-              onClick={() => setSelectedGameId(null)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] cursor-pointer whitespace-nowrap"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              Back to {currentNode?.title || activeGame.examTitle}
-            </button>
-          ) : (
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-              {currentNode?.title || activeGame.examTitle}
-            </span>
-          )}
+          <button
+            type="button"
+            onClick={() => setSelectedGameId(null)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] cursor-pointer whitespace-nowrap"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Back to {currentNode?.title || activeGame.examTitle}
+          </button>
 
           <div className="flex items-center gap-2 text-xs font-mono text-slate-500 dark:text-slate-400">
             <span className={`inline-flex items-center gap-1.5 font-bold ${meta.accent}`}>

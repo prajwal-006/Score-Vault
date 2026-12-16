@@ -973,8 +973,8 @@ export default function App() {
     setRecallExamId(undefined);
     setRecallGameId(null);
     setRoute({ view: 'home' });
-    if (typeof window !== 'undefined' && window.location.pathname !== '/home') {
-      window.history.replaceState({}, '', '/home');
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.replaceState({}, '', '/');
     }
     scrollMainToTop(true);
   }, [latestResult, route.view, explorerView, explorerPathIds.length, recallGameId, recallPathIds.length, scrollMainToTop]);
@@ -1021,7 +1021,7 @@ export default function App() {
         setRecallExamId(undefined);
         setRecallGameId(null);
         setRoute({ view: 'home' });
-        window.history.replaceState({}, '', '/home');
+        window.history.replaceState({}, '', '/');
         return;
       }
       if (next.view === 'home') {
@@ -1145,7 +1145,7 @@ export default function App() {
           setRecallExamId(undefined);
           setRoute({ view: 'home' });
           if (typeof window !== 'undefined') {
-            window.history.replaceState({}, '', '/home');
+            window.history.replaceState({}, '', '/');
           }
         }
         return;
@@ -1498,6 +1498,8 @@ export default function App() {
     isAdmin,
   });
 
+  const hasEffectivePass = isAdmin || userTierScope.isPaid;
+
   // Silently attach signed-in user identity to any already-granted browser push subscription
   useEffect(() => {
     if (!user?.uid) return;
@@ -1752,7 +1754,7 @@ export default function App() {
       setRecallGameId(null);
       setRoute({ view: 'home' });
       if (typeof window !== 'undefined') {
-        window.history.replaceState({}, '', '/home');
+        window.history.replaceState({}, '', '/');
         scrollMainToTop(true);
       }
       showNotice('Signed out.');
@@ -2959,7 +2961,7 @@ export default function App() {
               <BroadcastBannerRenderer
                 banners={broadcastBanners}
                 isSignedIn={Boolean(user)}
-                hasPass={isAdmin || hasActivePass(profile)}
+                hasPass={hasEffectivePass}
                 attemptCount={userAttempts.length}
                 variant="bars"
                 onAction={handleBannerCtaAction}
@@ -3224,7 +3226,7 @@ export default function App() {
                   <RevisionVaultPage
                     userId={user?.uid}
                     profile={profile}
-                    isUnlimited={isAdmin || hasActivePass(profile)}
+                    isUnlimited={hasEffectivePass}
                     onSignIn={() => void handleSignIn()}
                     onUpgradePass={() => navigate({ view: 'passes' })}
                     onBrowseExams={() => navigate({ view: 'home' })}
@@ -3352,7 +3354,7 @@ export default function App() {
                   }
                   result={latestResult.result}
                   isGuest={!user}
-                  canUseAi={isAdmin || hasActivePass(profile)}
+                  canUseAi={hasEffectivePass}
                   onUpgradePass={() => navigate({ view: 'passes' })}
                   onRetake={() => {
                     clearAllExamDraftsForTest(user?.uid, latestResult.test.id);
@@ -3453,8 +3455,10 @@ export default function App() {
                   user={user}
                   attempts={userAttempts}
                   tests={tests}
+                  upscNodes={upscNodes}
                   onSignIn={() => void handleSignIn()}
                   onStartTest={handleRequestStartTest}
+                  onStartUpscTest={handleStartUpscTest}
                   onBrowseExams={() => navigate({ view: 'home' })}
                 />
               )}
@@ -4193,7 +4197,7 @@ export default function App() {
               <BroadcastBannerRenderer
                 banners={broadcastBanners}
                 isSignedIn={Boolean(user)}
-                hasPass={isAdmin || hasActivePass(profile)}
+                hasPass={hasEffectivePass}
                 attemptCount={userAttempts.length}
                 variant="overlays"
                 onAction={handleBannerCtaAction}

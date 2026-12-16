@@ -18,14 +18,21 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { formatDateShort, type MockTest, type TestAttempt } from '../types/platform';
+import {
+  formatDateShort,
+  type MockTest,
+  type TestAttempt,
+  type UpscTreeNode,
+} from '../types/platform';
 
 interface AttemptHistoryPageProps {
   user: User | null;
   attempts: TestAttempt[];
   tests: MockTest[];
+  upscNodes?: UpscTreeNode[];
   onSignIn: () => void;
   onStartTest: (test: MockTest) => void;
+  onStartUpscTest?: (node: UpscTreeNode) => void;
   onBrowseExams: () => void;
 }
 
@@ -67,8 +74,10 @@ export function AttemptHistoryPage({
   user,
   attempts,
   tests,
+  upscNodes = [],
   onSignIn,
   onStartTest,
+  onStartUpscTest,
   onBrowseExams,
 }: AttemptHistoryPageProps) {
   const trendData = useMemo(() => {
@@ -146,9 +155,11 @@ export function AttemptHistoryPage({
   if (!user) {
     return (
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-14">
-        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-4">
-          <h1 className="text-2xl font-bold text-slate-900">Sign in to track your progress</h1>
-          <p className="text-sm text-slate-600 max-w-md mx-auto">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-4">
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+            Sign in to track your progress
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
             Every mock test score, study streak, accuracy curve, and percentile is saved
             automatically in your Google account.
           </p>
@@ -180,38 +191,40 @@ export function AttemptHistoryPage({
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 space-y-8">
       <div>
-        <h1 className="text-3xl font-bold text-slate-900">Performance Analytics & History</h1>
-        <p className="text-sm text-slate-600 mt-1">
+        <h1 className="text-3xl font-bold text-slate-900 dark:text-white">
+          Performance Analytics &amp; History
+        </h1>
+        <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
           Track your study streak, score progression curves, exam-wise mastery, and attempt logs.
         </p>
       </div>
 
       {/* 4-Column Streak & Readiness KPI Strip */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+      <section className="grid grid-cols-2 lg:grid-cols-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
         <div className="p-5">
-          <p className="text-xs text-slate-500 flex items-center gap-1.5">
+          <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
             <Flame className="w-3.5 h-3.5 text-[#D97706]" />
             Active Study Streak
           </p>
-          <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+          <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
             {streakDays} {streakDays === 1 ? 'Day' : 'Days'}
           </p>
         </div>
         <div className="p-5">
-          <p className="text-xs text-slate-500">Tests · Questions Solved</p>
-          <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Tests · Questions Solved</p>
+          <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
             {total} · {totalQuestionsSolved} Qs
           </p>
         </div>
         <div className="p-5">
-          <p className="text-xs text-slate-500">Average Accuracy</p>
-          <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Average Accuracy</p>
+          <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
             {total > 0 ? `${avgAcc}%` : '—'}
           </p>
         </div>
         <div className="p-5">
-          <p className="text-xs text-slate-500">Peak Percentile</p>
-          <p className="mt-1.5 font-mono text-2xl font-bold text-[#059669] tabular-nums">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Peak Percentile</p>
+          <p className="mt-1.5 font-mono text-2xl font-bold text-[#059669] dark:text-emerald-400 tabular-nums">
             {total > 0 ? `${bestPercentile}%ile` : '—'}
           </p>
         </div>
@@ -219,36 +232,36 @@ export function AttemptHistoryPage({
 
       {/* 12-Week Study Consistency Heatmap & Achievement Milestones */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-[#1D4ED8]" />
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-[#1D4ED8] dark:text-blue-400" />
                 12-Week Study Consistency Heatmap
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 Daily mock tests and questions practiced over the past 84 days
               </p>
             </div>
-            <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-slate-500">
+            <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
               <span>Less</span>
-              <span className="w-3 h-3 rounded-xs bg-slate-100 border border-slate-200" />
-              <span className="w-3 h-3 rounded-xs bg-blue-200" />
+              <span className="w-3 h-3 rounded-xs bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700" />
+              <span className="w-3 h-3 rounded-xs bg-blue-200 dark:bg-blue-900" />
               <span className="w-3 h-3 rounded-xs bg-[#2563EB]" />
-              <span className="w-3 h-3 rounded-xs bg-[#1E3A8A]" />
+              <span className="w-3 h-3 rounded-xs bg-[#1E3A8A] dark:bg-blue-400" />
               <span>More</span>
             </div>
           </div>
 
           <div className="grid grid-cols-12 sm:grid-cols-14 gap-1.5">
             {heatmapDays.map((day) => {
-              let tone = 'bg-slate-100 border-slate-200/70';
+              let tone = 'bg-slate-100 dark:bg-slate-800 border-slate-200/70 dark:border-slate-700';
               if (day.tests >= 3 || day.questions >= 40) {
-                tone = 'bg-[#1E3A8A] border-[#1E3A8A]';
+                tone = 'bg-[#1E3A8A] border-[#1E3A8A] dark:bg-blue-400 dark:border-blue-400';
               } else if (day.tests === 2 || day.questions >= 15) {
                 tone = 'bg-[#2563EB] border-[#2563EB]';
               } else if (day.tests >= 1) {
-                tone = 'bg-blue-200 border-blue-300';
+                tone = 'bg-blue-200 border-blue-300 dark:bg-blue-900 dark:border-blue-700';
               }
               return (
                 <div
@@ -261,14 +274,16 @@ export function AttemptHistoryPage({
           </div>
         </div>
 
-        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Award className="w-4 h-4 text-[#D97706]" />
                 Learner Milestones
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">Unlocked automatically from mock attempts</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Unlocked automatically from mock attempts
+              </p>
             </div>
           </div>
 
@@ -309,13 +324,15 @@ export function AttemptHistoryPage({
                 key={badge.title}
                 className={`p-3 rounded-lg border text-xs flex items-start gap-2 ${
                   badge.unlocked
-                    ? 'border-emerald-200 bg-emerald-50/50 text-slate-900'
-                    : 'border-slate-200 bg-slate-50/60 text-slate-400'
+                    ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/30 text-slate-900 dark:text-white'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 text-slate-400 dark:text-slate-500'
                 }`}
               >
                 <CheckCircle2
                   className={`w-4 h-4 shrink-0 mt-0.5 ${
-                    badge.unlocked ? 'text-[#059669]' : 'text-slate-300'
+                    badge.unlocked
+                      ? 'text-[#059669] dark:text-emerald-400'
+                      : 'text-slate-300 dark:text-slate-600'
                   }`}
                 />
                 <div className="min-w-0">
@@ -331,15 +348,17 @@ export function AttemptHistoryPage({
       {/* Progress Trend Chart + Exam-Wise Mastery */}
       {attempts.length >= 2 && (
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h2 className="text-lg font-bold text-slate-900">Accuracy & Percentile Trend</h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                  Accuracy &amp; Percentile Trend
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   Progression across your last {trendData.length} mock test submissions
                 </p>
               </div>
-              <TrendingUp className="w-4 h-4 text-[#1D4ED8]" />
+              <TrendingUp className="w-4 h-4 text-[#1D4ED8] dark:text-blue-400" />
             </div>
 
             <div className="h-60 w-full">
@@ -393,23 +412,27 @@ export function AttemptHistoryPage({
             </div>
           </div>
 
-          <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
             <div>
-              <h2 className="text-lg font-bold text-slate-900">Exam-Wise Mastery</h2>
-              <p className="text-xs text-slate-500 mt-0.5">Average accuracy by exam track</p>
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">Exam-Wise Mastery</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Average accuracy by exam track
+              </p>
             </div>
             <div className="space-y-4">
               {examMastery.map((em) => (
                 <div key={em.examName} className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-900 truncate">{em.examName}</span>
-                    <span className="font-mono text-slate-600 tabular-nums shrink-0">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      {em.examName}
+                    </span>
+                    <span className="font-mono text-slate-600 dark:text-slate-400 tabular-nums shrink-0">
                       {em.avgAccuracy}% · {em.attempts} test(s)
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                  <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                     <div
-                      className="h-full bg-[#1D4ED8] rounded-full"
+                      className="h-full bg-[#1D4ED8] dark:bg-blue-400 rounded-full"
                       style={{ width: `${Math.max(4, Math.min(100, em.avgAccuracy))}%` }}
                     />
                   </div>
@@ -422,9 +445,11 @@ export function AttemptHistoryPage({
 
       {/* Attempt Table */}
       {attempts.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-4">
-          <h2 className="text-lg font-bold text-slate-900">No test attempts logged yet</h2>
-          <p className="text-sm text-slate-600">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-4">
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+            No test attempts logged yet
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
             Complete a Free Sample or Full-Length mock test to see your performance history and
             accuracy curves here.
           </p>
@@ -438,11 +463,11 @@ export function AttemptHistoryPage({
           </button>
         </div>
       ) : (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 text-xs text-slate-500 bg-slate-50/70">
+            <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-800/50">
               <tr>
-                <th className="py-3 px-5 font-medium">Test & Exam</th>
+                <th className="py-3 px-5 font-medium">Test &amp; Exam</th>
                 <th className="py-3 px-5 font-medium">Mode</th>
                 <th className="py-3 px-5 font-medium">Score</th>
                 <th className="py-3 px-5 font-medium">Accuracy</th>
@@ -452,40 +477,63 @@ export function AttemptHistoryPage({
                 <th className="py-3 px-5 font-medium text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {attempts.map((a) => {
                 const matchingTest = tests.find((t) => t.id === a.testId);
+                const matchingTreeNode = !matchingTest
+                  ? upscNodes.find((n) => n.nodeType === 'test' && n.id === a.testId)
+                  : undefined;
                 return (
-                  <tr key={a.id} className="hover:bg-slate-50/50">
+                  <tr key={a.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
                     <td className="py-3.5 px-5">
-                      <p className="font-semibold text-slate-900">{a.testTitle}</p>
-                      <p className="text-xs text-slate-500">{a.examName}</p>
+                      <p className="font-semibold text-slate-900 dark:text-white">{a.testTitle}</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">{a.examName}</p>
                     </td>
-                    <td className="py-3.5 px-5 text-xs text-slate-600 capitalize">{a.mode}</td>
-                    <td className="py-3.5 px-5 font-mono tabular-nums font-medium text-slate-900">
+                    <td className="py-3.5 px-5 text-xs text-slate-600 dark:text-slate-400 capitalize">
+                      {a.mode}
+                    </td>
+                    <td className="py-3.5 px-5 font-mono tabular-nums font-medium text-slate-900 dark:text-white">
                       {a.score} / {a.maxScore}
                     </td>
-                    <td className="py-3.5 px-5 font-mono tabular-nums text-slate-700">
+                    <td className="py-3.5 px-5 font-mono tabular-nums text-slate-700 dark:text-slate-300">
                       {a.accuracyPct}%
                     </td>
-                    <td className="py-3.5 px-5 font-mono tabular-nums font-semibold text-[#1D4ED8]">
+                    <td className="py-3.5 px-5 font-mono tabular-nums font-semibold text-[#1D4ED8] dark:text-blue-400">
                       {a.percentile}%ile
                     </td>
-                    <td className="py-3.5 px-5 font-mono tabular-nums text-xs text-slate-600">
+                    <td className="py-3.5 px-5 font-mono tabular-nums text-xs text-slate-600 dark:text-slate-400">
                       {formatDuration(a.durationSeconds)}
                     </td>
-                    <td className="py-3.5 px-5 font-mono tabular-nums text-xs text-slate-600">
+                    <td className="py-3.5 px-5 font-mono tabular-nums text-xs text-slate-600 dark:text-slate-400">
                       {formatDateShort(a.completedAt)}
                     </td>
                     <td className="py-3.5 px-5 text-right">
-                      {matchingTest && (
+                      {matchingTest ? (
                         <button
                           type="button"
                           onClick={() => onStartTest(matchingTest)}
-                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8] hover:text-[#1E40AF] cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8] dark:text-blue-400 hover:text-[#1E40AF] dark:hover:text-blue-300 cursor-pointer whitespace-nowrap"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                           Retake
+                        </button>
+                      ) : matchingTreeNode && onStartUpscTest ? (
+                        <button
+                          type="button"
+                          onClick={() => onStartUpscTest(matchingTreeNode)}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8] dark:text-blue-400 hover:text-[#1E40AF] dark:hover:text-blue-300 cursor-pointer whitespace-nowrap"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Retake
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={onBrowseExams}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer whitespace-nowrap"
+                        >
+                          Browse Exams
+                          <ArrowRight className="w-3 h-3" />
                         </button>
                       )}
                     </td>

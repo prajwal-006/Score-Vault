@@ -685,8 +685,8 @@ export function AdminUsersTab({
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-900">Users &amp; Passes</h2>
-          <p className="text-sm text-slate-600 mt-0.5">
+          <h2 className="text-xl font-bold text-slate-900 dark:text-white">Users &amp; Passes</h2>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
             Add, edit, or delete customer accounts and manage pass plans—every sensitive change is
             protected by 2-step verification.
           </p>
@@ -722,7 +722,7 @@ export function AdminUsersTab({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search by name, @username, email, or phone..."
-            className="w-full pl-10 pr-4 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+            className="w-full pl-10 pr-4 py-2 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
           />
         </div>
 
@@ -746,8 +746,8 @@ export function AdminUsersTab({
               onClick={() => setStatusFilter(f.id)}
               className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
                 statusFilter === f.id
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  ? 'bg-slate-900 dark:bg-[#FACC15] text-white dark:text-[#0F172A] border-slate-900 dark:border-[#FACC15]'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               {f.label}
@@ -760,19 +760,21 @@ export function AdminUsersTab({
       {newUserDraft && (
         <form
           onSubmit={handleAddUserSubmit}
-          className="bg-white border border-[#1D4ED8]/40 rounded-xl p-5 space-y-4"
+          className="bg-white dark:bg-slate-900 border border-[#1D4ED8]/40 dark:border-blue-500/40 rounded-xl p-5 space-y-4"
         >
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">Add New Customer Account</h3>
-              <p className="text-xs text-slate-500">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Add New Customer Account
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 Requires 2-step confirmation before writing to Firestore.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setNewUserDraft(null)}
-              className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -780,9 +782,11 @@ export function AdminUsersTab({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Customer Full Name{' '}
-                <span className="font-normal text-[10px] text-slate-500">({NAME_RULE_HINT})</span>
+                <span className="font-normal text-[10px] text-slate-500 dark:text-slate-400">
+                  ({NAME_RULE_HINT})
+                </span>
               </label>
               <input
                 type="text"
@@ -795,11 +799,11 @@ export function AdminUsersTab({
                   setNewUserDraft({ ...newUserDraft, displayName: sanitizeNameInput(e.target.value) })
                 }
                 placeholder="e.g. Rahul Sharma"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Email Address
               </label>
               <input
@@ -808,13 +812,13 @@ export function AdminUsersTab({
                 value={newUserDraft.email}
                 onChange={(e) => setNewUserDraft({ ...newUserDraft, email: e.target.value })}
                 placeholder="customer@gmail.com"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Phone Number (Optional){' '}
-                <span className="font-normal text-[10px] text-slate-500">
+                <span className="font-normal text-[10px] text-slate-500 dark:text-slate-400">
                   ({SUPPORT_PHONE_RULE_HINT})
                 </span>
               </label>
@@ -829,11 +833,11 @@ export function AdminUsersTab({
                   setNewUserDraft({ ...newUserDraft, phone: sanitizeSupportPhoneInput(e.target.value) })
                 }
                 placeholder="+91 98765 43210"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Initial Pass Assignment
               </label>
               <select
@@ -841,7 +845,7 @@ export function AdminUsersTab({
                 onChange={(e) =>
                   setNewUserDraft({ ...newUserDraft, initialPlanId: e.target.value })
                 }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               >
                 <option value="none">Free Tier (No Active Pass)</option>
                 {plans.map((p) => (
@@ -854,7 +858,7 @@ export function AdminUsersTab({
             </div>
             {newUserDraft.initialPlanId === 'custom' && (
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Custom Pass Duration (Days)
                 </label>
                 <input
@@ -865,12 +869,12 @@ export function AdminUsersTab({
                   onChange={(e) =>
                     setNewUserDraft({ ...newUserDraft, customDays: Number(e.target.value) })
                   }
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg"
                 />
               </div>
             )}
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Admin Notes (Optional)
               </label>
               <input
@@ -878,16 +882,16 @@ export function AdminUsersTab({
                 value={newUserDraft.notes}
                 onChange={(e) => setNewUserDraft({ ...newUserDraft, notes: e.target.value })}
                 placeholder="e.g. Offline UPI receipt #4412, SBI Clerk batch"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+          <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
             <button
               type="button"
               onClick={() => setNewUserDraft(null)}
-              className="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+              className="px-3.5 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
             >
               Cancel
             </button>
@@ -905,12 +909,12 @@ export function AdminUsersTab({
       {editUserDraft && (
         <form
           onSubmit={handleEditUserSubmit}
-          className="bg-white border border-[#1D4ED8]/40 rounded-xl p-5 space-y-4"
+          className="bg-white dark:bg-slate-900 border border-[#1D4ED8]/40 dark:border-blue-500/40 rounded-xl p-5 space-y-4"
         >
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-bold text-slate-900">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   Edit Customer Account — {editUserDraft.target.displayName}
                 </h3>
                 {(() => {
@@ -921,20 +925,20 @@ export function AdminUsersTab({
                       <Lock className="w-2.5 h-2.5 opacity-80" />
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 font-mono text-[11px]">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 font-mono text-[11px]">
                       No @username yet
                     </span>
                   );
                 })()}
               </div>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 Modify profile details, phone, notes, or pass plan anytime. Usernames are permanently locked for users once claimed.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setEditUserDraft(null)}
-              className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -942,9 +946,11 @@ export function AdminUsersTab({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Customer Name{' '}
-                <span className="font-normal text-[10px] text-slate-500">({NAME_RULE_HINT})</span>
+                <span className="font-normal text-[10px] text-slate-500 dark:text-slate-400">
+                  ({NAME_RULE_HINT})
+                </span>
               </label>
               <input
                 type="text"
@@ -959,11 +965,11 @@ export function AdminUsersTab({
                     displayName: sanitizeNameInput(e.target.value),
                   })
                 }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Email Address
               </label>
               <input
@@ -971,13 +977,13 @@ export function AdminUsersTab({
                 required
                 value={editUserDraft.email}
                 onChange={(e) => setEditUserDraft({ ...editUserDraft, email: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Phone Number{' '}
-                <span className="font-normal text-[10px] text-slate-500">
+                <span className="font-normal text-[10px] text-slate-500 dark:text-slate-400">
                   ({SUPPORT_PHONE_RULE_HINT})
                 </span>
               </label>
@@ -995,11 +1001,11 @@ export function AdminUsersTab({
                   })
                 }
                 placeholder="+91 98765 43210"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Pass Plan Adjustment
               </label>
               <select
@@ -1010,7 +1016,7 @@ export function AdminUsersTab({
                     passMode: e.target.value as EditUserDraft['passMode'],
                   })
                 }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               >
                 <option value="keep">Keep Current Pass Status</option>
                 <option value="plan">Switch to Specific Pass Plan</option>
@@ -1021,13 +1027,13 @@ export function AdminUsersTab({
 
             {editUserDraft.passMode === 'plan' && (
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Select Pass Plan
                 </label>
                 <select
                   value={editUserDraft.planId}
                   onChange={(e) => setEditUserDraft({ ...editUserDraft, planId: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg"
                 >
                   {plans.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -1040,7 +1046,7 @@ export function AdminUsersTab({
 
             {editUserDraft.passMode === 'custom_date' && (
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Valid Until Date
                 </label>
                 <input
@@ -1049,13 +1055,13 @@ export function AdminUsersTab({
                   onChange={(e) =>
                     setEditUserDraft({ ...editUserDraft, customExpiryIso: e.target.value })
                   }
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg"
                 />
               </div>
             )}
 
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Account Notes
               </label>
               <input
@@ -1063,16 +1069,16 @@ export function AdminUsersTab({
                 value={editUserDraft.notes}
                 onChange={(e) => setEditUserDraft({ ...editUserDraft, notes: e.target.value })}
                 placeholder="Support ticket note, exam preference, or payment reference..."
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+          <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
             <button
               type="button"
               onClick={() => setEditUserDraft(null)}
-              className="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+              className="px-3.5 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
             >
               Cancel
             </button>
@@ -1090,14 +1096,14 @@ export function AdminUsersTab({
       {grantUser && (
         <form
           onSubmit={handleGrantSubmit}
-          className="bg-white border border-[#1D4ED8]/40 rounded-xl p-5 space-y-4"
+          className="bg-white dark:bg-slate-900 border border-[#1D4ED8]/40 dark:border-blue-500/40 rounded-xl p-5 space-y-4"
         >
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 Change or Extend Pass — {grantUser.displayName}
               </h3>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 {grantUser.email} · Current expiry:{' '}
                 {hasActivePass(grantUser) ? formatDateShort(grantUser.validUntil) : 'None'}
               </p>
@@ -1105,7 +1111,7 @@ export function AdminUsersTab({
             <button
               type="button"
               onClick={() => setGrantUser(null)}
-              className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -1113,13 +1119,13 @@ export function AdminUsersTab({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Choose Pass Tier or Custom Days
               </label>
               <select
                 value={selectedPlanId}
                 onChange={(e) => setSelectedPlanId(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               >
                 {plans.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -1132,7 +1138,7 @@ export function AdminUsersTab({
 
             {selectedPlanId === 'custom' && (
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Days to Add
                 </label>
                 <input
@@ -1141,7 +1147,7 @@ export function AdminUsersTab({
                   max={3650}
                   value={customDays}
                   onChange={(e) => setCustomDays(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                  className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
                 />
               </div>
             )}
@@ -1151,7 +1157,7 @@ export function AdminUsersTab({
             <button
               type="button"
               onClick={() => setGrantUser(null)}
-              className="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+              className="px-3.5 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
             >
               Cancel
             </button>
@@ -1166,11 +1172,13 @@ export function AdminUsersTab({
       )}
 
       {/* Users Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
         {filteredUsers.length === 0 ? (
-          <p className="p-8 text-sm text-slate-500 text-center">No matching users found.</p>
+          <p className="p-8 text-sm text-slate-500 dark:text-slate-400 text-center">
+            No matching users found.
+          </p>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {filteredUsers.map((u) => {
               const active = hasActivePass(u);
               const daysLeft = getDaysRemaining(u);
@@ -1223,7 +1231,7 @@ export function AdminUsersTab({
 
               if (!canInspect && officialIdentity && officialTheme) {
                 return (
-                  <div key={u.uid} className="p-4 sm:p-5 bg-slate-50/60">
+                  <div key={u.uid} className="p-4 sm:p-5 bg-slate-50/60 dark:bg-slate-800/40">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <span
@@ -1233,7 +1241,7 @@ export function AdminUsersTab({
                         </span>
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-sm font-bold text-slate-900 truncate">
+                            <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
                               {officialTheme.badgeLabel}
                             </p>
                             {effectiveHandle && (
@@ -1244,7 +1252,7 @@ export function AdminUsersTab({
                               />
                             )}
                           </div>
-                          <p className="text-xs text-slate-500 mt-0.5">
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                             {officialTheme.roleSubtitle}
                           </p>
                         </div>
@@ -1252,9 +1260,9 @@ export function AdminUsersTab({
 
                       <span
                         title="Higher or equal authority account details are restricted"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg whitespace-nowrap self-start sm:self-auto"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg whitespace-nowrap self-start sm:self-auto"
                       >
-                        <Lock className="w-3.5 h-3.5 text-slate-500" />
+                        <Lock className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                         Higher Authority · Restricted
                       </span>
                     </div>
@@ -1282,16 +1290,16 @@ export function AdminUsersTab({
                           src={u.photoUrl}
                           alt={u.displayName}
                           referrerPolicy="no-referrer"
-                          className="w-9 h-9 rounded-full object-cover shrink-0 border border-slate-200"
+                          className="w-9 h-9 rounded-full object-cover shrink-0 border border-slate-200 dark:border-slate-700"
                         />
                       ) : (
-                        <span className="w-9 h-9 rounded-full bg-slate-900 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                        <span className="w-9 h-9 rounded-full bg-slate-900 dark:bg-slate-700 text-white text-xs font-bold flex items-center justify-center shrink-0">
                           {u.displayName.charAt(0).toUpperCase()}
                         </span>
                       )}
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-semibold text-slate-900 group-hover:text-[#1D4ED8] transition-colors truncate">
+                          <p className="text-sm font-semibold text-slate-900 dark:text-white group-hover:text-[#1D4ED8] dark:group-hover:text-blue-400 transition-colors truncate">
                             {u.displayName}
                           </p>
                           {effectiveHandle ? (
@@ -1316,18 +1324,18 @@ export function AdminUsersTab({
                               {officialTheme.badgeLabel} · unclaimed @
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 font-mono text-[10px] font-medium shrink-0">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 font-mono text-[10px] font-medium shrink-0">
                               <AtSign className="w-2.5 h-2.5" />
                               unclaimed
                             </span>
                           )}
                           {userFuelTotal > 0 && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#4A7C59]/10 border border-[#4A7C59]/30 text-[#2E553A] font-mono text-[10px] font-bold shrink-0">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#4A7C59]/10 dark:bg-emerald-950/60 border border-[#4A7C59]/30 dark:border-emerald-700/50 text-[#2E553A] dark:text-emerald-300 font-mono text-[10px] font-bold shrink-0">
                               ⚡ ₹{userFuelTotal.toLocaleString('en-IN')} Vault Fuel
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-slate-500 truncate mt-0.5">
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
                           {u.email}
                           {u.phone && (
                             <>
@@ -1360,13 +1368,13 @@ export function AdminUsersTab({
                             {officialTheme.roleSubtitle}
                           </span>
                         ) : active ? (
-                          <span className="inline-flex items-center gap-1.5 font-semibold text-[#059669]">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-[#059669] dark:text-emerald-400">
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             {u.activePassName || 'Active Pass'} · till {formatDateShort(u.validUntil)}{' '}
                             ({daysLeft}d)
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 text-slate-500">
+                          <span className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
                             <XCircle className="w-3.5 h-3.5 text-slate-400" />
                             Free Tier
                           </span>
@@ -1387,7 +1395,7 @@ export function AdminUsersTab({
                             <button
                               type="button"
                               onClick={() => openEditUser(u)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                               Edit
@@ -1401,7 +1409,7 @@ export function AdminUsersTab({
                                 setGrantUser(u);
                                 setSelectedPlanId(plans[0]?.id ?? 'custom');
                               }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#1D4ED8] bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#1D4ED8] dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                             >
                               <Gift className="w-3.5 h-3.5" />
                               {active ? 'Change Pass' : 'Grant Pass'}
@@ -1411,7 +1419,7 @@ export function AdminUsersTab({
                               <button
                                 type="button"
                                 onClick={() => requestRevokePass(u)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#B45309] bg-amber-50 hover:bg-amber-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#B45309] dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-900/60 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                               >
                                 <ShieldOff className="w-3.5 h-3.5" />
                                 Cancel Pass
@@ -1422,7 +1430,7 @@ export function AdminUsersTab({
                               type="button"
                               onClick={() => requestDeleteUser(u)}
                               title="Delete customer account"
-                              className="p-1.5 text-slate-400 hover:text-[#DC2626] hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                              className="p-1.5 text-slate-400 hover:text-[#DC2626] hover:bg-red-50 dark:hover:bg-rose-950/50 rounded-lg transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1432,7 +1440,7 @@ export function AdminUsersTab({
                         <button
                           type="button"
                           onClick={() => setExpandedUid(isExpanded ? null : u.uid)}
-                          className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg cursor-pointer"
+                          className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
                           aria-label="Toggle user details"
                         >
                           {isExpanded ? (
@@ -1446,20 +1454,24 @@ export function AdminUsersTab({
                   </div>
 
                   {isExpanded && canInspect && (
-                    <div className="mt-4 pt-4 border-t border-slate-100 space-y-3 text-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-50 border border-slate-200/80 rounded-lg">
+                    <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 rounded-lg">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-slate-700">Username:</span>
+                          <span className="font-semibold text-slate-700 dark:text-slate-200">
+                            Username:
+                          </span>
                           {effectiveHandle ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#0F172A] text-[#FACC15] font-mono font-bold">
                               @{effectiveHandle}
                               <Lock className="w-3 h-3 opacity-80" />
                             </span>
                           ) : (
-                            <span className="font-mono text-slate-500">Not registered yet</span>
+                            <span className="font-mono text-slate-500 dark:text-slate-400">
+                              Not registered yet
+                            </span>
                           )}
                           {effectiveHandle && (
-                            <span className="text-[11px] text-slate-500">
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
                               (Locked — non-editable by user)
                             </span>
                           )}
@@ -1469,15 +1481,17 @@ export function AdminUsersTab({
 
                       {/* Actual Location vs Entered Location */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div className="px-3.5 py-2.5 rounded-lg bg-[#FFFDF7] border border-[#FDE68A] space-y-0.5">
-                          <p className="text-[11px] font-semibold text-[#CA8A04] inline-flex items-center gap-1.5">
+                        <div className="px-3.5 py-2.5 rounded-lg bg-[#FFFDF7] dark:bg-amber-950/30 border border-[#FDE68A] dark:border-amber-800/50 space-y-0.5">
+                          <p className="text-[11px] font-semibold text-[#CA8A04] dark:text-amber-400 inline-flex items-center gap-1.5">
                             <MapPin className="w-3.5 h-3.5" />
                             Actual Location
                           </p>
                           {!canViewUserLocations ? (
-                            <p className="text-xs text-slate-500">Restricted to Owners &amp; permitted Admins</p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                              Restricted to Owners &amp; permitted Admins
+                            </p>
                           ) : locationCache[u.uid] === 'loading' || !(u.uid in locationCache) ? (
-                            <p className="text-xs text-slate-500 inline-flex items-center gap-1.5">
+                            <p className="text-xs text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
                               <Loader2 className="w-3 h-3 animate-spin" />
                               Loading live location...
                             </p>
@@ -1496,33 +1510,35 @@ export function AdminUsersTab({
                                   formattedAddress: rec.latestFormattedAddress,
                                 });
                                 return (
-                                  <p className="text-xs font-bold text-[#0F172A]">
+                                  <p className="text-xs font-bold text-[#0F172A] dark:text-white">
                                     {label || 'Recorded location'}
                                   </p>
                                 );
                               }
                               return (
-                                <p className="text-xs text-slate-500">
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
                                   No live location captured yet
                                 </p>
                               );
                             })()}
                         </div>
 
-                        <div className="px-3.5 py-2.5 rounded-lg bg-slate-50 border border-slate-200/80 space-y-0.5">
-                          <p className="text-[11px] font-semibold text-slate-500 inline-flex items-center gap-1.5">
+                        <div className="px-3.5 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 space-y-0.5">
+                          <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
                             <Globe className="w-3.5 h-3.5" />
                             Entered Location
                           </p>
-                          <p className="text-xs font-bold text-[#0F172A]">
+                          <p className="text-xs font-bold text-[#0F172A] dark:text-white">
                             {formatEnteredLocation(u.city, u.state)}
                           </p>
                         </div>
                       </div>
 
                       {u.notes && (
-                        <div className="px-3.5 py-2 bg-blue-50/60 border border-blue-100 rounded-lg text-slate-700">
-                          <span className="font-semibold text-slate-900">Admin Notes:</span>{' '}
+                        <div className="px-3.5 py-2 bg-blue-50/60 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900 rounded-lg text-slate-700 dark:text-slate-200">
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            Admin Notes:
+                          </span>{' '}
                           {u.notes}
                         </div>
                       )}
@@ -1567,14 +1583,14 @@ export function AdminUsersTab({
                           <>
                             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                               {/* All Tests Taken (Full Searchable & Scrollable History) */}
-                              <div className="bg-slate-50 border border-slate-200/80 rounded-lg p-3.5 space-y-2.5">
+                              <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 rounded-lg p-3.5 space-y-2.5">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <p className="font-semibold text-slate-900 inline-flex items-center gap-1.5">
-                                    <ClipboardCheck className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                                  <p className="font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1.5">
+                                    <ClipboardCheck className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-blue-400" />
                                     All Tests Taken ({allUserAttempts.length})
                                   </p>
                                   {lazyAttemptsState === 'loading' && (
-                                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
                                       <Loader2 className="w-3 h-3 animate-spin" />
                                       Syncing full history...
                                     </span>
@@ -1589,33 +1605,33 @@ export function AdminUsersTab({
                                       value={attemptSearch}
                                       onChange={(e) => setAttemptSearch(e.target.value)}
                                       placeholder="Filter tests by title, exam, or mode..."
-                                      className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:border-[#1D4ED8]"
+                                      className="w-full pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:border-[#1D4ED8]"
                                     />
                                   </div>
                                 )}
 
                                 {allUserAttempts.length === 0 ? (
-                                  <p className="text-slate-500">
+                                  <p className="text-slate-500 dark:text-slate-400">
                                     {lazyAttemptsState === 'loading'
                                       ? 'Loading test attempts...'
                                       : 'No test attempts recorded yet.'}
                                   </p>
                                 ) : filteredUserAttempts.length === 0 ? (
-                                  <p className="text-slate-500">
+                                  <p className="text-slate-500 dark:text-slate-400">
                                     No tests matched &ldquo;{attemptSearch}&rdquo;.
                                   </p>
                                 ) : (
-                                  <ul className="max-h-72 overflow-y-auto pr-1 divide-y divide-slate-200/70">
+                                  <ul className="max-h-72 overflow-y-auto pr-1 divide-y divide-slate-200/70 dark:divide-slate-700/70">
                                     {filteredUserAttempts.map((a) => (
                                       <li
                                         key={a.id}
                                         className="py-2 first:pt-0 last:pb-0 flex items-start justify-between gap-3"
                                       >
                                         <div className="min-w-0 space-y-0.5">
-                                          <p className="font-semibold text-slate-900 truncate">
+                                          <p className="font-semibold text-slate-900 dark:text-white truncate">
                                             {a.testTitle}
                                           </p>
-                                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                                             <span className="truncate max-w-[160px]">
                                               {a.examName}
                                             </span>
@@ -1623,8 +1639,8 @@ export function AdminUsersTab({
                                             <span
                                               className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold uppercase ${
                                                 a.mode === 'timed'
-                                                  ? 'bg-blue-50 text-[#1D4ED8] border border-blue-100'
-                                                  : 'bg-slate-200/70 text-slate-700'
+                                                  ? 'bg-blue-50 dark:bg-blue-950/60 text-[#1D4ED8] dark:text-blue-300 border border-blue-100 dark:border-blue-800'
+                                                  : 'bg-slate-200/70 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
                                               }`}
                                             >
                                               {a.mode}
@@ -1636,10 +1652,10 @@ export function AdminUsersTab({
                                           </div>
                                         </div>
                                         <div className="text-right shrink-0 font-mono tabular-nums">
-                                          <p className="font-bold text-slate-900">
+                                          <p className="font-bold text-slate-900 dark:text-white">
                                             {a.score}/{a.maxScore}
                                           </p>
-                                          <p className="text-[11px] font-semibold text-emerald-700">
+                                          <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                                             {a.accuracyPct}% acc
                                           </p>
                                         </div>
@@ -1650,14 +1666,14 @@ export function AdminUsersTab({
                               </div>
 
                               {/* All Notes & PDFs Downloaded (Lazy-Loaded on Expand) */}
-                              <div className="bg-slate-50 border border-slate-200/80 rounded-lg p-3.5 space-y-2.5">
+                              <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 rounded-lg p-3.5 space-y-2.5">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <p className="font-semibold text-slate-900 inline-flex items-center gap-1.5">
-                                    <BookOpen className="w-3.5 h-3.5 text-[#CA8A04]" />
+                                  <p className="font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1.5">
+                                    <BookOpen className="w-3.5 h-3.5 text-[#CA8A04] dark:text-amber-400" />
                                     Notes &amp; PDFs Downloaded ({allNoteDownloads.length})
                                   </p>
                                   {noteDownloadsState === 'loading' && (
-                                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
                                       <Loader2 className="w-3 h-3 animate-spin" />
                                       Loading logs...
                                     </span>
@@ -1672,40 +1688,40 @@ export function AdminUsersTab({
                                       value={noteDownloadSearch}
                                       onChange={(e) => setNoteDownloadSearch(e.target.value)}
                                       placeholder="Filter notes by title or exam..."
-                                      className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:border-[#1D4ED8]"
+                                      className="w-full pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:border-[#1D4ED8]"
                                     />
                                   </div>
                                 )}
 
                                 {noteDownloadsState === 'loading' ? (
-                                  <p className="text-slate-500">
+                                  <p className="text-slate-500 dark:text-slate-400">
                                     Fetching study note download history...
                                   </p>
                                 ) : noteDownloadsState === 'error' ? (
-                                  <p className="text-rose-600">
+                                  <p className="text-rose-600 dark:text-rose-400">
                                     Could not load download logs for this user right now.
                                   </p>
                                 ) : allNoteDownloads.length === 0 ? (
-                                  <p className="text-slate-500">
+                                  <p className="text-slate-500 dark:text-slate-400">
                                     No study note or PDF downloads recorded yet.
                                   </p>
                                 ) : filteredNoteDownloads.length === 0 ? (
-                                  <p className="text-slate-500">
+                                  <p className="text-slate-500 dark:text-slate-400">
                                     No notes matched &ldquo;{noteDownloadSearch}&rdquo;.
                                   </p>
                                 ) : (
-                                  <ul className="max-h-72 overflow-y-auto pr-1 divide-y divide-slate-200/70">
+                                  <ul className="max-h-72 overflow-y-auto pr-1 divide-y divide-slate-200/70 dark:divide-slate-700/70">
                                     {filteredNoteDownloads.map((n) => (
                                       <li
                                         key={n.id}
                                         className="py-2 first:pt-0 last:pb-0 flex items-start justify-between gap-3"
                                       >
                                         <div className="min-w-0 space-y-0.5">
-                                          <p className="font-semibold text-slate-900 truncate">
+                                          <p className="font-semibold text-slate-900 dark:text-white truncate">
                                             {n.noteTitle}
                                           </p>
-                                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                                            <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80 font-medium">
+                                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                            <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800 font-medium">
                                               {n.examOrCategory}
                                             </span>
                                             <span>·</span>
@@ -1717,10 +1733,10 @@ export function AdminUsersTab({
                                         <span
                                           className={`shrink-0 px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase ${
                                             n.actionType === 'downloaded'
-                                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
                                               : n.actionType === 'printed'
-                                              ? 'bg-blue-50 text-[#1D4ED8] border border-blue-200'
-                                              : 'bg-slate-200/70 text-slate-700'
+                                              ? 'bg-blue-50 dark:bg-blue-950/60 text-[#1D4ED8] dark:text-blue-300 border border-blue-200 dark:border-blue-800'
+                                              : 'bg-slate-200/70 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
                                           }`}
                                         >
                                           {n.actionType}
@@ -1733,23 +1749,25 @@ export function AdminUsersTab({
                             </div>
 
                             {/* Pass Receipts */}
-                            <div className="bg-slate-50 border border-slate-200/80 rounded-lg p-3.5 space-y-2">
-                              <p className="font-semibold text-slate-800">
+                            <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 rounded-lg p-3.5 space-y-2">
+                              <p className="font-semibold text-slate-800 dark:text-slate-100">
                                 Pass Receipts ({userPasses.length})
                               </p>
                               {userPasses.length === 0 ? (
-                                <p className="text-slate-500">No pass transactions yet.</p>
+                                <p className="text-slate-500 dark:text-slate-400">
+                                  No pass transactions yet.
+                                </p>
                               ) : (
                                 <ul className="max-h-56 overflow-y-auto pr-1 space-y-1.5">
                                   {userPasses.map((p) => (
                                     <li
                                       key={p.id}
-                                      className="flex items-center justify-between gap-2 text-slate-700"
+                                      className="flex items-center justify-between gap-2 text-slate-700 dark:text-slate-300"
                                     >
                                       <span className="truncate">
                                         {p.planName} ({p.paymentProvider})
                                       </span>
-                                      <span className="font-mono tabular-nums shrink-0 text-slate-900">
+                                      <span className="font-mono tabular-nums shrink-0 text-slate-900 dark:text-white">
                                         ₹{p.amountInr} · till {formatDateShort(p.validUntil)}
                                       </span>
                                     </li>
@@ -1762,20 +1780,22 @@ export function AdminUsersTab({
                       })()}
 
                       {/* Vault Fuel & Patron Support History with Exact Date & Timestamp */}
-                      <div className="bg-[#F4FAF6] border border-[#4A7C59]/25 rounded-lg p-3.5 space-y-2.5">
+                      <div className="bg-[#F4FAF6] dark:bg-emerald-950/30 border border-[#4A7C59]/25 dark:border-emerald-800/50 rounded-lg p-3.5 space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="font-semibold text-slate-900 inline-flex items-center gap-1.5">
+                          <p className="font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1.5">
                             <span>⚡</span>
                             Vault Fuel History ({userFuelEntries.length})
                           </p>
-                          <span className="font-mono font-bold text-[#2E553A] tabular-nums">
+                          <span className="font-mono font-bold text-[#2E553A] dark:text-emerald-300 tabular-nums">
                             Total: ₹{userFuelTotal.toLocaleString('en-IN')}
                           </span>
                         </div>
                         {userFuelEntries.length === 0 ? (
-                          <p className="text-slate-500">No Vault Fuel boosts recorded for this user yet.</p>
+                          <p className="text-slate-500 dark:text-slate-400">
+                            No Vault Fuel boosts recorded for this user yet.
+                          </p>
                         ) : (
-                          <ul className="divide-y divide-[#4A7C59]/15">
+                          <ul className="divide-y divide-[#4A7C59]/15 dark:divide-emerald-800/40">
                             {userFuelEntries.map((d) => (
                               <li
                                 key={d.id}
@@ -1783,36 +1803,36 @@ export function AdminUsersTab({
                               >
                                 <div className="min-w-0 space-y-0.5">
                                   <div className="flex flex-wrap items-center gap-2">
-                                    <span className="font-mono font-extrabold text-slate-900 tabular-nums">
+                                    <span className="font-mono font-extrabold text-slate-900 dark:text-white tabular-nums">
                                       ₹{d.amountInr.toLocaleString('en-IN')}
                                     </span>
-                                    <span className="text-[11px] font-semibold text-[#2E553A]">
+                                    <span className="text-[11px] font-semibold text-[#2E553A] dark:text-emerald-300">
                                       {d.label}
                                     </span>
-                                    <span className="font-mono text-[11px] text-slate-600">
+                                    <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
                                       {formatDateTimeFull(
                                         typeof d.createdAt === 'number'
                                           ? { toDate: () => new Date(d.createdAt as number) }
                                           : d.createdAt
                                       )}
                                     </span>
-                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px] font-semibold">
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-mono text-[10px] font-semibold">
                                       {d.provider === 'razorpay' ? 'Razorpay' : 'Test'}
                                     </span>
                                     {d.emailSent && (
-                                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
+                                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
                                         <Mail className="w-3 h-3" />
                                         Email Sent
                                       </span>
                                     )}
                                   </div>
                                   {d.message && (
-                                    <p className="text-[11px] text-slate-600 italic truncate">
+                                    <p className="text-[11px] text-slate-600 dark:text-slate-300 italic truncate">
                                       &ldquo;{d.message}&rdquo;
                                     </p>
                                   )}
                                 </div>
-                                <span className="font-mono text-[10px] text-slate-500 shrink-0">
+                                <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
                                   ID: {d.id}
                                 </span>
                               </li>

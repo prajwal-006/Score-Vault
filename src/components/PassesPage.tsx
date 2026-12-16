@@ -1,14 +1,20 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  ArrowLeft,
   ArrowRight,
   BookOpen,
   CalendarClock,
   Check,
   CheckCircle2,
+  Gift,
   Layers,
   LayoutGrid,
+  Loader2,
+  Repeat,
+  ShieldCheck,
   Sparkles,
+  Wallet,
 } from 'lucide-react';
 import {
   FIXED_BANKING_COURSES,
@@ -117,15 +123,25 @@ function categoryLabelFor(cat: PassFilterCategory): string {
  */
 export function PassesPage({
   pricingPlans = [],
+  subscriptionPlans = [],
+  userSubscriptions = [],
   upscNodes = [],
   activeUserPasses = [],
   userPasses = [],
+  walletBalanceInr = 0,
   justUnlockedPlanId = null,
+  subscriptionBusyPlanId = null,
   returnLabel = null,
   lockedTestTitle = null,
   highlightedDescriptor = null,
   onReturnToTree,
   onSelectPlan,
+  onSelectSubscriptionPlan,
+  onOpenManageSubscription,
+  onOpenRefer,
+  onOpenLegal,
+  onStartFreeSample,
+  onStartMonthlyMock,
 }: PassesPageProps) {
   const [selectedCategory, setSelectedCategory] = useState<PassCategoryTab>('all');
   const nowMs = Date.now();
@@ -212,7 +228,20 @@ export function PassesPage({
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-9 space-y-6">
       {/* Compact Header & Segmented Category Filter Bar */}
       <header className="flex flex-col gap-4 border-b border-slate-200/90 dark:border-slate-800 pb-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        {onReturnToTree && (
+          <div>
+            <button
+              type="button"
+              onClick={onReturnToTree}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-[#FACC15] cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back to {returnLabel || 'Exam Tree'}
+            </button>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-950 dark:text-white tracking-tight">
               Courses &amp; Passes
@@ -220,8 +249,27 @@ export function PassesPage({
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
               {lockedTestTitle
                 ? `Unlock "${lockedTestTitle}" with a matching pass below — you will return straight back to this page once unlocked.`
-                : 'Structured banking mock test series, sectional drills, and previous year question papers.'}
+                : 'Structured mock test series, sectional drills, and previous year question papers across all active exam tracks.'}
             </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {walletBalanceInr > 0 && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                <Wallet className="w-3.5 h-3.5" />
+                Wallet: ₹{walletBalanceInr.toLocaleString('en-IN')}
+              </span>
+            )}
+            {onOpenRefer && (
+              <button
+                type="button"
+                onClick={onOpenRefer}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] hover:border-amber-400 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                <Gift className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
+                Refer &amp; Earn
+              </button>
+            )}
           </div>
         </div>
 
@@ -380,6 +428,142 @@ export function PassesPage({
           })
         )}
       </section>
+
+      {/* Recurring AutoPay Memberships */}
+      {subscriptionPlans.length > 0 && onSelectSubscriptionPlan && (
+        <section
+          aria-label="AutoPay subscriptions"
+          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg font-extrabold text-slate-950 dark:text-white flex items-center gap-2">
+                <Repeat className="w-4 h-4 text-[#1D4ED8] dark:text-[#FACC15]" />
+                Flexible AutoPay Memberships
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Start with a low monthly or quarterly plan. Cancel any time before renewal.
+              </p>
+            </div>
+            {userSubscriptions.some((s) => s.status === 'active' || s.status === 'pending') &&
+              onOpenManageSubscription && (
+                <button
+                  type="button"
+                  onClick={onOpenManageSubscription}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  Manage AutoPay
+                </button>
+              )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            {subscriptionPlans.map((plan) => {
+              const isBusy = subscriptionBusyPlanId === plan.id;
+              const isActiveSub = userSubscriptions.some(
+                (s) => s.planId === plan.id && s.status === 'active'
+              );
+              return (
+                <div
+                  key={plan.id}
+                  className={`rounded-xl border p-4 flex flex-col justify-between gap-3 ${
+                    plan.isPopular
+                      ? 'border-amber-300 dark:border-[#FACC15]/50 bg-amber-50/40 dark:bg-slate-900/70'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40'
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-extrabold text-slate-900 dark:text-white">
+                        {plan.name}
+                      </p>
+                      {plan.badgeText && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 dark:bg-[#FACC15]/15 text-amber-800 dark:text-[#FACC15]">
+                          {plan.badgeText}
+                        </span>
+                      )}
+                    </div>
+                    <p className="font-mono text-xl font-extrabold text-slate-950 dark:text-white tabular-nums">
+                      ₹{plan.amountINR}
+                      <span className="text-xs font-sans font-semibold text-slate-500 dark:text-slate-400">
+                        /{plan.interval === 'quarterly' ? '3 mo' : 'mo'}
+                      </span>
+                    </p>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">{plan.tagline}</p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => onSelectSubscriptionPlan(plan)}
+                    className="w-full py-2 px-3 rounded-lg bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-white dark:text-[#0F172A] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                  >
+                    {isBusy ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        Connecting...
+                      </>
+                    ) : isActiveSub ? (
+                      'Active AutoPay'
+                    ) : (
+                      `Start ${plan.name}`
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Free Trials & Legal Trust Footer */}
+      {(onStartFreeSample || onStartMonthlyMock || onOpenLegal) && (
+        <footer className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/80 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-2">
+            {onStartFreeSample && (
+              <button
+                type="button"
+                onClick={onStartFreeSample}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] hover:border-slate-400 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Try a Free Sample Test
+              </button>
+            )}
+            {onStartMonthlyMock && (
+              <button
+                type="button"
+                onClick={onStartMonthlyMock}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] hover:border-slate-400 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Attempt Monthly Live Mock
+              </button>
+            )}
+          </div>
+
+          {onOpenLegal && (
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Secured by Razorpay
+              </span>
+              <button
+                type="button"
+                onClick={() => onOpenLegal('refund')}
+                className="hover:underline text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                Refund Policy
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLegal('terms')}
+                className="hover:underline text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                Terms
+              </button>
+            </div>
+          )}
+        </footer>
+      )}
     </div>
   );
 }

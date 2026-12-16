@@ -240,8 +240,12 @@ export function GamifiedQuizRunner({
         <div className="w-12 h-12 mx-auto rounded-2xl bg-[#FACC15] text-[#0F172A] flex items-center justify-center animate-pulse">
           <Zap className="w-6 h-6" />
         </div>
-        <h2 className="text-xl font-bold text-[#0F172A]">Loading Speed Blitz Arena...</h2>
-        <p className="text-sm text-slate-600">Preparing questions and shortcut tips.</p>
+        <h2 className="text-xl font-bold text-[#0F172A] dark:text-white">
+          Loading Speed Blitz Arena...
+        </h2>
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          Preparing questions and shortcut tips.
+        </p>
       </div>
     );
   }
@@ -249,7 +253,9 @@ export function GamifiedQuizRunner({
   if (questions.length === 0) {
     return (
       <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
-        <h2 className="text-xl font-bold text-[#0F172A]">No questions available for this sprint</h2>
+        <h2 className="text-xl font-bold text-[#0F172A] dark:text-white">
+          No questions available for this sprint
+        </h2>
         <button
           type="button"
           onClick={onExit}
@@ -269,9 +275,9 @@ export function GamifiedQuizRunner({
         <motion.div
           initial={{ opacity: 0, scale: 0.97 }}
           animate={{ opacity: 1, scale: 1 }}
-          className="bg-white border border-[#FDE68A] rounded-3xl overflow-hidden shadow-sm"
+          className="bg-white dark:bg-slate-900 border border-[#FDE68A] dark:border-[#FACC15]/40 rounded-3xl overflow-hidden shadow-sm"
         >
-          <div className="bg-[#0F172A] text-white p-7 sm:p-8 space-y-3">
+          <div className="bg-[#0F172A] dark:bg-slate-950 text-white p-7 sm:p-8 space-y-3">
             <div className="flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-1.5 text-xs font-mono font-bold text-[#FACC15]">
                 <Trophy className="w-4 h-4" />
@@ -293,37 +299,39 @@ export function GamifiedQuizRunner({
 
           <div className="p-6 sm:p-8 space-y-6">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-              <div className="p-4 rounded-2xl bg-[#FFFDF7] border border-[#FDE68A]">
-                <p className="text-[11px] text-slate-500">Score</p>
-                <p className="font-mono text-2xl font-bold text-[#0F172A] tabular-nums mt-1">
+              <div className="p-4 rounded-2xl bg-[#FFFDF7] dark:bg-slate-800/70 border border-[#FDE68A] dark:border-slate-700">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">Score</p>
+                <p className="font-mono text-2xl font-bold text-[#0F172A] dark:text-white tabular-nums mt-1">
                   {correctCount}/{questions.length}
                 </p>
               </div>
-              <div className="p-4 rounded-2xl bg-[#FFFDF7] border border-[#FDE68A]">
-                <p className="text-[11px] text-slate-500">Accuracy</p>
-                <p className="font-mono text-2xl font-bold text-emerald-600 tabular-nums mt-1">
+              <div className="p-4 rounded-2xl bg-[#FFFDF7] dark:bg-slate-800/70 border border-[#FDE68A] dark:border-slate-700">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">Accuracy</p>
+                <p className="font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-1">
                   {accuracy}%
                 </p>
               </div>
-              <div className="p-4 rounded-2xl bg-[#FFFDF7] border border-[#FDE68A]">
-                <p className="text-[11px] text-slate-500">Best Combo</p>
-                <p className="font-mono text-2xl font-bold text-[#CA8A04] tabular-nums mt-1">
+              <div className="p-4 rounded-2xl bg-[#FFFDF7] dark:bg-slate-800/70 border border-[#FDE68A] dark:border-slate-700">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">Best Combo</p>
+                <p className="font-mono text-2xl font-bold text-[#CA8A04] dark:text-[#FACC15] tabular-nums mt-1">
                   {maxCombo}x
                 </p>
               </div>
-              <div className="p-4 rounded-2xl bg-[#FEF9C3] border border-[#FACC15]">
-                <p className="text-[11px] font-semibold text-[#0F172A]">XP Earned</p>
-                <p className="font-mono text-2xl font-bold text-[#0F172A] tabular-nums mt-1">
+              <div className="p-4 rounded-2xl bg-[#FEF9C3] dark:bg-[#FACC15]/15 border border-[#FACC15]">
+                <p className="text-[11px] font-semibold text-[#0F172A] dark:text-[#FACC15]">
+                  XP Earned
+                </p>
+                <p className="font-mono text-2xl font-bold text-[#0F172A] dark:text-white tabular-nums mt-1">
                   +{xpEarned}
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
                 onClick={onExit}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
                 Exit Arena
@@ -333,7 +341,7 @@ export function GamifiedQuizRunner({
                 <button
                   type="button"
                   onClick={() => void handleShareChallenge()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-[#0F172A] bg-[#FEF9C3] hover:bg-[#FEF08A] border border-[#FACC15] rounded-xl cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-[#0F172A] dark:text-[#FACC15] bg-[#FEF9C3] dark:bg-[#FACC15]/10 hover:bg-[#FEF08A] dark:hover:bg-[#FACC15]/20 border border-[#FACC15] rounded-xl cursor-pointer"
                 >
                   <Share2 className="w-4 h-4" />
                   {shareCopied ? 'Challenge Copied!' : 'Share Challenge'}
@@ -411,9 +419,9 @@ export function GamifiedQuizRunner({
       </div>
 
       {/* Smooth Progress Bar */}
-      <div className="h-2 w-full bg-[#FEF08A] rounded-full overflow-hidden">
+      <div className="h-2 w-full bg-[#FEF08A] dark:bg-slate-800 rounded-full overflow-hidden">
         <div
-          className="h-full bg-[#0F172A] rounded-full transition-all duration-300"
+          className="h-full bg-[#0F172A] dark:bg-[#FACC15] rounded-full transition-all duration-300"
           style={{ width: `${Math.max(4, progressPct)}%` }}
         />
       </div>
@@ -425,10 +433,10 @@ export function GamifiedQuizRunner({
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.18 }}
-        className="bg-white border border-slate-200/90 rounded-3xl p-6 sm:p-8 space-y-6 shadow-xs sv-protected-question"
+        className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-6 sm:p-8 space-y-6 shadow-xs sv-protected-question"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-mono font-semibold text-[#CA8A04]">
+          <span className="font-mono font-semibold text-[#CA8A04] dark:text-[#FACC15]">
             {currentQuestion.topic}
             {currentQuestion.pyqTag ? ` · ${currentQuestion.pyqTag}` : ''}
           </span>
@@ -436,18 +444,18 @@ export function GamifiedQuizRunner({
         </div>
 
         {currentQuestion.passageOrSetData && (
-          <div className="p-4 rounded-2xl bg-[#FFFDF7] border border-[#FDE68A] text-sm text-slate-800 whitespace-pre-line leading-relaxed">
+          <div className="p-4 rounded-2xl bg-[#FFFDF7] dark:bg-slate-800/70 border border-[#FDE68A] dark:border-slate-700 text-sm text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
             {currentQuestion.passageOrSetData}
           </div>
         )}
 
         <div className="space-y-3">
-          <h2 className="text-lg sm:text-xl font-bold text-[#0F172A] leading-snug">
+          <h2 className="text-lg sm:text-xl font-bold text-[#0F172A] dark:text-white leading-snug">
             {currentQuestion.prompt}
           </h2>
 
           {currentQuestion.statements && currentQuestion.statements.length > 0 && (
-            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5 text-sm text-slate-800">
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-1.5 text-sm text-slate-800 dark:text-slate-200">
               {currentQuestion.statements.map((st, idx) => (
                 <p key={idx} className="leading-relaxed">
                   {st}
@@ -463,14 +471,17 @@ export function GamifiedQuizRunner({
             const isThisSelected = selectedIdx === idx;
             const isThisCorrect = idx === currentQuestion.correctIndex;
             let stateStyle =
-              'bg-white border-slate-200 hover:border-[#EAB308] hover:bg-[#FFFDF7] text-[#0F172A]';
+              'bg-white dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 hover:border-[#EAB308] hover:bg-[#FFFDF7] dark:hover:bg-slate-800 text-[#0F172A] dark:text-slate-100';
             if (isAnswered) {
               if (isThisCorrect) {
-                stateStyle = 'bg-emerald-50 border-emerald-500 text-emerald-950 font-semibold';
+                stateStyle =
+                  'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-500 text-emerald-950 dark:text-emerald-200 font-semibold';
               } else if (isThisSelected) {
-                stateStyle = 'bg-red-50 border-red-400 text-red-900';
+                stateStyle =
+                  'bg-red-50 dark:bg-red-950/50 border-red-400 text-red-900 dark:text-red-200';
               } else {
-                stateStyle = 'bg-slate-50/70 border-slate-200 text-slate-400';
+                stateStyle =
+                  'bg-slate-50/70 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500';
               }
             }
 
@@ -491,7 +502,7 @@ export function GamifiedQuizRunner({
                         ? 'bg-emerald-600 text-white'
                         : isAnswered && isThisSelected
                         ? 'bg-red-500 text-white'
-                        : 'bg-[#FEF9C3] text-[#0F172A]'
+                        : 'bg-[#FEF9C3] dark:bg-slate-700 text-[#0F172A] dark:text-[#FACC15]'
                     }`}
                   >
                     {OPTION_LETTERS[idx]}
@@ -500,10 +511,10 @@ export function GamifiedQuizRunner({
                 </div>
 
                 {isAnswered && isThisCorrect && (
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 )}
                 {isAnswered && isThisSelected && !isThisCorrect && (
-                  <XCircle className="w-5 h-5 text-red-500 shrink-0" />
+                  <XCircle className="w-5 h-5 text-red-500 dark:text-red-400 shrink-0" />
                 )}
               </button>
             );
@@ -520,8 +531,8 @@ export function GamifiedQuizRunner({
             <div
               className={`p-4 rounded-2xl border text-sm space-y-2 ${
                 isCorrect
-                  ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
-                  : 'bg-red-50/60 border-red-200 text-red-950'
+                  ? 'bg-emerald-50/70 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-200'
+                  : 'bg-red-50/60 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-950 dark:text-red-200'
               }`}
             >
               <p className="font-bold">
@@ -529,14 +540,14 @@ export function GamifiedQuizRunner({
                   ? `Spot on! +${Math.round(20 * multiplier)} XP`
                   : `Correct Answer: Option ${OPTION_LETTERS[currentQuestion.correctIndex]}`}
               </p>
-              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+              <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
                 {currentQuestion.explanation}
               </p>
             </div>
 
             {currentQuestion.shortcutTip && (
-              <div className="p-4 rounded-2xl bg-[#FEF9C3] border border-[#FACC15] text-[#0F172A] flex items-start gap-2.5 text-xs sm:text-sm">
-                <Lightbulb className="w-4 h-4 shrink-0 mt-0.5 text-[#CA8A04]" />
+              <div className="p-4 rounded-2xl bg-[#FEF9C3] dark:bg-[#FACC15]/10 border border-[#FACC15] text-[#0F172A] dark:text-slate-100 flex items-start gap-2.5 text-xs sm:text-sm">
+                <Lightbulb className="w-4 h-4 shrink-0 mt-0.5 text-[#CA8A04] dark:text-[#FACC15]" />
                 <div>
                   <span className="font-bold">Exam-Hall Shortcut: </span>
                   <span>{currentQuestion.shortcutTip}</span>

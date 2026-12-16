@@ -1321,68 +1321,128 @@ async function startServer() {
       }
 
       const nowMs = Date.now();
-      const periodEndMs = nowMs + plan.validityDays * 24 * 60 * 60 * 1000;
+      const existingUser = await fetchFirestoreDocAsCaller('users', user.uid, user.rawToken);
+      const existingValidMs = existingUser?.validUntil
+        ? Date.parse(String(existingUser.validUntil)) || 0
+        : 0;
+      const baseMs = existingValidMs > nowMs ? existingValidMs : nowMs;
+      const periodEndMs = baseMs + plan.validityDays * 24 * 60 * 60 * 1000;
+      const expiresIso = new Date(periodEndMs).toISOString();
       const safeSubId = sanitizeIdForFirestore(razorpaySubscriptionId, 'sub');
       const safePayId = sanitizeIdForFirestore(razorpayPaymentId, 'pay');
 
-      const commitResult = await commitFirestoreWritesAsCaller(
-        [
-          {
-            update: {
-              name: getFirestoreDocResourceName(`subscriptions/${safeSubId}`),
-              fields: encodeDocumentFields({
-                id: safeSubId,
-                userId: user.uid,
-                uid: user.uid,
-                userEmail: (user.email || '').slice(0, 200),
-                razorpaySubscriptionId,
-                razorpayPaymentId,
-                planId: plan.id,
-                planName: plan.name,
-                billingType: 'autopay',
-                status: 'active',
-                currentPeriodEnd: periodEndMs,
-                graceUntil: null,
-                cancelAtCycleEnd: false,
-                amountPaise: plan.amountPaise,
-                amountINR: plan.amountINR,
-                interval: plan.interval === 3 ? 'quarterly' : 'monthly',
-                webhookEventId: '',
-                updatedAt: nowMs,
-              }),
-            },
+      const writes: Array<Record<string, unknown>> = [
+        {
+          update: {
+            name: getFirestoreDocResourceName(`subscriptions/${safeSubId}`),
+            fields: encodeDocumentFields({
+              id: safeSubId,
+              userId: user.uid,
+              uid: user.uid,
+              userEmail: (user.email || '').slice(0, 200),
+              razorpaySubscriptionId,
+              razorpayPaymentId,
+              planId: plan.id,
+              planName: plan.name,
+              billingType: 'autopay',
+              status: 'active',
+              currentPeriodEnd: periodEndMs,
+              graceUntil: null,
+              cancelAtCycleEnd: false,
+              amountPaise: plan.amountPaise,
+              amountINR: plan.amountINR,
+              interval: plan.interval === 3 ? 'quarterly' : 'monthly',
+              webhookEventId: '',
+              updatedAt: nowMs,
+            }),
           },
-          {
-            update: {
-              name: getFirestoreDocResourceName(`payments/${safePayId}`),
-              fields: encodeDocumentFields({
+        },
+        {
+          update: {
+            name: getFirestoreDocResourceName(`payments/${safePayId}`),
+            fields: encodeDocumentFields({
+              id: safePayId,
+              paymentId: safePayId,
+              razorpayPaymentId,
+              razorpaySubscriptionId,
+              orderId: safeSubId,
+              uid: user.uid,
+              userId: user.uid,
+              userEmail: (user.email || '').slice(0, 200),
+              paymentType: 'subscription',
+              billingType: 'autopay',
+              itemId: plan.id,
+              planId: plan.id,
+              planTitle: plan.name,
+              title: `${plan.name} (AutoPay)`,
+              amountINR: plan.amountINR,
+              amountPaise: plan.amountPaise,
+              currency: 'INR',
+              provider: 'razorpay',
+              status: 'captured',
+              webhookEventId: '',
+              createdAt: nowMs,
+            }),
+          },
+        },
+        {
+          update: {
+            name: getFirestoreDocResourceName(`users/${user.uid}/active_passes/${safePayId}`),
+            fields: {
+              ...encodeDocumentFields({
                 id: safePayId,
                 paymentId: safePayId,
-                razorpayPaymentId,
-                razorpaySubscriptionId,
                 orderId: safeSubId,
-                uid: user.uid,
-                userId: user.uid,
-                userEmail: (user.email || '').slice(0, 200),
-                paymentType: 'subscription',
-                billingType: 'autopay',
-                itemId: plan.id,
                 planId: plan.id,
                 planTitle: plan.name,
-                title: `${plan.name} (AutoPay)`,
+                accessScope: {
+                  isAllAccess: true,
+                  allowedCategories: [],
+                  allowedExams: [],
+                },
                 amountINR: plan.amountINR,
-                amountPaise: plan.amountPaise,
-                currency: 'INR',
-                provider: 'razorpay',
-                status: 'captured',
-                webhookEventId: '',
-                createdAt: nowMs,
+                status: 'active',
               }),
+              expiresAt: { timestampValue: expiresIso },
             },
           },
-        ],
-        user.rawToken
-      );
+          updateTransforms: [
+            { fieldPath: 'purchasedAt', setToServerValue: 'REQUEST_TIME' },
+          ],
+        },
+      ];
+
+      if (existingUser) {
+        writes.push({
+          update: {
+            name: getFirestoreDocResourceName(`users/${user.uid}`),
+            fields: {
+              ...encodeDocumentFields({
+                activePassPlanId: plan.id,
+                activePassName: plan.name,
+                lastPassId: safePayId,
+                hasAllAccessPass: true,
+              }),
+              validUntil: { timestampValue: expiresIso },
+            },
+          },
+          updateMask: {
+            fieldPaths: [
+              'activePassPlanId',
+              'activePassName',
+              'validUntil',
+              'lastPassId',
+              'hasAllAccessPass',
+              'updatedAt',
+            ],
+          },
+          updateTransforms: [
+            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+          ],
+        });
+      }
+
+      const commitResult = await commitFirestoreWritesAsCaller(writes, user.rawToken);
 
       if (!commitResult.ok) {
         res.status(500).json({ error: commitResult.error || 'Could not persist verified subscription.' });
@@ -1928,6 +1988,58 @@ async function startServer() {
     if (!commitRes.ok) {
       res.status(500).json({ error: commitRes.error || 'Could not grant manual access.' });
       return;
+    }
+
+    // Sync target user's profile summary so client checks stay consistent with active_passes
+    const adminDb = getSafeAdminFirestore();
+    if (adminDb) {
+      await adminDb
+        .doc(`users/${cleanUid}`)
+        .set(
+          {
+            activePassPlanId: 'manual_grant',
+            activePassName: safeTitle,
+            validUntil: new Date(expiresAtMs),
+            lastPassId: grantId,
+            hasAllAccessPass: true,
+            updatedAt: new Date(nowMs),
+          },
+          { merge: true }
+        )
+        .catch(() => {});
+    } else {
+      await commitFirestoreWritesAsCaller(
+        [
+          {
+            update: {
+              name: getFirestoreDocResourceName(`users/${cleanUid}`),
+              fields: {
+                ...encodeDocumentFields({
+                  activePassPlanId: 'manual_grant',
+                  activePassName: safeTitle,
+                  lastPassId: grantId,
+                  hasAllAccessPass: true,
+                }),
+                validUntil: { timestampValue: new Date(expiresAtMs).toISOString() },
+              },
+            },
+            updateMask: {
+              fieldPaths: [
+                'activePassPlanId',
+                'activePassName',
+                'validUntil',
+                'lastPassId',
+                'hasAllAccessPass',
+                'updatedAt',
+              ],
+            },
+            updateTransforms: [
+              { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+            ],
+          },
+        ],
+        admin.rawToken
+      ).catch(() => {});
     }
 
     res.json({
@@ -2622,7 +2734,8 @@ async function startServer() {
         const cleanPlanId = sanitizeIdForFirestore(body.passConfig.planId, 'plan');
         const cleanPlanTitle = String(body.passConfig.planTitle || safeTitle).slice(0, 100);
         const validityDays = Math.max(1, Math.min(3650, Math.floor(Number(body.passConfig.validityDays) || 180)));
-        const expiresIso = new Date(nowMs + validityDays * 24 * 60 * 60 * 1000).toISOString();
+        const expiresMs = nowMs + validityDays * 24 * 60 * 60 * 1000;
+        const expiresIso = new Date(expiresMs).toISOString();
         const scope = body.passConfig.accessScope?.isAllAccess
           ? { isAllAccess: true, allowedCategories: [], allowedExams: [] }
           : {
@@ -2650,6 +2763,24 @@ async function startServer() {
             purchasedAt: new Date(nowMs),
             expiresAt: new Date(expiresIso),
           });
+          const userSnap = await adminDb.doc(`users/${caller.uid}`).get().catch(() => null);
+          const existingData = userSnap?.exists ? userSnap.data() : null;
+          const prevExpiry = existingData?.validUntil?.toMillis ? existingData.validUntil.toMillis() : 0;
+          const isPrevActive = prevExpiry > nowMs;
+          const nextValidUntilMs = prevExpiry > expiresMs ? prevExpiry : expiresMs;
+          const nextHasAllAccess =
+            scope.isAllAccess || Boolean(isPrevActive && existingData?.hasAllAccessPass === true);
+          await adminDb.doc(`users/${caller.uid}`).set(
+            {
+              activePassPlanId: cleanPlanId,
+              activePassName: cleanPlanTitle,
+              validUntil: new Date(nextValidUntilMs),
+              lastPassId: paymentId,
+              hasAllAccessPass: nextHasAllAccess,
+              updatedAt: new Date(nowMs),
+            },
+            { merge: true }
+          );
         } else {
           restWrites.push({
             update: {
@@ -2663,6 +2794,46 @@ async function startServer() {
               { fieldPath: 'purchasedAt', setToServerValue: 'REQUEST_TIME' },
             ],
           });
+
+          const existingUser = await fetchFirestoreDocAsCaller('users', caller.uid, caller.rawToken);
+          if (existingUser) {
+            const existingValidMs = existingUser.validUntil
+              ? Date.parse(String(existingUser.validUntil)) || 0
+              : 0;
+            const isExistingActive = existingValidMs > nowMs;
+            const extendedValidIso = new Date(
+              (isExistingActive ? existingValidMs : nowMs) + validityDays * 24 * 60 * 60 * 1000
+            ).toISOString();
+            const nextHasAllAccess =
+              scope.isAllAccess || Boolean(isExistingActive && existingUser.hasAllAccessPass === true);
+            restWrites.push({
+              update: {
+                name: getFirestoreDocResourceName(`users/${caller.uid}`),
+                fields: {
+                  ...encodeDocumentFields({
+                    activePassPlanId: cleanPlanId,
+                    activePassName: cleanPlanTitle,
+                    lastPassId: paymentId,
+                    hasAllAccessPass: nextHasAllAccess,
+                  }),
+                  validUntil: { timestampValue: extendedValidIso },
+                },
+              },
+              updateMask: {
+                fieldPaths: [
+                  'activePassPlanId',
+                  'activePassName',
+                  'validUntil',
+                  'lastPassId',
+                  'hasAllAccessPass',
+                  'updatedAt',
+                ],
+              },
+              updateTransforms: [
+                { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+              ],
+            });
+          }
         }
       } else if (paymentType === 'single_unlock') {
         const unlockDoc = {

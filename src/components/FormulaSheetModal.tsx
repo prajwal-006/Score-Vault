@@ -369,7 +369,7 @@ export function FormulaSheetModal({ isOpen, onClose }: FormulaSheetModalProps) {
   const renderFormulaCards = (items: FormulaCardItem[]) => {
     if (items.length === 0) {
       return (
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-8 text-center text-sm text-slate-500">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
           No formulas or short tricks matched "{search}". Try another keyword or switch tabs.
         </div>
       );
@@ -379,23 +379,25 @@ export function FormulaSheetModal({ isOpen, onClose }: FormulaSheetModalProps) {
         {items.map((item) => (
           <div
             key={item.title}
-            className="bg-white border border-slate-200 rounded-xl p-4 space-y-2 hover:border-blue-300 transition-colors"
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2 hover:border-blue-300 dark:hover:border-blue-700 transition-colors"
           >
             <div className="flex items-start justify-between gap-2">
-              <p className="text-sm font-bold text-slate-900 leading-snug">{item.title}</p>
-              <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-blue-50 text-[#1D4ED8] border border-blue-100">
+              <p className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
+                {item.title}
+              </p>
+              <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-[#1D4ED8] dark:text-blue-300 border border-blue-100 dark:border-blue-800">
                 {item.tag}
               </span>
             </div>
-            <p className="font-mono text-xs font-semibold text-[#1D4ED8] bg-blue-50/70 border border-blue-100 rounded-lg px-3 py-2 leading-relaxed">
+            <p className="font-mono text-xs font-semibold text-[#1D4ED8] dark:text-blue-300 bg-blue-50/70 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900 rounded-lg px-3 py-2 leading-relaxed">
               {item.formula}
             </p>
-            <p className="text-xs text-slate-700 leading-relaxed">
-              <strong className="text-slate-900">Example:</strong> {item.example}
+            <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+              <strong className="text-slate-900 dark:text-white">Example:</strong> {item.example}
             </p>
             {item.tip && (
-              <p className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-100 rounded-md px-2.5 py-1.5 inline-flex items-start gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 shrink-0 text-emerald-600 mt-0.5" />
+              <p className="text-[11px] text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-100 dark:border-emerald-800 rounded-md px-2.5 py-1.5 inline-flex items-start gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
                 <span>{item.tip}</span>
               </p>
             )}
@@ -414,11 +416,11 @@ export function FormulaSheetModal({ isOpen, onClose }: FormulaSheetModalProps) {
       onClick={onClose}
     >
       <div
-        className="w-full max-w-5xl bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className="w-full max-w-5xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-6 py-4 bg-slate-900 text-white flex items-start justify-between gap-4 shrink-0">
+        <div className="px-6 py-4 bg-slate-900 dark:bg-slate-950 text-white flex items-start justify-between gap-4 shrink-0 border-b border-slate-800">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
               <BookOpen className="w-5 h-5" />
@@ -453,7 +455,7 @@ export function FormulaSheetModal({ isOpen, onClose }: FormulaSheetModalProps) {
         </div>
 
         {/* Sticky Tabs + Live Search Bar */}
-        <div className="px-5 py-3 border-b border-slate-200 bg-slate-50 flex flex-col md:flex-row md:items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 flex flex-col md:flex-row md:items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 md:pb-0">
             {TABS.map((t) => {
               const Icon = t.icon;
@@ -466,7 +468,7 @@ export function FormulaSheetModal({ isOpen, onClose }: FormulaSheetModalProps) {
                   className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#1D4ED8] text-white shadow-sm'
-                      : 'text-slate-700 bg-white border border-slate-200 hover:bg-slate-100'
+                      : 'text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -483,16 +485,16 @@ export function FormulaSheetModal({ isOpen, onClose }: FormulaSheetModalProps) {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search formula, trick, RBI, CI..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+              className="w-full pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8] dark:focus:border-blue-400"
             />
           </div>
         </div>
 
         {/* Scrollable Content */}
-        <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-5 bg-slate-50/40">
+        <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-5 bg-slate-50/40 dark:bg-slate-950/60">
           {tab === 'speed_math' && (
             <div className="space-y-4">
-              <p className="text-xs text-slate-600">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 Master these 10 high-speed mental calculation shortcuts to clear 10–15 Simplification
                 &amp; Approximation questions in under 4 minutes in SBI / IBPS Prelims.
               </p>
@@ -503,19 +505,19 @@ export function FormulaSheetModal({ isOpen, onClose }: FormulaSheetModalProps) {
           {tab === 'fractions' && (
             <div className="space-y-6">
               <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
                   High-Frequency Fraction ↔ Percentage Table (1/2 to 1/20 &amp; Key Multiples)
                 </h3>
                 <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
                   {filteredFractions.map((row) => (
                     <div
                       key={row.frac}
-                      className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-center"
+                      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2.5 text-center"
                     >
-                      <p className="font-mono text-sm font-bold text-[#1D4ED8] tabular-nums">
+                      <p className="font-mono text-sm font-bold text-[#1D4ED8] dark:text-blue-400 tabular-nums">
                         {row.frac}
                       </p>
-                      <p className="font-mono text-xs font-semibold text-slate-800 tabular-nums mt-0.5">
+                      <p className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200 tabular-nums mt-0.5">
                         {row.pct}
                       </p>
                     </div>
@@ -524,18 +526,20 @@ export function FormulaSheetModal({ isOpen, onClose }: FormulaSheetModalProps) {
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="bg-white border border-slate-200 rounded-xl p-4">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
                     Squares (1² to 35²)
                   </h3>
                   <div className="grid grid-cols-5 sm:grid-cols-7 gap-2">
                     {Array.from({ length: 35 }, (_, i) => i + 1).map((n) => (
                       <div
                         key={n}
-                        className="bg-slate-50 border border-slate-200 rounded-md px-1.5 py-1.5 text-center"
+                        className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md px-1.5 py-1.5 text-center"
                       >
-                        <p className="font-mono text-[10px] text-slate-500">{n}²</p>
-                        <p className="font-mono text-xs font-bold text-slate-900 tabular-nums">
+                        <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                          {n}²
+                        </p>
+                        <p className="font-mono text-xs font-bold text-slate-900 dark:text-white tabular-nums">
                           {n * n}
                         </p>
                       </div>
@@ -543,18 +547,20 @@ export function FormulaSheetModal({ isOpen, onClose }: FormulaSheetModalProps) {
                   </div>
                 </div>
 
-                <div className="bg-white border border-slate-200 rounded-xl p-4">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
                     Cubes (1³ to 20³)
                   </h3>
                   <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
                     {Array.from({ length: 20 }, (_, i) => i + 1).map((n) => (
                       <div
                         key={n}
-                        className="bg-slate-50 border border-slate-200 rounded-md px-2 py-2 text-center"
+                        className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md px-2 py-2 text-center"
                       >
-                        <p className="font-mono text-[10px] text-slate-500">{n}³</p>
-                        <p className="font-mono text-xs font-bold text-slate-900 tabular-nums">
+                        <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                          {n}³
+                        </p>
+                        <p className="font-mono text-xs font-bold text-slate-900 dark:text-white tabular-nums">
                           {n * n * n}
                         </p>
                       </div>
@@ -569,30 +575,36 @@ export function FormulaSheetModal({ isOpen, onClose }: FormulaSheetModalProps) {
             <div className="space-y-5">
               {/* Quadratic Sign Table Highlight */}
               {(!q || 'quadratic sign table roots equation'.includes(q)) && (
-                <div className="bg-white border border-blue-200 rounded-xl overflow-hidden">
-                  <div className="px-4 py-2.5 bg-blue-50 border-b border-blue-100 flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-900">
+                <div className="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-900 rounded-xl overflow-hidden">
+                  <div className="px-4 py-2.5 bg-blue-50 dark:bg-blue-950/50 border-b border-blue-100 dark:border-blue-900 flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white">
                       Quadratic Equation 5-Second Sign Conversion Table (ax² + bx + c = 0)
                     </span>
-                    <span className="text-[10px] font-bold uppercase text-[#1D4ED8]">
+                    <span className="text-[10px] font-bold uppercase text-[#1D4ED8] dark:text-blue-400">
                       SBI / IBPS Prelims Must-Know
                     </span>
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                      <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
                         <tr>
                           <th className="py-2 px-4 font-semibold">Equation Signs (b , c)</th>
                           <th className="py-2 px-4 font-semibold">Final Root Signs</th>
                           <th className="py-2 px-4 font-semibold">Quick Example</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100 font-mono">
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
                         {QUADRATIC_SIGN_TABLE.map((row) => (
                           <tr key={row.eqSigns}>
-                            <td className="py-2 px-4 font-bold text-slate-900">{row.eqSigns}</td>
-                            <td className="py-2 px-4 font-bold text-[#1D4ED8]">{row.rootSigns}</td>
-                            <td className="py-2 px-4 text-slate-600 font-sans">{row.example}</td>
+                            <td className="py-2 px-4 font-bold text-slate-900 dark:text-white">
+                              {row.eqSigns}
+                            </td>
+                            <td className="py-2 px-4 font-bold text-[#1D4ED8] dark:text-blue-400">
+                              {row.rootSigns}
+                            </td>
+                            <td className="py-2 px-4 text-slate-600 dark:text-slate-300 font-sans">
+                              {row.example}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -607,7 +619,7 @@ export function FormulaSheetModal({ isOpen, onClose }: FormulaSheetModalProps) {
 
           {tab === 'reasoning' && (
             <div className="space-y-4">
-              <p className="text-xs text-slate-600">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 Zero-confusion rules for Banking Syllogisms, Inequalities, Alphanumeric Series, and
                 Seating Arrangements.
               </p>
@@ -617,7 +629,7 @@ export function FormulaSheetModal({ isOpen, onClose }: FormulaSheetModalProps) {
 
           {tab === 'banking_awareness' && (
             <div className="space-y-4">
-              <p className="text-xs text-slate-600">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 High-yield RBI Policy, NPCI Payment Systems, Negotiable Instruments &amp; Basel-III
                 cheat sheet for SBI/IBPS/RRB Mains General &amp; Financial Awareness.
               </p>
@@ -626,12 +638,12 @@ export function FormulaSheetModal({ isOpen, onClose }: FormulaSheetModalProps) {
           )}
         </div>
 
-        <div className="px-6 py-3 bg-white border-t border-slate-200 flex items-center justify-between text-xs text-slate-500 shrink-0">
+        <div className="px-6 py-3 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 shrink-0">
           <span>Tip: Press Esc or click outside to jump straight back to your Banking mock test.</span>
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+            className="px-4 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] dark:text-[#0F172A] rounded-lg cursor-pointer"
           >
             Done
           </button>

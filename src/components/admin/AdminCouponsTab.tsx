@@ -262,8 +262,10 @@ export function AdminCouponsTab({
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-slate-900">Exam Coupon Codes &amp; Offers</h2>
-          <p className="text-sm text-slate-600 mt-0.5">
+          <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+            Exam Coupon Codes &amp; Offers
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
             Create global or exam-specific percentage and flat ₹ discount codes. Exam-scoped coupons
             are enforced automatically in Checkout, Server API, and Firestore Rules.
           </p>
@@ -275,7 +277,7 @@ export function AdminCouponsTab({
               type="button"
               disabled={saving}
               onClick={() => void handleSeedDefaults()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Add Sample Coupons
@@ -300,23 +302,29 @@ export function AdminCouponsTab({
 
       {/* Quick KPI Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500">Total Coupons</p>
-          <p className="font-mono text-2xl font-bold text-slate-900 mt-1">{coupons.length}</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Total Coupons</p>
+          <p className="font-mono text-2xl font-bold text-slate-900 dark:text-white mt-1">
+            {coupons.length}
+          </p>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500">Active Offers</p>
-          <p className="font-mono text-2xl font-bold text-[#059669] mt-1">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Active Offers</p>
+          <p className="font-mono text-2xl font-bold text-[#059669] dark:text-emerald-400 mt-1">
             {coupons.filter((c) => c.isActive).length}
           </p>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500">Exam-Specific</p>
-          <p className="font-mono text-2xl font-bold text-[#B45309] mt-1">{examScopedCount}</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Exam-Specific</p>
+          <p className="font-mono text-2xl font-bold text-[#B45309] dark:text-amber-400 mt-1">
+            {examScopedCount}
+          </p>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500">Total Redemptions</p>
-          <p className="font-mono text-2xl font-bold text-[#1D4ED8] mt-1">{totalRedemptions}</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">Total Redemptions</p>
+          <p className="font-mono text-2xl font-bold text-[#1D4ED8] dark:text-blue-400 mt-1">
+            {totalRedemptions}
+          </p>
         </div>
       </div>
 
@@ -324,17 +332,17 @@ export function AdminCouponsTab({
       {draft && (
         <form
           onSubmit={(e) => void handleSave(e)}
-          className="bg-white border border-[#1D4ED8]/40 rounded-xl p-5 sm:p-6 space-y-5 shadow-xs"
+          className="bg-white dark:bg-slate-900 border border-[#1D4ED8]/40 dark:border-blue-500/40 rounded-xl p-5 sm:p-6 space-y-5 shadow-xs"
         >
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-            <h3 className="text-sm font-bold text-slate-900 inline-flex items-center gap-2">
-              <Tag className="w-4 h-4 text-[#1D4ED8]" />
+          <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white inline-flex items-center gap-2">
+              <Tag className="w-4 h-4 text-[#1D4ED8] dark:text-blue-400" />
               {draft.id ? `Edit Coupon (${draft.code})` : 'Create New Exam Coupon Code'}
             </h3>
             <button
               type="button"
               onClick={() => setDraft(null)}
-              className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -342,7 +350,7 @@ export function AdminCouponsTab({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Coupon Code
               </label>
               <input
@@ -351,12 +359,12 @@ export function AdminCouponsTab({
                 value={draft.code}
                 onChange={(e) => setDraft({ ...draft, code: e.target.value.toUpperCase() })}
                 placeholder="e.g. UPSC25, BANK30, SSC20"
-                className="w-full px-3 py-2 text-sm font-mono uppercase bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm font-mono uppercase bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Discount Type
               </label>
               <select
@@ -364,7 +372,7 @@ export function AdminCouponsTab({
                 onChange={(e) =>
                   setDraft({ ...draft, discountType: e.target.value as CouponDiscountType })
                 }
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               >
                 <option value="percent">Percentage (% OFF)</option>
                 <option value="flat">Flat Amount (₹ OFF)</option>
@@ -372,7 +380,7 @@ export function AdminCouponsTab({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 {draft.discountType === 'percent' ? 'Discount % (1–100)' : 'Flat Discount (₹)'}
               </label>
               <input
@@ -382,12 +390,12 @@ export function AdminCouponsTab({
                 required
                 value={draft.discountValue}
                 onChange={(e) => setDraft({ ...draft, discountValue: Number(e.target.value) })}
-                className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Max Discount Cap (₹, 0 = no cap)
               </label>
               <input
@@ -395,12 +403,12 @@ export function AdminCouponsTab({
                 min={0}
                 value={draft.maxDiscountInr}
                 onChange={(e) => setDraft({ ...draft, maxDiscountInr: Number(e.target.value) })}
-                className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Min Order Amount (₹)
               </label>
               <input
@@ -408,12 +416,12 @@ export function AdminCouponsTab({
                 min={0}
                 value={draft.minOrderInr}
                 onChange={(e) => setDraft({ ...draft, minOrderInr: Number(e.target.value) })}
-                className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Max Total Uses (0 = unlimited)
               </label>
               <input
@@ -421,19 +429,19 @@ export function AdminCouponsTab({
                 min={0}
                 value={draft.usageLimit}
                 onChange={(e) => setDraft({ ...draft, usageLimit: Number(e.target.value) })}
-                className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
           </div>
 
           {/* Exam / Pass Applicability Scope Selector */}
-          <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-3.5">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/50 p-4 space-y-3.5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                <Layers className="w-3.5 h-3.5 text-[#1D4ED8]" />
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-100">
+                <Layers className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-blue-400" />
                 Applicable Exams &amp; Pass Plans
               </span>
-              <span className="text-xs font-semibold text-[#1D4ED8]">
+              <span className="text-xs font-semibold text-[#1D4ED8] dark:text-blue-400">
                 {getCouponScopeLabel(draftScopePayload, plans)}
               </span>
             </div>
@@ -468,13 +476,13 @@ export function AdminCouponsTab({
                     className={`text-left px-3 py-2.5 rounded-lg border transition-colors cursor-pointer ${
                       selected
                         ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
-                        : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
                     }`}
                   >
                     <p className="text-xs font-bold">{mode.label}</p>
                     <p
                       className={`text-[11px] mt-0.5 ${
-                        selected ? 'text-blue-100' : 'text-slate-500'
+                        selected ? 'text-blue-100' : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       {mode.hint}
@@ -487,7 +495,7 @@ export function AdminCouponsTab({
             {/* Exam Category Selector */}
             {draft.scopeMode === 'exams' && (
               <div className="space-y-2">
-                <p className="text-[11px] font-semibold text-slate-600">
+                <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                   Select one or more exams this coupon code applies to:
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -515,15 +523,15 @@ export function AdminCouponsTab({
                         }
                         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
                           active
-                            ? 'bg-[#0F172A] text-white border-[#0F172A]'
-                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                            ? 'bg-[#0F172A] dark:bg-[#FACC15] text-white dark:text-[#0F172A] border-[#0F172A] dark:border-[#FACC15]'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
                         }`}
                       >
-                        {active && <Check className="w-3.5 h-3.5 text-[#FACC15]" />}
+                        {active && <Check className="w-3.5 h-3.5 text-[#FACC15] dark:text-[#0F172A]" />}
                         <span>{EXAM_CATEGORY_LABELS[cat]}</span>
                         <span
                           className={`text-[10px] font-mono ${
-                            active ? 'text-slate-300' : 'text-slate-400'
+                            active ? 'text-slate-300 dark:text-slate-700' : 'text-slate-400'
                           }`}
                         >
                           ({planCount})
@@ -538,11 +546,11 @@ export function AdminCouponsTab({
             {/* Specific Pass Plan Selector */}
             {draft.scopeMode === 'plans' && (
               <div className="space-y-2">
-                <p className="text-[11px] font-semibold text-slate-600">
+                <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                   Select exact pass plans where this coupon can be redeemed:
                 </p>
                 {plans.length === 0 ? (
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
                     No pass plans found yet. Create pass plans first in the Pass Plans tab.
                   </p>
                 ) : (
@@ -561,18 +569,20 @@ export function AdminCouponsTab({
                           }}
                           className={`text-left px-3 py-2.5 rounded-lg border transition-colors flex items-start justify-between gap-2 cursor-pointer ${
                             selected
-                              ? 'bg-blue-50 border-[#1D4ED8] text-slate-900'
-                              : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                              ? 'bg-blue-50 dark:bg-blue-950/50 border-[#1D4ED8] text-slate-900 dark:text-white'
+                              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600'
                           }`}
                         >
                           <div className="min-w-0">
                             <p className="text-xs font-bold truncate">{plan.name}</p>
-                            <p className="text-[11px] text-slate-500 mt-0.5">
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                               ₹{plan.priceInr} · {plan.durationDays}d · {getPassPlanScopeLabel(plan)}
                               {!plan.isActive ? ' (Paused)' : ''}
                             </p>
                           </div>
-                          {selected && <Check className="w-4 h-4 text-[#1D4ED8] shrink-0 mt-0.5" />}
+                          {selected && (
+                            <Check className="w-4 h-4 text-[#1D4ED8] dark:text-blue-400 shrink-0 mt-0.5" />
+                          )}
                         </button>
                       );
                     })}
@@ -585,13 +595,13 @@ export function AdminCouponsTab({
             <div
               className={`rounded-lg px-3 py-2 text-[11px] flex items-start gap-2 ${
                 matchingActivePlansForDraft.length > 0
-                  ? 'bg-emerald-50 border border-emerald-200 text-emerald-900'
-                  : 'bg-amber-50 border border-amber-200 text-amber-900'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                  : 'bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
               }`}
             >
               {matchingActivePlansForDraft.length > 0 ? (
                 <>
-                  <Ticket className="w-3.5 h-3.5 text-[#059669] shrink-0 mt-0.5" />
+                  <Ticket className="w-3.5 h-3.5 text-[#059669] dark:text-emerald-400 shrink-0 mt-0.5" />
                   <span>
                     <strong>
                       Valid on {matchingActivePlansForDraft.length} active{' '}
@@ -602,7 +612,7 @@ export function AdminCouponsTab({
                 </>
               ) : (
                 <>
-                  <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                   <span>
                     No active pass plan currently matches this selection. Create or activate a pass
                     for this exam in <strong>Pass Plans</strong> so learners can redeem this coupon.
@@ -614,7 +624,7 @@ export function AdminCouponsTab({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Offer Description
               </label>
               <input
@@ -622,25 +632,25 @@ export function AdminCouponsTab({
                 value={draft.description}
                 onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                 placeholder="e.g. Special discount for UPSC CSE & CAPF Prelims Pass"
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Expiry Date (optional)
               </label>
               <input
                 type="date"
                 value={draft.expiresAtIso}
                 onChange={(e) => setDraft({ ...draft, expiresAtIso: e.target.value })}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
               <input
                 type="checkbox"
                 checked={draft.isActive}
@@ -654,7 +664,7 @@ export function AdminCouponsTab({
               <button
                 type="button"
                 onClick={() => setDraft(null)}
-                className="px-3 py-1.5 text-xs font-semibold text-slate-600 cursor-pointer"
+                className="px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 Cancel
               </button>
@@ -715,8 +725,8 @@ export function AdminCouponsTab({
                 onClick={() => setExamFilter(tab.id)}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#0F172A] text-white border-[#0F172A]'
-                    : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                    ? 'bg-[#0F172A] dark:bg-[#FACC15] text-white dark:text-[#0F172A] border-[#0F172A] dark:border-[#FACC15]'
+                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
                 }`}
               >
                 {tab.label} ({count})
@@ -727,22 +737,22 @@ export function AdminCouponsTab({
       )}
 
       {/* Coupons List */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
         {filteredCoupons.length === 0 ? (
           <div className="p-10 text-center space-y-2">
-            <Percent className="w-8 h-8 text-slate-300 mx-auto" />
-            <p className="text-sm font-semibold text-slate-700">
+            <Percent className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
+            <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
               {coupons.length === 0
                 ? 'No coupon codes yet'
                 : 'No coupon codes match this exam filter'}
             </p>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               Click &ldquo;Create Coupon Code&rdquo; above to launch discounts for any exam or pass
               plan.
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {filteredCoupons.map((c) => {
               const badge =
                 c.discountType === 'percent'
@@ -758,31 +768,39 @@ export function AdminCouponsTab({
                 <div
                   key={c.id}
                   className={`p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                    c.isActive && !isExpired ? 'bg-white' : 'bg-slate-50/70 opacity-75'
+                    c.isActive && !isExpired
+                      ? 'bg-white dark:bg-slate-900'
+                      : 'bg-slate-50/70 dark:bg-slate-800/40 opacity-75'
                   }`}
                 >
                   <div className="space-y-1.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-sm font-bold text-[#1D4ED8] bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-md">
+                      <span className="font-mono text-sm font-bold text-[#1D4ED8] dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 px-2.5 py-0.5 rounded-md">
                         {c.code}
                       </span>
-                      <span className="text-xs font-bold text-slate-800">{badge}</span>
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                        {badge}
+                      </span>
                       <span
                         className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
                           isScoped
-                            ? 'text-[#B45309] bg-amber-50 border-amber-200'
-                            : 'text-[#059669] bg-emerald-50 border-emerald-200'
+                            ? 'text-[#B45309] dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800'
+                            : 'text-[#059669] dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800'
                         }`}
                       >
                         <Layers className="w-3 h-3" />
                         {scopeLabel}
                       </span>
                       {isExpired && (
-                        <span className="text-[11px] font-semibold text-[#DC2626]">Expired</span>
+                        <span className="text-[11px] font-semibold text-[#DC2626] dark:text-rose-400">
+                          Expired
+                        </span>
                       )}
                     </div>
-                    {c.description && <p className="text-xs text-slate-600">{c.description}</p>}
-                    <p className="text-[11px] font-mono text-slate-400">
+                    {c.description && (
+                      <p className="text-xs text-slate-600 dark:text-slate-300">{c.description}</p>
+                    )}
+                    <p className="text-[11px] font-mono text-slate-400 dark:text-slate-400">
                       Min order ₹{c.minOrderInr} · Used {c.usedCount}
                       {c.usageLimit > 0 ? `/${c.usageLimit}` : ' (unlimited)'}
                       {c.expiresAt ? ` · Expires ${formatDateShort(c.expiresAt)}` : ' · No expiry'}
@@ -796,8 +814,8 @@ export function AdminCouponsTab({
                       onClick={() => void handleToggleActive(c)}
                       className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border cursor-pointer ${
                         c.isActive
-                          ? 'text-[#059669] bg-emerald-50 border-emerald-200'
-                          : 'text-slate-500 bg-white border-slate-200'
+                          ? 'text-[#059669] dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800'
+                          : 'text-slate-500 dark:text-slate-300 bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'
                       }`}
                     >
                       {c.isActive ? 'Active' : 'Paused'}
@@ -805,26 +823,26 @@ export function AdminCouponsTab({
                     <button
                       type="button"
                       onClick={() => openEditDraft(c)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                       Edit
                     </button>
 
                     {confirmDeleteId === c.id ? (
-                      <div className="flex items-center gap-1 bg-red-50 border border-red-200 rounded-md px-2 py-1 text-[11px]">
+                      <div className="flex items-center gap-1 bg-red-50 dark:bg-rose-950/60 border border-red-200 dark:border-rose-800 rounded-md px-2 py-1 text-[11px]">
                         <button
                           type="button"
                           onClick={() => void handleDelete(c)}
-                          className="font-semibold text-[#DC2626] cursor-pointer"
+                          className="font-semibold text-[#DC2626] dark:text-rose-400 cursor-pointer"
                         >
                           Delete
                         </button>
-                        <span className="text-slate-300">|</span>
+                        <span className="text-slate-300 dark:text-slate-600">|</span>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(null)}
-                          className="text-slate-600 cursor-pointer"
+                          className="text-slate-600 dark:text-slate-300 cursor-pointer"
                         >
                           Cancel
                         </button>
@@ -833,7 +851,7 @@ export function AdminCouponsTab({
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(c.id)}
-                        className="p-1.5 text-slate-400 hover:text-[#DC2626] hover:bg-red-50 rounded-lg cursor-pointer"
+                        className="p-1.5 text-slate-400 hover:text-[#DC2626] hover:bg-red-50 dark:hover:bg-rose-950/50 rounded-lg cursor-pointer"
                         title="Delete coupon"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

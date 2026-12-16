@@ -416,7 +416,10 @@ async function finalizeSubscriptionClientAndServer(input: {
 
   const safeSubId = input.subscriptionId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
   const safePayId = input.paymentId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
-  const expiresAtTs = Timestamp.fromMillis(periodEndMs);
+  const existingExpiryMs = input.profile?.validUntil ? input.profile.validUntil.toMillis() : 0;
+  const effectiveBaseMs = existingExpiryMs > nowMs ? existingExpiryMs : nowMs;
+  const extendedEndMs = effectiveBaseMs + input.plan.validityDays * 24 * 60 * 60 * 1000;
+  const expiresAtTs = Timestamp.fromMillis(extendedEndMs);
 
   const batch = writeBatch(db);
 
@@ -584,8 +587,13 @@ export async function launchOneTimePlanCheckout(params: {
       const safeOrderId = (response.razorpay_order_id || orderId || `ord_${paymentId}`)
         .replace(/[^a-zA-Z0-9_-]/g, '_')
         .slice(0, 120);
+      const nowMs = Date.now();
+      const existingExpiryMs = params.profile?.validUntil
+        ? params.profile.validUntil.toMillis()
+        : 0;
+      const baseMs = existingExpiryMs > nowMs ? existingExpiryMs : nowMs;
       const expiresAtMs =
-        Date.now() + Math.max(1, params.plan.validityDays || 180) * 24 * 60 * 60 * 1000;
+        baseMs + Math.max(1, params.plan.validityDays || 180) * 24 * 60 * 60 * 1000;
       const expiresAtTs = Timestamp.fromMillis(expiresAtMs);
 
       const batch = writeBatch(db);

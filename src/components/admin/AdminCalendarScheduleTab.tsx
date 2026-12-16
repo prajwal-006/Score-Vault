@@ -721,12 +721,21 @@ export function AdminCalendarScheduleTab({
                     <button
                       type="button"
                       onClick={() =>
-                        void toggleScheduledTestActive(item.id, !item.isActive).then(() =>
-                          onNotify(
-                            item.isActive ? 'Hidden from students.' : 'Visible to students.',
-                            'success'
+                        void toggleScheduledTestActive(item.id, !item.isActive)
+                          .then(() =>
+                            onNotify(
+                              item.isActive ? 'Hidden from students.' : 'Visible to students.',
+                              'success'
+                            )
                           )
-                        )
+                          .catch((err) =>
+                            onNotify(
+                              err instanceof Error
+                                ? err.message
+                                : 'Could not update test visibility.',
+                              'error'
+                            )
+                          )
                       }
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
                     >

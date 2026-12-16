@@ -96,7 +96,6 @@ export function AdminFreeMocksTab({
     try {
       await saveSiteSettings({
         ...siteSettings,
-        dailyQuizEnabled: false,
         freeSampleEnabled: form.freeSampleEnabled,
         freeSampleTestId: form.freeSampleTestId,
         freeSampleTitle: form.freeSampleTitle.trim() || 'Free Sample Mock Test (Full-Length)',

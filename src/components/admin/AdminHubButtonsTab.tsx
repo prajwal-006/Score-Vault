@@ -159,7 +159,10 @@ export const AdminHubButtonsTab: React.FC<AdminHubButtonsTabProps> = ({
         iconKey: icon,
         targetType,
         treeMode: targetType === 'custom_tree' ? treeMode : undefined,
-        rootNodeId: targetType === 'custom_tree' ? existing?.rootNodeId : undefined,
+        rootNodeId:
+          targetType === 'custom_tree'
+            ? existing?.rootNodeId || `custom_root_${nextId}`
+            : undefined,
         targetRoute: targetType === 'route' ? targetRoute : undefined,
         isPublished: isVisible,
         sortOrder,

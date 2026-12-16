@@ -1490,6 +1490,20 @@ service cloud.firestore {
                   existing().validUntil,
                   get(/databases/$(database)/documents/pass_plans/$(incoming().activePassPlanId)).data.durationDays
                 )
+              ) || (
+                exists(/databases/$(database)/documents/plans/$(incoming().activePassPlanId)) &&
+                get(/databases/$(database)/documents/plans/$(incoming().activePassPlanId)).data.isActive == true &&
+                isBoundedDynamicPassExpiry(
+                  incoming().validUntil,
+                  existing().validUntil,
+                  get(/databases/$(database)/documents/plans/$(incoming().activePassPlanId)).data.validityDays
+                )
+              ) || (
+                incoming().activePassPlanId in ['monthly_starter', 'monthly_pro'] &&
+                isBoundedDynamicPassExpiry(incoming().validUntil, existing().validUntil, 30)
+              ) || (
+                incoming().activePassPlanId == 'quarterly_pro' &&
+                isBoundedDynamicPassExpiry(incoming().validUntil, existing().validUntil, 90)
               )
             ) &&
             existsAfter(/databases/$(database)/documents/users/$(userId)/active_passes/$(incoming().lastPassId)) &&

@@ -11,6 +11,7 @@ import {
   Inbox,
   Layers,
   LayoutDashboard,
+  LayoutGrid,
   MapPin,
   Megaphone,
   MessageCircle,
@@ -67,6 +68,7 @@ import { AdminFaqManagerTab } from './admin/AdminFaqManagerTab';
 import { AdminFeatureSwitchesTab } from './admin/AdminFeatureSwitchesTab';
 import { AdminFreeMocksTab } from './admin/AdminFreeMocksTab';
 import { AdminHierarchyTab } from './admin/AdminHierarchyTab';
+import { AdminHubButtonsTab } from './admin/AdminHubButtonsTab';
 import { AdminLocationsTab } from './admin/AdminLocationsTab';
 import { AdminManualQrTab } from './admin/AdminManualQrTab';
 import { AdminOverviewTab } from './admin/AdminOverviewTab';
@@ -164,8 +166,6 @@ interface SimpleNavItem {
 }
 
 function normalizeInitialTab(tab?: AdminTabId): AdminTabId | undefined {
-  if (!tab) return undefined;
-  if (tab === 'hub_buttons') return 'active_recall';
   return tab;
 }
 
@@ -208,6 +208,12 @@ const SIMPLE_NAV_ITEMS: SimpleNavItem[] = [
         label: 'Active Recall',
         icon: Brain,
         requiredPerms: ['manage_curriculum', 'manage_questions'],
+      },
+      {
+        id: 'hub_buttons',
+        label: 'Page 2 Buttons',
+        icon: LayoutGrid,
+        requiredPerms: ['manage_curriculum', 'manage_appearance'],
       },
       {
         id: 'free_mocks',
@@ -342,6 +348,7 @@ export function AdminControlPanel({
   onExitAdmin,
   onSeedDemoData,
   onSeedUpscTree,
+  onResetToBankHierarchy,
 }: AdminControlPanelProps) {
   const permSet = useMemo(() => new Set(adminAccess.permissions), [adminAccess.permissions]);
   const isOwnerLevel = adminAccess.isRootOwner || adminAccess.level === 0;
@@ -755,15 +762,21 @@ export function AdminControlPanel({
                       tests={tests}
                       attempts={attempts}
                       siteSettings={siteSettings}
+                      allowedTabIds={new Set(flatAllowedTabs.map((t) => t.id))}
+                      onJumpToTab={(tab) => selectTab(tab as AdminTabId)}
                       seeding={seeding}
-                      onSeedDemoData={onSeedUpscTree}
-                      onResetToBankHierarchy={onSeedDemoData}
+                      onSeedDemoData={onSeedDemoData}
+                      onResetToBankHierarchy={onResetToBankHierarchy}
                     />
                   </div>
                 )}
 
                 {activeTab === 'feature_switches' && (
                   <AdminFeatureSwitchesTab siteSettings={siteSettings} onNotify={notify} />
+                )}
+
+                {activeTab === 'hub_buttons' && (
+                  <AdminHubButtonsTab hubButtons={hubButtons} onNotify={notify} />
                 )}
 
                 {activeTab === 'upsc_tree' && (

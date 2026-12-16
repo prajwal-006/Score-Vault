@@ -242,7 +242,10 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
         iconKey: editing?.iconKey || 'brain',
         targetType: editing?.targetType || 'custom_tree',
         treeMode: 'active_recall',
-        rootNodeId: editing?.rootNodeId,
+        rootNodeId:
+          (editing?.targetType || 'custom_tree') === 'custom_tree'
+            ? editing?.rootNodeId || `custom_root_${nextId}`
+            : undefined,
         isPublished: editing ? editing.isPublished : true,
         sortOrder: editing?.sortOrder || hubButtons.length + 1,
       });
@@ -500,9 +503,19 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
             label: game.isPublished ? 'Hide' : 'Publish',
             icon: game.isPublished ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />,
             onClick: () =>
-              void saveActiveRecallGame({ ...game, isPublished: !game.isPublished }).then(() =>
-                onNotify(game.isPublished ? `Hid "${game.title}".` : `Published "${game.title}".`, 'success')
-              ),
+              void saveActiveRecallGame({ ...game, isPublished: !game.isPublished })
+                .then(() =>
+                  onNotify(
+                    game.isPublished ? `Hid "${game.title}".` : `Published "${game.title}".`,
+                    'success'
+                  )
+                )
+                .catch((err) =>
+                  onNotify(
+                    err instanceof Error ? err.message : 'Could not update game visibility.',
+                    'error'
+                  )
+                ),
           },
           {
             id: 'edit',
@@ -527,9 +540,14 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
                   type="button"
                   onClick={() => {
                     setConfirmDeleteId(null);
-                    void deleteActiveRecallGame(game.id).then(() =>
-                      onNotify(`Deleted "${game.title}".`, 'success')
-                    );
+                    void deleteActiveRecallGame(game.id)
+                      .then(() => onNotify(`Deleted "${game.title}".`, 'success'))
+                      .catch((err) =>
+                        onNotify(
+                          err instanceof Error ? err.message : 'Could not delete game.',
+                          'error'
+                        )
+                      );
                   }}
                   className="font-extrabold text-rose-700 dark:text-rose-300 hover:underline cursor-pointer"
                 >
@@ -625,9 +643,14 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
                   type="button"
                   onClick={() => {
                     setConfirmDeleteId(null);
-                    void deleteActiveRecallTreeNodeCascade(node.id, effectiveNodes).then(() =>
-                      onNotify(`Deleted "${node.title}".`, 'success')
-                    );
+                    void deleteActiveRecallTreeNodeCascade(node.id, effectiveNodes)
+                      .then(() => onNotify(`Deleted "${node.title}".`, 'success'))
+                      .catch((err) =>
+                        onNotify(
+                          err instanceof Error ? err.message : 'Could not delete branch.',
+                          'error'
+                        )
+                      );
                   }}
                   className="font-extrabold text-rose-700 dark:text-rose-300 hover:underline cursor-pointer"
                 >
@@ -714,9 +737,14 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
                   type="button"
                   onClick={() => {
                     setConfirmDeleteId(null);
-                    void deleteHubButton(btn.id).then(() =>
-                      onNotify(`Removed "${btn.title}" button.`, 'success')
-                    );
+                    void deleteHubButton(btn.id)
+                      .then(() => onNotify(`Removed "${btn.title}" button.`, 'success'))
+                      .catch((err) =>
+                        onNotify(
+                          err instanceof Error ? err.message : 'Could not remove button.',
+                          'error'
+                        )
+                      );
                   }}
                   className="font-extrabold text-rose-300 hover:underline cursor-pointer"
                 >
