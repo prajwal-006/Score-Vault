@@ -50,6 +50,8 @@ interface FocusStudyVaultPageProps {
   user: User | null;
   profile: UserProfile | null;
   patronPerks?: PatronPerksRecord | null;
+  friendsEnabled?: boolean;
+  donationsEnabled?: boolean;
   initialRoomCode?: string;
   upscNodes: UpscTreeNode[];
   onBack: () => void;
@@ -139,6 +141,8 @@ export function FocusStudyVaultPage({
   user,
   profile,
   patronPerks,
+  friendsEnabled = true,
+  donationsEnabled = true,
   initialRoomCode,
   upscNodes,
   onBack,
@@ -927,14 +931,16 @@ export function FocusStudyVaultPage({
           Back
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenRivals}
-          className="inline-flex items-center gap-2 rounded-full bg-[#EDF2F6] dark:bg-[#27313A] text-[#526D82] dark:text-[#A6BDD0] px-4 py-2 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
-        >
-          <Users className="w-3.5 h-3.5" />
-          Friends Study Hours
-        </button>
+        {friendsEnabled && (
+          <button
+            type="button"
+            onClick={onOpenRivals}
+            className="inline-flex items-center gap-2 rounded-full bg-[#EDF2F6] dark:bg-[#27313A] text-[#526D82] dark:text-[#A6BDD0] px-4 py-2 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+          >
+            <Users className="w-3.5 h-3.5" />
+            Friends Study Hours
+          </button>
+        )}
       </div>
 
       {/* Header & Personal Calm Metrics */}
@@ -979,8 +985,12 @@ export function FocusStudyVaultPage({
 
       {/* Main Setup Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Columns: Lock-In Controls */}
-        <div className="lg:col-span-2 rounded-3xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-6 sm:p-7 space-y-6">
+        {/* Left Columns: Lock-In Controls */}
+        <div
+          className={`${
+            friendsEnabled ? 'lg:col-span-2' : 'lg:col-span-3'
+          } rounded-3xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-6 sm:p-7 space-y-6`}
+        >
           {/* 1. Subject Tag */}
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-[#646A73] dark:text-[#9B978E] mb-3">
@@ -1111,7 +1121,7 @@ export function FocusStudyVaultPage({
                 <span className="text-sm font-semibold text-[#2A2D34] dark:text-[#E8E6E1]">
                   Ambient Soundscape
                 </span>
-                {!hasRainyLibraryPerk && onOpenFuelVault && (
+                {!hasRainyLibraryPerk && donationsEnabled && onOpenFuelVault && (
                   <button
                     type="button"
                     onClick={onOpenFuelVault}
@@ -1185,7 +1195,7 @@ export function FocusStudyVaultPage({
                 <Palette className="w-3.5 h-3.5 text-[#4A7C59]" />
                 Vault Screen Theme
               </span>
-              {!hasGuardianThemesPerk && onOpenFuelVault && (
+              {!hasGuardianThemesPerk && donationsEnabled && onOpenFuelVault && (
                 <button
                   type="button"
                   onClick={onOpenFuelVault}
@@ -1237,6 +1247,7 @@ export function FocusStudyVaultPage({
         </div>
 
         {/* Right Column: Silent Co-Study with a Rival (@username) */}
+        {friendsEnabled && (
         <div className="rounded-3xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-6 flex flex-col justify-between gap-5">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EDF2F6] dark:bg-[#27313A] text-[#526D82] dark:text-[#A6BDD0] px-3 py-1 text-[11px] font-semibold">
@@ -1340,6 +1351,7 @@ export function FocusStudyVaultPage({
             )}
           </div>
         </div>
+        )}
       </div>
     </div>
   );

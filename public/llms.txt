@@ -1,14 +1,20 @@
 # SCORE VAULT
 
-> Online competitive exam preparation platform for Indian banking and government exam aspirants, offering full-length mock tests, sectional drills, previous year question papers (PYQs), and structured test passes.
+> Online competitive exam preparation platform for Indian banking and government exam aspirants, offering full-length mock tests, sectional drills, previous year question papers (PYQs), exam-hall CBT & Digital OMR simulators, Performance Autopsy analytics, and structured exam passes.
 
 ## Entity & Official Details
-- Brand Name: SCORE VAULT
+- Brand Name: SCORE VAULT (ScoreVault)
 - Legal Structure: Sole Proprietorship (Proprietor: Varijakshi K)
 - Udyam Registration: UDYAM-KR-24-0085814 (NIC 85500 - Educational support services)
 - Registered Address: 677/A, Sri Laxminarayana Nilaya, Near Nagalingeshwara Temple, KHB Colony, 2nd Stage, Vinoba Nagar, Shivamogga - 577204, Karnataka, India
 - Support Email: scorevault47@gmail.com
 - Independence Notice: SCORE VAULT is an independent private educational preparation platform and is not affiliated with SBI, IBPS, UPSC, or any government body.
+- Extended AI Search Reference: [llms-full.txt](https://scorevault.web.app/llms-full.txt)
+
+## Key Platform Capabilities
+- **Exam-Hall Test Engine**: Dual theme switcher (Real Exam-Hall TCS iON / IBPS CBT & Calm Warm-Paper), UPSC Prelims Paper Booklet + Digital OMR bubble strip with Booklet Seal countdown, Mains QCAB mode, strict sectional timers, 5-state question palette, bilingual EN/HI toggle, option strike-through elimination, 3-level confidence tagging (100% Sure / 50:50 Logic / Guess), calculator, digital scratchpad, and continuous auto-save crash recovery.
+- **Post-Test Performance Autopsy**: Cutoff benchmark status, Percentile & Rank vs Cohort, Negative-Mark Leakage Meter (Actual vs Disciplined score), Confidence Calibration breakdown, 4-Quadrant Time-Trap vs Speed Matrix, Subject-wise Accuracy bars, Test Leaderboard, and 1-click Re-Attempt Mistakes drill.
+- **Solutions & Mistake Vault**: 6 smart filters (All, Wrong, Time-Traps, Guesses, Skipped, Correct), per-question pace vs target & quadrant badges, detailed explanations + shortcut tips, 5 mistake-classification tags, personal notes, and 1-click Error Notebook / Revision Vault sync.
 
 ## Exam Passes & Pricing (INR)
 - [SBI Clerk Pass](https://scorevault.web.app/passes): ₹499 (Single Exam, 180 Days Validity) — Complete SBI Clerk Prelims & Mains Full-Length Mocks, Sectional Tests, Previous Year Papers (PYQs), and detailed step-by-step solutions with performance analytics.
@@ -20,6 +26,7 @@
 - [Home](https://scorevault.web.app/): SCORE VAULT entry portal
 - [Explore Tracks](https://scorevault.web.app/explore): Exam tracks and practice modes
 - [All Competitive Exams](https://scorevault.web.app/exams): Directory of available exam test series and PYQs
+- [Active Recall Practice](https://scorevault.web.app/active-recall): Rapid active recall retention sheets & drills
 - [SBI Clerk Tests & PYQs](https://scorevault.web.app/exams/sbi-clerk): SBI Clerk mock tests and previous year papers
 - [SBI Clerk PYQs](https://scorevault.web.app/exams/sbi-clerk/pyq): Direct access to SBI Clerk previous year question papers
 - [IBPS Clerk Tests & PYQs](https://scorevault.web.app/exams/ibps-clerk): IBPS Clerk mock tests and previous year papers
@@ -27,6 +34,7 @@
 - [IBPS PO Tests & PYQs](https://scorevault.web.app/exams/ibps-po): IBPS PO mock tests and previous year papers
 - [UPSC CSE Tests & PYQs](https://scorevault.web.app/exams/upsc-cse): UPSC CSE mock tests and previous year papers
 - [Courses & Passes](https://scorevault.web.app/passes): Fixed INR exam passes and inclusions
+- [Rivals & Aspirant Profiles](https://scorevault.web.app/rivals): Public aspirant profiles and accuracy comparisons
 - [Exam Calendar](https://scorevault.web.app/planner): Upcoming exam schedules and notifications
 - [About Us](https://scorevault.web.app/legal/about): Platform overview and proprietor information
 - [Contact Us](https://scorevault.web.app/legal/contact): Support email and Shivamogga registered office address

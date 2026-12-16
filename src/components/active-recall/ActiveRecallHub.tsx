@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
+  Download,
   FolderTree,
   GitBranch,
   Grid3X3,
@@ -30,6 +31,7 @@ import {
   parseActiveRecallPayload,
   saveActiveRecallPlayRecord,
 } from '../../lib/activeRecallService';
+import { logStudyNoteDownload } from '../../lib/noteDownloadService';
 import {
   computeDailyCommitmentSnapshot,
   computeRecallReviewQueue,
@@ -41,7 +43,6 @@ import {
 } from '../../lib/accessControl';
 import {
   EXAM_CATEGORY_LABELS,
-  hasPassAccessForCategory,
   inferExamCategoryFromText,
   type ActiveRecallGame,
   type ActiveRecallGameType,
@@ -74,6 +75,8 @@ interface ActiveRecallHubProps {
   initialGameId?: string;
   controlledPathIds?: string[];
   onPathChange?: (pathIds: string[]) => void;
+  controlledGameId?: string | null;
+  onGameChange?: (gameId: string | null) => void;
   embedded?: boolean;
   onBack?: () => void;
   onSelectExam?: (examId?: string) => void;
@@ -154,6 +157,8 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
   initialGameId,
   controlledPathIds,
   onPathChange,
+  controlledGameId,
+  onGameChange,
   embedded = false,
   onBack,
   onSignIn,
@@ -178,10 +183,22 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
   }, [games, isAdmin]);
 
   const [internalPathIds, setInternalPathIds] = useState<string[]>([]);
-  const [selectedGameId, setSelectedGameId] = useState<string | null>(initialGameId || null);
+  const [internalSelectedGameId, setInternalSelectedGameId] = useState<string | null>(
+    initialGameId || null
+  );
   const [typeFilter, setTypeFilter] = useState<ActiveRecallGameType | 'all'>('all');
   const [notesOpen, setNotesOpen] = useState<boolean>(true);
   const [playHistory, setPlayHistory] = useState(() => loadActiveRecallHistory(userId));
+
+  const selectedGameId =
+    controlledGameId !== undefined ? controlledGameId : internalSelectedGameId;
+  const setSelectedGameId = (nextId: string | null) => {
+    if (onGameChange) {
+      onGameChange(nextId);
+    } else {
+      setInternalSelectedGameId(nextId);
+    }
+  };
 
   const pathIds = controlledPathIds ?? internalPathIds;
   const setPathIds = (next: string[]) => {
@@ -283,7 +300,14 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     return directGames.filter((g) => g.gameType === typeFilter);
   }, [directGames, typeFilter]);
 
-  const knownTreeNodeIds = useMemo(() => collectKnownTreeNodeIds(upscNodes), [upscNodes]);
+  const knownTreeNodeIds = useMemo(() => {
+    const set = collectKnownTreeNodeIds(upscNodes);
+    effectiveNodes.forEach((n) => {
+      const id = (n.id || '').trim().toLowerCase();
+      if (id) set.add(id);
+    });
+    return set;
+  }, [upscNodes, effectiveNodes]);
 
   const getRecallAncestorIds = (startNodeId?: string): string[] => {
     const chain: string[] = [];
@@ -306,17 +330,21 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     const ancestorIds = getRecallAncestorIds(game?.nodeId);
     const hasScopedPass =
       Boolean(userId) &&
-      (hasTestAccess(
+      hasTestAccess(
         activeUserPasses,
         {
-          testId: game?.id,
-          nodeId: game?.nodeId,
-          ancestorExamIds: [game?.examId || '', ...ancestorIds].filter(Boolean),
-          knownTreeNodeIds,
+          id: game?.id,
+          examId: game?.nodeId || game?.examId,
+          ancestorExamIds: [game?.nodeId || '', game?.examId || '', ...ancestorIds].filter(Boolean),
+          category,
+          title: game?.title || examHint,
+          isFree: game ? game.isFree !== false : undefined,
         },
-        upscNodes
-      ) ||
-        hasPassAccessForCategory(profile, userPasses, category));
+        Date.now(),
+        undefined,
+        undefined,
+        knownTreeNodeIds
+      );
     return { unlocked: hasScopedPass, category };
   };
 
@@ -403,14 +431,16 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     if (!unlocked) {
       return (
         <div className={`${embedded ? '' : 'max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8'} space-y-6`}>
-          <button
-            type="button"
-            onClick={() => setSelectedGameId(null)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] cursor-pointer whitespace-nowrap"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Back to {currentNode?.title || rootExamTitle}
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              onClick={() => setSelectedGameId(null)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back to {currentNode?.title || rootExamTitle}
+            </button>
+          )}
 
           <div className="rounded-3xl border border-amber-300 dark:border-[#FACC15]/40 bg-white dark:bg-slate-900 p-8 sm:p-10 text-center space-y-5 shadow-sm">
             <div className="w-14 h-14 rounded-2xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center mx-auto">
@@ -464,14 +494,20 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     return (
       <div className={`${embedded ? '' : 'max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8'} space-y-6`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => setSelectedGameId(null)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] cursor-pointer whitespace-nowrap"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Back to {currentNode?.title || activeGame.examTitle}
-          </button>
+          {!embedded ? (
+            <button
+              type="button"
+              onClick={() => setSelectedGameId(null)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back to {currentNode?.title || activeGame.examTitle}
+            </button>
+          ) : (
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {currentNode?.title || activeGame.examTitle}
+            </span>
+          )}
 
           <div className="flex items-center gap-2 text-xs font-mono text-slate-500 dark:text-slate-400">
             <span className={`inline-flex items-center gap-1.5 font-bold ${meta.accent}`}>
@@ -499,23 +535,70 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
         {/* Collapsible Study Notes / Active Recall Sheet above Game */}
         {notesList.length > 0 && (
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setNotesOpen((v) => !v)}
-              className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
-            >
-              <span className="inline-flex items-center gap-2 text-xs font-bold text-[#0F172A] dark:text-white">
-                <BookOpen className="w-4 h-4 text-[#CA8A04] dark:text-[#FACC15]" />
-                Quick Revision Notes ({notesList.length} Key Points)
-              </span>
-              {notesOpen ? (
-                <ChevronUp className="w-4 h-4 text-slate-400" />
-              ) : (
-                <ChevronDown className="w-4 h-4 text-slate-400" />
-              )}
-            </button>
+            <div className="px-5 py-3 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  const nextOpen = !notesOpen;
+                  setNotesOpen(nextOpen);
+                  if (nextOpen) {
+                    void logStudyNoteDownload({
+                      noteId: `ar_notes_${activeGame.id}`,
+                      noteTitle: `${activeGame.title} — Revision Notes`,
+                      examOrCategory: `${activeGame.examTitle} · ${activeGame.subject}`,
+                      actionType: 'viewed',
+                    });
+                  }
+                }}
+                className="flex-1 flex items-center justify-between gap-3 text-left py-0.5 hover:opacity-80 transition-opacity cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2 text-xs font-bold text-[#0F172A] dark:text-white">
+                  <BookOpen className="w-4 h-4 text-[#CA8A04] dark:text-[#FACC15]" />
+                  Quick Revision Notes ({notesList.length} Key Points)
+                </span>
+                {notesOpen ? (
+                  <ChevronUp className="w-4 h-4 text-slate-400" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-slate-400" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const content = [
+                    `${activeGame.title} — Quick Revision Notes`,
+                    `${activeGame.examTitle} · ${activeGame.subject}`,
+                    '='.repeat(56),
+                    '',
+                    ...notesList.map((n, i) => `${String(i + 1).padStart(2, '0')}. ${n}`),
+                    '',
+                    'Generated by ScoreVault Active Recall',
+                  ].join('\n');
+                  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const link = document.createElement('a');
+                  link.href = url;
+                  link.download = `${activeGame.id || 'revision-notes'}.txt`;
+                  document.body.appendChild(link);
+                  link.click();
+                  document.body.removeChild(link);
+                  setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  void logStudyNoteDownload({
+                    noteId: `ar_notes_${activeGame.id}`,
+                    noteTitle: `${activeGame.title} — Revision Notes`,
+                    examOrCategory: `${activeGame.examTitle} · ${activeGame.subject}`,
+                    actionType: 'downloaded',
+                  });
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap shrink-0"
+                title="Download revision notes"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Save Notes
+              </button>
+            </div>
             {notesOpen && (
-              <ul className="px-5 pb-4 pt-1 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+              <ul className="px-5 pb-4 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
                 {notesList.map((note, idx) => (
                   <li key={idx} className="flex items-start gap-2.5 leading-relaxed">
                     <span className="font-mono text-[11px] font-bold text-[#CA8A04] dark:text-[#FACC15] pt-0.5 shrink-0">
@@ -605,36 +688,6 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
 
   return (
     <div className={`${embedded ? '' : 'max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8'} space-y-7`}>
-      {/* Clean Direct Header (No Breadcrumb Arrow Trails) */}
-      {(!embedded || pathNodes.length > 0) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200/80 dark:border-slate-800">
-          <div className="flex items-center gap-3 min-w-0">
-            {pathNodes.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => jumpToPathIndex(pathNodes.length - 2)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Back
-              </button>
-            ) : !embedded && onBack ? (
-              <button
-                type="button"
-                onClick={onBack}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Back
-              </button>
-            ) : null}
-            <span className="text-sm font-extrabold text-[#0F172A] dark:text-white truncate">
-              {pathNodes.length > 0 ? pathNodes[pathNodes.length - 1].title : hubTitle}
-            </span>
-          </div>
-        </div>
-      )}
-
       {/* Header + Quick Drill Action */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1">

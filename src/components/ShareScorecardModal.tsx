@@ -32,13 +32,23 @@ export function ShareScorecardModal({
 
   if (!isOpen) return null;
 
+  const resolvedDomain = (
+    typeof window !== 'undefined' && window.location.host
+      ? window.location.host
+      : domain || 'scorevault.web.app'
+  ).replace(/^https?:\/\//i, '');
+  const resolvedShareUrl =
+    typeof window !== 'undefined' && window.location.origin
+      ? window.location.origin
+      : `https://${resolvedDomain}`;
+
   const shareText = [
-    `🏆 ${siteTitle} Scorecard (${domain})`,
+    `🏆 ${siteTitle} Scorecard (${resolvedDomain})`,
     `📘 ${examName} — ${test.title}`,
     `📊 Score: ${result.score}/${result.maxScore} (${result.clearedCutoff ? '✅ Cleared Cutoff' : `Target Cutoff: ${result.expectedCutoff}`})`,
     `🎯 Accuracy: ${result.accuracyPct}% | Percentile: ${result.percentile}%ile (Rank #${result.rank}/${result.totalCandidates})`,
     `✔️ ${result.correctCount} Correct · ❌ ${result.incorrectCount} Wrong · ⏭️ ${result.skippedCount} Skipped · ⏱️ ${formatDuration(result.durationSeconds)}`,
-    `Practice latest-trend mocks at https://${domain}`,
+    `Practice latest-trend mocks at ${resolvedShareUrl}`,
   ].join('\n');
 
   const handleCopyText = async () => {
@@ -87,7 +97,7 @@ export function ShareScorecardModal({
 
     ctx.fillStyle = '#64748B';
     ctx.font = '500 20px monospace';
-    ctx.fillText(domain, 92, 144);
+    ctx.fillText(resolvedDomain, 92, 144);
 
     // Cutoff badge text
     ctx.fillStyle = result.clearedCutoff ? '#059669' : '#D97706';
@@ -206,7 +216,7 @@ export function ShareScorecardModal({
               <span className="font-display font-bold text-base text-white">
                 {siteTitle}{' '}
                 <span className="font-mono text-[11px] font-normal text-slate-400">
-                  · {domain}
+                  · {resolvedDomain}
                 </span>
               </span>
               <span

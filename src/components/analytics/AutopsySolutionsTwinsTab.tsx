@@ -4,15 +4,11 @@ import {
   Bookmark,
   CheckCircle2,
   Clock,
-  Loader2,
-  Sparkles,
   StickyNote,
   Trash2,
-  XCircle,
 } from 'lucide-react';
 import {
   deleteErrorNotebookEntry,
-  fetchMistakeTwins,
   upsertPostTestQuestionToErrorNotebook,
 } from '../../lib/errorNotebookService';
 import {
@@ -27,7 +23,6 @@ import {
 } from '../../lib/studyVault';
 import type {
   GradedResult,
-  MistakeTwinQuestion,
   MockTest,
   RevisionTag,
   UserProfile,
@@ -67,10 +62,6 @@ export default function AutopsySolutionsTwinsTab({
 }: AutopsySolutionsTwinsTabProps) {
   const [filter, setFilter] = useState<'all' | 'incorrect' | 'time_trap' | 'guess' | 'skipped' | 'correct'>('all');
   const [vaultItems, setVaultItems] = useState<SavedVaultQuestion[]>(() => loadStudyVault(userId));
-  const [twinsByQuestionId, setTwinsByQuestionId] = useState<Record<string, MistakeTwinQuestion[]>>({});
-  const [loadingTwinId, setLoadingTwinId] = useState<string | null>(null);
-  const [twinErrorById, setTwinErrorById] = useState<Record<string, string>>({});
-  const [twinPicks, setTwinPicks] = useState<Record<string, number>>({});
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
 
@@ -254,32 +245,6 @@ export default function AutopsySolutionsTwinsTab({
     }
   };
 
-  const handleGenerateTwins = async (sol: GradedResult['solutions'][number]) => {
-    if (isGuest) {
-      onSignInToSave();
-      return;
-    }
-    setLoadingTwinId(sol.id);
-    setTwinErrorById((prev) => ({ ...prev, [sol.id]: '' }));
-    try {
-      const twins = await fetchMistakeTwins({
-        prompt: sol.prompt,
-        topic: sol.topic,
-        explanation: sol.explanation,
-        examTag: examName,
-        statements: sol.statements,
-      });
-      setTwinsByQuestionId((prev) => ({ ...prev, [sol.id]: twins }));
-    } catch (err) {
-      setTwinErrorById((prev) => ({
-        ...prev,
-        [sol.id]: err instanceof Error ? err.message : 'Unable to generate Mistake-Twin questions.',
-      }));
-    } finally {
-      setLoadingTwinId(null);
-    }
-  };
-
   return (
     <div className="space-y-5">
       {/* Filter Bar */}
@@ -320,9 +285,6 @@ export default function AutopsySolutionsTwinsTab({
       {/* Solution Cards */}
       <div className="space-y-4">
         {filteredSolutions.map((sol, idx) => {
-          const twins = twinsByQuestionId[sol.id];
-          const isLoadingTwins = loadingTwinId === sol.id;
-          const twinErr = twinErrorById[sol.id];
           const savedItem = vaultById.get(sol.id);
           const isSaved = Boolean(savedItem);
           const isBookmarked = Boolean(savedItem?.isBookmarked);
@@ -424,25 +386,6 @@ export default function AutopsySolutionsTwinsTab({
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   )}
-
-                  <button
-                    type="button"
-                    disabled={isLoadingTwins}
-                    onClick={() => void handleGenerateTwins(sol)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
-                  >
-                    {isLoadingTwins ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        Generating 3 Twins...
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-3.5 h-3.5" />
-                        {twins ? 'Regenerate 3 Twins' : 'Generate 3 Twin Questions'}
-                      </>
-                    )}
-                  </button>
                 </div>
               </div>
 
@@ -567,116 +510,6 @@ export default function AutopsySolutionsTwinsTab({
                   )
                 )}
               </div>
-
-              {twinErr && (
-                <p className="text-xs font-semibold text-red-600 dark:text-red-400">{twinErr}</p>
-              )}
-
-              {/* Interactive Inline AI Mistake-Twin Mini-Drill */}
-              {twins && twins.length > 0 && (
-                <div className="mt-3 rounded-2xl border-2 border-[#FACC15]/70 bg-[#FEFCE8]/70 dark:bg-slate-950 p-4 sm:p-5 space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-extrabold uppercase tracking-wider text-amber-800 dark:text-[#FACC15] flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5" />
-                      AI Mistake-Twin Drill ({twins.length} Concept Twins)
-                    </p>
-                  </div>
-
-                  <div className="space-y-4">
-                    {twins.map((twin, tIdx) => {
-                      const pickKey = `${sol.id}_${tIdx}`;
-                      const picked = twinPicks[pickKey];
-                      const answered = picked !== undefined;
-                      return (
-                        <div
-                          key={pickKey}
-                          className="rounded-xl border border-amber-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3"
-                        >
-                          <p className="text-xs font-bold text-[#0F172A] dark:text-white leading-relaxed">
-                            <span className="font-mono text-amber-700 dark:text-[#FACC15] mr-1.5">
-                              Twin {tIdx + 1}:
-                            </span>
-                            {twin.prompt}
-                          </p>
-                          {twin.statements && twin.statements.length > 0 && (
-                            <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1 pl-2 border-l-2 border-[#FACC15]">
-                              {twin.statements.map((st, sIdx) => (
-                                <p key={sIdx}>
-                                  <strong>{sIdx + 1}.</strong> {st}
-                                </p>
-                              ))}
-                            </div>
-                          )}
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            {twin.options.map((opt, oIdx) => {
-                              let cls =
-                                'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-slate-800 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15]';
-                              if (answered) {
-                                if (oIdx === twin.correctIndex) {
-                                  cls =
-                                    'border-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 font-bold';
-                                } else if (oIdx === picked) {
-                                  cls =
-                                    'border-red-400 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 font-bold';
-                                } else {
-                                  cls =
-                                    'border-slate-200 dark:border-slate-800 opacity-60 text-slate-500';
-                                }
-                              }
-                              return (
-                                <button
-                                  key={oIdx}
-                                  type="button"
-                                  disabled={answered}
-                                  onClick={() =>
-                                    setTwinPicks((prev) => ({ ...prev, [pickKey]: oIdx }))
-                                  }
-                                  className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors cursor-pointer disabled:cursor-default ${cls}`}
-                                >
-                                  <span className="font-mono font-bold mr-1.5">
-                                    {LETTERS[oIdx]}.
-                                  </span>
-                                  {opt}
-                                </button>
-                              );
-                            })}
-                          </div>
-                          {answered && (
-                            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-xs space-y-1">
-                              <p
-                                className={`font-bold flex items-center gap-1.5 ${
-                                  picked === twin.correctIndex
-                                    ? 'text-emerald-700 dark:text-emerald-400'
-                                    : 'text-red-600 dark:text-red-400'
-                                }`}
-                              >
-                                {picked === twin.correctIndex ? (
-                                  <>
-                                    <CheckCircle2 className="w-3.5 h-3.5" /> Concept Mastered!
-                                  </>
-                                ) : (
-                                  <>
-                                    <XCircle className="w-3.5 h-3.5" /> Correct option is{' '}
-                                    {LETTERS[twin.correctIndex]}.
-                                  </>
-                                )}
-                              </p>
-                              <p className="text-slate-600 dark:text-slate-300">
-                                {twin.explanation}
-                              </p>
-                              {twin.trapNote && (
-                                <p className="text-amber-800 dark:text-[#FACC15] font-medium">
-                                  Examiner Trap: {twin.trapNote}
-                                </p>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
             </article>
           );
         })}

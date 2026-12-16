@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
-  ArrowLeft,
   ArrowRight,
   BookOpen,
   CalendarClock,
@@ -211,19 +210,6 @@ export function PassesPage({
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-9 space-y-6">
-      {onReturnToTree && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onReturnToTree}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1624] text-xs font-bold text-slate-800 dark:text-slate-100 hover:border-[#0F172A] dark:hover:border-[#FACC15] transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to {returnLabel || 'Exams'}</span>
-          </button>
-        </div>
-      )}
-
       {/* Compact Header & Segmented Category Filter Bar */}
       <header className="flex flex-col gap-4 border-b border-slate-200/90 dark:border-slate-800 pb-5">
         <div className="flex flex-wrap items-center justify-between gap-3">

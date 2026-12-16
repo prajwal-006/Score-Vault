@@ -7,11 +7,9 @@ import {
   Clock,
   HelpCircle,
   Layers,
-  Loader2,
   Play,
   Printer,
   RotateCcw,
-  Sparkles,
   StickyNote,
   Target,
   Trash2,
@@ -20,7 +18,6 @@ import {
 import {
   deleteErrorNotebookEntry,
   deleteMultipleErrorNotebookEntries,
-  fetchMistakeTwins,
   setErrorNotebookBookmarked,
   setErrorNotebookMastered,
   subscribeToErrorNotebook,
@@ -28,6 +25,7 @@ import {
   updateErrorNotebookRevisionTag,
   upsertPostTestQuestionToErrorNotebook,
 } from '../lib/errorNotebookService';
+import { logStudyNoteDownload } from '../lib/noteDownloadService';
 import {
   deriveSmartRevisionTag,
   extractTestNumberAndLabel,
@@ -45,7 +43,6 @@ import type {
   ConfidenceTag,
   ErrorNotebookEntry,
   GradedSolution,
-  MistakeTwinQuestion,
   RevisionTag,
   TestQuestion,
   UserProfile,
@@ -140,12 +137,6 @@ export function RevisionVaultPage({
   const [testFilter, setTestFilter] = useState<string>('all');
   const [topicFilter, setTopicFilter] = useState<string>('all');
   const [confirmBulkDelete, setConfirmBulkDelete] = useState<'mastered' | 'filtered' | null>(null);
-
-  // Inline AI Mistake-Twin State
-  const [twinsByItemId, setTwinsByItemId] = useState<Record<string, MistakeTwinQuestion[]>>({});
-  const [loadingTwinId, setLoadingTwinId] = useState<string | null>(null);
-  const [twinErrorById, setTwinErrorById] = useState<Record<string, string>>({});
-  const [twinPicks, setTwinPicks] = useState<Record<string, number>>({});
 
   // Interactive Drill State
   const [drillQueue, setDrillQueue] = useState<UnifiedNotebookItem[] | null>(null);
@@ -655,32 +646,6 @@ export function RevisionVaultPage({
     setConfirmBulkDelete(null);
   };
 
-  const handleGenerateTwins = async (item: UnifiedNotebookItem) => {
-    if (!userId) {
-      onSignIn?.();
-      return;
-    }
-    setLoadingTwinId(item.id);
-    setTwinErrorById((prev) => ({ ...prev, [item.id]: '' }));
-    try {
-      const twins = await fetchMistakeTwins({
-        prompt: item.prompt,
-        topic: item.topic,
-        explanation: item.explanation,
-        examTag: item.examName,
-        statements: item.statements,
-      });
-      setTwinsByItemId((prev) => ({ ...prev, [item.id]: twins }));
-    } catch (err) {
-      setTwinErrorById((prev) => ({
-        ...prev,
-        [item.id]: err instanceof Error ? err.message : 'Unable to generate twin questions.',
-      }));
-    } finally {
-      setLoadingTwinId(null);
-    }
-  };
-
   const handleReattemptMistakes = (queue: UnifiedNotebookItem[]) => {
     if (queue.length === 0) return;
     if (onReattemptErrorNotebook) {
@@ -978,7 +943,19 @@ export function RevisionVaultPage({
           <div className="flex flex-wrap items-center gap-2.5 print:hidden">
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() => {
+                const examLabel = examFilter !== 'all' ? examFilter : 'All Exams';
+                void logStudyNoteDownload({
+                  noteId: `revision_notebook_${examFilter || 'all'}`,
+                  noteTitle:
+                    examFilter !== 'all'
+                      ? `${examFilter} — Error & Revision Notebook`
+                      : 'Error & Revision Notebook (All Exams)',
+                  examOrCategory: examLabel,
+                  actionType: 'printed',
+                });
+                window.print();
+              }}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl cursor-pointer whitespace-nowrap shrink-0"
             >
               <Printer className="w-4 h-4" />
@@ -1249,10 +1226,6 @@ export function RevisionVaultPage({
 
               <div className="space-y-4">
                 {group.items.map((item) => {
-                  const twins = twinsByItemId[item.id];
-                  const twinLoading = loadingTwinId === item.id;
-                  const twinErr = twinErrorById[item.id];
-
                   return (
                     <article
                       key={item.id}
@@ -1304,20 +1277,6 @@ export function RevisionVaultPage({
                               className={`w-3.5 h-3.5 ${item.isBookmarked ? 'fill-current' : ''}`}
                             />
                             {item.isBookmarked ? 'Saved' : 'Bookmark'}
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={twinLoading}
-                            onClick={() => void handleGenerateTwins(item)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] disabled:opacity-60 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
-                          >
-                            {twinLoading ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <Sparkles className="w-3.5 h-3.5" />
-                            )}
-                            Generate 3 Twin Questions
                           </button>
 
                           <button
@@ -1406,91 +1365,6 @@ export function RevisionVaultPage({
                             Saved Notes &amp; Clarifications
                           </p>
                           <p className="whitespace-pre-line leading-relaxed">{item.doubtNotes}</p>
-                        </div>
-                      )}
-
-                      {twinErr && (
-                        <p className="text-xs font-semibold text-red-600 dark:text-red-400">
-                          {twinErr}
-                        </p>
-                      )}
-
-                      {/* Inline AI Mistake-Twin 3-Question Mini-Drill */}
-                      {twins && twins.length > 0 && (
-                        <div className="rounded-xl border border-amber-300 dark:border-[#FACC15]/40 bg-amber-50/60 dark:bg-amber-500/10 p-4 space-y-4">
-                          <p className="text-xs font-extrabold uppercase tracking-wider text-amber-900 dark:text-[#FACC15] flex items-center gap-1.5">
-                            <Sparkles className="w-3.5 h-3.5" />
-                            AI Mistake-Twin Drill (3 Conceptual Variants)
-                          </p>
-                          <div className="space-y-4">
-                            {twins.map((tw, tIdx) => {
-                              const pickKey = `${item.id}_${tIdx}`;
-                              const picked = twinPicks[pickKey];
-                              const answered = picked !== undefined;
-                              return (
-                                <div
-                                  key={tIdx}
-                                  className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-2.5"
-                                >
-                                  <p className="text-xs font-bold text-[#0F172A] dark:text-white leading-relaxed">
-                                    Twin {tIdx + 1}: {tw.prompt}
-                                  </p>
-                                  {tw.statements && tw.statements.length > 0 && (
-                                    <ol className="list-decimal list-inside text-xs text-slate-600 dark:text-slate-300 space-y-0.5">
-                                      {tw.statements.map((st, sIdx) => (
-                                        <li key={sIdx}>{st}</li>
-                                      ))}
-                                    </ol>
-                                  )}
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                    {tw.options.map((opt, oIdx) => {
-                                      let cls =
-                                        'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-800 dark:text-slate-200 hover:border-[#EAB308]';
-                                      if (answered) {
-                                        if (oIdx === tw.correctIndex) {
-                                          cls =
-                                            'border-emerald-400 bg-emerald-50 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 font-semibold';
-                                        } else if (oIdx === picked) {
-                                          cls =
-                                            'border-red-400 bg-red-50 dark:bg-red-500/20 text-red-700 dark:text-red-300';
-                                        } else {
-                                          cls =
-                                            'border-slate-100 dark:border-slate-800 text-slate-400 opacity-70';
-                                        }
-                                      }
-                                      return (
-                                        <button
-                                          key={oIdx}
-                                          type="button"
-                                          disabled={answered}
-                                          onClick={() =>
-                                            setTwinPicks((prev) => ({
-                                              ...prev,
-                                              [pickKey]: oIdx,
-                                            }))
-                                          }
-                                          className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors cursor-pointer disabled:cursor-default ${cls}`}
-                                        >
-                                          <span className="font-mono font-bold mr-1.5">
-                                            {OPTION_LETTERS[oIdx]}.
-                                          </span>
-                                          {opt}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                  {answered && (
-                                    <p className="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/70 p-2.5 rounded-lg">
-                                      <strong className="text-[#0F172A] dark:text-white">
-                                        Key Takeaway:
-                                      </strong>{' '}
-                                      {tw.explanation}
-                                    </p>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
                         </div>
                       )}
 

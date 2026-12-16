@@ -64,7 +64,7 @@ const QUICK_TEMPLATES = [
   {
     label: 'Special Pass Offer',
     title: 'Unlimited Exam Pass Offer Active',
-    body: 'Unlock all Prelims + Mains mock series, Active Recall games, and AI Mistake-Twins with a ScoreVault Pass.',
+    body: 'Unlock all Prelims + Mains mock series, Active Recall games, and Mistake Vault analytics with a ScoreVault Pass.',
     actionUrl: '/passes',
     actionLabel: 'View Passes',
     priority: 'normal' as const,

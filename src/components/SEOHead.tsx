@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
 
 export const CANONICAL_ORIGIN = 'https://scorevault.web.app';
-export const DEFAULT_BRAND_NAME = 'SCORE VAULT';
+export const DEFAULT_BRAND_NAME = 'ScoreVault';
+export const DEFAULT_OG_IMAGE = `${CANONICAL_ORIGIN}/pwa-512x512.png`;
 export const DEFAULT_SEO_DESCRIPTION =
-  'SCORE VAULT — Indian competitive exam mock tests, previous year question papers (PYQs), and structured passes for SBI Clerk, IBPS Clerk, SBI PO, IBPS PO & UPSC.';
+  'Attempt SBI Clerk, IBPS PO & UPSC mock tests, PYQs, TCS iON CBT & OMR papers with time-trap analytics & Mistake Vault on ScoreVault.';
 
 export interface SEOHeadProps {
   title: string;
@@ -11,8 +12,9 @@ export interface SEOHeadProps {
   canonicalPath?: string;
   keywords?: string;
   ogType?: 'website' | 'article' | 'profile';
+  ogImage?: string;
   noIndex?: boolean;
-  /** When true, uses `title` verbatim without appending `| SCORE VAULT`. */
+  /** When true, uses `title` verbatim without appending `| ScoreVault`. */
   rawTitle?: boolean;
   /** Optional Schema.org JSON-LD object injected for rich search snippets. */
   structuredData?: Record<string, unknown> | null;
@@ -68,9 +70,10 @@ function normalizePath(path?: string): string {
 }
 
 /**
- * Dynamic SEO & OpenGraph head manager for SCORE VAULT.
- * Syncs page titles, meta descriptions, canonical URLs, OpenGraph/Twitter share cards,
- * and Schema.org JSON-LD per exam, PYQ section, and test deep link.
+ * Dynamic SEO & OpenGraph head manager for ScoreVault.
+ * Syncs page titles ("{Page Title} | ScoreVault"), meta descriptions,
+ * canonical URLs (https://scorevault.web.app{canonicalPath}), OpenGraph/Twitter
+ * share cards, and Schema.org JSON-LD across all public pages.
  */
 export function SEOHead({
   title,
@@ -78,6 +81,7 @@ export function SEOHead({
   canonicalPath = '/',
   keywords,
   ogType = 'website',
+  ogImage = DEFAULT_OG_IMAGE,
   noIndex = false,
   rawTitle = false,
   structuredData = null,
@@ -89,11 +93,8 @@ export function SEOHead({
       : `${cleanTitle} | ${DEFAULT_BRAND_NAME}`;
   const cleanDescription = (description || DEFAULT_SEO_DESCRIPTION).trim().slice(0, 165);
   const safePath = normalizePath(canonicalPath);
-  const runtimeOrigin =
-    typeof window !== 'undefined' && window.location.origin && !window.location.origin.startsWith('null')
-      ? window.location.origin
-      : CANONICAL_ORIGIN;
-  const canonicalUrl = `${runtimeOrigin}${safePath === '/' ? '' : safePath}`;
+  const canonicalUrl = `${CANONICAL_ORIGIN}${safePath}`;
+  const resolvedImage = ogImage.startsWith('http') ? ogImage : `${CANONICAL_ORIGIN}${ogImage.startsWith('/') ? '' : '/'}${ogImage}`;
   const jsonLdKey = structuredData ? JSON.stringify(structuredData) : '';
 
   useEffect(() => {
@@ -103,25 +104,36 @@ export function SEOHead({
     if (keywords && keywords.trim()) {
       upsertMetaTag('name', 'keywords', keywords.trim());
     }
-    upsertMetaTag('name', 'robots', noIndex ? 'noindex, nofollow' : 'index, follow');
+    upsertMetaTag(
+      'name',
+      'robots',
+      noIndex
+        ? 'noindex, nofollow'
+        : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'
+    );
 
     upsertCanonicalLink(canonicalUrl);
 
-    // OpenGraph tags for WhatsApp, Telegram, LinkedIn, Facebook previews
+    // OpenGraph tags for WhatsApp, Telegram, LinkedIn, Facebook & AI search previews
     upsertMetaTag('property', 'og:type', ogType);
+    upsertMetaTag('property', 'og:locale', 'en_IN');
     upsertMetaTag('property', 'og:site_name', DEFAULT_BRAND_NAME);
     upsertMetaTag('property', 'og:title', formattedTitle);
     upsertMetaTag('property', 'og:description', cleanDescription);
     upsertMetaTag('property', 'og:url', canonicalUrl);
+    upsertMetaTag('property', 'og:image', resolvedImage);
+    upsertMetaTag('property', 'og:image:alt', formattedTitle);
 
     // Twitter / X share cards
     upsertMetaTag('name', 'twitter:card', 'summary_large_image');
     upsertMetaTag('name', 'twitter:title', formattedTitle);
     upsertMetaTag('name', 'twitter:description', cleanDescription);
+    upsertMetaTag('name', 'twitter:image', resolvedImage);
+    upsertMetaTag('name', 'twitter:image:alt', formattedTitle);
 
     // Schema.org JSON-LD
     upsertJsonLd(jsonLdKey ? (JSON.parse(jsonLdKey) as Record<string, unknown>) : null);
-  }, [formattedTitle, cleanDescription, keywords, noIndex, canonicalUrl, ogType, jsonLdKey]);
+  }, [formattedTitle, cleanDescription, keywords, noIndex, canonicalUrl, ogType, resolvedImage, jsonLdKey]);
 
   return null;
 }

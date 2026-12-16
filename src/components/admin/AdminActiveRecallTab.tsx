@@ -56,8 +56,6 @@ interface AdminActiveRecallTabProps {
   treeNodes?: ActiveRecallTreeNode[];
   hubButtons?: HubButtonConfig[];
   upscNodes: UpscTreeNode[];
-  activeSection?: 'tree' | 'ai_studio' | 'catalog';
-  onSectionChange?: (section: 'tree' | 'ai_studio' | 'catalog') => void;
   onNotify: (message: string, tone?: 'success' | 'error') => void;
 }
 

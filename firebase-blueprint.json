@@ -53,6 +53,40 @@
         "requireMicPrePrompt": { "type": "boolean" },
         "voiceInputEnabled": { "type": "boolean" },
         "allowAdminsViewUserLocations": { "type": "boolean" },
+        "freeSampleEnabled": { "type": "boolean" },
+        "freeSampleTestId": { "type": "string", "maxLength": 128 },
+        "freeSampleTitle": { "type": "string", "maxLength": 140 },
+        "freeSampleSubtitle": { "type": "string", "maxLength": 320 },
+        "monthlyFreeMockEnabled": { "type": "boolean" },
+        "monthlyFreeMockStatus": { "type": "string", "enum": ["scheduled", "live", "archived"] },
+        "monthlyFreeMockTestId": { "type": "string", "maxLength": 128 },
+        "monthlyFreeMockExamName": { "type": "string", "maxLength": 140 },
+        "monthlyFreeMockTitle": { "type": "string", "maxLength": 140 },
+        "monthlyFreeMockOpenAt": { "type": "string", "maxLength": 40 },
+        "monthlyFreeMockCloseAt": { "type": "string", "maxLength": 40 },
+        "monthlyFreeMockResultsVisible": { "type": "boolean" },
+        "businessBrandName": { "type": "string", "maxLength": 80 },
+        "businessProprietor": { "type": "string", "maxLength": 80 },
+        "businessUdyamNumber": { "type": "string", "maxLength": 60 },
+        "businessAddress": { "type": "string", "maxLength": 320 },
+        "paymentGatewayStatus": { "type": "string", "enum": ["active", "test_mode", "maintenance"] },
+        "policyTermsNote": { "type": "string", "maxLength": 2000 },
+        "policyPrivacyNote": { "type": "string", "maxLength": 2000 },
+        "policyRefundNote": { "type": "string", "maxLength": 2000 },
+        "manualQrModeEnabled": { "type": "boolean" },
+        "manualQrImageDataUrl": { "type": "string", "maxLength": 350000 },
+        "manualQrPayeeName": { "type": "string", "maxLength": 100 },
+        "manualQrUpiId": { "type": "string", "maxLength": 100 },
+        "showSidebarFeedbackButton": { "type": "boolean" },
+        "mistakeVaultEnabled": { "type": "boolean" },
+        "friendsEnabled": { "type": "boolean" },
+        "activeRecallEnabled": { "type": "boolean" },
+        "dailySprintEnabled": { "type": "boolean" },
+        "focusVaultEnabled": { "type": "boolean" },
+        "donationsEnabled": { "type": "boolean" },
+        "faqDrawerEnabled": { "type": "boolean" },
+        "queryWidgetEnabled": { "type": "boolean" },
+        "notificationsEnabled": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -1193,6 +1227,21 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "email", "createdAt"]
+    },
+    "StudyNoteDownload": {
+      "title": "StudyNoteDownload",
+      "description": "Immutable debounced log of study note, formula sheet, or printable PDF view/download/print events under users/{userId}/note_downloads/{logId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "noteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "noteTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "examOrCategory": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actionType": { "type": "string", "enum": ["viewed", "downloaded", "printed"] },
+        "downloadedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "noteId", "noteTitle", "examOrCategory", "actionType", "downloadedAt"]
     }
   },
   "firestore": {
@@ -1267,6 +1316,10 @@
     "/users/{userId}/errorNotebook/{questionId}": {
       "schema": { "$ref": "#/entities/ErrorNotebookEntry" },
       "description": "Owner-only auto-captured UPSC Error Notebook storing incorrect and Guess-tagged questions for targeted revision."
+    },
+    "/users/{userId}/note_downloads/{logId}": {
+      "schema": { "$ref": "#/entities/StudyNoteDownload" },
+      "description": "Immutable debounced study note and PDF download/view logs writable strictly by the owner and readable by the owner or authorized admins."
     },
     "/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/PaymentReceipt" },

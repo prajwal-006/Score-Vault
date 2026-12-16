@@ -251,7 +251,7 @@ export function Navbar({
           {/* Zone 3: Symmetrical Utility Buttons + Always-Visible Login / Account Menu */}
           <div className="flex items-center justify-end justify-self-end gap-2 shrink-0" ref={menuRef}>
             {void onOpenFuelVault}
-            {Boolean(user) && (
+            {Boolean(user) && siteSettings.notificationsEnabled !== false && (
               <NotificationBellMenu
                 userId={user?.uid}
                 userEmail={user?.email}
@@ -420,7 +420,7 @@ export function Navbar({
                             </div>
                           )}
 
-                          {(siteSettings.referralEnabled !== false || walletBalanceInr > 0) && (
+                          {siteSettings.referralEnabled !== false && (
                             <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
                               <span className="inline-flex items-center gap-1.5">
                                 <Wallet className="w-3.5 h-3.5 text-[#059669] dark:text-emerald-400" />

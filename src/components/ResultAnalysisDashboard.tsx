@@ -9,7 +9,6 @@ import {
   Flame,
   Lock,
   RotateCcw,
-  Sparkles,
   Target,
   Trophy,
 } from 'lucide-react';
@@ -79,6 +78,7 @@ export function ResultAnalysisDashboard({
   displayName,
   userId,
   nextRecommendedTest,
+  siteSettings,
   domain,
   test,
   examName,
@@ -96,6 +96,14 @@ export function ResultAnalysisDashboard({
 }: ResultAnalysisDashboardProps) {
   const [activeTab, setActiveTab] = useState<AutopsyTab>('score');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const mistakeVaultEnabled = siteSettings?.mistakeVaultEnabled !== false;
+  const leaderboardEnabled = siteSettings?.leaderboardEnabled !== false;
+
+  useEffect(() => {
+    if (!leaderboardEnabled && activeTab === 'leaderboard') {
+      setActiveTab('score');
+    }
+  }, [leaderboardEnabled, activeTab]);
 
   const releaseAtMs = test.liveWindow?.resultsReleaseAt
     ? Date.parse(test.liveWindow.resultsReleaseAt)
@@ -209,14 +217,16 @@ export function ResultAnalysisDashboard({
                 Re-Attempt {wrongOrSkippedCount} Mistakes
               </button>
             )}
-            <button
-              type="button"
-              onClick={onOpenRevision}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-bold transition-colors cursor-pointer"
-            >
-              <BookMarked className="w-4 h-4 text-[#FACC15]" />
-              Error Notebook
-            </button>
+            {mistakeVaultEnabled && (
+              <button
+                type="button"
+                onClick={onOpenRevision}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-bold transition-colors cursor-pointer"
+              >
+                <BookMarked className="w-4 h-4 text-[#FACC15]" />
+                Error Notebook
+              </button>
+            )}
             <button
               type="button"
               onClick={onRetake}
@@ -277,7 +287,7 @@ export function ResultAnalysisDashboard({
         {isGuest && (
           <div className="rounded-2xl bg-amber-400/10 border border-[#FACC15]/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-amber-100">
-              Sign in to permanently sync your Error Notebook, Progress Graphs, and AI Mistake-Twin drills.
+              Sign in to permanently sync your Error Notebook, Progress Graphs, and Saved Revision Notes.
             </p>
             <button
               type="button"
@@ -290,17 +300,21 @@ export function ResultAnalysisDashboard({
         )}
       </section>
 
-      {/* 4 Focused Lazy-Loaded Performance Autopsy Tabs with Sliding Spring Pill */}
+      {/* Focused Lazy-Loaded Performance Autopsy Tabs with Sliding Spring Pill */}
       <nav
         aria-label="Performance Autopsy Tabs"
-        className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+        className={`grid grid-cols-2 ${
+          leaderboardEnabled ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
+        } gap-2 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800`}
       >
         {(
           [
             { id: 'score' as const, label: '1. Score & Leakage', icon: Activity },
             { id: 'traps' as const, label: '2. Time & Traps', icon: Clock, badge: timeSinkCount },
-            { id: 'solutions' as const, label: '3. Solutions & Twins', icon: Sparkles },
-            { id: 'leaderboard' as const, label: '4. Test Leaderboard', icon: Trophy },
+            { id: 'solutions' as const, label: '3. Solutions & Notes', icon: BookMarked },
+            ...(leaderboardEnabled
+              ? [{ id: 'leaderboard' as const, label: '4. Test Leaderboard', icon: Trophy }]
+              : []),
           ]
         ).map((tab) => {
           const isActive = activeTab === tab.id;

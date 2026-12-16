@@ -136,7 +136,7 @@ export const FIXED_BANKING_COURSES: FixedBankingCourseSpec[] = [
     id: 'course_banking_combo_1499',
     title: 'Banking All-in-One Combo',
     passCategory: 'combo',
-    passType: 'all_access',
+    passType: 'combo',
     priceINR: 1499,
     formattedPrice: '₹1,499',
     shortTag: 'Combo',
@@ -152,7 +152,7 @@ export const FIXED_BANKING_COURSES: FixedBankingCourseSpec[] = [
     ],
     allowedCategories: ['banking'],
     accessScope: {
-      isAllAccess: true,
+      isAllAccess: false,
       allowedCategories: ['Banking'],
       allowedExams: ['sbi-clerk', 'ibps-clerk', 'sbi-po', 'ibps-po'],
     },

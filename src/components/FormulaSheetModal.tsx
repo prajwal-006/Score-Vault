@@ -1,15 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Calculator,
   Landmark,
   Lightbulb,
   Percent,
+  Printer,
   Search,
   Sparkles,
   X,
   Zap,
 } from 'lucide-react';
+import { logStudyNoteDownload } from '../lib/noteDownloadService';
 
 interface FormulaSheetModalProps {
   isOpen: boolean;
@@ -312,6 +314,28 @@ export function FormulaSheetModal({ isOpen, onClose }: FormulaSheetModalProps) {
   const [tab, setTab] = useState<SheetTab>('speed_math');
   const [search, setSearch] = useState('');
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const activeTabMeta = TABS.find((t) => t.id === tab);
+    void logStudyNoteDownload({
+      noteId: `formula_sheet_${tab}`,
+      noteTitle: `${activeTabMeta?.label || 'Formula Sheet'} — Banking Notes`,
+      examOrCategory: 'Banking',
+      actionType: 'viewed',
+    });
+  }, [isOpen, tab]);
+
+  const handlePrintFormulaSheet = () => {
+    const activeTabMeta = TABS.find((t) => t.id === tab);
+    void logStudyNoteDownload({
+      noteId: `formula_sheet_${tab}`,
+      noteTitle: `${activeTabMeta?.label || 'Formula Sheet'} — Banking Notes`,
+      examOrCategory: 'Banking',
+      actionType: 'printed',
+    });
+    window.print();
+  };
+
   const q = search.trim().toLowerCase();
 
   const filterCards = (items: FormulaCardItem[]) => {
@@ -408,14 +432,24 @@ export function FormulaSheetModal({ isOpen, onClose }: FormulaSheetModalProps) {
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close formula vault"
-            className="p-2 text-slate-400 hover:text-white hover:bg-white/10 rounded-lg cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0 print:hidden">
+            <button
+              type="button"
+              onClick={handlePrintFormulaSheet}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Print / PDF
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close formula vault"
+              className="p-2 text-slate-400 hover:text-white hover:bg-white/10 rounded-lg cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Sticky Tabs + Live Search Bar */}

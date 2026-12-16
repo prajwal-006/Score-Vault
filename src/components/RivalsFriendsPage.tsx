@@ -21,6 +21,7 @@ import {
   launchScoreVaultCheckout,
 } from '../utils/razorpayEngine';
 import { getPatronAvatarRingClass, PatronTierBadge } from './PatronBadge';
+import { SEOHead } from './SEOHead';
 import { formatMinutesAsHours } from '../lib/focusService';
 import {
   acceptConnectRequest,
@@ -372,9 +373,35 @@ export function RivalsFriendsPage({
       .sort((a, b) => (b.stats?.todayMinutes || 0) - (a.stats?.todayMinutes || 0));
   }, [friendships, friendStudyMap, user]);
 
+  const activeProfileRival = useMemo(() => {
+    const cleaned = searchText.trim().replace(/^@+/, '').toLowerCase();
+    if (cleaned && rivals.length > 0) {
+      return rivals.find((r) => r.usernameLower === cleaned) || rivals[0];
+    }
+    return null;
+  }, [rivals, searchText]);
+
+  const dynamicRivalSeo = useMemo(() => {
+    if (activeProfileRival) {
+      const canonicalPath = `/rivals/${encodeURIComponent(activeProfileRival.usernameLower)}`;
+      return (
+        <SEOHead
+          title={`${activeProfileRival.displayName} (@${activeProfileRival.usernameLower}) — Rival Profile`}
+          description={`${activeProfileRival.displayName} (@${activeProfileRival.usernameLower}) · ${activeProfileRival.tier} (${activeProfileRival.rating} rating) preparing for ${activeProfileRival.targetExam || 'Competitive Exams'} with ${activeProfileRival.stats?.overallAccuracy ?? 0}% mock accuracy on ScoreVault.`}
+          canonicalPath={canonicalPath}
+          keywords={`${activeProfileRival.displayName}, @${activeProfileRival.usernameLower}, ${activeProfileRival.targetExam || 'UPSC'}, ScoreVault rival profile`}
+          ogType="profile"
+        />
+      );
+    }
+    return null;
+  }, [activeProfileRival]);
+
   if (!user) {
     return (
-      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-12">
+      <>
+        {dynamicRivalSeo}
+        <div className="max-w-2xl mx-auto px-4 sm:px-6 py-12">
         <div className="rounded-3xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-8 text-center">
           <div className="w-14 h-14 mx-auto rounded-full bg-[#EDF2F6] dark:bg-[#27313A] text-[#526D82] dark:text-[#A6BDD0] flex items-center justify-center mb-4">
             <Users className="w-7 h-7" />
@@ -403,11 +430,14 @@ export function RivalsFriendsPage({
           </div>
         </div>
       </div>
+      </>
     );
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
+    <>
+      {dynamicRivalSeo}
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <button
@@ -870,6 +900,7 @@ export function RivalsFriendsPage({
           )}
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 }

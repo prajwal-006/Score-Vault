@@ -37,8 +37,6 @@ import {
   type PushNotificationRecord,
 } from '../types/platform';
 import {
-  ConnectPaperPlaneButton,
-  RollingNumber,
   SOFT_EASE,
   TAB_SPRING,
   TACTILE_HOVER,
@@ -48,6 +46,7 @@ import {
 interface NotificationsPageProps {
   userId?: string | null;
   userEmail?: string | null;
+  friendsEnabled?: boolean;
   notifications: PushNotificationRecord[];
   onNavigatePath: (path: string) => void;
   onNotificationsRead?: (readMs: number) => void;
@@ -56,83 +55,10 @@ interface NotificationsPageProps {
 type InboxSection = 'alerts' | 'requests';
 type NotificationFilter = 'all' | 'urgent' | 'exams';
 
-interface StudyPartnerRequest {
-  id: string;
-  name: string;
-  handle: string;
-  targetExam: string;
-  weeklyHours: number;
-  eloRating: number;
-  note: string;
-  status: 'pending' | 'connected' | 'declined';
-}
-
-interface SuggestedPartner {
-  id: string;
-  name: string;
-  handle: string;
-  targetExam: string;
-  weeklyHours: number;
-  eloRating: number;
-  status: 'idle' | 'sent' | 'connected';
-}
-
-const DEFAULT_INCOMING_REQUESTS: StudyPartnerRequest[] = [
-  {
-    id: 'req_ananya',
-    name: 'Ananya Verma',
-    handle: '@ananya_cse26',
-    targetExam: 'UPSC CSE Prelims',
-    weeklyHours: 34,
-    eloRating: 1640,
-    note: 'Looking for a daily Polity & Economy MCQ accountability partner.',
-    status: 'pending',
-  },
-  {
-    id: 'req_rohan',
-    name: 'Rohan Kulkarni',
-    handle: '@rohan_sbi_po',
-    targetExam: 'SBI PO & IBPS PO',
-    weeklyHours: 28,
-    eloRating: 1585,
-    note: 'Let us compare sectional Quant & Puzzle accuracy after evening mocks.',
-    status: 'pending',
-  },
-];
-
-const DEFAULT_SUGGESTED_PARTNERS: SuggestedPartner[] = [
-  {
-    id: 'sug_meera',
-    name: 'Meera Nair',
-    handle: '@meera_upscmains',
-    targetExam: 'UPSC CSE + CAPF',
-    weeklyHours: 41,
-    eloRating: 1712,
-    status: 'idle',
-  },
-  {
-    id: 'sug_kabir',
-    name: 'Kabir Sharma',
-    handle: '@kabir_cgl_top',
-    targetExam: 'SSC CGL Tier I & II',
-    weeklyHours: 26,
-    eloRating: 1520,
-    status: 'idle',
-  },
-  {
-    id: 'sug_priya',
-    name: 'Priya Menon',
-    handle: '@priya_banking',
-    targetExam: 'Complete Banking Pack',
-    weeklyHours: 31,
-    eloRating: 1605,
-    status: 'idle',
-  },
-];
-
 export function NotificationsPage({
   userId,
   userEmail,
+  friendsEnabled = true,
   notifications,
   onNavigatePath,
   onNotificationsRead,
@@ -151,59 +77,19 @@ export function NotificationsPage({
   const [liveReqBusyId, setLiveReqBusyId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!userId) {
+    if (!friendsEnabled && section === 'requests') {
+      setSection('alerts');
+    }
+  }, [friendsEnabled, section]);
+
+  useEffect(() => {
+    if (!userId || !friendsEnabled) {
       setLiveFriendRequests([]);
       return;
     }
     const unsub = subscribeToIncomingFriendRequests(userId, setLiveFriendRequests);
     return () => unsub();
-  }, [userId]);
-
-  // Study Partner Requests state persisted cleanly per user
-  const reqStorageKey = `sv_partner_requests_v1_${userId || 'guest'}`;
-  const sugStorageKey = `sv_partner_suggested_v1_${userId || 'guest'}`;
-
-  const [incomingRequests, setIncomingRequests] = useState<StudyPartnerRequest[]>(() => {
-    try {
-      const raw = localStorage.getItem(reqStorageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw) as StudyPartnerRequest[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return DEFAULT_INCOMING_REQUESTS;
-  });
-
-  const [suggestedPartners, setSuggestedPartners] = useState<SuggestedPartner[]>(() => {
-    try {
-      const raw = localStorage.getItem(sugStorageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw) as SuggestedPartner[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return DEFAULT_SUGGESTED_PARTNERS;
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(reqStorageKey, JSON.stringify(incomingRequests));
-    } catch {
-      // ignore
-    }
-  }, [reqStorageKey, incomingRequests]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(sugStorageKey, JSON.stringify(suggestedPartners));
-    } catch {
-      // ignore
-    }
-  }, [sugStorageKey, suggestedPartners]);
+  }, [userId, friendsEnabled]);
 
   // Mark all notifications as read whenever this page is opened or updated
   useEffect(() => {
@@ -234,12 +120,7 @@ export function NotificationsPage({
     [notifications]
   );
 
-  const pendingRequestCount = useMemo(
-    () =>
-      liveFriendRequests.length +
-      incomingRequests.filter((r) => r.status === 'pending').length,
-    [liveFriendRequests, incomingRequests]
-  );
+  const pendingRequestCount = liveFriendRequests.length;
 
   const handleAcceptLiveRequest = async (req: FriendRequestRecord) => {
     setLiveReqBusyId(req.id);
@@ -308,22 +189,6 @@ export function NotificationsPage({
     }
   };
 
-  const handleAcceptRequest = (id: string) => {
-    setIncomingRequests((prev) =>
-      prev.map((req) => (req.id === id ? { ...req, status: 'connected' } : req))
-    );
-  };
-
-  const handleDeclineRequest = (id: string) => {
-    setIncomingRequests((prev) => prev.filter((req) => req.id !== id));
-  };
-
-  const handleSendConnect = (id: string) => {
-    setSuggestedPartners((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, status: 'sent' } : p))
-    );
-  };
-
   const iosNeedsHomeScreen = isIosSafariWithoutPwa();
 
   return (
@@ -340,16 +205,22 @@ export function NotificationsPage({
               {notifications.length}{' '}
               {notifications.length === 1 ? 'Alert' : 'Alerts'}
             </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {pendingRequestCount} {pendingRequestCount === 1 ? 'Request' : 'Requests'}
-            </span>
+            {friendsEnabled && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {pendingRequestCount} {pendingRequestCount === 1 ? 'Request' : 'Requests'}
+                </span>
+              </>
+            )}
           </div>
           <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#0F172A] dark:text-white">
-            Notifications &amp; Study Requests
+            {friendsEnabled ? 'Notifications & Study Requests' : 'Notifications'}
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            Exam alerts, scheduled test reminders, and study-partner invitations in one calm inbox.
+            {friendsEnabled
+              ? 'Exam alerts, scheduled test reminders, and live study requests in one calm inbox.'
+              : 'Exam alerts, scheduled test reminders, and platform notices in one calm inbox.'}
           </p>
         </div>
 
@@ -396,20 +267,21 @@ export function NotificationsPage({
       </div>
 
       {/* Primary Sliding Tab Pill: Alerts | Requests */}
-      <div className="inline-flex items-center gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
-        {(
-          [
-            { id: 'alerts' as const, label: 'Alerts', count: notifications.length, icon: Bell },
-            { id: 'requests' as const, label: 'Requests', count: pendingRequestCount, icon: Users },
-          ]
-        ).map((tab) => {
-          const active = section === tab.id;
-          const Icon = tab.icon;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setSection(tab.id)}
+      {friendsEnabled && (
+        <div className="inline-flex items-center gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
+          {(
+            [
+              { id: 'alerts' as const, label: 'Alerts', count: notifications.length, icon: Bell },
+              { id: 'requests' as const, label: 'Requests', count: pendingRequestCount, icon: Users },
+            ]
+          ).map((tab) => {
+            const active = section === tab.id;
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSection(tab.id)}
               className={`relative px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-2 ${
                 active
                   ? 'text-[#FACC15] dark:text-[#0F172A]'
@@ -432,10 +304,11 @@ export function NotificationsPage({
               >
                 {tab.count}
               </span>
-            </button>
-          );
-        })}
-      </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* iOS / Feedback Notices */}
       {iosNeedsHomeScreen && (
@@ -641,251 +514,106 @@ export function NotificationsPage({
               </div>
 
               <div className="space-y-3">
-                {/* Live Firestore Rival Connect & Golden Challenge Frame Requests */}
-                {liveFriendRequests.map((req) => {
-                  const isGolden = Boolean(req.hasGoldenFrame);
-                  const isBusy = liveReqBusyId === req.id;
-                  return (
-                    <motion.div
-                      key={`live_${req.id}`}
-                      layout
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={TAB_SPRING}
-                      className={`rounded-2xl p-4 sm:p-5 overflow-hidden transition-all ${
-                        isGolden
-                          ? 'border-2 border-amber-400 bg-gradient-to-br from-amber-50/90 via-white to-yellow-50/70 dark:from-amber-500/15 dark:via-slate-900 dark:to-yellow-500/10 shadow-md shadow-amber-500/10'
-                          : 'border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
-                      }`}
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                        <div className="space-y-1.5 min-w-0">
-                          {isGolden && (
-                            <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-amber-800 dark:text-amber-300">
-                              <Crown className="w-3.5 h-3.5 text-amber-500" />
-                              <span>Golden Challenge Frame</span>
-                              <Sparkles className="w-3 h-3 text-amber-500" />
-                            </div>
-                          )}
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-extrabold text-[#0F172A] dark:text-white">
-                              {req.fromDisplayName}
-                            </span>
-                            <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
-                              @{req.fromUsername}
-                            </span>
-                            {req.fromPatronTier && req.fromPatronTier !== 'none' && (
-                              <PatronTierBadge tierId={req.fromPatronTier} compact />
+                {liveFriendRequests.length === 0 ? (
+                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-6 py-12 text-center space-y-2">
+                    <div className="w-11 h-11 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 flex items-center justify-center mx-auto">
+                      <Users className="w-5 h-5" />
+                    </div>
+                    <h3 className="text-sm font-bold text-[#0F172A] dark:text-white">
+                      No pending study requests
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
+                      When an existing user sends you a connect request via Find Friends, it will appear here.
+                    </p>
+                  </div>
+                ) : (
+                  liveFriendRequests.map((req) => {
+                    const isGolden = Boolean(req.hasGoldenFrame);
+                    const isBusy = liveReqBusyId === req.id;
+                    return (
+                      <motion.div
+                        key={`live_${req.id}`}
+                        layout
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={TAB_SPRING}
+                        className={`rounded-2xl p-4 sm:p-5 overflow-hidden transition-all ${
+                          isGolden
+                            ? 'border-2 border-amber-400 bg-gradient-to-br from-amber-50/90 via-white to-yellow-50/70 dark:from-amber-500/15 dark:via-slate-900 dark:to-yellow-500/10 shadow-md shadow-amber-500/10'
+                            : 'border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                        }`}
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                          <div className="space-y-1.5 min-w-0">
+                            {isGolden && (
+                              <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-amber-800 dark:text-amber-300">
+                                <Crown className="w-3.5 h-3.5 text-amber-500" />
+                                <span>Golden Challenge Frame</span>
+                                <Sparkles className="w-3 h-3 text-amber-500" />
+                              </div>
                             )}
-                          </div>
-                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                            {req.challengeNote ||
-                              'Sent a Connect & 1v1 Study Duel request. Accept to unlock mutual Focus Study Hours.'}
-                          </p>
-                          <div className="flex items-center gap-4 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-                            <span>
-                              Duel Elo:{' '}
-                              <strong className="text-amber-700 dark:text-[#FACC15]">
-                                {req.fromRating || 1000}
-                              </strong>
-                            </span>
-                            <span>
-                              Tier:{' '}
-                              <strong className="text-slate-800 dark:text-slate-200">
-                                {req.fromTier || 'Bronze'}
-                              </strong>
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <motion.button
-                            type="button"
-                            disabled={isBusy}
-                            whileHover={TACTILE_HOVER}
-                            whileTap={TACTILE_TAP}
-                            onClick={() => void handleAcceptLiveRequest(req)}
-                            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-60 ${
-                              isGolden
-                                ? 'bg-amber-400 hover:bg-amber-500 text-[#0F172A]'
-                                : 'bg-[#4A7C59] hover:bg-[#3d674a] text-white'
-                            }`}
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Accept</span>
-                          </motion.button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleRejectLiveRequest(req.id)}
-                            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                            <span>Decline</span>
-                          </button>
-                        </div>
-                      </div>
-                    </motion.div>
-                  );
-                })}
-
-                <AnimatePresence initial={false}>
-                  {incomingRequests.map((req) => (
-                    <motion.div
-                      key={req.id}
-                      layout
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, scale: 0.95 }}
-                      transition={TAB_SPRING}
-                      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 overflow-hidden"
-                    >
-                      <AnimatePresence mode="wait" initial={false}>
-                        {req.status === 'connected' ? (
-                          <motion.div
-                            key="connected-pill-row"
-                            initial={{ opacity: 0, scale: 0.92 }}
-                            animate={{ opacity: 1, scale: 1 }}
-                            transition={TAB_SPRING}
-                            className="flex items-center justify-between gap-3"
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <div className="w-9 h-9 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0">
-                                {req.name.charAt(0)}
-                              </div>
-                              <div className="min-w-0">
-                                <p className="text-sm font-bold text-[#0F172A] dark:text-white truncate">
-                                  {req.name}{' '}
-                                  <span className="font-mono text-xs font-normal text-slate-500">
-                                    {req.handle}
-                                  </span>
-                                </p>
-                                <p className="text-xs text-slate-500 dark:text-slate-400">
-                                  {req.targetExam} ·{' '}
-                                  <RollingNumber value={req.weeklyHours} suffix="h/wk" className="font-mono font-semibold text-slate-700 dark:text-slate-300" />
-                                </p>
-                              </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-extrabold text-[#0F172A] dark:text-white">
+                                {req.fromDisplayName}
+                              </span>
+                              <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
+                                @{req.fromUsername}
+                              </span>
+                              {req.fromPatronTier && req.fromPatronTier !== 'none' && (
+                                <PatronTierBadge tierId={req.fromPatronTier} compact />
+                              )}
                             </div>
+                            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                              {req.challengeNote ||
+                                'Sent a Connect & 1v1 Study Duel request. Accept to unlock mutual Focus Study Hours.'}
+                            </p>
+                            <div className="flex items-center gap-4 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                              <span>
+                                Duel Elo:{' '}
+                                <strong className="text-amber-700 dark:text-[#FACC15]">
+                                  {req.fromRating || 1000}
+                                </strong>
+                              </span>
+                              <span>
+                                Tier:{' '}
+                                <strong className="text-slate-800 dark:text-slate-200">
+                                  {req.fromTier || 'Bronze'}
+                                </strong>
+                              </span>
+                            </div>
+                          </div>
 
-                            <motion.span
-                              initial={{ scale: 0.75, opacity: 0 }}
-                              animate={{ scale: 1, opacity: 1 }}
-                              transition={{ type: 'spring', stiffness: 460, damping: 24 }}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-extrabold shadow-xs shrink-0"
+                          <div className="flex items-center gap-2 shrink-0">
+                            <motion.button
+                              type="button"
+                              disabled={isBusy}
+                              whileHover={TACTILE_HOVER}
+                              whileTap={TACTILE_TAP}
+                              onClick={() => void handleAcceptLiveRequest(req)}
+                              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-60 ${
+                                isGolden
+                                  ? 'bg-amber-400 hover:bg-amber-500 text-[#0F172A]'
+                                  : 'bg-[#4A7C59] hover:bg-[#3d674a] text-white'
+                              }`}
                             >
                               <Check className="w-3.5 h-3.5" />
-                              Connected
-                            </motion.span>
-                          </motion.div>
-                        ) : (
-                          <motion.div
-                            key="pending-card"
-                            initial={{ opacity: 1 }}
-                            exit={{ opacity: 0, scale: 0.96 }}
-                            transition={{ duration: 0.16 }}
-                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                          >
-                            <div className="space-y-1.5 min-w-0">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-sm font-extrabold text-[#0F172A] dark:text-white">
-                                  {req.name}
-                                </span>
-                                <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
-                                  {req.handle}
-                                </span>
-                                <span className="text-slate-300 dark:text-slate-700">·</span>
-                                <span className="text-xs font-semibold text-[#5C8D76] dark:text-emerald-400">
-                                  {req.targetExam}
-                                </span>
-                              </div>
-                              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                                {req.note}
-                              </p>
-                              <div className="flex items-center gap-4 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-                                <span>
-                                  Study Hours:{' '}
-                                  <RollingNumber value={req.weeklyHours} suffix="h / wk" className="font-bold text-slate-800 dark:text-slate-200" />
-                                </span>
-                                <span>
-                                  Duel Elo:{' '}
-                                  <RollingNumber value={req.eloRating} className="font-bold text-amber-700 dark:text-[#FACC15]" />
-                                </span>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0">
-                              <motion.button
-                                type="button"
-                                whileHover={TACTILE_HOVER}
-                                whileTap={TACTILE_TAP}
-                                onClick={() => handleAcceptRequest(req.id)}
-                                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition-colors cursor-pointer"
-                              >
-                                Accept
-                              </motion.button>
-                              <motion.button
-                                type="button"
-                                whileHover={TACTILE_HOVER}
-                                whileTap={TACTILE_TAP}
-                                onClick={() => handleDeclineRequest(req.id)}
-                                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold transition-colors cursor-pointer"
-                              >
-                                Dismiss
-                              </motion.button>
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </motion.div>
-                  ))}
-                </AnimatePresence>
-              </div>
-            </div>
-
-            {/* Connect with Fellow Aspirants (Paper-Plane Glide Button) */}
-            <div className="space-y-3 pt-2">
-              <h2 className="text-sm font-extrabold text-[#0F172A] dark:text-white inline-flex items-center gap-2">
-                <Users className="w-4 h-4 text-[#CA8A04] dark:text-[#FACC15]" />
-                Suggested Study Partners
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {suggestedPartners.map((partner, idx) => (
-                  <motion.div
-                    key={partner.id}
-                    initial={{ opacity: 0, y: 10 }}
-                    whileInView={{ opacity: 1, y: 0 }}
-                    viewport={{ once: true, amount: 'some' }}
-                    transition={{ duration: 0.28, delay: idx * 0.035, ease: SOFT_EASE }}
-                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col justify-between gap-4"
-                  >
-                    <div className="space-y-1.5">
-                      <p className="text-sm font-extrabold text-[#0F172A] dark:text-white truncate">
-                        {partner.name}
-                      </p>
-                      <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                        {partner.handle}
-                      </p>
-                      <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                        {partner.targetExam}
-                      </p>
-                      <div className="pt-1 flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                        <span>
-                          <RollingNumber value={partner.weeklyHours} suffix="h/wk" className="font-bold text-slate-800 dark:text-slate-200" />
-                        </span>
-                        <span>
-                          Elo{' '}
-                          <RollingNumber value={partner.eloRating} className="font-bold text-amber-700 dark:text-[#FACC15]" />
-                        </span>
-                      </div>
-                    </div>
-
-                    <ConnectPaperPlaneButton
-                      status={partner.status}
-                      onConnect={() => handleSendConnect(partner.id)}
-                      className="w-full justify-center"
-                    />
-                  </motion.div>
-                ))}
+                              <span>Accept</span>
+                            </motion.button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleRejectLiveRequest(req.id)}
+                              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>Decline</span>
+                            </button>
+                          </div>
+                        </div>
+                      </motion.div>
+                    );
+                  })
+                )}
               </div>
             </div>
           </motion.div>

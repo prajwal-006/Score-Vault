@@ -1753,7 +1753,7 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
   try {
     await setDoc(doc(db, 'site_settings', 'global'), {
       siteTitle: safeSiteTitle,
-      domain: (settings.domain || 'scorevault.in').trim().slice(0, 100),
+      domain: (settings.domain || 'scorevault.web.app').trim().slice(0, 100),
       heroKicker: (
         settings.heroKicker ??
         DEFAULT_SITE_SETTINGS.heroKicker ??
@@ -1933,6 +1933,15 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
         .slice(0, 100),
       manualQrUpiId: (settings.manualQrUpiId || '').trim().slice(0, 100),
       showSidebarFeedbackButton: settings.showSidebarFeedbackButton !== false,
+      mistakeVaultEnabled: settings.mistakeVaultEnabled !== false,
+      friendsEnabled: settings.friendsEnabled !== false,
+      activeRecallEnabled: settings.activeRecallEnabled !== false,
+      dailySprintEnabled: settings.dailySprintEnabled !== false,
+      focusVaultEnabled: settings.focusVaultEnabled !== false,
+      donationsEnabled: settings.donationsEnabled !== false,
+      faqDrawerEnabled: settings.faqDrawerEnabled !== false,
+      queryWidgetEnabled: settings.queryWidgetEnabled !== false,
+      notificationsEnabled: settings.notificationsEnabled !== false,
       updatedAt: serverTimestamp(),
     });
     void logAdminActivity({
@@ -2988,6 +2997,16 @@ export async function adminDeleteUserAccount(targetUser: UserProfile): Promise<v
   }
   try {
     await deleteDoc(doc(db, 'users', targetUser.uid));
+    const handle = (targetUser.usernameLower || targetUser.username || '')
+      .trim()
+      .replace(/^@+/, '')
+      .toLowerCase();
+    if (/^[a-z0-9_]{3,20}$/.test(handle) && handle !== 'scorevault') {
+      await Promise.allSettled([
+        deleteDoc(doc(db, 'public_profiles', handle)),
+        deleteDoc(doc(db, 'usernames', handle)),
+      ]);
+    }
     void logAdminActivity({
       action: 'Deleted user account',
       category: 'manage_users',
@@ -4359,211 +4378,7 @@ export async function deleteTestComment(
 }
 
 // ============================================================================
-// Backend Course-Scoped Gemini AI Doubt Solver & AI Study Coach
-// ============================================================================
-export interface AiCourseEntitlements {
-  hasAnyActivePass: boolean;
-  hasAllAccess: boolean;
-  categories: ExamCategory[];
-  activePassName: string;
-  isAdmin: boolean;
-}
-
-export async function fetchAiEntitlements(): Promise<AiCourseEntitlements> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/ai/entitlements', {
-    method: 'GET',
-    headers,
-  });
-  if (!res.ok) {
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(data.error || 'Could not verify course entitlement.');
-  }
-  return (await res.json()) as AiCourseEntitlements;
-}
-
-export interface AiDoubtSolverResponse {
-  reply: string;
-  allowedCategories: ExamCategory[];
-  hasAllAccess: boolean;
-  activePassName: string;
-  model: string;
-}
-
-export async function askAiDoubtSolver(payload: {
-  messages: Array<{ role: 'user' | 'model'; text: string }>;
-  focusCategory?: ExamCategory;
-}): Promise<AiDoubtSolverResponse> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/ai/doubt-solver', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  const data = (await res.json().catch(() => ({}))) as Partial<AiDoubtSolverResponse> & {
-    error?: string;
-    code?: string;
-  };
-  if (!res.ok) {
-    throw new Error(data.error || 'AI Doubt Solver could not process your question.');
-  }
-  return data as AiDoubtSolverResponse;
-}
-
-export async function streamAiDoubtSolver(
-  payload: {
-    messages: Array<{ role: 'user' | 'model'; text: string }>;
-    focusCategory?: ExamCategory;
-  },
-  onDelta: (chunkText: string) => void,
-  signal?: AbortSignal
-): Promise<string> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/ai/doubt-solver/stream', {
-    method: 'POST',
-    headers,
-    signal,
-    body: JSON.stringify(payload),
-  });
-
-  const contentType = res.headers.get('content-type') || '';
-  if (!res.ok || !res.body || !contentType.includes('text/event-stream')) {
-    const errData = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errData.error || 'AI Doubt Solver could not connect right now.');
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let fullText = '';
-
-  const handleLine = (rawLine: string) => {
-    const line = rawLine.trim();
-    if (!line.startsWith('data:')) return;
-    const raw = line.slice(5).trim();
-    if (!raw) return;
-    let parsed: { delta?: string; done?: boolean; error?: string };
-    try {
-      parsed = JSON.parse(raw) as { delta?: string; done?: boolean; error?: string };
-    } catch {
-      return;
-    }
-    if (parsed.error) throw new Error(parsed.error);
-    if (parsed.delta) {
-      fullText += parsed.delta;
-      onDelta(fullText);
-    }
-  };
-
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) {
-        buffer += decoder.decode();
-        break;
-      }
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? '';
-      for (const l of lines) handleLine(l);
-    }
-    if (buffer.trim()) {
-      for (const l of buffer.split(/\r?\n/)) handleLine(l);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  if (!fullText.trim()) {
-    throw new Error('No reply received from Gemini. Please try again.');
-  }
-  return fullText;
-}
-
-export interface AiStudyCoachStrength {
-  topic: string;
-  accuracyPct: number;
-  insight: string;
-}
-
-export interface AiStudyCoachWeakness {
-  topic: string;
-  accuracyPct: number;
-  rootCause: string;
-  actionStep: string;
-}
-
-export interface AiTimetableBlock {
-  timeSlot: string;
-  subject: string;
-  task: string;
-  priority: string;
-}
-
-export interface AiTimetableDay {
-  day: string;
-  focusTheme: string;
-  blocks: AiTimetableBlock[];
-}
-
-export interface AiStudyCoachPlan {
-  readinessSummary: string;
-  strengths: AiStudyCoachStrength[];
-  weaknesses: AiStudyCoachWeakness[];
-  weeklyTimetable: AiTimetableDay[];
-  smartTips: string[];
-}
-
-export interface AiStudyCoachResponse {
-  plan: AiStudyCoachPlan;
-  allowedCategories: ExamCategory[];
-  hasAllAccess: boolean;
-  generatedAt: string;
-  model: string;
-}
-
-export async function generateAiStudyCoachPlan(payload: {
-  mode?: 'full_plan' | 'test_debrief';
-  dailyStudyHours?: number;
-  targetExamName?: string;
-  targetExamDate?: string;
-  preferredSlot?: 'morning' | 'evening' | 'balanced';
-  attemptSummary: {
-    totalAttempts: number;
-    avgAccuracyPct: number;
-    recentTests: Array<{
-      title: string;
-      score: number;
-      maxScore: number;
-      accuracyPct: number;
-      durationSeconds?: number;
-    }>;
-    topicStats: Array<{
-      topic: string;
-      accuracyPct: number;
-      correct: number;
-      total: number;
-    }>;
-  };
-}): Promise<AiStudyCoachResponse> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/ai/study-coach', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  const data = (await res.json().catch(() => ({}))) as Partial<AiStudyCoachResponse> & {
-    error?: string;
-  };
-  if (!res.ok) {
-    throw new Error(data.error || 'Could not generate AI study plan.');
-  }
-  return data as AiStudyCoachResponse;
-}
-
-// ============================================================================
-// Flagship Upgrades: Returning-User Sync, Official Pattern Seeder,
-// Server Test Lock, AI Exam Architect, Draft Quality Gate & Weak-Area Drills
+// Returning-User Sync, Official Pattern Seeder & Server Test Lock
 // ============================================================================
 
 export async function saveUserLastSessionState(
@@ -5225,48 +5040,6 @@ export async function seedAllSixFlagshipCategories(): Promise<{
 
   if (extraWrites > 0) await batch.commit();
   return { examsAdded, testsAdded, questionsAdded };
-}
-
-export async function generateWeakAreaRemedialDrill(payload: {
-  examName: string;
-  weakTopics: string[];
-  recentWrongPrompts?: string[];
-  count?: number;
-}): Promise<TestQuestion[]> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/practice/generate-weak-variants', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  const data = (await res.json().catch(() => ({}))) as {
-    questions?: GeneratedDraftQuestion[];
-    error?: string;
-  };
-  if (!res.ok || !Array.isArray(data.questions) || data.questions.length === 0) {
-    throw new Error(data.error || 'Could not generate weak-area practice questions.');
-  }
-  return data.questions.map((q, idx) => ({
-    id: `remedial_${Date.now()}_${idx}`,
-    testId: 'ai_weak_remedial',
-    examId: 'remedial',
-    subjectId: '',
-    topic: q.topic || payload.weakTopics[0] || 'Remedial Drill',
-    questionType: q.questionType || 'single_mcq',
-    passageOrSetData: q.passageOrSetData,
-    statements: q.statements,
-    prompt: q.prompt,
-    options: q.options,
-    correctIndex: q.correctIndex,
-    explanation: q.explanation,
-    shortcutTip: q.shortcutTip,
-    difficulty: q.difficulty || 2,
-    pyqTag: q.pyqTag || 'AI Weak-Area Variant',
-    status: 'approved',
-    orderIndex: idx,
-    isFreeSample: true,
-    isPublished: true,
-  }));
 }
 
 export async function updateUserProfileFields(

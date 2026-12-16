@@ -49,10 +49,12 @@ interface HomePageProps {
   recallPathIds?: string[];
   exploreMode?: 'test_series' | 'active_recall';
   recallExamId?: string;
+  recallGameId?: string | null;
   onExplorerChange?: (view: ExplorerScreenView, pathIds: string[]) => void;
   onExplorerCategorySelect?: (categoryId: string | null) => void;
   onHubButtonSelect?: (btn: HubButtonConfig | null) => void;
   onRecallPathChange?: (pathIds: string[]) => void;
+  onRecallGameChange?: (gameId: string | null) => void;
   onExploreModeChange?: (mode: 'test_series' | 'active_recall') => void;
   onNavigateRoute?: (route: AppRoute) => void;
   onStartUpscTest: (testNode: UpscTreeNode) => void;
@@ -100,10 +102,12 @@ export function HomePage({
   recallPathIds,
   exploreMode,
   recallExamId,
+  recallGameId,
   onExplorerChange,
   onExplorerCategorySelect,
   onHubButtonSelect,
   onRecallPathChange,
+  onRecallGameChange,
   onExploreModeChange,
   onNavigateRoute,
   onStartUpscTest,
@@ -150,10 +154,12 @@ export function HomePage({
         controlledRecallPathIds={recallPathIds}
         controlledExploreMode={exploreMode}
         controlledRecallExamId={recallExamId}
+        controlledRecallGameId={recallGameId}
         onNavigationChange={onExplorerChange}
         onCategorySelect={onExplorerCategorySelect}
         onHubButtonSelect={onHubButtonSelect}
         onRecallPathChange={onRecallPathChange}
+        onRecallGameChange={onRecallGameChange}
         onExploreModeChange={onExploreModeChange}
         onNavigateRoute={onNavigateRoute}
         onStartUpscTest={onStartUpscTest}

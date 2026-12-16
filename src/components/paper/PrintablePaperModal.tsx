@@ -1,4 +1,5 @@
 import { Download, FileText, Printer, X } from 'lucide-react';
+import { logStudyNoteDownload } from '../../lib/noteDownloadService';
 import type { MainsPromptItem } from '../../types/platform';
 
 interface PrintablePaperModalProps {
@@ -191,6 +192,22 @@ export default function PrintablePaperModal({
     link.click();
     document.body.removeChild(link);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    void logStudyNoteDownload({
+      noteId: `${variant}_sheet_${paperCode}`,
+      noteTitle: `${paperTitle} (${variant === 'omr' ? 'OMR Sheet' : 'Mains QCAB Booklet'})`,
+      examOrCategory: variant === 'omr' ? 'UPSC Prelims' : 'UPSC Mains',
+      actionType: 'downloaded',
+    });
+  };
+
+  const handlePrintSheet = () => {
+    void logStudyNoteDownload({
+      noteId: `${variant}_sheet_${paperCode}`,
+      noteTitle: `${paperTitle} (${variant === 'omr' ? 'OMR Sheet' : 'Mains QCAB Booklet'})`,
+      examOrCategory: variant === 'omr' ? 'UPSC Prelims' : 'UPSC Mains',
+      actionType: 'printed',
+    });
+    window.print();
   };
 
   return (
@@ -233,7 +250,7 @@ export default function PrintablePaperModal({
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={handlePrintSheet}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />

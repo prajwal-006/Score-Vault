@@ -68,16 +68,12 @@ interface SidebarActionItem {
 }
 
 /**
- * Clean, Intentional Left Slide-Bar (Desktop) + Slide-Over Drawer (Mobile/Tablet).
- * Strictly includes ONLY:
- * - Courses & Pricing
- * - My Unlocked Exams
- * - Mistake Vault
- * - Find Friends (NO Rivals, NO Attempt History)
- * - Calendar (upcoming schedules/updates/notifications — NO timers)
- * - FAQs
- * - Donate (simple preset amounts ₹100, ₹250, ₹500 or custom amount checkout)
- * - Profile & Settings
+ * Clean, Well-Organized Left Slide-Bar (Desktop) + Slide-Over Drawer (Mobile/Tablet).
+ * Groups:
+ * - Explore & Prep: Courses & Pricing, Mistake Vault, Calendar, Find Friends
+ * - Rewards & Community: Refer & Earn, Public Feed (admin toggleable)
+ * - Support: FAQs, Back the Vault
+ * - Account: Admin Panel (mobile drawer), Profile, Settings (no Sign-In in sidebar)
  */
 export function EdTechSidebar({
   siteSettings,
@@ -98,69 +94,111 @@ export function EdTechSidebar({
 }: EdTechSidebarProps) {
   const calendarEnabled = siteSettings.calendarEnabled !== false;
   const passesEnabled = siteSettings.passesEnabled !== false;
+  const mistakeVaultEnabled = siteSettings.mistakeVaultEnabled !== false;
+  const friendsEnabled = siteSettings.friendsEnabled !== false;
   const referralEnabled = siteSettings.referralEnabled !== false;
+  const faqDrawerEnabled = siteSettings.faqDrawerEnabled !== false;
+  const donationsEnabled = siteSettings.donationsEnabled !== false;
+  const publicFeedEnabled = Boolean(onOpenFeedback && siteSettings.showSidebarFeedbackButton !== false);
 
   const go = (target: AppRoute) => {
     onNavigate(target);
     onCloseMobile();
   };
 
-  const buildMainItems = (isMobileDrawer: boolean): SidebarActionItem[] => {
+  const studyItems: SidebarActionItem[] = [];
+  if (passesEnabled) {
+    studyItems.push({
+      id: 'store',
+      label: 'Courses & Pricing',
+      icon: ShoppingBag,
+      active: route.view === 'passes',
+      onClick: () => go({ view: 'passes' }),
+    });
+  }
+  if (user && mistakeVaultEnabled) {
+    studyItems.push({
+      id: 'revision',
+      label: 'Mistake Vault',
+      icon: BookMarked,
+      active: route.view === 'revision',
+      onClick: () => go({ view: 'revision' }),
+    });
+  }
+  if (calendarEnabled) {
+    studyItems.push({
+      id: 'calendar',
+      label: 'Calendar',
+      icon: Calendar,
+      active: route.view === 'planner',
+      metaText: unreadNotificationsCount > 0 ? String(unreadNotificationsCount) : undefined,
+      metaTone: 'emerald',
+      onClick: () => go({ view: 'planner' }),
+    });
+  }
+  if (user && friendsEnabled) {
+    studyItems.push({
+      id: 'friends',
+      label: 'Find Friends',
+      icon: Users,
+      active: route.view === 'rivals',
+      onClick: () => go({ view: 'rivals' }),
+    });
+  }
+
+  const communityItems: SidebarActionItem[] = [];
+  if (referralEnabled) {
+    communityItems.push({
+      id: 'refer',
+      label: 'Refer & Earn',
+      icon: Gift,
+      active: route.view === 'refer',
+      metaText: walletBalanceInr > 0 ? `₹${walletBalanceInr}` : undefined,
+      metaTone: 'emerald',
+      onClick: () => go({ view: 'refer' }),
+    });
+  }
+  if (publicFeedEnabled && onOpenFeedback) {
+    communityItems.push({
+      id: 'sidebar_feedback',
+      label: 'Public Feed',
+      icon: MessageSquarePlus,
+      active: false,
+      onClick: () => {
+        onCloseMobile();
+        onOpenFeedback();
+      },
+    });
+  }
+
+  const supportItems: SidebarActionItem[] = [];
+  if (onOpenFaqDrawer && faqDrawerEnabled) {
+    supportItems.push({
+      id: 'faqs_drawer',
+      label: 'FAQs',
+      icon: HelpCircle,
+      active: false,
+      onClick: () => {
+        onCloseMobile();
+        onOpenFaqDrawer();
+      },
+    });
+  }
+  if (onOpenFuelVault && donationsEnabled) {
+    supportItems.push({
+      id: 'donate',
+      label: 'Back the Vault',
+      icon: HeartHandshake,
+      active: false,
+      onClick: () => {
+        onCloseMobile();
+        onOpenFuelVault();
+      },
+    });
+  }
+
+  const buildAccountItems = (isMobileDrawer: boolean): SidebarActionItem[] => {
     const list: SidebarActionItem[] = [];
-
-    if (passesEnabled) {
-      list.push({
-        id: 'store',
-        label: 'Courses & Pricing',
-        icon: ShoppingBag,
-        active: route.view === 'passes',
-        onClick: () => go({ view: 'passes' }),
-      });
-    }
-
-    if (user) {
-      list.push(
-        {
-          id: 'revision',
-          label: 'Mistake Vault',
-          icon: BookMarked,
-          active: route.view === 'revision',
-          onClick: () => go({ view: 'revision' }),
-        },
-        {
-          id: 'friends',
-          label: 'Find Friends',
-          icon: Users,
-          active: route.view === 'rivals',
-          onClick: () => go({ view: 'rivals' }),
-        }
-      );
-    }
-
-    if (referralEnabled || walletBalanceInr > 0) {
-      list.push({
-        id: 'refer',
-        label: 'Refer & Earn',
-        icon: Gift,
-        active: route.view === 'refer',
-        metaText: walletBalanceInr > 0 ? `₹${walletBalanceInr}` : undefined,
-        metaTone: 'emerald',
-        onClick: () => go({ view: 'refer' }),
-      });
-    }
-
-    if (calendarEnabled) {
-      list.push({
-        id: 'calendar',
-        label: 'Calendar',
-        icon: Calendar,
-        active: route.view === 'planner',
-        metaText: unreadNotificationsCount > 0 ? String(unreadNotificationsCount) : undefined,
-        metaTone: 'emerald',
-        onClick: () => go({ view: 'planner' }),
-      });
-    }
-
     if (isMobileDrawer && isAdmin) {
       list.push({
         id: 'admin',
@@ -170,83 +208,25 @@ export function EdTechSidebar({
         onClick: () => go({ view: 'admin' }),
       });
     }
-
+    if (user) {
+      list.push({
+        id: 'profile',
+        label: 'Profile',
+        icon: UserIcon,
+        active: route.view === 'profile',
+        onClick: () => go({ view: 'profile' }),
+      });
+    }
+    list.push({
+      id: 'settings',
+      label: 'Settings',
+      englishOnly: true,
+      icon: Settings,
+      active: route.view === 'settings',
+      onClick: () => go({ view: 'settings' }),
+    });
     return list;
   };
-
-  const buildSupportItems = (): SidebarActionItem[] => {
-    const list: SidebarActionItem[] = [];
-
-    if (onOpenFaqDrawer) {
-      list.push({
-        id: 'faqs_drawer',
-        label: 'FAQs',
-        icon: HelpCircle,
-        active: false,
-        onClick: () => {
-          onCloseMobile();
-          onOpenFaqDrawer();
-        },
-      });
-    }
-
-    if (onOpenFeedback && siteSettings.showSidebarFeedbackButton !== false) {
-      list.push({
-        id: 'sidebar_feedback',
-        label: 'Feedback',
-        icon: MessageSquarePlus,
-        active: false,
-        onClick: () => {
-          onCloseMobile();
-          onOpenFeedback();
-        },
-      });
-    }
-
-    if (onOpenFuelVault) {
-      list.push({
-        id: 'donate',
-        label: 'Back the Vault',
-        icon: HeartHandshake,
-        active: false,
-        onClick: () => {
-          onCloseMobile();
-          onOpenFuelVault();
-        },
-      });
-    }
-
-    return list;
-  };
-
-  const accountItems: SidebarActionItem[] = !user
-    ? [
-        {
-          id: 'settings',
-          label: 'Settings',
-          englishOnly: true,
-          icon: Settings,
-          active: route.view === 'settings',
-          onClick: () => go({ view: 'settings' }),
-        },
-      ]
-    : [
-        {
-          id: 'profile',
-          label: 'Profile',
-          icon: UserIcon,
-          active: route.view === 'profile',
-          onClick: () => go({ view: 'profile' }),
-        },
-        {
-          id: 'settings',
-          label: 'Settings',
-          englishOnly: true,
-          icon: Settings,
-          active: route.view === 'settings',
-          onClick: () => go({ view: 'settings' }),
-        },
-      ];
 
   const renderActionButton = (
     item: SidebarActionItem,
@@ -263,7 +243,7 @@ export function EdTechSidebar({
         onClick={item.onClick}
         title={compact ? item.label : undefined}
         className={`relative ${
-          isMobileDrawer ? 'h-11' : 'h-10'
+          isMobileDrawer ? 'h-10' : 'h-9'
         } flex items-center rounded-xl text-[13px] font-semibold transition-colors cursor-pointer group ${
           compact ? 'w-10 mx-auto justify-center px-0' : 'w-full justify-between px-3'
         } ${
@@ -282,7 +262,7 @@ export function EdTechSidebar({
 
         <span className="relative z-10 inline-flex items-center gap-3 min-w-0">
           <Icon
-            className={`w-[18px] h-[18px] shrink-0 ${
+            className={`w-[17px] h-[17px] shrink-0 ${
               item.active
                 ? 'text-[#0F172A]'
                 : 'text-slate-500 dark:text-slate-400 group-hover:text-slate-900 dark:group-hover:text-[#FACC15]'
@@ -315,48 +295,58 @@ export function EdTechSidebar({
     );
   };
 
+  const renderSection = (
+    title: string,
+    items: SidebarActionItem[],
+    compact: boolean,
+    isMobileDrawer: boolean,
+    withTopDivider: boolean
+  ) => {
+    if (items.length === 0) return null;
+    return (
+      <div
+        className={`space-y-0.5 ${
+          withTopDivider ? 'pt-3 border-t border-slate-100 dark:border-slate-800/80' : ''
+        }`}
+      >
+        {!compact && (
+          <p className="px-3 pb-1 text-[11px] font-semibold tracking-wide text-slate-400 dark:text-slate-500">
+            {title}
+          </p>
+        )}
+        {items.map((item) => renderActionButton(item, compact, isMobileDrawer))}
+      </div>
+    );
+  };
+
   const renderSidebarBody = (compact: boolean, isMobileDrawer: boolean) => {
-    const mainItems = buildMainItems(isMobileDrawer);
-    const supportItems = buildSupportItems();
+    const accountItems = buildAccountItems(isMobileDrawer);
 
     return (
       <div
-        className={`sv-scroll-pane flex-1 min-h-0 flex flex-col justify-between overflow-y-auto overscroll-contain px-3 py-4 gap-5 ${
+        className={`sv-scroll-pane flex-1 min-h-0 flex flex-col justify-between overflow-y-auto overscroll-contain px-2.5 py-3.5 gap-4 ${
           isMobileDrawer ? 'pb-safe' : ''
         }`}
       >
-        <div className="space-y-5">
-          {mainItems.length > 0 && (
-            <div className="space-y-1">
-              {!compact && (
-                <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-                  Workspace
-                </p>
-              )}
-              {mainItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
-            </div>
+        <div className="space-y-3.5">
+          {renderSection('Explore & Prep', studyItems, compact, isMobileDrawer, false)}
+          {renderSection(
+            'Rewards & Community',
+            communityItems,
+            compact,
+            isMobileDrawer,
+            studyItems.length > 0
           )}
-
-          {supportItems.length > 0 && (
-            <div className="space-y-1 pt-3 border-t border-slate-100 dark:border-slate-800/80">
-              {!compact && (
-                <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-                  Support
-                </p>
-              )}
-              {supportItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
-            </div>
+          {renderSection(
+            'Support',
+            supportItems,
+            compact,
+            isMobileDrawer,
+            studyItems.length > 0 || communityItems.length > 0
           )}
         </div>
 
-        <div className="space-y-1 pt-3 border-t border-slate-100 dark:border-slate-800/80">
-          {!compact && (
-            <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-              Account
-            </p>
-          )}
-          {accountItems.map((item) => renderActionButton(item, compact, isMobileDrawer))}
-        </div>
+        {renderSection('Account', accountItems, compact, isMobileDrawer, true)}
       </div>
     );
   };

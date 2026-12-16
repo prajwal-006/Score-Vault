@@ -13,10 +13,7 @@ import {
   verifyPaymentOrder,
 } from '../lib/platformService';
 import { launchScoreVaultCheckout } from '../utils/razorpayEngine';
-import {
-  FIXED_BANKING_PRICING_PLANS,
-  SCORE_VAULT_BUSINESS,
-} from '../data/scoreVaultCatalog';
+import { FIXED_BANKING_PRICING_PLANS } from '../data/scoreVaultCatalog';
 import {
   doesPlanCoverCategory,
   EXAM_CATEGORY_LABELS,
@@ -64,10 +61,8 @@ export function RazorpayCheckoutModal({
   initialPlanId,
   requiredCategory,
   profile,
-  lockedTestTitle,
   onClose,
   onSuccess,
-  onOpenLegal,
 }: RazorpayCheckoutModalProps) {
   const examOptions = useMemo(
     () => buildSelectableExamOptions(exams, upscNodes),
@@ -299,99 +294,108 @@ export function RazorpayCheckoutModal({
     }
   };
 
+  const showPlanPicker = !initialPlanId && activePlans.length > 1;
+  const recommendedCoupons = availableActiveCoupons.slice(0, 3);
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="rzp-modal-title"
+      onClick={onClose}
     >
-      <div className="w-full max-w-xl bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
-        <div className="px-6 py-5 border-b border-slate-200 flex items-start justify-between gap-4">
-          <div>
-            <h2 id="rzp-modal-title" className="text-xl font-bold text-slate-900">
-              {requiredCategory
-                ? `Enroll in ${EXAM_CATEGORY_LABELS[requiredCategory]}`
-                : 'Enroll & Activate Course Pass'}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden"
+      >
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 id="rzp-modal-title" className="text-lg font-bold text-slate-900 truncate">
+              {selectedPlan.name}
             </h2>
-            <p className="text-sm text-slate-600 mt-1">
-              {lockedTestTitle
-                ? `"${lockedTestTitle}" requires ${
-                    requiredCategory ? `a ${EXAM_CATEGORY_LABELS[requiredCategory]} or All-Access` : 'an active'
-                  } pass.`
-                : 'Select your course pass below, apply a coupon code or referral wallet balance, and unlock instantly.'}
+            <p className="text-xs text-slate-500 mt-0.5">
+              {getPassPlanScopeLabel(selectedPlan)} · Valid {selectedPlan.durationDays} days
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close checkout modal"
-            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-6 space-y-5 max-h-[72vh] overflow-y-auto">
+        <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
           {requiredCategory && !doesPlanCoverCategory(selectedPlan, requiredCategory) && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 flex items-start gap-2">
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <span>
-                <strong>Note:</strong> The selected plan covers{' '}
-                <strong>{getPassPlanScopeLabel(selectedPlan)}</strong> and will NOT unlock{' '}
-                <strong>{EXAM_CATEGORY_LABELS[requiredCategory]}</strong>. Pick a plan marked for{' '}
-                {EXAM_CATEGORY_LABELS[requiredCategory]} or All Competitive Exams.
+                Covers <strong>{getPassPlanScopeLabel(selectedPlan)}</strong> (not{' '}
+                {EXAM_CATEGORY_LABELS[requiredCategory]}).
               </span>
             </div>
           )}
 
-          {/* Plan Selection */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            {activePlans.map((plan) => {
-              const selected = plan.id === selectedPlan.id;
-              const scopeText = getPassPlanScopeLabel(plan);
-              const coversRequired = requiredCategory
-                ? doesPlanCoverCategory(plan, requiredCategory)
-                : true;
-              return (
-                <button
-                  key={plan.id}
-                  type="button"
-                  onClick={() => setSelectedPlanId(plan.id)}
-                  className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
-                    selected
-                      ? 'border-[#0F172A] bg-[#FEF9C3]/75 ring-1 ring-[#0F172A]'
-                      : coversRequired
-                      ? 'border-slate-200 hover:border-amber-300 bg-white'
-                      : 'border-slate-200 bg-slate-50/70 opacity-70 hover:opacity-100'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#B45309]">
-                      <Layers className="w-3 h-3" />
-                      {scopeText}
-                    </span>
-                    {selected && <Check className="w-4 h-4 text-[#0F172A] shrink-0" />}
-                  </div>
-                  <div className="mt-1.5 text-sm font-bold text-slate-900">{plan.name}</div>
-                  <div className="mt-2 flex items-baseline gap-1.5">
-                    <span className="font-mono text-2xl font-bold text-slate-900 tabular-nums">
-                      ₹{plan.priceInr}
-                    </span>
-                    <span className="text-xs text-slate-500">for {plan.durationDays} days</span>
-                  </div>
-                  <p className="text-xs text-slate-600 mt-2 leading-relaxed">{plan.description}</p>
-                </button>
-              );
-            })}
-          </div>
+          {showPlanPicker ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {activePlans.map((plan) => {
+                const selected = plan.id === selectedPlan.id;
+                return (
+                  <button
+                    key={plan.id}
+                    type="button"
+                    onClick={() => setSelectedPlanId(plan.id)}
+                    className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer ${
+                      selected
+                        ? 'border-[#0F172A] bg-[#FEF9C3]/75 ring-1 ring-[#0F172A]'
+                        : 'border-slate-200 hover:border-amber-300 bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900 truncate">{plan.name}</span>
+                      {selected && <Check className="w-4 h-4 text-[#0F172A] shrink-0" />}
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-1.5">
+                      <span className="font-mono text-lg font-bold text-slate-900 tabular-nums">
+                        ₹{plan.priceInr}
+                      </span>
+                      <span className="text-[11px] text-slate-500">· {plan.durationDays}d</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="inline-flex items-center gap-1 text-[11px] font-bold text-[#B45309]">
+                  <Layers className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{getPassPlanScopeLabel(selectedPlan)}</span>
+                </p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Access until{' '}
+                  {projectedExpiry.toLocaleDateString('en-IN', {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  })}
+                </p>
+              </div>
+              <span className="font-mono text-2xl font-extrabold text-slate-900 tabular-nums shrink-0">
+                ₹{selectedPlan.priceInr.toLocaleString('en-IN')}
+              </span>
+            </div>
+          )}
 
           {/* Coupon Code Box */}
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
                 <Tag className="w-3.5 h-3.5 text-[#B45309]" />
-                Have a Coupon Code?
+                Apply Coupon
               </span>
               {appliedCoupon && (
                 <button
@@ -416,7 +420,7 @@ export function RazorpayCheckoutModal({
                   setCouponInput(e.target.value.toUpperCase());
                   setCouponError(null);
                 }}
-                placeholder="Enter coupon code (e.g. WELCOME20)"
+                placeholder="Enter coupon code"
                 className="flex-1 px-3 py-2 text-xs font-mono uppercase bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#0F172A]"
               />
               <button
@@ -433,39 +437,36 @@ export function RazorpayCheckoutModal({
             {appliedCoupon && couponDiscountInr > 0 && (
               <p className="text-[11px] text-[#059669] font-semibold inline-flex items-center gap-1">
                 <Check className="w-3.5 h-3.5" />
-                Coupon {appliedCoupon.code} applied — you save ₹{couponDiscountInr}!
+                {appliedCoupon.code} applied (-₹{couponDiscountInr})
               </p>
             )}
 
-            {/* 1-Tap Available Coupons from Admin for the Selected Exam Plan */}
-            {availableActiveCoupons.length > 0 && !appliedCoupon && (
-              <div className="pt-1 space-y-1.5">
+            {recommendedCoupons.length > 0 && !appliedCoupon && (
+              <div className="pt-0.5 space-y-1.5">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Available Offers for {selectedPlan.name}
+                  Recommended Coupons
                 </p>
                 <div className="flex flex-wrap gap-1.5">
-                  {availableActiveCoupons.slice(0, 6).map((c) => {
+                  {recommendedCoupons.map((c) => {
                     const label =
                       c.discountType === 'percent'
                         ? `${c.discountValue}% OFF`
                         : `₹${c.discountValue} OFF`;
-                    const isExamSpecific =
-                      (Array.isArray(c.allowedCategories) && c.allowedCategories.length > 0) ||
-                      (Array.isArray(c.applicablePlanIds) && c.applicablePlanIds.length > 0);
                     return (
                       <button
                         key={c.id}
                         type="button"
                         onClick={() => applyCodeString(c.code)}
                         title={
-                          isExamSpecific
+                          (Array.isArray(c.allowedCategories) && c.allowedCategories.length > 0) ||
+                          (Array.isArray(c.applicablePlanIds) && c.applicablePlanIds.length > 0)
                             ? `Valid for ${getCouponScopeLabel(c, activePlans)}`
                             : 'Valid for all exams'
                         }
                         className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] bg-white hover:bg-[#FEF9C3] border border-dashed border-amber-500 rounded-lg text-[#0F172A] cursor-pointer"
                       >
                         <span className="font-mono font-bold text-[#B45309]">{c.code}</span>
-                        <span className="text-slate-600">({label})</span>
+                        <span className="text-slate-600">{label}</span>
                       </button>
                     );
                   })}
@@ -474,19 +475,14 @@ export function RazorpayCheckoutModal({
             )}
           </div>
 
-          {/* Referral Wallet Redemption Toggle */}
+          {/* Referral Wallet Deduction (only when balance > 0) */}
           {walletBalanceInr > 0 && (
-            <label className="flex items-center justify-between gap-3 p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl cursor-pointer">
-              <div className="flex items-center gap-2.5">
+            <label className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-emerald-50/70 border border-emerald-200 rounded-xl cursor-pointer">
+              <div className="flex items-center gap-2 min-w-0">
                 <Wallet className="w-4 h-4 text-[#059669] shrink-0" />
-                <div>
-                  <p className="text-xs font-bold text-slate-900">
-                    Use Refer &amp; Earn Wallet Balance (₹{walletBalanceInr} available)
-                  </p>
-                  <p className="text-[11px] text-slate-600">
-                    Deduct up to ₹{Math.min(walletBalanceInr, afterCouponInr)} from this pass order
-                  </p>
-                </div>
+                <span className="text-xs font-semibold text-slate-800 truncate">
+                  Use Referral Wallet (₹{walletBalanceInr})
+                </span>
               </div>
               <input
                 type="checkbox"
@@ -497,103 +493,23 @@ export function RazorpayCheckoutModal({
             </label>
           )}
 
-          {/* Transparent Fixed INR Price Breakdown */}
-          <div className="border-t border-b border-slate-200 py-4 space-y-2 text-sm">
-            <div className="flex items-center justify-between text-slate-600">
-              <span>{selectedPlan.name} (Fixed Course Price)</span>
-              <span className="font-mono text-slate-900 tabular-nums">
-                ₹{selectedPlan.priceInr.toLocaleString('en-IN')}.00
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-slate-500 text-xs">
-              <span>Hidden Fees / Platform Surcharges</span>
-              <span className="font-mono text-emerald-700 font-semibold tabular-nums">₹0.00</span>
-            </div>
-            {couponDiscountInr > 0 && (
-              <div className="flex items-center justify-between text-[#059669] text-xs font-semibold">
-                <span>Coupon Discount ({appliedCoupon?.code})</span>
-                <span className="font-mono tabular-nums">-₹{couponDiscountInr}.00</span>
+          {/* Compact Payable Row */}
+          <div className="border-t border-slate-200 pt-3.5 space-y-1.5 text-xs">
+            {(couponDiscountInr > 0 || walletUsedInr > 0) && (
+              <div className="flex items-center justify-between text-[#059669] font-semibold">
+                <span>Savings Applied</span>
+                <span className="font-mono tabular-nums">
+                  -₹{(couponDiscountInr + walletUsedInr).toLocaleString('en-IN')}
+                </span>
               </div>
             )}
-            {walletUsedInr > 0 && (
-              <div className="flex items-center justify-between text-[#059669] text-xs font-semibold">
-                <span>Referral Wallet Applied</span>
-                <span className="font-mono tabular-nums">-₹{walletUsedInr}.00</span>
-              </div>
-            )}
-            <div className="flex items-center justify-between text-slate-900 font-bold pt-2 border-t border-slate-100">
-              <span>Total Payable (INR)</span>
-              <span className="font-mono text-base tabular-nums">
-                ₹{finalPayableInr.toLocaleString('en-IN')}.00
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-slate-500 text-xs">
-              <span>Access Valid Through</span>
-              <span className="font-mono text-slate-800 tabular-nums">
-                {projectedExpiry.toLocaleDateString('en-IN', {
-                  day: 'numeric',
-                  month: 'short',
-                  year: 'numeric',
-                })}
+            <div className="flex items-center justify-between text-slate-900 font-bold text-sm">
+              <span>Payable Amount</span>
+              <span className="font-mono text-lg tabular-nums">
+                ₹{finalPayableInr.toLocaleString('en-IN')}
               </span>
             </div>
           </div>
-
-          <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-[11px] text-slate-600 space-y-1">
-            <p className="font-bold text-slate-900">
-              Merchant: {SCORE_VAULT_BUSINESS.brandName} · {SCORE_VAULT_BUSINESS.legalEntityLine}
-            </p>
-            <p>
-              Udyam: <span className="font-mono">{SCORE_VAULT_BUSINESS.udyamNumber}</span> · Official
-              Support: <span className="font-mono">{SCORE_VAULT_BUSINESS.supportEmail}</span>
-            </p>
-          </div>
-
-          <div className="text-xs text-slate-500 flex items-start gap-2">
-            <ShieldCheck className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" />
-            <span>
-              {finalPayableInr === 0
-                ? '100% covered by your coupon & referral wallet — instant free activation!'
-                : 'Secured checkout via Razorpay (UPI, Debit/Credit Cards, NetBanking). One-time fixed payment — no auto-renewal.'}
-            </span>
-          </div>
-
-          <p className="text-[11px] text-slate-500 leading-relaxed">
-            By proceeding, you agree to {SCORE_VAULT_BUSINESS.brandName}&apos;s{' '}
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenLegal?.('terms');
-              }}
-              className="text-[#1D4ED8] hover:underline font-medium cursor-pointer"
-            >
-              Terms &amp; Conditions
-            </button>
-            ,{' '}
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenLegal?.('privacy');
-              }}
-              className="text-[#1D4ED8] hover:underline font-medium cursor-pointer"
-            >
-              Privacy Policy
-            </button>
-            , and{' '}
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenLegal?.('refund');
-              }}
-              className="text-[#1D4ED8] hover:underline font-medium cursor-pointer"
-            >
-              Refund &amp; Cancellation Policy
-            </button>
-            .
-          </p>
 
           {error && (
             <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-[#DC2626]">
@@ -602,20 +518,16 @@ export function RazorpayCheckoutModal({
           )}
         </div>
 
-        <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={processing}
-            className="px-4 py-2 text-sm font-medium text-slate-700 hover:text-slate-900 cursor-pointer"
-          >
-            Cancel
-          </button>
+        <div className="px-5 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+            <ShieldCheck className="w-3.5 h-3.5 text-[#059669]" />
+            Razorpay Secured
+          </span>
           <button
             type="button"
             disabled={processing}
             onClick={() => void handleCheckout()}
-            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-[#4A7C59] hover:bg-[#3d674a] disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap cursor-pointer shadow-xs"
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-[#4A7C59] hover:bg-[#3d674a] disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap cursor-pointer shadow-xs"
           >
             {processing ? (
               <>
@@ -623,7 +535,7 @@ export function RazorpayCheckoutModal({
                 Opening Razorpay...
               </>
             ) : finalPayableInr === 0 ? (
-              <>Activate Pass Free (₹0)</>
+              <>Unlock Free (₹0)</>
             ) : (
               <>Pay ₹{finalPayableInr} with Razorpay</>
             )}

@@ -1,0 +1,49 @@
+# SCORE VAULT — Complete Platform & Feature Reference for AI Search
+
+> ScoreVault (https://scorevault.web.app) is an Indian competitive exam preparation platform for SBI Clerk, IBPS Clerk, SBI PO, IBPS PO, UPSC CSE, and related government exams. It combines authentic exam-hall CBT & OMR simulation with post-test Performance Autopsy diagnostics and a personal Mistake Vault.
+
+## 1. Test-Taking Experience (Exam Hall & Practice Modes)
+1. **Pre-Test Briefing (`PreTestModal`)**: Displays exact question count, duration, positive/negative marking scheme, maximum score, official exam language selector, and 3 interface choices:
+   - **Digital CBT**: Dual-theme toggle between **Real Exam-Hall CBT (TCS iON / IBPS style)** and **Calm ScoreVault Warm-Paper UI** (plus Dark Eye-Care charcoal mode and A-/A/A+ text scaling).
+   - **Prelims Paper Hall**: 15-second Booklet Seal opening countdown + split-screen Paper Booklet and **Digital OMR Bubble Strip**, including an OMR discipline alert when altering an already darkened bubble and downloadable printable OMR sheets.
+   - **Mains QCAB**: Ruled-margin Question-Cum-Answer Booklet simulation.
+2. **Timed Exam vs. Practice Mode**:
+   - **Timed Exam Mode**: Strict wall-clock countdown (resumes accurately across browser/tab closures), full-screen exam lock curtain, privacy veil & tab-switch tracking (`tabSwitches`), and sectional locks/timers with auto-advance for banking exams (SBI/IBPS).
+   - **Practice Mode**: Self-paced elapsed timer with Pause/Resume, optional subtle audio feedback (`Mute/Unmute`), and instant expandable solution + shortcut tip drawer upon option selection.
+3. **In-Test Productivity & Strategy Tools**:
+   - **5-State Question Palette**: Answered (Green), Not Answered (Red), Marked for Review (Purple), Answered & Marked for Review — Evaluated (Purple + Green dot), Not Visited (Grey).
+   - **Option Elimination (Strike-through)**: Right-click or tap the strikethrough icon to cross out distractors.
+   - **3-Level Confidence Tagging**: Tag questions as `100% Sure`, `50:50 Logic`, or `Guess` to diagnose guessing habits post-test.
+   - **Utilities**: Built-in `ExamCalculator`, floating Digital Rough Sheet / Scratchpad (`R`), Full Question Paper Overview (`P`), instant Bilingual `EN / हिं` switch, split-pane Passage/DI viewer, Focus Mode (`F`), Auto-Advance speed drill toggle, Question Bookmarking (`K`), Issue Reporting, and Keyboard Shortcuts (`?`).
+   - **Speed Blitz Arena**: Gamified rapid sprint mode with combo multipliers (`1.5x` / `2x` / `3x` XP), instant sound effects, and live accuracy streaks.
+
+## 2. Post-Test Performance Autopsy
+1. **Scorecard & Cutoff Verdict**: Final score with positive/negative marks breakdown, accuracy percentage, All-India/Cohort Rank & Percentile, and cutoff clearance status.
+2. **Negative-Mark Leakage Meter**: Calculates marks lost to wrong guesses and compares **Actual Score** vs. **Disciplined Score** (score if wrong guesses were skipped).
+3. **Confidence Calibration**: Shows accuracy rates across `100% Sure`, `50:50 Logic`, `Guess`, and `Untagged` responses.
+4. **Time & Traps (4-Quadrant Matrix)**: Plots every question against topper/target pace into 4 actionable quadrants:
+   - `Fast & Right` (<= 1.2x target time, correct)
+   - `Slow & Right` (> 1.2x target time, correct)
+   - `Fast Guess / Skip` (<= 1.8x target time, wrong/skipped)
+   - `Time-Trap` (> 1.8x target time, wrong/skipped)
+   Includes subject-wise accuracy bars and per-question time deltas.
+5. **1-Click Recovery Drills & Leaderboard**: Immediate **Re-Attempt Mistakes** focused drill, **Next Recommended Paper**, **Test Comments/Ratings**, and **Test Leaderboard** (with Top-3 Podium and cohort rankings).
+
+## 3. Solution Review & Mistake Vault
+- **6 Solution Filters**: `All`, `Wrong`, `Time-Traps`, `Guesses`, `Skipped`, and `Correct`.
+- **Visual Option Diff & Shortcut Tips**: Highlights exact correct option vs. selected wrong option, renders multi-statement prompts cleanly, and shows detailed step-by-step explanations.
+- **Error Notebook & Revision Tagging**: Save any question to Mistake Vault with 5 structured mistake tags (`Wild Guess`, `Lack of Knowledge`, `Silly Mistake`, `Time-Trap`, `Important`) and write persistent **Personal Notes** per question.
+
+## 4. Exam Passes & Access Tiers
+- **Free Access**: Weekly free mock preview, Daily 10-Minute Sprint, public exam explorer, and public Rivals leaderboard.
+- **SBI Clerk Pass**: ₹499 for 180 days (Prelims + Mains full mocks, sectionals, PYQs).
+- **IBPS Clerk Pass**: ₹499 for 180 days (Prelims + Mains full mocks, sectionals, PYQs).
+- **SBI PO & IBPS PO Pass**: ₹999 for 180 days (SBI PO + IBPS PO Prelims & Mains).
+- **Banking All-in-One Combo**: ₹1,499 for 365 days (SBI Clerk, IBPS Clerk, SBI PO, IBPS PO).
+
+## 5. Official Contact & Entity Info
+- Entity: SCORE VAULT (Sole Proprietorship — Proprietor: Varijakshi K)
+- Udyam Registration: UDYAM-KR-24-0085814
+- Location: Shivamogga - 577204, Karnataka, India
+- Support Email: scorevault47@gmail.com
+- Sitemap: https://scorevault.web.app/sitemap.xml

@@ -1,7 +1,7 @@
 import type { SEOHeadProps } from '../components/SEOHead';
 import type { ExplorerScreenView } from '../components/UpscExplorerFlow';
 import { FIXED_BANKING_COURSES, SCORE_VAULT_BUSINESS } from '../data/scoreVaultCatalog';
-import type { AppRoute, PricingPlan, UpscTreeNode } from '../types/platform';
+import type { AppRoute, Exam, PricingPlan, UpscTreeNode } from '../types/platform';
 
 export interface DeepLinkResolution {
   explorerView: ExplorerScreenView;
@@ -106,6 +106,94 @@ export function buildExplorerSeoPath(
   }
 
   return '/';
+}
+
+/**
+ * Resolves a purchased pass / pricing plan into the target Explore Exams
+ * screen (`view`, `pathIds`, and optional `categoryId`) so the learner lands
+ * directly on the exam page for the pass they just unlocked.
+ */
+export function resolveExplorerTargetForPlan(
+  plan: PricingPlan | undefined | null,
+  upscNodes: UpscTreeNode[]
+): { explorerView: ExplorerScreenView; pathIds: string[]; categoryId: string | null } {
+  if (!plan || upscNodes.length === 0 || plan.accessScope?.isAllAccess) {
+    return { explorerView: 'exams', pathIds: [], categoryId: null };
+  }
+
+  const nodesById = new Map(upscNodes.map((n) => [n.id, n]));
+  const isBoardNode = (n: UpscTreeNode) =>
+    n.nodeType === 'board' || n.id === 'upsc_board' || n.id.startsWith('custom_root_');
+
+  const buildBranchForNode = (
+    target: UpscTreeNode
+  ): { explorerView: ExplorerScreenView; pathIds: string[]; categoryId: string | null } => {
+    let categoryId: string | null = null;
+    let cursor: UpscTreeNode | undefined = target;
+    if (cursor.nodeType === 'test') {
+      cursor = nodesById.get(cursor.parentId);
+    }
+    if (cursor && cursor.nodeType === 'category') {
+      categoryId = cursor.id;
+      cursor = nodesById.get(cursor.parentId);
+    }
+    const chain: string[] = [];
+    const seen = new Set<string>();
+    while (cursor && !seen.has(cursor.id) && !isBoardNode(cursor)) {
+      seen.add(cursor.id);
+      chain.unshift(cursor.id);
+      cursor = nodesById.get(cursor.parentId);
+    }
+    if (chain.length === 0) {
+      return { explorerView: 'exams', pathIds: [], categoryId: null };
+    }
+    return { explorerView: 'branch', pathIds: chain, categoryId };
+  };
+
+  const candidates = upscNodes.filter((n) => !isBoardNode(n));
+  const examTokens = (plan.accessScope?.allowedExams || []).map((t) => t.trim()).filter(Boolean);
+
+  for (const token of examTokens) {
+    const exact = nodesById.get(token);
+    if (exact && !isBoardNode(exact)) {
+      return buildBranchForNode(exact);
+    }
+    const tokenSlug = slugifySeo(token);
+    const matched = candidates.find(
+      (n) => slugifySeo(n.id) === tokenSlug || slugifySeo(n.title) === tokenSlug
+    );
+    if (matched) {
+      return buildBranchForNode(matched);
+    }
+  }
+
+  // Fallback 1: match plan title against longest matching exam/sub-exam node title
+  const planSlug = slugifySeo(plan.title);
+  const byTitle = [...candidates]
+    .filter((n) => n.nodeType === 'exam' || n.nodeType === 'sub_exam')
+    .sort((a, b) => b.title.length - a.title.length)
+    .find((n) => {
+      const nSlug = slugifySeo(n.title);
+      return Boolean(nSlug) && planSlug.includes(nSlug);
+    });
+  if (byTitle) {
+    return buildBranchForNode(byTitle);
+  }
+
+  // Fallback 2: match allowedCategories against top-level exam node title/id
+  const cats = (plan.accessScope?.allowedCategories || []).map((c) => slugifySeo(String(c)));
+  if (cats.length > 0) {
+    const topMatch = candidates.find(
+      (n) =>
+        n.nodeType === 'exam' &&
+        cats.some((cat) => slugifySeo(n.title).includes(cat) || slugifySeo(n.id).includes(cat))
+    );
+    if (topMatch) {
+      return buildBranchForNode(topMatch);
+    }
+  }
+
+  return { explorerView: 'exams', pathIds: [], categoryId: null };
 }
 
 /** Checks if a URL path should be resolved against the exam/PYQ/test hierarchy. */
@@ -494,6 +582,7 @@ export function buildSeoMetaForState(params: {
   explorerCategoryId: string | null;
   highlightedTestId: string | null;
   nodesById: Map<string, UpscTreeNode>;
+  examsById?: Map<string, Exam>;
   pricingPlans?: PricingPlan[];
   origin?: string;
 }): SEOHeadProps {
@@ -504,6 +593,7 @@ export function buildSeoMetaForState(params: {
     explorerCategoryId,
     highlightedTestId,
     nodesById,
+    examsById,
     pricingPlans = [],
     origin = 'https://scorevault.web.app',
   } = params;
@@ -704,19 +794,20 @@ export function buildSeoMetaForState(params: {
     }
 
     return {
-      title: 'SCORE VAULT — Mock Tests, PYQs & Exam Prep',
+      title: 'ScoreVault — Mock Tests, PYQs & Exam Prep',
       rawTitle: true,
       description:
-        'SCORE VAULT — Indian competitive exam mock tests, previous year papers (PYQs), and structured passes for SBI Clerk, IBPS Clerk, SBI PO, IBPS PO & UPSC.',
+        'Attempt SBI Clerk, IBPS PO & UPSC mock tests, PYQs, TCS iON CBT & OMR papers with time-trap analytics & Mistake Vault on ScoreVault.',
       canonicalPath: '/',
       keywords:
-        'SCORE VAULT, SBI Clerk mock test, IBPS PO mock test, UPSC PYQ, Indian competitive exams, online test series',
+        'ScoreVault, SBI Clerk mock test, IBPS PO mock test, UPSC PYQ, Indian competitive exams, online test series, TCS iON CBT, Mistake Vault',
       structuredData: {
         '@context': 'https://schema.org',
         '@graph': [
           {
             '@type': 'WebSite',
             name: 'SCORE VAULT',
+            alternateName: 'ScoreVault',
             url: `${cleanOrigin}/`,
             potentialAction: {
               '@type': 'SearchAction',
@@ -724,7 +815,58 @@ export function buildSeoMetaForState(params: {
               'query-input': 'required name=search_term_string',
             },
           },
+          {
+            '@type': 'WebApplication',
+            name: 'ScoreVault',
+            url: `${cleanOrigin}/`,
+            applicationCategory: 'EducationalApplication',
+            operatingSystem: 'Web, Android, iOS',
+            inLanguage: ['en', 'hi'],
+            featureList: [
+              'Exam-Hall TCS iON CBT & Calm Warm-Paper Interface',
+              'UPSC Prelims Paper Booklet with Digital OMR Bubble Sheet',
+              'Bilingual EN/HI Instant Switch & Regional Exam Languages',
+              'Negative-Mark Leakage & Confidence Calibration Analytics',
+              '4-Quadrant Time-Trap vs Speed Matrix',
+              'Filterable Solutions with Personal Notes & Mistake Vault',
+            ],
+            offers: {
+              '@type': 'AggregateOffer',
+              priceCurrency: 'INR',
+              lowPrice: '0',
+              highPrice: '1499',
+            },
+          },
           orgSchema,
+          {
+            '@type': 'FAQPage',
+            mainEntity: [
+              {
+                '@type': 'Question',
+                "name": 'Which exams are available on ScoreVault?',
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'ScoreVault provides full-length mock tests, sectional drills, and previous year question papers (PYQs) for SBI Clerk, IBPS Clerk, SBI PO, IBPS PO, UPSC CSE Prelims & Mains, and structured exam passes.',
+                },
+              },
+              {
+                '@type': 'Question',
+                name: 'What exam-hall features does ScoreVault offer during a mock test?',
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'ScoreVault includes dual CBT themes (TCS iON Exam-Hall CBT and Calm Warm-Paper), Prelims Digital OMR with Booklet Seal, strict sectional timers, option strike-through elimination, 3-level confidence tags (100% Sure, 50:50 Logic, Guess), calculator, rough scratchpad, bilingual EN/HI toggle, and continuous auto-save recovery.',
+                },
+              },
+              {
+                '@type': 'Question',
+                name: 'What post-test analytics and solution tools are included?',
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'After submitting a test, ScoreVault generates a Performance Autopsy with cutoff comparison, Negative-Mark Leakage meter, 4-Quadrant Time-Trap vs Speed matrix, topper pace comparison, test leaderboard, filterable step-by-step solutions, personal notes, and 1-click Mistake Vault revision drills.',
+                },
+              },
+            ],
+          },
         ],
       },
     };
@@ -858,13 +1000,97 @@ export function buildSeoMetaForState(params: {
           ],
         },
       };
-    case 'rivals':
+    case 'exam': {
+      const exam = examsById?.get(route.examId);
+      const examName = exam?.name?.trim() || route.examId.replace(/[_-]+/g, ' ').toUpperCase();
+      const canonicalPath = `/exam/${encodeURIComponent(route.examId)}`;
       return {
-        title: 'Find Friends',
-        description: 'Connect with fellow aspirants on SCORE VAULT.',
-        canonicalPath: '/rivals',
-        noIndex: true,
+        title: `${examName} Mock Tests & PYQs`,
+        description:
+          exam?.description?.trim() ||
+          `Practice ${examName} full-length mock tests, sectional drills, and previous year question papers (PYQs) on ScoreVault.`,
+        canonicalPath,
+        keywords: `${examName} mock test, ${examName} PYQ, ${examName} test series, ScoreVault`,
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@graph': [
+            orgSchema,
+            buildBreadcrumbList(cleanOrigin, [
+              { name: 'Home', path: '/' },
+              { name: 'Exams', path: '/exams' },
+              { name: examName, path: canonicalPath },
+            ]),
+            {
+              '@type': 'Course',
+              name: `${examName} Test Series & PYQs`,
+              description:
+                exam?.description?.trim() ||
+                `Complete ${examName} mock test series and PYQs on ScoreVault.`,
+              url: `${cleanOrigin}${canonicalPath}`,
+              provider: orgSchema,
+            },
+          ],
+        },
       };
+    }
+    case 'rivals': {
+      const cleanHandle = (route.query || '').trim().replace(/^@+/, '').toLowerCase();
+      if (cleanHandle) {
+        const canonicalPath = `/rivals/${encodeURIComponent(cleanHandle)}`;
+        return {
+          title: `@${cleanHandle} — Public Rival Profile`,
+          description: `View @${cleanHandle}'s public competitive exam rating, tier, accuracy stats, and challenge scorecard on ScoreVault.`,
+          canonicalPath,
+          keywords: `${cleanHandle}, ScoreVault rival profile, UPSC ranker profile, banking aspirant leaderboard`,
+          ogType: 'profile',
+          noIndex: false,
+          structuredData: {
+            '@context': 'https://schema.org',
+            '@graph': [
+              orgSchema,
+              buildBreadcrumbList(cleanOrigin, [
+                { name: 'Home', path: '/' },
+                { name: 'Rivals', path: '/rivals' },
+                { name: `@${cleanHandle}`, path: canonicalPath },
+              ]),
+              {
+                '@type': 'ProfilePage',
+                name: `@${cleanHandle} — ScoreVault Rival Profile`,
+                url: `${cleanOrigin}${canonicalPath}`,
+                mainEntity: {
+                  '@type': 'Person',
+                  alternateName: `@${cleanHandle}`,
+                },
+              },
+            ],
+          },
+        };
+      }
+      return {
+        title: 'Rivals & Public Aspirant Profiles',
+        description:
+          'Search public aspirant profiles by @username, compare mock accuracy ratings, and connect with study rivals on ScoreVault.',
+        canonicalPath: '/rivals',
+        keywords: 'ScoreVault rivals, study friends, aspirant leaderboard, public rival profiles',
+        noIndex: false,
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@graph': [
+            orgSchema,
+            buildBreadcrumbList(cleanOrigin, [
+              { name: 'Home', path: '/' },
+              { name: 'Rivals', path: '/rivals' },
+            ]),
+            {
+              '@type': 'CollectionPage',
+              name: 'ScoreVault Public Rival Profiles',
+              url: `${cleanOrigin}/rivals`,
+              publisher: orgSchema,
+            },
+          ],
+        },
+      };
+    }
     case 'profile':
     case 'settings':
     case 'history':

@@ -91,8 +91,8 @@ export function PurchasedCoursesPage({
   );
 
   const knownTreeNodeIds = useMemo(
-    () => collectKnownTreeNodeIds(exams, upscNodes),
-    [exams, upscNodes]
+    () => collectKnownTreeNodeIds(upscNodes),
+    [upscNodes]
   );
 
   const unlockedExams = useMemo(() => {

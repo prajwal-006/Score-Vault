@@ -436,6 +436,16 @@ export interface SiteSettings {
   manualQrUpiId?: string;
   // Separate Sidebar Feedback Button Visibility (Admin-controlled)
   showSidebarFeedbackButton?: boolean;
+  // Granular Platform Feature Switches (Admin 1-click ON/OFF toggles)
+  mistakeVaultEnabled?: boolean;
+  friendsEnabled?: boolean;
+  activeRecallEnabled?: boolean;
+  dailySprintEnabled?: boolean;
+  focusVaultEnabled?: boolean;
+  donationsEnabled?: boolean;
+  faqDrawerEnabled?: boolean;
+  queryWidgetEnabled?: boolean;
+  notificationsEnabled?: boolean;
   updatedAt?: Timestamp;
 }
 
@@ -855,17 +865,6 @@ export interface MainsPromptItem {
   sourceReference?: string;
 }
 
-export interface MistakeTwinQuestion {
-  topic: string;
-  questionType?: QuestionType;
-  statements?: string[];
-  prompt: string;
-  options: [string, string, string, string];
-  correctIndex: number;
-  explanation: string;
-  trapNote: string;
-}
-
 export interface ErrorNotebookEntry {
   id: string;
   questionId: string;
@@ -893,22 +892,6 @@ export interface ErrorNotebookEntry {
   note?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
-}
-
-export interface DoubtDrawerQuestionContext {
-  questionId: string;
-  examTag: string;
-  testTitle: string;
-  subjectTag: string;
-  conceptTitle?: string;
-  questionStem: string;
-  statements?: string[];
-  options: [string, string, string, string];
-  correctIndex: number;
-  userSelectedOption?: number | null;
-  confidenceTag?: ConfidenceTag | 'untagged';
-  explanation?: string;
-  shortcutTip?: string;
 }
 
 export interface ConfidenceBucketStats {
@@ -1679,77 +1662,6 @@ export interface UserLocationVisit {
   capturedAt?: Timestamp;
 }
 
-export type AiStudioStage = 'prelims_mcq' | 'mains_qcab';
-export type AiStudioDifficultyProfile = 'foundation' | 'balanced_trend' | 'hard_elimination';
-export type AiStudioReasoningDepth = 'balanced' | 'deep';
-
-export interface AiStudioSectionPlan {
-  name: string;
-  questionCount: number;
-  durationMinutes: number;
-  topics: string[];
-  questionTypes: QuestionType[];
-}
-
-export interface AiStudioBlueprint {
-  examPresetId: string;
-  category: ExamCategory;
-  categoryLabel: string;
-  organizationTitle: string;
-  subExamTitle: string;
-  testTitle: string;
-  testType: TestType;
-  stage: AiStudioStage;
-  totalQuestions: number;
-  durationMinutes: number;
-  positiveMarks: number;
-  negativeMarks: number;
-  allowSectionSwitching: boolean;
-  isFreeSample: boolean;
-  useSearchGrounding: boolean;
-  difficultyProfile: AiStudioDifficultyProfile;
-  difficultyMix: string;
-  questionFormats: QuestionType[];
-  sections: AiStudioSectionPlan[];
-  trendNotes: string[];
-  rationale: string;
-  groundingSources?: Array<{ title: string; uri: string }>;
-}
-
-export interface AiStudioGeneratedQuestion {
-  id: string;
-  section: string;
-  topic: string;
-  questionType: QuestionType;
-  passageOrSetData?: string;
-  statements?: string[];
-  prompt: string;
-  options: [string, string, string, string];
-  correctIndex: number;
-  explanation: string;
-  shortcutTip?: string;
-  difficulty: 1 | 2 | 3;
-  pyqTag?: string;
-  conceptTitle?: string;
-  sourceReference?: string;
-}
-
-export interface AiStudioAuditIssue {
-  questionIndex: number;
-  severity: 'high' | 'medium' | 'low';
-  issue: string;
-  suggestion: string;
-}
-
-export interface AiStudioAuditReport {
-  overallVerdict: string;
-  structureScore: number;
-  trendAlignmentScore: number;
-  factualIntegrityScore: number;
-  strengths: string[];
-  issues: AiStudioAuditIssue[];
-}
-
 export const FOCUS_SUBJECT_TAGS = [
   'Polity',
   'Economy',
@@ -2006,5 +1918,14 @@ export interface VaultPatronEntry {
   createdAt?: Timestamp;
 }
 
+export type NoteDownloadActionType = 'viewed' | 'downloaded' | 'printed';
 
-
+export interface StudyNoteDownloadRecord {
+  id: string;
+  userId: string;
+  noteId: string;
+  noteTitle: string;
+  examOrCategory: string;
+  actionType: NoteDownloadActionType;
+  downloadedAt?: Timestamp;
+}

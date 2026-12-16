@@ -82,10 +82,11 @@ export function AdminCommentsTab({
   );
   const [savingToggle, setSavingToggle] = useState(false);
 
-  // Public Sidebar Feedback state
+  // Public Feed state
   const [siteFeedbackList, setSiteFeedbackList] = useState<PublicFeedbackEntry[]>([]);
   const [contactEmails, setContactEmails] = useState<Record<string, string>>({});
   const [fbSearch, setFbSearch] = useState('');
+  const [fbVisFilter, setFbVisFilter] = useState<'all' | 'public' | 'hidden'>('all');
   const [fbReplyingId, setFbReplyingId] = useState<string | null>(null);
   const [fbReplyDraft, setFbReplyDraft] = useState('');
   const [fbSavingId, setFbSavingId] = useState<string | null>(null);
@@ -123,8 +124,8 @@ export function AdminCommentsTab({
       });
       onNotify(
         next
-          ? 'Feedback button is now visible in the left sidebar for all visitors.'
-          : 'Feedback button hidden from the left sidebar.'
+          ? 'Public Community Feed is now visible to everyone in the sidebar.'
+          : 'Public Community Feed is now hidden from the sidebar.'
       );
     } catch (err) {
       setShowSidebarFeedback(!next);
@@ -137,13 +138,15 @@ export function AdminCommentsTab({
   const filteredSiteFeedback = useMemo(() => {
     const q = fbSearch.trim().toLowerCase();
     return siteFeedbackList.filter((item) => {
+      if (fbVisFilter === 'public' && !item.isPublic) return false;
+      if (fbVisFilter === 'hidden' && item.isPublic) return false;
       if (!q) return true;
       const email = contactEmails[item.id] || '';
       return `${item.authorName} ${email} ${item.message} ${item.adminReply} ${item.category}`
         .toLowerCase()
         .includes(q);
     });
-  }, [siteFeedbackList, contactEmails, fbSearch]);
+  }, [siteFeedbackList, contactEmails, fbSearch, fbVisFilter]);
 
   const handleSaveSiteFeedbackReply = async (entry: PublicFeedbackEntry) => {
     setFbSavingId(entry.id);
@@ -287,7 +290,7 @@ export function AdminCommentsTab({
           <div>
             <div className="flex items-center gap-2.5">
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                Show Feedback Button in Sidebar
+                Public Community Feed Visibility
               </h3>
               <span
                 className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
@@ -296,31 +299,37 @@ export function AdminCommentsTab({
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                 }`}
               >
-                {showSidebarFeedback ? 'Visible' : 'Hidden'}
+                {showSidebarFeedback ? 'ON · Public to Everyone' : 'OFF · Hidden for Everyone'}
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Publicly accessible to both logged-in users and guests in the left sidebar.
+              Switch off to completely hide and disable the Public Feed across the sidebar and site.
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          role="switch"
-          aria-checked={showSidebarFeedback}
-          disabled={savingToggle}
-          onClick={() => void handleToggleSidebarFeedback(!showSidebarFeedback)}
-          className={`relative inline-flex h-8 w-16 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-            showSidebarFeedback ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
-          }`}
-        >
-          <span
-            className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition-transform ${
-              showSidebarFeedback ? 'translate-x-9' : 'translate-x-1'
+        <div className="flex items-center gap-2.5 shrink-0">
+          <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+            {showSidebarFeedback ? 'ON' : 'OFF'}
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showSidebarFeedback}
+            aria-label="Toggle Public Community Feed"
+            disabled={savingToggle}
+            onClick={() => void handleToggleSidebarFeedback(!showSidebarFeedback)}
+            className={`relative inline-flex h-8 w-16 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+              showSidebarFeedback ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
             }`}
-          />
-        </button>
+          >
+            <span
+              className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition-transform ${
+                showSidebarFeedback ? 'translate-x-9' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
       </div>
 
       {/* Section Switcher */}
@@ -334,7 +343,7 @@ export function AdminCommentsTab({
               : 'text-slate-600 dark:text-slate-300'
           }`}
         >
-          Sidebar Feedback ({siteFeedbackList.length})
+          Public Feed ({siteFeedbackList.length})
         </button>
         <button
           type="button"
@@ -352,16 +361,41 @@ export function AdminCommentsTab({
       {sectionView === 'sidebar_feedback' ? (
         <div className="space-y-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              Public &amp; Guest Feedback Submissions
-            </h2>
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs w-fit">
+              {(
+                [
+                  { id: 'all', label: `All (${siteFeedbackList.length})` },
+                  {
+                    id: 'public',
+                    label: `Public (${siteFeedbackList.filter((i) => i.isPublic).length})`,
+                  },
+                  {
+                    id: 'hidden',
+                    label: `Hidden (${siteFeedbackList.filter((i) => !i.isPublic).length})`,
+                  },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFbVisFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
+                    fbVisFilter === tab.id
+                      ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
             <div className="relative w-full sm:w-72">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={fbSearch}
                 onChange={(e) => setFbSearch(e.target.value)}
-                placeholder="Search name, email, feedback..."
+                placeholder="Search posts..."
                 className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
               />
             </div>

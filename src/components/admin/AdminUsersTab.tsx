@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AtSign,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardCheck,
   Edit3,
   Gift,
   Globe,
@@ -24,6 +26,10 @@ import {
   formatEnteredLocation,
   formatGeneralLocation,
 } from '../../lib/locationService';
+import {
+  fetchUserAttemptsForAdmin,
+  fetchUserNoteDownloadsForAdmin,
+} from '../../lib/noteDownloadService';
 import { fetchOfficialPublicProfiles, getEffectiveUsername } from '../../lib/officialIdentity';
 import {
   adminCreateUserAccount,
@@ -55,6 +61,7 @@ import {
   type PassPlan,
   type PassPurchase,
   type SiteSettings,
+  type StudyNoteDownloadRecord,
   type TestAttempt,
   type UserLocationRecord,
   type UserProfile,
@@ -155,27 +162,20 @@ export function AdminUsersTab({
   const [locationCache, setLocationCache] = useState<
     Record<string, UserLocationRecord | null | 'loading'>
   >({});
+  const [noteDownloadsCache, setNoteDownloadsCache] = useState<
+    Record<string, StudyNoteDownloadRecord[] | 'loading' | 'error'>
+  >({});
+  const [attemptsCache, setAttemptsCache] = useState<
+    Record<string, TestAttempt[] | 'loading' | 'error'>
+  >({});
+  const [attemptSearch, setAttemptSearch] = useState('');
+  const [noteDownloadSearch, setNoteDownloadSearch] = useState('');
 
   const canViewUserLocations =
     adminAccess.isRootOwner ||
     adminAccess.level === 0 ||
     (siteSettings?.allowAdminsViewUserLocations === true &&
       adminAccess.permissions.includes('view_user_locations'));
-
-  useEffect(() => {
-    if (!expandedUid || !canViewUserLocations) return;
-    if (expandedUid in locationCache) return;
-    let cancelled = false;
-    setLocationCache((prev) => ({ ...prev, [expandedUid]: 'loading' }));
-    void fetchSingleUserLocationForAdmin(expandedUid).then((rec) => {
-      if (!cancelled) {
-        setLocationCache((prev) => ({ ...prev, [expandedUid]: rec }));
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [expandedUid, canViewUserLocations, locationCache]);
 
   const [newUserDraft, setNewUserDraft] = useState<NewUserDraft | null>(null);
   const [editUserDraft, setEditUserDraft] = useState<EditUserDraft | null>(null);
@@ -205,6 +205,81 @@ export function AdminUsersTab({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    setAttemptSearch('');
+    setNoteDownloadSearch('');
+  }, [expandedUid]);
+
+  useEffect(() => {
+    if (!expandedUid || !canViewUserLocations) return;
+    if (expandedUid in locationCache) return;
+    let cancelled = false;
+    setLocationCache((prev) => ({ ...prev, [expandedUid]: 'loading' }));
+    void fetchSingleUserLocationForAdmin(expandedUid).then((rec) => {
+      if (!cancelled) {
+        setLocationCache((prev) => ({ ...prev, [expandedUid]: rec }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [expandedUid, canViewUserLocations, locationCache]);
+
+  useEffect(() => {
+    if (!expandedUid) return;
+    const target = users.find((userItem) => userItem.uid === expandedUid);
+    if (!target) return;
+    const targetIdentity =
+      resolveOfficialIdentityForUserEmail(target.email, hierarchyMembers) ||
+      officialIdentityByUid[target.uid] ||
+      null;
+    if (!canViewerInspectTarget(adminAccess, targetIdentity, target.email)) return;
+
+    let cancelled = false;
+
+    if (!(expandedUid in noteDownloadsCache)) {
+      setNoteDownloadsCache((prev) => ({ ...prev, [expandedUid]: 'loading' }));
+      void fetchUserNoteDownloadsForAdmin(expandedUid)
+        .then((records) => {
+          if (!cancelled) {
+            setNoteDownloadsCache((prev) => ({ ...prev, [expandedUid]: records }));
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setNoteDownloadsCache((prev) => ({ ...prev, [expandedUid]: 'error' }));
+          }
+        });
+    }
+
+    if (!(expandedUid in attemptsCache)) {
+      setAttemptsCache((prev) => ({ ...prev, [expandedUid]: 'loading' }));
+      void fetchUserAttemptsForAdmin(expandedUid)
+        .then((records) => {
+          if (!cancelled) {
+            setAttemptsCache((prev) => ({ ...prev, [expandedUid]: records }));
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setAttemptsCache((prev) => ({ ...prev, [expandedUid]: 'error' }));
+          }
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    expandedUid,
+    users,
+    hierarchyMembers,
+    officialIdentityByUid,
+    adminAccess,
+    noteDownloadsCache,
+    attemptsCache,
+  ]);
 
   const resolveTargetOfficialIdentity = (u: UserProfile): OfficialAdminIdentity | null => {
     return (
@@ -1451,55 +1526,240 @@ export function AdminUsersTab({
                           {u.notes}
                         </div>
                       )}
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div className="bg-slate-50 rounded-lg p-3.5 space-y-2">
-                          <p className="font-semibold text-slate-800">
-                            Recent Test Attempts ({userAttempts.length})
-                          </p>
-                          {userAttempts.length === 0 ? (
-                            <p className="text-slate-500">No attempts yet.</p>
-                          ) : (
-                            <ul className="space-y-1.5">
-                              {userAttempts.slice(0, 6).map((a) => (
-                                <li
-                                  key={a.id}
-                                  className="flex items-center justify-between gap-2 text-slate-700"
-                                >
-                                  <span className="truncate">{a.testTitle}</span>
-                                  <span className="font-mono tabular-nums shrink-0 text-slate-900">
-                                    {a.score}/{a.maxScore} ({a.accuracyPct}%)
-                                  </span>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </div>
+                      {(() => {
+                        const lazyAttemptsState = attemptsCache[u.uid];
+                        const lazyAttemptsList = Array.isArray(lazyAttemptsState)
+                          ? lazyAttemptsState
+                          : [];
+                        const mergedAttemptsMap = new Map<string, TestAttempt>();
+                        userAttempts.forEach((a) => mergedAttemptsMap.set(a.id, a));
+                        lazyAttemptsList.forEach((a) => mergedAttemptsMap.set(a.id, a));
+                        const allUserAttempts = Array.from(mergedAttemptsMap.values()).sort(
+                          (a, b) =>
+                            (b.completedAt?.toMillis?.() ?? 0) -
+                            (a.completedAt?.toMillis?.() ?? 0)
+                        );
+                        const aq = attemptSearch.trim().toLowerCase();
+                        const filteredUserAttempts = aq
+                          ? allUserAttempts.filter(
+                              (a) =>
+                                a.testTitle.toLowerCase().includes(aq) ||
+                                a.examName.toLowerCase().includes(aq) ||
+                                a.mode.toLowerCase().includes(aq)
+                            )
+                          : allUserAttempts;
 
-                        <div className="bg-slate-50 rounded-lg p-3.5 space-y-2">
-                          <p className="font-semibold text-slate-800">
-                            Pass Receipts ({userPasses.length})
-                          </p>
-                          {userPasses.length === 0 ? (
-                            <p className="text-slate-500">No pass transactions yet.</p>
-                          ) : (
-                            <ul className="space-y-1.5">
-                              {userPasses.slice(0, 6).map((p) => (
-                                <li
-                                  key={p.id}
-                                  className="flex items-center justify-between gap-2 text-slate-700"
-                                >
-                                  <span className="truncate">
-                                    {p.planName} ({p.paymentProvider})
-                                  </span>
-                                  <span className="font-mono tabular-nums shrink-0 text-slate-900">
-                                    ₹{p.amountInr} · till {formatDateShort(p.validUntil)}
-                                  </span>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </div>
-                      </div>
+                        const noteDownloadsState = noteDownloadsCache[u.uid];
+                        const allNoteDownloads = Array.isArray(noteDownloadsState)
+                          ? noteDownloadsState
+                          : [];
+                        const nq = noteDownloadSearch.trim().toLowerCase();
+                        const filteredNoteDownloads = nq
+                          ? allNoteDownloads.filter(
+                              (n) =>
+                                n.noteTitle.toLowerCase().includes(nq) ||
+                                n.examOrCategory.toLowerCase().includes(nq) ||
+                                n.actionType.toLowerCase().includes(nq)
+                            )
+                          : allNoteDownloads;
+
+                        return (
+                          <>
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                              {/* All Tests Taken (Full Searchable & Scrollable History) */}
+                              <div className="bg-slate-50 border border-slate-200/80 rounded-lg p-3.5 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <p className="font-semibold text-slate-900 inline-flex items-center gap-1.5">
+                                    <ClipboardCheck className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                                    All Tests Taken ({allUserAttempts.length})
+                                  </p>
+                                  {lazyAttemptsState === 'loading' && (
+                                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                      Syncing full history...
+                                    </span>
+                                  )}
+                                </div>
+
+                                {allUserAttempts.length > 3 && (
+                                  <div className="relative">
+                                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                                    <input
+                                      type="text"
+                                      value={attemptSearch}
+                                      onChange={(e) => setAttemptSearch(e.target.value)}
+                                      placeholder="Filter tests by title, exam, or mode..."
+                                      className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:border-[#1D4ED8]"
+                                    />
+                                  </div>
+                                )}
+
+                                {allUserAttempts.length === 0 ? (
+                                  <p className="text-slate-500">
+                                    {lazyAttemptsState === 'loading'
+                                      ? 'Loading test attempts...'
+                                      : 'No test attempts recorded yet.'}
+                                  </p>
+                                ) : filteredUserAttempts.length === 0 ? (
+                                  <p className="text-slate-500">
+                                    No tests matched &ldquo;{attemptSearch}&rdquo;.
+                                  </p>
+                                ) : (
+                                  <ul className="max-h-72 overflow-y-auto pr-1 divide-y divide-slate-200/70">
+                                    {filteredUserAttempts.map((a) => (
+                                      <li
+                                        key={a.id}
+                                        className="py-2 first:pt-0 last:pb-0 flex items-start justify-between gap-3"
+                                      >
+                                        <div className="min-w-0 space-y-0.5">
+                                          <p className="font-semibold text-slate-900 truncate">
+                                            {a.testTitle}
+                                          </p>
+                                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                                            <span className="truncate max-w-[160px]">
+                                              {a.examName}
+                                            </span>
+                                            <span>·</span>
+                                            <span
+                                              className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold uppercase ${
+                                                a.mode === 'timed'
+                                                  ? 'bg-blue-50 text-[#1D4ED8] border border-blue-100'
+                                                  : 'bg-slate-200/70 text-slate-700'
+                                              }`}
+                                            >
+                                              {a.mode}
+                                            </span>
+                                            <span>·</span>
+                                            <span className="font-mono">
+                                              {formatDateTimeFull(a.completedAt)}
+                                            </span>
+                                          </div>
+                                        </div>
+                                        <div className="text-right shrink-0 font-mono tabular-nums">
+                                          <p className="font-bold text-slate-900">
+                                            {a.score}/{a.maxScore}
+                                          </p>
+                                          <p className="text-[11px] font-semibold text-emerald-700">
+                                            {a.accuracyPct}% acc
+                                          </p>
+                                        </div>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+
+                              {/* All Notes & PDFs Downloaded (Lazy-Loaded on Expand) */}
+                              <div className="bg-slate-50 border border-slate-200/80 rounded-lg p-3.5 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <p className="font-semibold text-slate-900 inline-flex items-center gap-1.5">
+                                    <BookOpen className="w-3.5 h-3.5 text-[#CA8A04]" />
+                                    Notes &amp; PDFs Downloaded ({allNoteDownloads.length})
+                                  </p>
+                                  {noteDownloadsState === 'loading' && (
+                                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                      Loading logs...
+                                    </span>
+                                  )}
+                                </div>
+
+                                {allNoteDownloads.length > 3 && (
+                                  <div className="relative">
+                                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                                    <input
+                                      type="text"
+                                      value={noteDownloadSearch}
+                                      onChange={(e) => setNoteDownloadSearch(e.target.value)}
+                                      placeholder="Filter notes by title or exam..."
+                                      className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:border-[#1D4ED8]"
+                                    />
+                                  </div>
+                                )}
+
+                                {noteDownloadsState === 'loading' ? (
+                                  <p className="text-slate-500">
+                                    Fetching study note download history...
+                                  </p>
+                                ) : noteDownloadsState === 'error' ? (
+                                  <p className="text-rose-600">
+                                    Could not load download logs for this user right now.
+                                  </p>
+                                ) : allNoteDownloads.length === 0 ? (
+                                  <p className="text-slate-500">
+                                    No study note or PDF downloads recorded yet.
+                                  </p>
+                                ) : filteredNoteDownloads.length === 0 ? (
+                                  <p className="text-slate-500">
+                                    No notes matched &ldquo;{noteDownloadSearch}&rdquo;.
+                                  </p>
+                                ) : (
+                                  <ul className="max-h-72 overflow-y-auto pr-1 divide-y divide-slate-200/70">
+                                    {filteredNoteDownloads.map((n) => (
+                                      <li
+                                        key={n.id}
+                                        className="py-2 first:pt-0 last:pb-0 flex items-start justify-between gap-3"
+                                      >
+                                        <div className="min-w-0 space-y-0.5">
+                                          <p className="font-semibold text-slate-900 truncate">
+                                            {n.noteTitle}
+                                          </p>
+                                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                                            <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80 font-medium">
+                                              {n.examOrCategory}
+                                            </span>
+                                            <span>·</span>
+                                            <span className="font-mono">
+                                              {formatDateTimeFull(n.downloadedAt)}
+                                            </span>
+                                          </div>
+                                        </div>
+                                        <span
+                                          className={`shrink-0 px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase ${
+                                            n.actionType === 'downloaded'
+                                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                              : n.actionType === 'printed'
+                                              ? 'bg-blue-50 text-[#1D4ED8] border border-blue-200'
+                                              : 'bg-slate-200/70 text-slate-700'
+                                          }`}
+                                        >
+                                          {n.actionType}
+                                        </span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Pass Receipts */}
+                            <div className="bg-slate-50 border border-slate-200/80 rounded-lg p-3.5 space-y-2">
+                              <p className="font-semibold text-slate-800">
+                                Pass Receipts ({userPasses.length})
+                              </p>
+                              {userPasses.length === 0 ? (
+                                <p className="text-slate-500">No pass transactions yet.</p>
+                              ) : (
+                                <ul className="max-h-56 overflow-y-auto pr-1 space-y-1.5">
+                                  {userPasses.map((p) => (
+                                    <li
+                                      key={p.id}
+                                      className="flex items-center justify-between gap-2 text-slate-700"
+                                    >
+                                      <span className="truncate">
+                                        {p.planName} ({p.paymentProvider})
+                                      </span>
+                                      <span className="font-mono tabular-nums shrink-0 text-slate-900">
+                                        ₹{p.amountInr} · till {formatDateShort(p.validUntil)}
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+                          </>
+                        );
+                      })()}
 
                       {/* Vault Fuel & Patron Support History with Exact Date & Timestamp */}
                       <div className="bg-[#F4FAF6] border border-[#4A7C59]/25 rounded-lg p-3.5 space-y-2.5">

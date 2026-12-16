@@ -278,7 +278,7 @@ export async function createTestCalendarEvent(
     },
     extendedProperties: {
       private: {
-        scorevaultSource: 'prashna_test_calendar',
+        scorevaultSource: 'scorevault_test_calendar',
         ...(input.testId ? { scorevaultTestId: input.testId } : {}),
         ...(input.scheduleId ? { scorevaultScheduleId: input.scheduleId } : {}),
       },

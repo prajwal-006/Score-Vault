@@ -107,9 +107,9 @@ export function AdminReferralsTab({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-slate-900">Refer a Friend Controls</h2>
+          <h2 className="text-xl font-bold text-slate-900">Refer &amp; Earn Controls</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Controls the Refer a Friend tab in student Profiles, reward amounts, and WhatsApp/SMS invite text.
+            Controls Refer &amp; Earn in the Left Sidebar, reward amounts, and WhatsApp/SMS invite text.
           </p>
         </div>
         <span
@@ -119,7 +119,7 @@ export function AdminReferralsTab({
               : 'bg-slate-100 text-slate-600 border border-slate-200'
           }`}
         >
-          {referralEnabled ? 'Live in Profile' : 'Hidden from Profile'}
+          {referralEnabled ? 'Live in Sidebar' : 'Hidden from Sidebar'}
         </span>
       </div>
 
@@ -151,10 +151,10 @@ export function AdminReferralsTab({
             <Gift className="w-5 h-5 text-[#1D4ED8]" />
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Enable Refer a Friend in Student Profile
+                Enable Refer &amp; Earn in Left Sidebar
               </h3>
               <p className="text-xs text-slate-500">
-                Turn off to hide Refer a Friend from all student profiles immediately.
+                Turn off to hide Refer &amp; Earn from the sidebar immediately.
               </p>
             </div>
           </div>

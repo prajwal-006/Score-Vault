@@ -127,8 +127,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const googleAttemptIdRef = useRef(0);
   const popupReturnCleanupRef = useRef<(() => void) | null>(null);
+  const popupReturnTimerRef = useRef<number | null>(null);
 
   const clearPopupReturnWatchers = useCallback(() => {
+    if (popupReturnTimerRef.current !== null) {
+      window.clearTimeout(popupReturnTimerRef.current);
+      popupReturnTimerRef.current = null;
+    }
     if (popupReturnCleanupRef.current) {
       popupReturnCleanupRef.current();
       popupReturnCleanupRef.current = null;
@@ -235,9 +240,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     const onReturnedFromPopup = () => {
       if (attemptId !== googleAttemptIdRef.current) return;
       if (!sawWindowBlur && Date.now() - openedAt < 1200) return;
-      clearPopupReturnWatchers();
-      setGoogleBusy(false);
-      setGoogleReadyGlow(true);
+      if (popupReturnTimerRef.current !== null) {
+        window.clearTimeout(popupReturnTimerRef.current);
+      }
+      // Give signInWithPopup a brief window to finish token exchange after Chrome closes the popup
+      popupReturnTimerRef.current = window.setTimeout(() => {
+        popupReturnTimerRef.current = null;
+        if (attemptId !== googleAttemptIdRef.current) return;
+        clearPopupReturnWatchers();
+        setGoogleBusy(false);
+        setGoogleReadyGlow(true);
+      }, 1400);
     };
 
     const onVisibilityChange = () => {
@@ -266,6 +279,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       clearPopupReturnWatchers();
       setGoogleBusy(true);
       setGoogleReadyGlow(false);
+
+      await cred.user.getIdToken(true).catch(() => undefined);
 
       let profile: UserProfile;
       try {
@@ -571,8 +586,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     try {
       await sendPasswordResetEmail(auth, trimmed);
       setInfoBanner(`Password reset link sent to ${trimmed}.`);
-    } catch {
-      setError('Could not send reset email. Check your address and retry.');
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/operation-not-allowed') {
+        setProviderHint('email');
+        setError('Email/Password sign-in is disabled in Firebase Console. Use Continue with Google above.');
+      } else {
+        setError('Could not send reset email. Check your address and retry.');
+      }
     } finally {
       setBusy(false);
     }

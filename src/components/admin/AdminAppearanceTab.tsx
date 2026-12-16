@@ -7,7 +7,6 @@ import {
   LayoutTemplate,
   Megaphone,
   Save,
-  Sliders,
 } from 'lucide-react';
 import { SCORE_VAULT_BUSINESS } from '../../data/scoreVaultCatalog';
 import { DEFAULT_SITE_SETTINGS } from '../../data/seedPlatform';
@@ -21,13 +20,16 @@ interface AdminAppearanceTabProps {
   onNotify: (message: string, tone?: 'success' | 'error') => void;
 }
 
+type AppearanceSubTab = 'branding' | 'business' | 'notice';
+
 export function AdminAppearanceTab({
   siteSettings,
   onNotify,
 }: AdminAppearanceTabProps) {
+  const [subTab, setSubTab] = useState<AppearanceSubTab>('branding');
   const buildFormState = (s: SiteSettings) => ({
     siteTitle: s.siteTitle || DEFAULT_SITE_SETTINGS.siteTitle,
-    domain: s.domain || DEFAULT_SITE_SETTINGS.domain || 'scorevault.in',
+    domain: s.domain || DEFAULT_SITE_SETTINGS.domain || 'scorevault.web.app',
     heroKicker:
       s.heroKicker ??
       DEFAULT_SITE_SETTINGS.heroKicker ??
@@ -64,6 +66,7 @@ export function AdminAppearanceTab({
     maintenanceMode: s.maintenanceMode,
     calendarEnabled: s.calendarEnabled !== false,
     passesEnabled: s.passesEnabled !== false,
+    showSidebarFeedbackButton: s.showSidebarFeedbackButton !== false,
     voiceInputEnabled: s.voiceInputEnabled !== false,
     requireMicPrePrompt: s.requireMicPrePrompt !== false,
   });
@@ -140,19 +143,44 @@ export function AdminAppearanceTab({
   );
 
   return (
-    <div className="space-y-6 max-w-3xl">
-      <div>
-        <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-          Site &amp; Policy Settings
-        </h2>
-        <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
-          Manage global business entity details, official support email, payment gateway status,
-          policy text notes, and homepage branding.
-        </p>
+    <div className="space-y-5 max-w-3xl">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+            Site &amp; Policy Settings
+          </h2>
+          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+            For feature toggles (Public Feed, Friends, Active Recall, FAQs, etc.), use{' '}
+            <strong className="text-slate-900 dark:text-white">Feature Switches</strong> in the sidebar.
+          </p>
+        </div>
+
+        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs self-start sm:self-auto">
+          {(
+            [
+              { id: 'branding', label: 'Branding & Hero' },
+              { id: 'business', label: 'Business & Policies' },
+              { id: 'notice', label: 'Notice & Pause' },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSubTab(t.id)}
+              className={`px-3 py-1.5 rounded-lg font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                subTab === t.id
+                  ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Live Announcement Bar Preview */}
-      {form.showAnnouncement && form.announcementText.trim() && (
+      {subTab === 'notice' && form.showAnnouncement && form.announcementText.trim() && (
         <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800">
           <div className="bg-slate-100 dark:bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
             Live Top Notice Bar Preview
@@ -169,6 +197,8 @@ export function AdminAppearanceTab({
         className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6"
       >
         {/* 1. Business Entity & Payment Gateway */}
+        {subTab === 'business' && (
+        <div className="space-y-6">
         <div className="space-y-4">
           <div className="flex items-start gap-2.5">
             <Building2 className="w-4 h-4 text-[#CA8A04] dark:text-[#FACC15] shrink-0 mt-0.5" />
@@ -357,9 +387,12 @@ export function AdminAppearanceTab({
             </div>
           </div>
         </div>
+        </div>
+        )}
 
         {/* 3. Homepage Hero & Branding */}
-        <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
+        {subTab === 'branding' && (
+        <div className="space-y-4">
           <div className="flex items-start gap-2.5">
             <LayoutTemplate className="w-4 h-4 text-[#CA8A04] dark:text-[#FACC15] shrink-0 mt-0.5" />
             <div>
@@ -396,7 +429,7 @@ export function AdminAppearanceTab({
                 maxLength={100}
                 value={form.domain}
                 onChange={(e) => setForm({ ...form, domain: e.target.value })}
-                placeholder="scorevault.in"
+                placeholder="scorevault.web.app"
                 className="w-full px-3.5 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#EAB308]"
               />
             </div>
@@ -444,51 +477,12 @@ export function AdminAppearanceTab({
             />
           </div>
         </div>
+        )}
 
-        {/* 4. Live Platform Feature Switches */}
-        <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
-          <div className="flex items-center gap-2">
-            <Sliders className="w-4 h-4 text-[#CA8A04] dark:text-[#FACC15]" />
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Platform Modules &amp; Visibility Switches
-              </h3>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800">
-              <div>
-                <p className="text-xs font-bold text-slate-900 dark:text-white">
-                  Test Calendar &amp; Planner
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Show Test Calendar in sidebar
-                </p>
-              </div>
-              {renderToggle(form.calendarEnabled, 'Enable Test Calendar', () =>
-                setForm({ ...form, calendarEnabled: !form.calendarEnabled })
-              )}
-            </div>
-
-            <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800">
-              <div>
-                <p className="text-xs font-bold text-slate-900 dark:text-white">
-                  Courses &amp; Pricing Store
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Show Courses &amp; Pricing in navigation
-                </p>
-              </div>
-              {renderToggle(form.passesEnabled, 'Enable Courses & Pricing', () =>
-                setForm({ ...form, passesEnabled: !form.passesEnabled })
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* 5. Top Notice Bar */}
-        <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-4">
+        {/* 5. Top Notice Bar & Maintenance */}
+        {subTab === 'notice' && (
+        <div className="space-y-5">
+        <div className="space-y-4">
           <div className="flex items-center justify-between gap-4">
             <div>
               <p className="text-sm font-semibold text-slate-900 dark:text-white">
@@ -539,6 +533,8 @@ export function AdminAppearanceTab({
             true
           )}
         </div>
+        </div>
+        )}
 
         <div className="pt-5 border-t border-slate-100 dark:border-slate-800 flex justify-end">
           <button

@@ -238,15 +238,17 @@ export function AdminPassPlansTab({
     } else if (next === 'single_exam' || next === 'combo') {
       setSelectedCategories([]);
     } else if (next === 'full_category') {
-      setSelectedExams([]);
-      if (selectedCategories.length === 0) setSelectedCategories(['Banking']);
-      else if (selectedCategories.length > 1) setSelectedCategories([selectedCategories[0]]);
+      if (selectedCategories.length === 0 && selectedExams.length === 0) {
+        setSelectedCategories(['Banking']);
+      } else if (selectedCategories.length > 1) {
+        setSelectedCategories([selectedCategories[0]]);
+      }
     }
   };
 
   const toggleCategory = (cat: string) => {
     if (passType === 'full_category') {
-      setSelectedCategories([cat]);
+      setSelectedCategories((prev) => (prev.includes(cat) ? [] : [cat]));
       return;
     }
     setSelectedCategories((prev) =>
@@ -262,15 +264,15 @@ export function AdminPassPlansTab({
     }
     if (step === 2) {
       if (passType === 'single_exam' && selectedExams.length === 0) {
-        setWizardError('Pick at least one exam for a Single Exam pass.');
+        setWizardError('Pick at least one exam node for a Single Exam pass.');
         return;
       }
-      if (passType === 'full_category' && selectedCategories.length === 0) {
-        setWizardError('Pick a category for a Full Category pass.');
+      if (passType === 'full_category' && selectedCategories.length === 0 && selectedExams.length === 0) {
+        setWizardError('Select tree nodes or a category for this pass.');
         return;
       }
       if (passType === 'combo' && selectedCategories.length === 0 && selectedExams.length === 0) {
-        setWizardError('Pick at least one category or exam for this Combo pass.');
+        setWizardError('Pick at least one tree node or category for this Combo pass.');
         return;
       }
       setStep(3);
@@ -320,7 +322,7 @@ export function AdminPassPlansTab({
         accessScope: {
           isAllAccess,
           allowedCategories: isAllAccess || passType === 'single_exam' ? [] : selectedCategories,
-          allowedExams: isAllAccess || passType === 'full_category' ? [] : selectedExams,
+          allowedExams: isAllAccess ? [] : selectedExams,
         },
       });
 
@@ -798,10 +800,27 @@ export function AdminPassPlansTab({
               {/* STEP 2: TREE-BASED EXAM NODE LINKER */}
               {step === 2 && (
                 <div className="space-y-4">
-                  {passType === 'full_category' ? (
-                    <div className="space-y-2">
-                      <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                        Pick 1 Exam Category
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200/80 dark:border-slate-800 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
+                    Checking a parent node (e.g. <strong>SBI</strong>) automatically unlocks every
+                    child beneath it. Checking a single child (e.g. <strong>SBI Clerk</strong>)
+                    unlocks only that branch and keeps siblings locked.
+                  </div>
+
+                  <PassTreeLinker
+                    upscNodes={upscNodes}
+                    selectedNodeIds={selectedExams}
+                    onChange={(nextIds) => {
+                      setSelectedExams(nextIds);
+                      if ((passType === 'combo' || passType === 'full_category') && selectedCategories.length > 0) {
+                        setSelectedCategories([]);
+                      }
+                    }}
+                  />
+
+                  {passType === 'full_category' && (
+                    <div className="space-y-2 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+                      <p className="text-[11px] font-bold text-slate-600 dark:text-slate-400">
+                        Optional Legacy Category Shortcut (leave unselected to strictly scope by tree nodes above)
                       </p>
                       <div className="flex flex-wrap gap-2">
                         {CANONICAL_CATEGORIES.map((cat) => {
@@ -824,39 +843,20 @@ export function AdminPassPlansTab({
                         })}
                       </div>
                     </div>
-                  ) : (
-                    <div className="space-y-3">
-                      <div className="rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200/80 dark:border-slate-800 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
-                        Checking a parent node (e.g. <strong>SBI</strong>) automatically unlocks every
-                        child beneath it. Checking a single child (e.g. <strong>SBI Clerk</strong>)
-                        unlocks only that branch and keeps siblings locked.
-                      </div>
+                  )}
 
-                      <PassTreeLinker
-                        upscNodes={upscNodes}
-                        selectedNodeIds={selectedExams}
-                        onChange={(nextIds) => {
-                          setSelectedExams(nextIds);
-                          if (passType === 'combo' && selectedCategories.length > 0) {
-                            setSelectedCategories([]);
-                          }
-                        }}
-                      />
-
-                      {passType === 'combo' && selectedCategories.length > 0 && (
-                        <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 px-3 py-2 text-[11px]">
-                          <span className="text-amber-900 dark:text-amber-200 font-semibold">
-                            Legacy category scope active: {selectedCategories.join(', ')}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedCategories([])}
-                            className="font-bold text-amber-800 dark:text-[#FACC15] hover:underline cursor-pointer"
-                          >
-                            Use strict tree only
-                          </button>
-                        </div>
-                      )}
+                  {passType === 'combo' && selectedCategories.length > 0 && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 px-3 py-2 text-[11px]">
+                      <span className="text-amber-900 dark:text-amber-200 font-semibold">
+                        Legacy category scope active: {selectedCategories.join(', ')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCategories([])}
+                        className="font-bold text-amber-800 dark:text-[#FACC15] hover:underline cursor-pointer"
+                      >
+                        Use strict tree only
+                      </button>
                     </div>
                   )}
                 </div>

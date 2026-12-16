@@ -193,7 +193,7 @@ function isLikelyTreeNodeId(normId: string, knownTreeNodeIds?: Set<string>): boo
   if (knownTreeNodeIds && (knownTreeNodeIds.has(normId) || knownTreeNodeIds.has(normId.trim()))) {
     return true;
   }
-  return /^(board|exam|subexam|cat|test|custom_root)_/.test(normId) || normId === 'upsc_board';
+  return /^(board|exam|subexam|sub_exam|cat|test|custom_root|ar_node)_/.test(normId) || normId === 'upsc_board';
 }
 
 function extractWordTokens(input: string): string[] {
@@ -327,8 +327,15 @@ function inferKnownScopedExamsFromLegacyPass(planId?: string, planName?: string)
   if (idLower === 'plan_sbi_clerk_single') {
     return { isKnownComboOrAll: false, allowedExams: ['sbi-clerk'], allowedCategories: [] };
   }
-  if (idLower === 'course_banking_combo_1499' || idLower === 'plan_mega_all_access' || titleLower.includes('all-in-one') || titleLower.includes('mega')) {
-    return { isKnownComboOrAll: true, allowedExams: ['sbi-clerk', 'ibps-clerk', 'sbi-po', 'ibps-po'], allowedCategories: ['Banking'] };
+  if (idLower === 'course_banking_combo_1499') {
+    return {
+      isKnownComboOrAll: false,
+      allowedExams: ['sbi-clerk', 'ibps-clerk', 'sbi-po', 'ibps-po'],
+      allowedCategories: ['Banking'],
+    };
+  }
+  if (idLower === 'plan_mega_all_access' || titleLower.includes('mega')) {
+    return { isKnownComboOrAll: true, allowedExams: [], allowedCategories: [] };
   }
   return { isKnownComboOrAll: false, allowedExams: [], allowedCategories: [] };
 }

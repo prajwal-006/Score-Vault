@@ -10,6 +10,7 @@
 7. **Exam-Scoped Coupon Enforcement**: Coupons with non-empty `allowedCategories` or `applicablePlanIds` can only be redeemed on `/pass_purchases/{passId}` when the referenced `/pass_plans/{planId}` strictly matches the coupon's allowed exam categories and/or plan IDs (`isCouponApplicableToPlan`).
 8. **Immutable Unique Handle & Public Competitive Profile Separation**: `/usernames/{usernameLower}` enforces strict regex (`^[a-z0-9_]{3,20}$`), blocks reserved handles (`admin`, `scorevault`, `support`, `upsc`, etc. — with `@scorevault` exclusively claimable by Ultimate Owner `scorevault47@gmail.com`), and is permanently non-editable by regular users once claimed (only admins can delete handles). `/public_profiles/{usernameLower}` stores strictly non-PII competitive stats (no email, phone, payment history, or pass data), is readable by signed-in users, and only allows owner edits to non-handle fields or bounded Elo settlement (±64) verified against an active `/challenges/{challengeId}` document.
 9. **Participant-Only Challenge Mutations**: `/challenges/{challengeId}` is readable/updatable only by listed `participantUids` (or via explicit `allowInviteJoin` for open group links up to 10 players) with strict key-level diff restrictions.
+10. **Study Note & PDF Download Logs**: `/users/{userId}/note_downloads/{logId}` entries require an existing parent `/users/{userId}` document, exact `userId == request.auth.uid` ownership on create, `downloadedAt == request.time`, and `allow update: if false`, while restricting `get`/`list` strictly to the owner or authorized Admins (`manage_users` / `view_overview`).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Self-Assigned Admin Creation**: Regular user attempts `create` on `/admins/{uid}` to grant themselves admin privileges -> MUST return `PERMISSION_DENIED`.
@@ -28,4 +29,5 @@
 14. **Reserved Username Hijack**: Non-founder user attempts `create` on `/usernames/admin` or `/usernames/scorevault` -> MUST return `PERMISSION_DENIED`.
 15. **Non-Participant Challenge Tampering**: Outsider user attempts `update` on `/challenges/{challengeId}` to inject fake results -> MUST return `PERMISSION_DENIED`.
 16. **Self-Editing Locked Username**: Regular user with existing `usernameLower: "rahul_ias"` attempts to update `/users/{uid}.usernameLower` or delete `/usernames/rahul_ias` -> MUST return `PERMISSION_DENIED`.
-
+17. **Cross-User Note Download Spoofing**: Authenticated user A attempts `create` on `/users/user_victim/note_downloads/log_1` -> MUST return `PERMISSION_DENIED`.
+18. **Cross-User Note Download Enumeration**: Authenticated user A attempts `list` on `/users/user_victim/note_downloads` -> MUST return `PERMISSION_DENIED`.

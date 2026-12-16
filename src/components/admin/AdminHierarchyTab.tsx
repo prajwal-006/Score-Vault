@@ -176,14 +176,11 @@ export function AdminHierarchyTab({
         createdBy: rootEmail,
       });
     }
-    if ((isViewerPrimaryFounder || myEmail === coOwnerEmail) && !map.has(coOwnerEmail)) {
+    if (myEmail === coOwnerEmail && !map.has(coOwnerEmail)) {
       map.set(coOwnerEmail, {
         id: coOwnerEmail,
         email: coOwnerEmail,
-        displayName:
-          myEmail === coOwnerEmail
-            ? adminAccess.displayName || 'Prajwal (Co-Owner)'
-            : 'Prajwal (Co-Owner)',
+        displayName: adminAccess.displayName || 'Co-Owner',
         roleTitle: 'Co-Owner',
         level: 0,
         parentEmail: rootEmail,

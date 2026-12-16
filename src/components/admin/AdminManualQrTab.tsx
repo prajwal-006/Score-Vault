@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
+import { doc, getDoc } from 'firebase/firestore';
 import {
   CheckCircle2,
   Clock,
@@ -13,7 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { FIXED_BANKING_PRICING_PLANS } from '../../data/scoreVaultCatalog';
-import { auth } from '../../lib/firebase';
+import { auth, db } from '../../lib/firebase';
 import { saveSiteSettings } from '../../lib/platformService';
 import { adminGrantPricingPlanToUser } from '../../lib/pricingService';
 import {
@@ -79,6 +81,7 @@ export function AdminManualQrTab({
   const [upiId, setUpiId] = useState(siteSettings.manualQrUpiId || '');
   const [savingConfig, setSavingConfig] = useState(false);
   const [uploadingQr, setUploadingQr] = useState(false);
+  const [previewQrDataUrl, setPreviewQrDataUrl] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Action busy state
@@ -103,6 +106,35 @@ export function AdminManualQrTab({
     siteSettings.manualQrPayeeName,
     siteSettings.manualQrUpiId,
   ]);
+
+  useEffect(() => {
+    const cleanUpi = upiId.trim();
+    if (!cleanUpi || qrImage) {
+      setPreviewQrDataUrl('');
+      return;
+    }
+    let active = true;
+    const params = new URLSearchParams({
+      pa: cleanUpi,
+      pn: (payeeName.trim() || 'SCORE VAULT').slice(0, 48),
+      cu: 'INR',
+    });
+    void QRCode.toDataURL(`upi://pay?${params.toString()}`, {
+      width: 240,
+      margin: 2,
+      color: { dark: '#0F172A', light: '#FFFFFF' },
+      errorCorrectionLevel: 'M',
+    })
+      .then((url) => {
+        if (active) setPreviewQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setPreviewQrDataUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [upiId, payeeName, qrImage]);
 
   useEffect(() => {
     return subscribeToAllQrVerificationsAdmin(setRequests);
@@ -231,18 +263,24 @@ function formatAdminError(err: unknown, fallback: string): string {
   };
 
   const handleApproveRequest = async (req: ManualQrVerificationRequest) => {
-    const targetUser = userByUid.get(req.userUid);
     const plan = allPlans.find((p) => p.id === req.planId);
-    if (!targetUser) {
-      onNotify('User profile not found in loaded students list.', 'error');
-      return;
-    }
     if (!plan) {
       onNotify('Selected pass not found in catalog.', 'error');
       return;
     }
     setBusyId(req.id);
     try {
+      let targetUser = userByUid.get(req.userUid);
+      if (!targetUser) {
+        const snap = await getDoc(doc(db, 'users', req.userUid));
+        if (snap.exists()) {
+          targetUser = { ...(snap.data() as UserProfile), uid: snap.id };
+        }
+      }
+      if (!targetUser) {
+        onNotify('Student account record could not be loaded.', 'error');
+        return;
+      }
       await approveManualQrVerificationAdmin({
         request: req,
         targetUser,
@@ -401,12 +439,16 @@ function formatAdminError(err: unknown, fallback: string): string {
 
           <div className="flex flex-col sm:flex-row items-center gap-4">
             <div className="w-36 h-36 rounded-2xl bg-white border border-slate-200 flex items-center justify-center p-2 shrink-0 overflow-hidden">
-              {qrImage ? (
-                <img src={qrImage} alt="Uploaded Payment QR" className="w-full h-full object-contain" />
+              {qrImage || previewQrDataUrl ? (
+                <img
+                  src={qrImage || previewQrDataUrl}
+                  alt="Payment QR Preview"
+                  className="w-full h-full object-contain"
+                />
               ) : (
                 <div className="text-center text-slate-400 space-y-1">
                   <QrCode className="w-7 h-7 mx-auto opacity-50" />
-                  <p className="text-[11px]">No QR uploaded</p>
+                  <p className="text-[11px]">Enter UPI ID or upload QR</p>
                 </div>
               )}
             </div>

@@ -3,25 +3,23 @@ import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut, type 
 import { AlertTriangle, CheckCircle2, HelpCircle, Loader2, MessageSquare, XCircle } from 'lucide-react';
 import type { AdminTabId } from './components/AdminControlPanel';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
+import { ContentProtection } from './components/ContentProtection';
 import { CornerQueryWidget } from './components/CornerQueryWidget';
-import { DonateModal } from './components/DonateModal';
 import { EdTechSidebar } from './components/EdTechSidebar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import type { ExamSubmissionPayload } from './components/ExamRunner';
 import { HomePage } from './components/HomePage';
-import { LeftFaqDrawer } from './components/LeftFaqDrawer';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { BreathingVaultLoader, RouteProgressBar } from './components/MotionPrimitives';
 import { Navbar } from './components/Navbar';
-import { QuickSubExamSearch } from './components/QuickSubExamSearch';
 import { SEOHead } from './components/SEOHead';
-import { SiteFeedbackModal } from './components/SiteFeedbackModal';
 import type { ExplorerScreenView } from './components/UpscExplorerFlow';
 import {
   buildExplorerSeoPath,
   buildSeoMetaForState,
   isDeepLinkExplorerPath,
   resolveDeepLinkFromPath,
+  resolveExplorerTargetForPlan,
 } from './lib/seoDeepLinks';
 import { DEFAULT_SITE_SETTINGS } from './data/seedPlatform';
 import {
@@ -34,6 +32,7 @@ import {
   buildUnionActivePasses,
   buildUpscTestAccessDescriptor,
   collectKnownTreeNodeIds,
+  doesPricingPlanCoverTest,
   hasTestAccess,
   normalizeCategoryTag,
   passPlanToPricingPlan,
@@ -290,6 +289,18 @@ const FocusStudyVaultPage = lazyWithRetry(() =>
 const RivalsFriendsPage = lazyWithRetry(() =>
   import('./components/RivalsFriendsPage').then((m) => ({ default: m.RivalsFriendsPage }))
 );
+const DonateModal = lazyWithRetry(() =>
+  import('./components/DonateModal').then((m) => ({ default: m.DonateModal }))
+);
+const LeftFaqDrawer = lazyWithRetry(() =>
+  import('./components/LeftFaqDrawer').then((m) => ({ default: m.LeftFaqDrawer }))
+);
+const QuickSubExamSearch = lazyWithRetry(() =>
+  import('./components/QuickSubExamSearch').then((m) => ({ default: m.QuickSubExamSearch }))
+);
+const SiteFeedbackModal = lazyWithRetry(() =>
+  import('./components/SiteFeedbackModal').then((m) => ({ default: m.SiteFeedbackModal }))
+);
 
 const FALLBACK_DAILY_SPRINT_QUESTIONS: TestQuestion[] = [
   {
@@ -435,6 +446,10 @@ function parsePathToRoute(pathname: string): AppRoute {
     return { view: 'focus', roomCode };
   }
   if (clean === '/rivals') return { view: 'rivals' };
+  if (clean.startsWith('/rivals/')) {
+    const handle = decodeURIComponent(clean.slice('/rivals/'.length)).replace(/^@+/, '').trim();
+    return handle ? { view: 'rivals', query: handle } : { view: 'rivals' };
+  }
   if (clean === '/notifications') return { view: 'notifications' };
   if (clean === '/profile') return { view: 'profile' };
   if (clean === '/settings') return { view: 'settings' };
@@ -450,7 +465,7 @@ function parsePathToRoute(pathname: string): AppRoute {
   if (clean === '/privacy' || clean === '/privacy-policy') {
     return { view: 'legal', section: 'privacy' };
   }
-  if (clean === '/refund' || clean === '/refund-policy' || clean === '/cancellation-policy') {
+  if (clean === '/refund' || clean === '/refunds' || clean === '/refund-policy' || clean === '/cancellation-policy') {
     return { view: 'legal', section: 'refund' };
   }
   if (clean === '/grievance') {
@@ -495,7 +510,7 @@ function routeToPath(route: AppRoute): string | null {
     case 'revision':
       return '/revision';
     case 'passes':
-      return '/store';
+      return '/passes';
     case 'purchased_courses':
       return '/courses';
     case 'history':
@@ -506,8 +521,10 @@ function routeToPath(route: AppRoute): string | null {
       return '/planner';
     case 'focus':
       return route.roomCode ? `/focus?room=${encodeURIComponent(route.roomCode)}` : '/focus';
-    case 'rivals':
-      return '/rivals';
+    case 'rivals': {
+      const cleanHandle = (route.query || '').trim().replace(/^@+/, '').toLowerCase();
+      return cleanHandle ? `/rivals/${encodeURIComponent(cleanHandle)}` : '/rivals';
+    }
     case 'notifications':
       return '/notifications';
     case 'profile':
@@ -698,6 +715,7 @@ export default function App() {
     initialRecallState.mode
   );
   const [recallExamId, setRecallExamId] = useState<string | undefined>(initialRecallState.examId);
+  const [recallGameId, setRecallGameId] = useState<string | null>(null);
   const [searchFocusSignal, setSearchFocusSignal] = useState(0);
   const [formulaSheetOpen, setFormulaSheetOpen] = useState(false);
   const [scheduledTests, setScheduledTests] = useState<ScheduledTestEvent[]>([]);
@@ -798,6 +816,7 @@ export default function App() {
       setActiveHubButtonId('hub_btn_active_recall');
       setRecallPathIds([]);
       setRecallExamId(next.examId);
+      setRecallGameId(null);
       const targetHome: AppRoute = { view: 'home' };
       setRoute((prev) => {
         if (
@@ -826,6 +845,7 @@ export default function App() {
       setRecallPathIds([]);
       setExplorerMode('test_series');
       setRecallExamId(undefined);
+      setRecallGameId(null);
     }
     setRoute((prev) => {
       if (serializeRoute(prev) !== serializeRoute(next) && prev.view !== 'runner' && prev.view !== 'blitz') {
@@ -879,6 +899,7 @@ export default function App() {
       setHighlightedTestId(null);
       setExplorerMode('test_series');
       setRecallExamId(undefined);
+      setRecallGameId(null);
       navigate({ view: 'home' }, { preserveExplorer: true });
     },
     [navigate]
@@ -887,11 +908,14 @@ export default function App() {
   const handleGoBack = useCallback(() => {
     if (route.view === 'home' && explorerView !== 'portal') {
       if (explorerView === 'active_recall') {
-        if (recallPathIds.length > 0) {
+        if (recallGameId) {
+          setRecallGameId(null);
+        } else if (recallPathIds.length > 0) {
           setRecallPathIds((prev) => prev.slice(0, -1));
         } else {
           setActiveHubButtonId(null);
           setRecallExamId(undefined);
+          setRecallGameId(null);
           setExplorerView('hub');
         }
       } else if (explorerView === 'branch') {
@@ -904,6 +928,7 @@ export default function App() {
           setExplorerView('exams');
           setExplorerMode('test_series');
           setRecallExamId(undefined);
+          setRecallGameId(null);
         }
       } else if (explorerView === 'exams') {
         setActiveHubButtonId(null);
@@ -920,6 +945,7 @@ export default function App() {
         setRecallPathIds([]);
         setExplorerMode('test_series');
         setRecallExamId(undefined);
+        setRecallGameId(null);
       }
       scrollMainToTop(true);
       return;
@@ -945,12 +971,13 @@ export default function App() {
     setRecallPathIds([]);
     setExplorerMode('test_series');
     setRecallExamId(undefined);
+    setRecallGameId(null);
     setRoute({ view: 'home' });
     if (typeof window !== 'undefined' && window.location.pathname !== '/home') {
       window.history.replaceState({}, '', '/home');
     }
     scrollMainToTop(true);
-  }, [latestResult, route.view, explorerView, explorerPathIds.length, recallPathIds.length, scrollMainToTop]);
+  }, [latestResult, route.view, explorerView, explorerPathIds.length, recallGameId, recallPathIds.length, scrollMainToTop]);
 
   // Persist lightweight returning-user session snapshot on navigation
   useEffect(() => {
@@ -992,6 +1019,7 @@ export default function App() {
         setExplorerPathIds([]);
         setExplorerMode('test_series');
         setRecallExamId(undefined);
+        setRecallGameId(null);
         setRoute({ view: 'home' });
         window.history.replaceState({}, '', '/home');
         return;
@@ -1007,6 +1035,7 @@ export default function App() {
             setHighlightedTestId(resolved.highlightedTestId);
             setExplorerMode('test_series');
             setRecallExamId(undefined);
+            setRecallGameId(null);
           } else {
             pendingDeepLinkPathRef.current = window.location.pathname;
           }
@@ -1016,6 +1045,7 @@ export default function App() {
           setExplorerView(recallState.explorerView);
           setExplorerMode(recallState.mode);
           setRecallExamId(recallState.examId);
+          setRecallGameId(null);
           setExplorerCategoryId(null);
           setHighlightedTestId(null);
           if (recallState.explorerView === 'portal') {
@@ -1394,10 +1424,9 @@ export default function App() {
     return subscribeToUserPayments(user.uid, setUserPayments);
   }, [user, needUserPayments]);
 
-  // User referral ledger — attach only on profile/refer/admin
+  // User referral ledger — attach only on refer/admin
   const needUserReferrals =
-    Boolean(user) &&
-    (route.view === 'profile' || route.view === 'refer' || route.view === 'admin');
+    Boolean(user) && (route.view === 'refer' || route.view === 'admin');
   useEffect(() => {
     if (!user || !needUserReferrals) return;
     return subscribeToUserReferrals(user.uid, setReferralSummary);
@@ -1720,6 +1749,7 @@ export default function App() {
       setExplorerPathIds([]);
       setExplorerMode('test_series');
       setRecallExamId(undefined);
+      setRecallGameId(null);
       setRoute({ view: 'home' });
       if (typeof window !== 'undefined') {
         window.history.replaceState({}, '', '/home');
@@ -1762,8 +1792,31 @@ export default function App() {
     setHighlightedTestId(snap.highlightedTestId);
     setExplorerMode('test_series');
     setRecallExamId(undefined);
+    setRecallGameId(null);
     navigate({ view: 'home' }, { preserveExplorer: true });
   }, [returnExplorerSnapshot, navigate]);
+
+  const navigateToPlanExamScreen = useCallback(
+    (plan?: PricingPlan | null, customNotice?: string) => {
+      const target = resolveExplorerTargetForPlan(plan, upscNodes);
+      setReturnExplorerSnapshot(null);
+      pendingDeepLinkPathRef.current = null;
+      setExplorerView(target.explorerView);
+      setExplorerPathIds(target.pathIds);
+      setExplorerCategoryId(target.categoryId);
+      setActiveHubButtonId(null);
+      setHighlightedTestId(null);
+      setRecallPathIds([]);
+      setExplorerMode('test_series');
+      setRecallExamId(undefined);
+      setRecallGameId(null);
+      navigate({ view: 'home' }, { preserveExplorer: true });
+      if (customNotice) {
+        showNotice(customNotice);
+      }
+    },
+    [upscNodes, navigate, showNotice]
+  );
 
   // Checkout helpers (course-category & dynamic plan scoped)
   const openCheckoutForPlan = useCallback(
@@ -1867,6 +1920,8 @@ export default function App() {
             );
             if (returnExplorerSnapshot) {
               restoreReturnExplorerSnapshot();
+            } else {
+              navigateToPlanExamScreen(undefined);
             }
           },
         });
@@ -1878,7 +1933,15 @@ export default function App() {
         );
       }
     },
-    [user, profile, openAuthModal, showNotice, returnExplorerSnapshot, restoreReturnExplorerSnapshot]
+    [
+      user,
+      profile,
+      openAuthModal,
+      showNotice,
+      returnExplorerSnapshot,
+      restoreReturnExplorerSnapshot,
+      navigateToPlanExamScreen,
+    ]
   );
 
   // Access-gated Test Launch:
@@ -2000,6 +2063,10 @@ export default function App() {
 
   // Launch the Permanent Free Sample Mock Test (1 full-length free sample per exam category)
   const handleStartFreeSample = useCallback(() => {
+    if (siteSettings.freeSampleEnabled === false) {
+      showNotice('Free Sample Mock is currently turned off by Admin.');
+      return;
+    }
     const preferredId = siteSettings.freeSampleTestId?.trim();
     const publishedUpscTests = upscNodes.filter(
       (n) => n.nodeType === 'test' && (n.questions?.length ?? 0) > 0
@@ -2045,6 +2112,10 @@ export default function App() {
 
   // Launch the Monthly Free All-India Live Mock Test
   const handleStartMonthlyMock = useCallback(() => {
+    if (siteSettings.monthlyFreeMockEnabled === false) {
+      showNotice('Monthly Free Live Mock is currently turned off by Admin.');
+      return;
+    }
     const status = siteSettings.monthlyFreeMockStatus || 'scheduled';
     if (status === 'scheduled' && !isAdmin) {
       const openLabel = siteSettings.monthlyFreeMockOpenAt
@@ -2603,6 +2674,10 @@ export default function App() {
 
   // Daily 10-Min Speed Sprint (10 rapid-fire Current Affairs / Quant / Reasoning Qs in ExamRunner)
   const handleLaunchDailySprint = useCallback(() => {
+    if (siteSettings.dailySprintEnabled === false) {
+      showNotice('Daily 10-Min Speed Sprint is currently turned off by Admin.');
+      return;
+    }
     const selectedId = siteSettings.dailyQuizTestId?.trim();
     if (selectedId) {
       const treeTest = upscNodes.find(
@@ -2800,6 +2875,7 @@ export default function App() {
         explorerCategoryId,
         highlightedTestId,
         nodesById: upscNodesById,
+        examsById,
         pricingPlans: effectivePricingPlans,
         origin:
           typeof window !== 'undefined' && window.location.origin
@@ -2813,6 +2889,7 @@ export default function App() {
       explorerCategoryId,
       highlightedTestId,
       upscNodesById,
+      examsById,
       effectivePricingPlans,
     ]
   );
@@ -2820,6 +2897,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <SEOHead {...seoMeta} />
+      <ContentProtection />
       <div className="relative h-[100dvh] w-full overflow-hidden bg-[#F7F9FC] dark:bg-[#090C14] text-[#0F172A] dark:text-slate-100 flex flex-col transition-colors">
         <AmbientBackdrop
           effectiveTheme={effectiveTheme}
@@ -2927,7 +3005,11 @@ export default function App() {
               onOpenPermissions={() => setPermissionsModalOpen(true)}
               onOpenFuelVault={() => setFuelVaultModalOpen(true)}
               onOpenFaqDrawer={() => setFaqDrawerOpen(true)}
-              onOpenFeedback={() => setSiteFeedbackOpen(true)}
+              onOpenFeedback={() => {
+                if (siteSettings.showSidebarFeedbackButton !== false) {
+                  setSiteFeedbackOpen(true);
+                }
+              }}
             />
           )}
 
@@ -2948,11 +3030,13 @@ export default function App() {
             }`}
           >
             {showTopQuickSearch && !isMaintenanceBlocked && (
-              <QuickSubExamSearch
-                upscNodes={upscNodes}
-                onSelectSubExam={handleSelectSubExam}
-                focusSignal={searchFocusSignal}
-              />
+              <Suspense fallback={null}>
+                <QuickSubExamSearch
+                  upscNodes={upscNodes}
+                  onSelectSubExam={handleSelectSubExam}
+                  focusSignal={searchFocusSignal}
+                />
+              </Suspense>
             )}
             <div className={route.view === 'admin' && isAdmin ? 'flex-1 min-h-0 overflow-hidden' : 'flex-1'}>
           {isMaintenanceBlocked ? (
@@ -3004,6 +3088,7 @@ export default function App() {
                   recallPathIds={recallPathIds}
                   exploreMode={explorerMode}
                   recallExamId={recallExamId}
+                  recallGameId={recallGameId}
                   onExplorerChange={(nextView, nextPathIds) => {
                     pendingDeepLinkPathRef.current = null;
                     setExplorerView(nextView);
@@ -3012,6 +3097,7 @@ export default function App() {
                     setHighlightedTestId(null);
                     if (nextView !== 'active_recall') {
                       setRecallExamId(undefined);
+                      setRecallGameId(null);
                     }
                   }}
                   onExplorerCategorySelect={(nextCatId) => {
@@ -3023,8 +3109,12 @@ export default function App() {
                   onRecallPathChange={setRecallPathIds}
                   onExploreModeChange={(nextMode) => {
                     setExplorerMode(nextMode);
-                    if (nextMode !== 'active_recall') setRecallExamId(undefined);
+                    if (nextMode !== 'active_recall') {
+                      setRecallExamId(undefined);
+                      setRecallGameId(null);
+                    }
                   }}
+                  onRecallGameChange={setRecallGameId}
                   onNavigateRoute={navigate}
                   onStartUpscTest={handleStartUpscTest}
                   onStartDailySprint={handleLaunchDailySprint}
@@ -3108,21 +3198,55 @@ export default function App() {
                   </div>
                 ))}
 
-              {route.view === 'faq' && (
-                <FaqPage siteSettings={siteSettings} plans={passPlans} />
-              )}
+              {route.view === 'faq' &&
+                (siteSettings.faqDrawerEnabled !== false ? (
+                  <FaqPage siteSettings={siteSettings} plans={passPlans} />
+                ) : (
+                  <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+                    <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+                      FAQs Temporarily Paused
+                    </h1>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      This section is currently turned off by the site administrator.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigate({ view: 'home' })}
+                      className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                    >
+                      Back to Exams
+                    </button>
+                  </div>
+                ))}
 
-              {route.view === 'revision' && (
-                <RevisionVaultPage
-                  userId={user?.uid}
-                  profile={profile}
-                  isUnlimited={isAdmin || hasActivePass(profile)}
-                  onSignIn={() => void handleSignIn()}
-                  onUpgradePass={() => navigate({ view: 'passes' })}
-                  onBrowseExams={() => navigate({ view: 'home' })}
-                  onReattemptErrorNotebook={handleReattemptErrorNotebook}
-                />
-              )}
+              {route.view === 'revision' &&
+                (siteSettings.mistakeVaultEnabled !== false ? (
+                  <RevisionVaultPage
+                    userId={user?.uid}
+                    profile={profile}
+                    isUnlimited={isAdmin || hasActivePass(profile)}
+                    onSignIn={() => void handleSignIn()}
+                    onUpgradePass={() => navigate({ view: 'passes' })}
+                    onBrowseExams={() => navigate({ view: 'home' })}
+                    onReattemptErrorNotebook={handleReattemptErrorNotebook}
+                  />
+                ) : (
+                  <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+                    <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+                      Mistake Vault Temporarily Paused
+                    </h1>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      This feature is currently turned off by the site administrator.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigate({ view: 'home' })}
+                      className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                    >
+                      Back to Exams
+                    </button>
+                  </div>
+                ))}
 
               {route.view === 'runner' && runnerTest && (
                 <ExamRunner
@@ -3217,7 +3341,7 @@ export default function App() {
                   )}
                   siteTitle={siteSettings.siteTitle || 'Score Vault'}
                   siteSettings={siteSettings}
-                  domain={siteSettings.domain || 'scorevault.in'}
+                  domain={siteSettings.domain || 'scorevault.web.app'}
                   test={latestResult.test}
                   examName={
                     activeUpscBundle?.mockTest.id === latestResult.test.id
@@ -3252,38 +3376,55 @@ export default function App() {
                 />
               )}
 
-              {route.view === 'passes' && (
-                <PassesPage
-                  siteSettings={siteSettings}
-                  plans={passPlans}
-                  pricingPlans={effectivePricingPlans}
-                  subscriptionPlans={subscriptionPlans}
-                  userSubscriptions={userSubscriptions}
-                  exams={exams}
-                  upscNodes={upscNodes}
-                  profile={profile}
-                  userPasses={userPasses}
-                  activeUserPasses={unionActivePasses}
-                  walletBalanceInr={walletBalanceInr}
-                  justUnlockedPlanId={justUnlockedPlanId}
-                  subscriptionBusyPlanId={subscriptionBusyPlanId}
-                  returnLabel={returnExplorerSnapshot?.label ?? null}
-                  lockedTestTitle={returnExplorerSnapshot?.descriptor?.title ?? null}
-                  highlightedDescriptor={returnExplorerSnapshot?.descriptor ?? null}
-                  onReturnToTree={
-                    returnExplorerSnapshot ? restoreReturnExplorerSnapshot : undefined
-                  }
-                  onSelectPlan={openCheckoutForPlanId}
-                  onSelectSubscriptionPlan={(plan) => void handleStartSubscriptionCheckout(plan)}
-                  onOpenManageSubscription={() => navigate({ view: 'profile' })}
-                  onOpenRefer={() => navigate({ view: 'refer' })}
-                  onOpenLegal={(section) => navigate({ view: 'legal', section })}
-                  onStartFreeSample={handleStartFreeSample}
-                  onStartMonthlyMock={handleStartMonthlyMock}
-                  onRequireAuth={() => openAuthModal('login')}
-                  onSuccessToast={(msg) => showNotice(msg)}
-                />
-              )}
+              {route.view === 'passes' &&
+                (siteSettings.passesEnabled !== false ? (
+                  <PassesPage
+                    siteSettings={siteSettings}
+                    plans={passPlans}
+                    pricingPlans={effectivePricingPlans}
+                    subscriptionPlans={subscriptionPlans}
+                    userSubscriptions={userSubscriptions}
+                    exams={exams}
+                    upscNodes={upscNodes}
+                    profile={profile}
+                    userPasses={userPasses}
+                    activeUserPasses={unionActivePasses}
+                    walletBalanceInr={walletBalanceInr}
+                    justUnlockedPlanId={justUnlockedPlanId}
+                    subscriptionBusyPlanId={subscriptionBusyPlanId}
+                    returnLabel={returnExplorerSnapshot?.label ?? null}
+                    lockedTestTitle={returnExplorerSnapshot?.descriptor?.title ?? null}
+                    highlightedDescriptor={returnExplorerSnapshot?.descriptor ?? null}
+                    onReturnToTree={
+                      returnExplorerSnapshot ? restoreReturnExplorerSnapshot : undefined
+                    }
+                    onSelectPlan={openCheckoutForPlanId}
+                    onSelectSubscriptionPlan={(plan) => void handleStartSubscriptionCheckout(plan)}
+                    onOpenManageSubscription={() => navigate({ view: 'profile' })}
+                    onOpenRefer={() => navigate({ view: 'refer' })}
+                    onOpenLegal={(section) => navigate({ view: 'legal', section })}
+                    onStartFreeSample={handleStartFreeSample}
+                    onStartMonthlyMock={handleStartMonthlyMock}
+                    onRequireAuth={() => openAuthModal('login')}
+                    onSuccessToast={(msg) => showNotice(msg)}
+                  />
+                ) : (
+                  <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+                    <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+                      Courses &amp; Pricing Temporarily Paused
+                    </h1>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      This section is currently turned off by the site administrator.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigate({ view: 'home' })}
+                      className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                    >
+                      Back to Exams
+                    </button>
+                  </div>
+                ))}
 
               {route.view === 'purchased_courses' && (
                 <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
@@ -3318,114 +3459,203 @@ export default function App() {
                 />
               )}
 
-              {route.view === 'planner' && (
-                <StudyPlannerPage
-                  user={user}
-                  profile={profile}
-                  userPasses={userPasses}
-                  userAttempts={userAttempts}
-                  isAdmin={isAdmin}
-                  scheduledTests={scheduledTests}
-                  notifications={visibleNotifications}
-                  banners={broadcastBanners}
-                  testNodes={upscNodes}
-                  legacyTests={tests}
-                  legacyExams={exams}
-                  onEditCalendar={
-                    canEditCalendar ? () => openAdminAtTab('test_calendar') : undefined
-                  }
-                  onEditNotifications={
-                    canEditCalendar ? () => openAdminAtTab('push_alerts') : undefined
-                  }
-                  onStartTestById={(testId) => {
-                    const node = upscNodes.find((n) => n.id === testId && n.nodeType === 'test');
-                    if (node) {
-                      handleStartUpscTest(node);
-                    } else {
-                      const legacy = tests.find((t) => t.id === testId);
-                      if (legacy) {
-                        handleRequestStartTest(legacy);
+              {route.view === 'planner' &&
+                (siteSettings.calendarEnabled !== false ? (
+                  <StudyPlannerPage
+                    user={user}
+                    profile={profile}
+                    userPasses={userPasses}
+                    userAttempts={userAttempts}
+                    isAdmin={isAdmin}
+                    scheduledTests={scheduledTests}
+                    notifications={visibleNotifications}
+                    banners={broadcastBanners}
+                    testNodes={upscNodes}
+                    legacyTests={tests}
+                    legacyExams={exams}
+                    onEditCalendar={
+                      canEditCalendar ? () => openAdminAtTab('test_calendar') : undefined
+                    }
+                    onEditNotifications={
+                      canEditCalendar ? () => openAdminAtTab('push_alerts') : undefined
+                    }
+                    onStartTestById={(testId) => {
+                      const node = upscNodes.find((n) => n.id === testId && n.nodeType === 'test');
+                      if (node) {
+                        handleStartUpscTest(node);
                       } else {
-                        showNotice('Open Explore Exams to launch this test.');
-                        navigate({ view: 'home' });
+                        const legacy = tests.find((t) => t.id === testId);
+                        if (legacy) {
+                          handleRequestStartTest(legacy);
+                        } else {
+                          showNotice('Open Explore Exams to launch this test.');
+                          navigate({ view: 'home' });
+                        }
                       }
-                    }
-                  }}
-                  onNotify={(msg) => showNotice(msg)}
-                  onNavigatePasses={() => navigate({ view: 'passes' })}
-                  onSignIn={() => void handleSignIn()}
-                />
-              )}
+                    }}
+                    onNotify={(msg) => showNotice(msg)}
+                    onNavigatePasses={() => navigate({ view: 'passes' })}
+                    onSignIn={() => void handleSignIn()}
+                  />
+                ) : (
+                  <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+                    <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+                      Exam Calendar Temporarily Paused
+                    </h1>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      This feature is currently turned off by the site administrator.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigate({ view: 'home' })}
+                      className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                    >
+                      Back to Exams
+                    </button>
+                  </div>
+                ))}
 
-              {route.view === 'focus' && (
-                <FocusStudyVaultPage
-                  user={user}
-                  profile={profile}
-                  patronPerks={patronPerks}
-                  initialRoomCode={route.roomCode}
-                  upscNodes={upscNodes}
-                  onBack={() => navigate({ view: 'home' })}
-                  onOpenAuth={() => openAuthModal('login')}
-                  onOpenRivals={() => navigate({ view: 'rivals' })}
-                  onStartQuickRecall={(subject, questions) => {
-                    setRoute({
-                      view: 'blitz',
-                      testId: `focus_recall_${subject.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
-                      customTitle: `${subject} · 5-Question Quick Recall`,
-                      customQuestions: questions,
-                    });
-                  }}
-                />
-              )}
+              {route.view === 'focus' &&
+                (siteSettings.focusVaultEnabled !== false ? (
+                  <FocusStudyVaultPage
+                    user={user}
+                    profile={profile}
+                    patronPerks={patronPerks}
+                    friendsEnabled={siteSettings.friendsEnabled !== false}
+                    donationsEnabled={siteSettings.donationsEnabled !== false}
+                    initialRoomCode={route.roomCode}
+                    upscNodes={upscNodes}
+                    onBack={() => navigate({ view: 'home' })}
+                    onOpenAuth={() => openAuthModal('login')}
+                    onOpenRivals={() => navigate({ view: 'rivals' })}
+                    onOpenFuelVault={() => setFuelVaultModalOpen(true)}
+                    onStartQuickRecall={(subject, questions) => {
+                      setRoute({
+                        view: 'blitz',
+                        testId: `focus_recall_${subject.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+                        customTitle: `${subject} · 5-Question Quick Recall`,
+                        customQuestions: questions,
+                      });
+                    }}
+                  />
+                ) : (
+                  <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+                    <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+                      Focus Study Vault Temporarily Paused
+                    </h1>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      This feature is currently turned off by the site administrator.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigate({ view: 'home' })}
+                      className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                    >
+                      Back to Exams
+                    </button>
+                  </div>
+                ))}
 
-              {route.view === 'rivals' && (
-                <RivalsFriendsPage
-                  user={user}
-                  profile={profile}
-                  patronPerks={patronPerks}
-                  attempts={userAttempts}
-                  incomingRequests={incomingFriendRequests}
-                  outgoingRequests={outgoingFriendRequests}
-                  friendships={friendships}
-                  initialQuery={route.query}
-                  onBack={() => navigate({ view: 'home' })}
-                  onOpenAuth={() => openAuthModal('login')}
-                  onOpenFocusVault={() => navigate({ view: 'focus' })}
-                  onOpenRequestsTab={() => navigate({ view: 'notifications' })}
-                />
-              )}
+              {route.view === 'rivals' &&
+                (siteSettings.friendsEnabled !== false ? (
+                  <RivalsFriendsPage
+                    user={user}
+                    profile={profile}
+                    patronPerks={patronPerks}
+                    attempts={userAttempts}
+                    incomingRequests={incomingFriendRequests}
+                    outgoingRequests={outgoingFriendRequests}
+                    friendships={friendships}
+                    initialQuery={route.query}
+                    onBack={() => navigate({ view: 'home' })}
+                    onOpenAuth={() => openAuthModal('login')}
+                    onOpenFocusVault={() => navigate({ view: 'focus' })}
+                    onOpenRequestsTab={() => navigate({ view: 'notifications' })}
+                  />
+                ) : (
+                  <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+                    <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+                      Find Friends Temporarily Paused
+                    </h1>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      This social feature is currently turned off by the site administrator.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigate({ view: 'home' })}
+                      className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                    >
+                      Back to Exams
+                    </button>
+                  </div>
+                ))}
 
-              {route.view === 'notifications' && (
-                <NotificationsPage
-                  userId={user?.uid}
-                  userEmail={user?.email}
-                  notifications={visibleNotifications}
-                  onNavigatePath={navigateByPath}
-                  onNotificationsRead={setNotifLastReadMs}
-                />
-              )}
+              {route.view === 'notifications' &&
+                (siteSettings.notificationsEnabled !== false ? (
+                  <NotificationsPage
+                    userId={user?.uid}
+                    userEmail={user?.email}
+                    friendsEnabled={siteSettings.friendsEnabled !== false}
+                    notifications={visibleNotifications}
+                    onNavigatePath={navigateByPath}
+                    onNotificationsRead={setNotifLastReadMs}
+                  />
+                ) : (
+                  <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+                    <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+                      Notifications Temporarily Paused
+                    </h1>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      This feature is currently turned off by the site administrator.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigate({ view: 'home' })}
+                      className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                    >
+                      Back to Exams
+                    </button>
+                  </div>
+                ))}
 
-              {route.view === 'refer' && (
-                <ReferAndEarnPage
-                  user={user}
-                  profile={profile}
-                  siteSettings={siteSettings}
-                  referralSummary={referralSummary}
-                  walletBalanceInr={walletBalanceInr}
-                  initialPendingCode={pendingReferralCode}
-                  onSignIn={() => void handleSignIn()}
-                  onOpenPasses={() => navigate({ view: 'passes' })}
-                  onNotify={showNotice}
-                  onClearPendingCode={() => {
-                    setPendingReferralCode('');
-                    try {
-                      sessionStorage.removeItem('scorevault_pending_ref');
-                    } catch {
-                      // Ignore
-                    }
-                  }}
-                />
-              )}
+              {route.view === 'refer' &&
+                (siteSettings.referralEnabled !== false ? (
+                  <ReferAndEarnPage
+                    user={user}
+                    profile={profile}
+                    siteSettings={siteSettings}
+                    referralSummary={referralSummary}
+                    walletBalanceInr={walletBalanceInr}
+                    initialPendingCode={pendingReferralCode}
+                    onSignIn={() => void handleSignIn()}
+                    onOpenPasses={() => navigate({ view: 'passes' })}
+                    onNotify={showNotice}
+                    onClearPendingCode={() => {
+                      setPendingReferralCode('');
+                      try {
+                        sessionStorage.removeItem('scorevault_pending_ref');
+                      } catch {
+                        // Ignore
+                      }
+                    }}
+                  />
+                ) : (
+                  <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+                    <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+                      Refer &amp; Earn Temporarily Paused
+                    </h1>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      This rewards program is currently turned off by the site administrator.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigate({ view: 'home' })}
+                      className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                    >
+                      Back to Exams
+                    </button>
+                  </div>
+                ))}
 
               {route.view === 'profile' && (
                 <ProfilePage
@@ -3436,17 +3666,7 @@ export default function App() {
                   userSubscriptions={userSubscriptions}
                   userPayments={userPayments}
                   walletBalanceInr={walletBalanceInr}
-                  referralSummary={referralSummary}
-                  initialPendingCode={pendingReferralCode}
                   initialSection="overview"
-                  onClearPendingCode={() => {
-                    setPendingReferralCode('');
-                    try {
-                      sessionStorage.removeItem('scorevault_pending_ref');
-                    } catch {
-                      // Ignore
-                    }
-                  }}
                   patronPerks={patronPerks}
                   isAdmin={isAdmin}
                   adminAccess={adminAccess}
@@ -3823,6 +4043,64 @@ export default function App() {
                   setCheckoutOpen(false);
                   openAuthModal('login');
                 }}
+                onSuccess={(receipt) => {
+                  setCheckoutOpen(false);
+                  setJustUnlockedPlanId(receipt.planId);
+                  setJustUnlockedAt(Date.now());
+                  window.setTimeout(() => {
+                    setJustUnlockedPlanId((cur) => (cur === receipt.planId ? null : cur));
+                  }, 4800);
+                  const purchasedPlan = effectivePricingPlans.find((p) => p.id === receipt.planId);
+                  const canReturnSnapshot = Boolean(
+                    returnExplorerSnapshot?.descriptor &&
+                      purchasedPlan &&
+                      doesPricingPlanCoverTest(
+                        purchasedPlan,
+                        returnExplorerSnapshot.descriptor,
+                        knownTreeNodeIds
+                      )
+                  );
+                  if (canReturnSnapshot) {
+                    showNotice(
+                      `${receipt.planName} activated! Returning you directly to ${returnExplorerSnapshot?.label || 'your exam'}.`
+                    );
+                    restoreReturnExplorerSnapshot();
+                  } else {
+                    navigateToPlanExamScreen(
+                      purchasedPlan,
+                      `${receipt.planName} activated! Opening your exam screen.`
+                    );
+                  }
+                }}
+                onApproved={(planId, planTitle) => {
+                  setCheckoutOpen(false);
+                  setJustUnlockedPlanId(planId);
+                  setJustUnlockedAt(Date.now());
+                  window.setTimeout(() => {
+                    setJustUnlockedPlanId((cur) => (cur === planId ? null : cur));
+                  }, 4800);
+                  const approvedPlan = effectivePricingPlans.find((p) => p.id === planId);
+                  const canReturnSnapshot = Boolean(
+                    returnExplorerSnapshot?.descriptor &&
+                      approvedPlan &&
+                      doesPricingPlanCoverTest(
+                        approvedPlan,
+                        returnExplorerSnapshot.descriptor,
+                        knownTreeNodeIds
+                      )
+                  );
+                  if (canReturnSnapshot) {
+                    showNotice(
+                      `${planTitle} approved & activated! Returning you directly to ${returnExplorerSnapshot?.label || 'your exam'}.`
+                    );
+                    restoreReturnExplorerSnapshot();
+                  } else {
+                    navigateToPlanExamScreen(
+                      approvedPlan,
+                      `${planTitle} approved & activated! Opening your exam screen.`
+                    );
+                  }
+                }}
                 onNotify={(msg, tone) => showNotice(msg, tone)}
               />
             ) : (
@@ -3847,26 +4125,56 @@ export default function App() {
                   window.setTimeout(() => {
                     setJustUnlockedPlanId((cur) => (cur === receipt.planId ? null : cur));
                   }, 4800);
+                  const purchasedPlan = effectivePricingPlans.find((p) => p.id === receipt.planId);
+                  const runnerNode = runnerTest
+                    ? upscNodes.find((n) => n.id === runnerTest.id && n.nodeType === 'test')
+                    : undefined;
+                  const runnerDescriptor = runnerTest
+                    ? runnerNode
+                      ? buildUpscTestAccessDescriptor(runnerNode, new Map(upscNodes.map((n) => [n.id, n])))
+                      : {
+                          id: runnerTest.id,
+                          examId: runnerTest.examId,
+                          category: resolveExamCategory(examsById.get(runnerTest.examId), exams),
+                          title: runnerTest.title,
+                        }
+                    : null;
+                  const receiptCats = receipt.allowedCategories ?? [];
                   const coversCurrentRunner =
                     route.view === 'runner' &&
                     runnerTest &&
-                    (!receipt.allowedCategories ||
-                      receipt.allowedCategories.length === 0 ||
-                      receipt.allowedCategories.includes(
-                        resolveExamCategory(examsById.get(runnerTest.examId), exams)
-                      ));
-                  showNotice(
-                    returnExplorerSnapshot
-                      ? `${receipt.planName} activated! Returning you directly to ${returnExplorerSnapshot.label}.`
-                      : `${receipt.planName} activated! Your enrolled course tests are now unlocked.`
-                  );
+                    runnerDescriptor &&
+                    (purchasedPlan
+                      ? doesPricingPlanCoverTest(purchasedPlan, runnerDescriptor, knownTreeNodeIds)
+                      : receiptCats.length > 0 &&
+                        receiptCats.includes(
+                          resolveExamCategory(examsById.get(runnerTest.examId), exams)
+                        ));
                   if (coversCurrentRunner && runnerTest && runnerPreviewLocked) {
+                    showNotice(`${receipt.planName} activated! Unlocking your mock test now.`);
                     void handleBeginTest(runnerTest, route.mode, true);
                     return;
                   }
-                  if (returnExplorerSnapshot) {
+                  const canReturnSnapshot = Boolean(
+                    returnExplorerSnapshot?.descriptor &&
+                      purchasedPlan &&
+                      doesPricingPlanCoverTest(
+                        purchasedPlan,
+                        returnExplorerSnapshot.descriptor,
+                        knownTreeNodeIds
+                      )
+                  );
+                  if (canReturnSnapshot) {
+                    showNotice(
+                      `${receipt.planName} activated! Returning you directly to ${returnExplorerSnapshot?.label || 'your exam'}.`
+                    );
                     restoreReturnExplorerSnapshot();
+                    return;
                   }
+                  navigateToPlanExamScreen(
+                    purchasedPlan,
+                    `${receipt.planName} activated! Opening your exam screen.`
+                  );
                 }}
               />
             )}
@@ -3915,27 +4223,36 @@ export default function App() {
         )}
 
         {/* Voluntary Education Support Donate Modal (Preset ₹100 / ₹250 / ₹500 or Custom) */}
-        <DonateModal
-          isOpen={fuelVaultModalOpen}
-          profile={profile}
-          onClose={() => setFuelVaultModalOpen(false)}
-          onRequireAuth={() => {
-            setFuelVaultModalOpen(false);
-            openAuthModal('login');
-          }}
-          onSuccessToast={(msg) => showNotice(msg)}
-        />
+        {fuelVaultModalOpen && siteSettings.donationsEnabled !== false && (
+          <Suspense fallback={null}>
+            <DonateModal
+              isOpen={true}
+              profile={profile}
+              onClose={() => setFuelVaultModalOpen(false)}
+              onRequireAuth={() => {
+                setFuelVaultModalOpen(false);
+                openAuthModal('login');
+              }}
+              onSuccessToast={(msg) => showNotice(msg)}
+            />
+          </Suspense>
+        )}
 
         {/* Website Feedback & Comments Modal */}
-        <SiteFeedbackModal
-          isOpen={siteFeedbackOpen}
-          user={user}
-          profile={profile}
-          siteTitle={siteSettings.siteTitle || 'Score Vault'}
-          onClose={() => setSiteFeedbackOpen(false)}
-          onSignIn={() => void handleSignIn()}
-          onNotify={(msg, tone) => showNotice(msg, tone)}
-        />
+        {siteFeedbackOpen && siteSettings.showSidebarFeedbackButton !== false && (
+          <Suspense fallback={null}>
+            <SiteFeedbackModal
+              isOpen={true}
+              enabled={true}
+              user={user}
+              profile={profile}
+              siteTitle={siteSettings.siteTitle || 'Score Vault'}
+              onClose={() => setSiteFeedbackOpen(false)}
+              onSignIn={() => void handleSignIn()}
+              onNotify={(msg, tone) => showNotice(msg, tone)}
+            />
+          </Suspense>
+        )}
 
         {/* Left Slide-Bar FAQ Drawer & Mobile Quick-Access Tab + Bottom-Right Query/Report Widget */}
         {route.view !== 'runner' &&
@@ -3943,40 +4260,56 @@ export default function App() {
           !(route.view === 'admin' && isAdmin) &&
           !isMaintenanceBlocked && (
             <>
-              <button
-                type="button"
-                onClick={() => setFaqDrawerOpen(true)}
-                aria-label="Open FAQs Drawer"
-                className="lg:hidden fixed left-0 top-1/2 -translate-y-1/2 z-30 inline-flex items-center gap-1 px-2 py-2.5 rounded-r-xl bg-[#0F172A] text-[#FACC15] border border-l-0 border-slate-700 shadow-lg text-[11px] font-bold cursor-pointer print:hidden"
-              >
-                <HelpCircle className="w-3.5 h-3.5" />
-                <span>FAQs</span>
-              </button>
+              {siteSettings.faqDrawerEnabled !== false && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setFaqDrawerOpen(true)}
+                    aria-label="Open FAQs Drawer"
+                    className="lg:hidden fixed left-0 top-1/2 -translate-y-1/2 z-30 inline-flex items-center gap-1 px-2 py-2.5 rounded-r-xl bg-[#0F172A] text-[#FACC15] border border-l-0 border-slate-700 shadow-lg text-[11px] font-bold cursor-pointer print:hidden"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5" />
+                    <span>FAQs</span>
+                  </button>
 
-              <LeftFaqDrawer
-                isOpen={faqDrawerOpen}
-                siteSettings={siteSettings}
-                onClose={() => setFaqDrawerOpen(false)}
-                onOpenDonate={() => {
-                  setFaqDrawerOpen(false);
-                  setFuelVaultModalOpen(true);
-                }}
-                onOpenQueryBox={() => {
-                  setFaqDrawerOpen(false);
-                  setCornerQueryOpen(true);
-                }}
-              />
+                  {faqDrawerOpen && (
+                    <Suspense fallback={null}>
+                      <LeftFaqDrawer
+                        isOpen={true}
+                        siteSettings={siteSettings}
+                        onClose={() => setFaqDrawerOpen(false)}
+                        onOpenDonate={() => {
+                          setFaqDrawerOpen(false);
+                          if (siteSettings.donationsEnabled !== false) {
+                            setFuelVaultModalOpen(true);
+                          }
+                        }}
+                        onOpenQueryBox={() => {
+                          setFaqDrawerOpen(false);
+                          if (siteSettings.queryWidgetEnabled !== false) {
+                            setCornerQueryOpen(true);
+                          }
+                        }}
+                      />
+                    </Suspense>
+                  )}
+                </>
+              )}
 
-              <CornerQueryWidget
-                isOpen={cornerQueryOpen}
-                onToggle={setCornerQueryOpen}
-                onOpenFaqDrawer={() => {
-                  setCornerQueryOpen(false);
-                  setFaqDrawerOpen(true);
-                }}
-                profile={profile}
-                siteSettings={siteSettings}
-              />
+              {siteSettings.queryWidgetEnabled !== false && (
+                <CornerQueryWidget
+                  isOpen={cornerQueryOpen}
+                  onToggle={setCornerQueryOpen}
+                  onOpenFaqDrawer={() => {
+                    setCornerQueryOpen(false);
+                    if (siteSettings.faqDrawerEnabled !== false) {
+                      setFaqDrawerOpen(true);
+                    }
+                  }}
+                  profile={profile}
+                  siteSettings={siteSettings}
+                />
+              )}
             </>
           )}
 

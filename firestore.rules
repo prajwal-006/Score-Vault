@@ -347,6 +347,9 @@ service cloud.firestore {
           'paymentGatewayStatus', 'policyTermsNote', 'policyPrivacyNote', 'policyRefundNote',
           'manualQrModeEnabled', 'manualQrImageDataUrl', 'manualQrPayeeName', 'manualQrUpiId',
           'showSidebarFeedbackButton',
+          'mistakeVaultEnabled', 'friendsEnabled', 'activeRecallEnabled', 'dailySprintEnabled',
+          'focusVaultEnabled', 'donationsEnabled', 'faqDrawerEnabled', 'queryWidgetEnabled',
+          'notificationsEnabled',
           'updatedAt'
         ]) &&
         strRng(data.siteTitle, 2, 60) &&
@@ -948,6 +951,22 @@ service cloud.firestore {
         (!('note' in data) || (strMax(data.note, 1000))) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidStudyNoteDownload(data, userId, logId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'noteId', 'noteTitle', 'examOrCategory', 'actionType', 'downloadedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'noteId', 'noteTitle', 'examOrCategory', 'actionType', 'downloadedAt'
+        ]) &&
+        data.id is string && data.id == logId && isValidId(data.id) &&
+        data.userId is string && data.userId == userId && isValidId(data.userId) &&
+        data.noteId is string && isValidId(data.noteId) &&
+        strRng(data.noteTitle, 2, 160) &&
+        strRng(data.examOrCategory, 1, 100) &&
+        data.actionType in ['viewed', 'downloaded', 'printed'] &&
+        data.downloadedAt is timestamp;
     }
 
     function isValidTestScore(data, scoreId) {
@@ -1568,6 +1587,38 @@ service cloud.firestore {
           request.auth.uid == userId &&
           isValidId(userId) &&
           isValidId(questionId);
+      }
+
+      // Subcollection: /users/{userId}/note_downloads/{logId} (Study Note & PDF View/Download Logs)
+      match /note_downloads/{logId} {
+        allow get: if isVerifiedSignedIn() &&
+          isValidId(userId) &&
+          isValidId(logId) && (
+            request.auth.uid == userId ||
+            hasAnyAdminPerm(['manage_users', 'view_overview'])
+          );
+
+        allow list: if isVerifiedSignedIn() &&
+          isValidId(userId) && (
+            request.auth.uid == userId ||
+            hasAnyAdminPerm(['manage_users', 'view_overview'])
+          );
+
+        allow create: if isVerifiedSignedIn() &&
+          isNotDisposableEmail() &&
+          isValidId(userId) &&
+          isValidId(logId) &&
+          request.auth.uid == userId &&
+          isValidStudyNoteDownload(incoming(), userId, logId) &&
+          incoming().downloadedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+
+        allow delete: if isVerifiedSignedIn() &&
+          isValidId(userId) &&
+          isValidId(logId) &&
+          hasAdminPerm('manage_users');
       }
 
       // Subcollection: /users/{userId}/checkout_rate_limits/{docId} (Anti-Bot / Card-Testing Cooldown)

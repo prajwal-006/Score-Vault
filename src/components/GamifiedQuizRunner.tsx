@@ -421,10 +421,11 @@ export function GamifiedQuizRunner({
       {/* Question Card */}
       <motion.div
         key={currentQuestion.id}
+        data-protected-question="true"
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.18 }}
-        className="bg-white border border-slate-200/90 rounded-3xl p-6 sm:p-8 space-y-6 shadow-xs"
+        className="bg-white border border-slate-200/90 rounded-3xl p-6 sm:p-8 space-y-6 shadow-xs sv-protected-question"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-mono font-semibold text-[#CA8A04]">

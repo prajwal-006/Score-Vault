@@ -1,21 +1,29 @@
-# SCORE VAULT — Crawler & AI Search Access Policy
-# Public exam pages, passes, and legal pages are open for search & AI indexing.
+# ScoreVault — Crawler & AI Search Access Policy
+# Public exam pages, mock test previews, pricing, rivals, and legal pages are open for search & AI indexing.
 # Private account, admin, test runner, and API endpoints are disallowed.
 
 User-agent: *
 Allow: /
 Allow: /explore
 Allow: /exams
+Allow: /mock-test/
+Allow: /active-recall
+Allow: /pricing
 Allow: /passes
+Allow: /rivals
 Allow: /planner
+Allow: /about
+Allow: /privacy
+Allow: /terms
+Allow: /refunds
 Allow: /legal/
 Allow: /llms.txt
+Allow: /llms-full.txt
 Disallow: /admin
 Disallow: /settings
 Disallow: /profile
 Disallow: /courses
 Disallow: /revision
-Disallow: /rivals
 Disallow: /runner
 Disallow: /result
 Disallow: /results
@@ -28,7 +36,6 @@ Disallow: /settings
 Disallow: /profile
 Disallow: /courses
 Disallow: /revision
-Disallow: /rivals
 Disallow: /runner
 Disallow: /result
 Disallow: /results
@@ -41,7 +48,6 @@ Disallow: /settings
 Disallow: /profile
 Disallow: /courses
 Disallow: /revision
-Disallow: /rivals
 Disallow: /runner
 Disallow: /result
 Disallow: /results
@@ -54,7 +60,6 @@ Disallow: /settings
 Disallow: /profile
 Disallow: /courses
 Disallow: /revision
-Disallow: /rivals
 Disallow: /runner
 Disallow: /result
 Disallow: /results
@@ -67,7 +72,6 @@ Disallow: /settings
 Disallow: /profile
 Disallow: /courses
 Disallow: /revision
-Disallow: /rivals
 Disallow: /runner
 Disallow: /result
 Disallow: /results
@@ -80,7 +84,6 @@ Disallow: /settings
 Disallow: /profile
 Disallow: /courses
 Disallow: /revision
-Disallow: /rivals
 Disallow: /runner
 Disallow: /result
 Disallow: /results
@@ -93,7 +96,6 @@ Disallow: /settings
 Disallow: /profile
 Disallow: /courses
 Disallow: /revision
-Disallow: /rivals
 Disallow: /runner
 Disallow: /result
 Disallow: /results
@@ -106,7 +108,6 @@ Disallow: /settings
 Disallow: /profile
 Disallow: /courses
 Disallow: /revision
-Disallow: /rivals
 Disallow: /runner
 Disallow: /result
 Disallow: /results

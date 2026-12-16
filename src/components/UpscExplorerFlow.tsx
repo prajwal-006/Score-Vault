@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
-  ArrowLeft,
   ArrowRight,
   Award,
   BookOpen,
@@ -89,10 +88,12 @@ interface UpscExplorerFlowProps {
   controlledRecallPathIds?: string[];
   controlledExploreMode?: 'test_series' | 'active_recall';
   controlledRecallExamId?: string;
+  controlledRecallGameId?: string | null;
   onNavigationChange?: (view: ExplorerScreenView, pathIds: string[]) => void;
   onCategorySelect?: (categoryId: string | null) => void;
   onHubButtonSelect?: (button: HubButtonConfig | null) => void;
   onRecallPathChange?: (pathIds: string[]) => void;
+  onRecallGameChange?: (gameId: string | null) => void;
   onExploreModeChange?: (mode: 'test_series' | 'active_recall') => void;
   onNavigateRoute?: (route: AppRoute) => void;
   onStartUpscTest: (testNode: UpscTreeNode) => void;
@@ -150,10 +151,12 @@ export function UpscExplorerFlow({
   controlledHubButtonId,
   controlledRecallPathIds,
   controlledRecallExamId,
+  controlledRecallGameId,
   onNavigationChange,
   onCategorySelect,
   onHubButtonSelect,
   onRecallPathChange,
+  onRecallGameChange,
   onExploreModeChange,
   onNavigateRoute,
   onStartUpscTest,
@@ -251,12 +254,35 @@ export function UpscExplorerFlow({
   void onExploreModeChange;
 
   // Visible Page 2 Hub Buttons (Admin-controlled, defaults to Active Recall & Test Series)
+  const activeRecallEnabled = siteSettings?.activeRecallEnabled !== false;
   const visibleHubButtons = useMemo<HubButtonConfig[]>(() => {
     const source = hubButtons.length > 0 ? hubButtons : DEFAULT_HUB_BUTTONS;
     return source
-      .filter((b) => b.isPublished !== false)
+      .filter((b) => {
+        if (b.isPublished === false) return false;
+        const isRecallBtn =
+          b.targetType === 'active_recall' ||
+          (b.targetType === 'custom_tree' && b.treeMode === 'active_recall');
+        if (!activeRecallEnabled && isRecallBtn) return false;
+        if (b.targetType === 'route') {
+          if (b.targetRoute === 'passes' && siteSettings?.passesEnabled === false) return false;
+          if (b.targetRoute === 'planner' && siteSettings?.calendarEnabled === false) return false;
+          if (b.targetRoute === 'revision' && siteSettings?.mistakeVaultEnabled === false) return false;
+          if (b.targetRoute === 'refer' && siteSettings?.referralEnabled === false) return false;
+          if (b.targetRoute === 'faq' && siteSettings?.faqDrawerEnabled === false) return false;
+        }
+        return true;
+      })
       .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title));
-  }, [hubButtons]);
+  }, [
+    hubButtons,
+    activeRecallEnabled,
+    siteSettings?.passesEnabled,
+    siteSettings?.calendarEnabled,
+    siteSettings?.mistakeVaultEnabled,
+    siteSettings?.referralEnabled,
+    siteSettings?.faqDrawerEnabled,
+  ]);
 
   const activeHubButton = useMemo<HubButtonConfig | null>(
     () =>
@@ -781,62 +807,12 @@ export function UpscExplorerFlow({
     );
   };
 
-  const activeSectionLabel =
-    activeHubButton?.title || (view === 'active_recall' ? 'Active Recall' : 'Test Series');
-
   return (
     <section
       className={`max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 ${
         view === 'portal' ? 'py-10 sm:py-14' : 'py-8 sm:py-10'
       }`}
     >
-      {/* Clean Direct Back Bar (No Breadcrumb Arrow Trails) */}
-      {view !== 'portal' && (
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200/80 dark:border-slate-800">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                if (view === 'branch') {
-                  if (pathNodes.length > 1) {
-                    jumpToPathIndex(pathNodes.length - 2);
-                  } else {
-                    goToExams();
-                  }
-                } else if (view === 'exams' || view === 'active_recall') {
-                  goToHub();
-                } else {
-                  goToPortal();
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Back
-            </button>
-
-            <span className="text-sm font-extrabold text-[#0F172A] dark:text-white truncate">
-              {view === 'branch' && currentNode
-                ? currentNode.title
-                : view === 'exams' || view === 'active_recall'
-                ? activeSectionLabel
-                : 'Choose Mode'}
-            </span>
-          </div>
-
-          {view === 'hub' && isAdmin && onEditHubButtons && (
-            <button
-              type="button"
-              onClick={onEditHubButtons}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Sliders className="w-3.5 h-3.5 text-[#CA8A04] dark:text-[#FACC15]" />
-              Manage Buttons
-            </button>
-          )}
-        </div>
-      )}
-
       {/* Loading State (never block the Page 1 entry hero) */}
       {loading && view !== 'portal' ? (
         <div className="max-w-xl mx-auto w-full rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center space-y-3">
@@ -881,11 +857,21 @@ export function UpscExplorerFlow({
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.35 }}
-                className="text-center max-w-xl mx-auto"
+                className="text-center max-w-xl mx-auto space-y-3"
               >
                 <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-white text-balance">
                   Choose Your Track
                 </h2>
+                {isAdmin && onEditHubButtons && (
+                  <button
+                    type="button"
+                    onClick={onEditHubButtons}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Sliders className="w-3.5 h-3.5 text-[#CA8A04] dark:text-[#FACC15]" />
+                    Manage Buttons
+                  </button>
+                )}
               </motion.div>
 
               <div
@@ -941,29 +927,49 @@ export function UpscExplorerFlow({
           {/* PAGE 3+ — ACTIVE RECALL MULTI-LEVEL EXPLORER                   */}
           {/* ============================================================== */}
           {view === 'active_recall' && (
-            <div key={`screen-active-recall-${activeRecallRootId}`}>
-              <ActiveRecallHub
-                games={activeRecallGames}
-                treeNodes={activeRecallNodes}
-                rootNodeId={activeRecallRootId}
-                hubTitle={activeHubButton?.title || 'Active Recall'}
-                hubSubtitle=""
-                upscNodes={nodes}
-                userId={userId}
-                profile={profile}
-                userPasses={userPasses}
-                activeUserPasses={activeUserPasses}
-                isAdmin={isAdmin}
-                initialExamId={controlledRecallExamId}
-                controlledPathIds={recallPathIds}
-                onPathChange={updateRecallPath}
-                embedded
-                onBack={goToHub}
-                onSignIn={onSignIn}
-                onUnlockPass={(cat) => onUnlockPass(cat)}
-                onNotify={onNotify}
-              />
-            </div>
+            activeRecallEnabled ? (
+              <div key={`screen-active-recall-${activeRecallRootId}`}>
+                <ActiveRecallHub
+                  games={activeRecallGames}
+                  treeNodes={activeRecallNodes}
+                  rootNodeId={activeRecallRootId}
+                  hubTitle={activeHubButton?.title || 'Active Recall'}
+                  hubSubtitle=""
+                  upscNodes={nodes}
+                  userId={userId}
+                  profile={profile}
+                  userPasses={userPasses}
+                  activeUserPasses={activeUserPasses}
+                  isAdmin={isAdmin}
+                  initialExamId={controlledRecallExamId}
+                  controlledPathIds={recallPathIds}
+                  onPathChange={updateRecallPath}
+                  controlledGameId={controlledRecallGameId}
+                  onGameChange={onRecallGameChange}
+                  embedded
+                  onBack={goToHub}
+                  onSignIn={onSignIn}
+                  onUnlockPass={(cat) => onUnlockPass(cat)}
+                  onNotify={onNotify}
+                />
+              </div>
+            ) : (
+              <div className="max-w-lg mx-auto rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-4">
+                <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                  Active Recall Temporarily Paused
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  This study mode is currently turned off by the site administrator.
+                </p>
+                <button
+                  type="button"
+                  onClick={goToHub}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-bold cursor-pointer"
+                >
+                  Back to Tracks
+                </button>
+              </div>
+            )
           )}
 
           {/* ============================================================== */}

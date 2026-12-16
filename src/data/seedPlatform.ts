@@ -59,7 +59,7 @@ export const DEFAULT_CHATBOT_FAQS: ChatbotFaqItem[] = [
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteTitle: SCORE_VAULT_BUSINESS.brandName,
-  domain: 'scorevault.in',
+  domain: 'scorevault.web.app',
   heroKicker: 'SCORE VAULT',
   heroHeadline: 'SCORE VAULT',
   heroSubtitle: 'Enter Sharp. Leave Unstoppable.',
@@ -127,11 +127,20 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   maxMonthlyCashoutInr: 1000,
   requireMicPrePrompt: true,
   voiceInputEnabled: true,
-  manualQrModeEnabled: false,
+  manualQrModeEnabled: true,
   manualQrImageDataUrl: '',
   manualQrPayeeName: 'SCORE VAULT · Varijakshi K',
   manualQrUpiId: '',
   showSidebarFeedbackButton: true,
+  mistakeVaultEnabled: true,
+  friendsEnabled: true,
+  activeRecallEnabled: true,
+  dailySprintEnabled: true,
+  focusVaultEnabled: true,
+  donationsEnabled: true,
+  faqDrawerEnabled: true,
+  queryWidgetEnabled: true,
+  notificationsEnabled: true,
 };
 
 export const DEFAULT_COUPONS: Omit<CouponCode, 'createdAt' | 'updatedAt'>[] = [];
