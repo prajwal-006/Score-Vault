@@ -62,12 +62,10 @@ export function ManualQrCheckoutModal({
     FIXED_BANKING_PRICING_PLANS.forEach((course) => merged.set(course.id, course));
     const source =
       pricingPlans.length > 0 ? pricingPlans : plans.map((p) => passPlanToPricingPlan(p));
-    source
-      .filter((p) => p.isActive && !merged.has(p.id))
-      .forEach((p) => merged.set(p.id, p));
-    return Array.from(merged.values()).sort(
-      (a, b) => a.sortOrder - b.sortOrder || a.priceINR - b.priceINR
-    );
+    source.forEach((p) => merged.set(p.id, p));
+    return Array.from(merged.values())
+      .filter((p) => p.isActive)
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.priceINR - b.priceINR);
   }, [pricingPlans, plans]);
 
   const [selectedPlanId, setSelectedPlanId] = useState<string>(

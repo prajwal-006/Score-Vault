@@ -29,7 +29,7 @@ import type {
   CrosswordEntry,
   CrosswordPayload,
 } from '../types/platform';
-import { auth, db, getAppCheckTokenHeader, handleFirestoreError, OperationType } from './firebase';
+import { db, handleFirestoreError, OperationType } from './firebase';
 
 export const ACTIVE_RECALL_COLLECTION = 'upscTree';
 export const ACTIVE_RECALL_PARENT_ID = 'active_recall_vault';
@@ -48,6 +48,7 @@ interface ActiveRecallCarrierMeta {
   gameType?: ActiveRecallGameType;
   difficulty?: ActiveRecallDifficulty;
   arPublished?: boolean;
+  arIsFree?: boolean;
   createdByBot?: boolean;
   botPrompt?: string;
   payloadJson?: string;
@@ -143,6 +144,12 @@ function decodeActiveRecallDoc(
       typeof meta.arPublished === 'boolean'
         ? meta.arPublished
         : data.isPublished !== false,
+    isFree:
+      typeof data.isFree === 'boolean'
+        ? data.isFree
+        : typeof meta.arIsFree === 'boolean'
+          ? meta.arIsFree
+          : true,
     sortOrder:
       typeof data.sortOrder === 'number' && Number.isFinite(data.sortOrder)
         ? data.sortOrder
@@ -185,6 +192,7 @@ function buildActiveRecallUpscPayload(
       1,
       Math.min(360, Math.round(Number(game.estimatedMinutes) || 5))
     ),
+    isFree: game.isFree !== false,
     isPublished: true,
     sortOrder: Math.max(0, Math.min(10000, Math.round(Number(game.sortOrder) || 1))),
     mainsPrompts: [
@@ -201,6 +209,7 @@ function buildActiveRecallUpscPayload(
         gameType: game.gameType,
         difficulty: game.difficulty,
         arPublished: Boolean(game.isPublished),
+        arIsFree: game.isFree !== false,
         createdByBot: Boolean(game.createdByBot),
         botPrompt: (game.botPrompt || '').trim().slice(0, 500),
         payloadJson: payloadStr,
@@ -800,133 +809,4 @@ export function saveActiveRecallPlayRecord(
     // Ignore storage quota errors
   }
   return updated;
-}
-
-// ============================================================================
-// Gemini AI Active Recall Studio API Helpers
-// ============================================================================
-export interface GenerateActiveRecallRequest {
-  examId: string;
-  examTitle: string;
-  nodeId?: string;
-  nodePathLabel?: string;
-  subject: string;
-  gameType: ActiveRecallGameType;
-  difficulty: ActiveRecallDifficulty;
-  itemCount: number;
-  customRequirement: string;
-  sourceNotes?: string;
-  deepReasoning?: boolean;
-}
-
-export interface GeneratedActiveRecallDraft {
-  examId: string;
-  examTitle: string;
-  nodeId?: string;
-  nodePathLabel?: string;
-  subject: string;
-  title: string;
-  description: string;
-  notesSummary: string[];
-  gameType: ActiveRecallGameType;
-  difficulty: ActiveRecallDifficulty;
-  estimatedMinutes: number;
-  createdByBot: boolean;
-  botPrompt: string;
-  payloadJson: string;
-  modelUsed?: string;
-}
-
-async function callAuthenticatedAdminApi<T>(path: string, body: unknown): Promise<T> {
-  const current = auth.currentUser;
-  if (!current) {
-    throw new Error('Please sign in as an admin first.');
-  }
-  const [token, appCheckHeaders] = await Promise.all([
-    current.getIdToken(),
-    getAppCheckTokenHeader(),
-  ]);
-
-  const res = await fetch(path, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-      ...appCheckHeaders,
-    },
-    body: JSON.stringify(body),
-  });
-
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || 'Gemini AI request failed.');
-  }
-  return data;
-}
-
-export async function generateActiveRecallGameWithBot(
-  params: GenerateActiveRecallRequest
-): Promise<GeneratedActiveRecallDraft> {
-  const data = await callAuthenticatedAdminApi<{
-    ok?: boolean;
-    draft?: GeneratedActiveRecallDraft;
-  }>('/api/admin/active-recall/generate', params);
-
-  if (!data.draft) {
-    throw new Error('Could not generate Active Recall game.');
-  }
-  return data.draft;
-}
-
-export async function assistActiveRecallEditorWithAi(params: {
-  mode: 'add_items' | 'enhance_all';
-  examTitle: string;
-  subject: string;
-  gameType: ActiveRecallGameType;
-  difficulty: ActiveRecallDifficulty;
-  currentPayloadJson: string;
-  currentNotesSummary?: string[];
-  instruction?: string;
-  addCount?: number;
-}): Promise<{ payloadJson: string; notesSummary: string[]; message: string }> {
-  const data = await callAuthenticatedAdminApi<{
-    ok?: boolean;
-    payloadJson?: string;
-    notesSummary?: string[];
-    message?: string;
-  }>('/api/admin/active-recall/assist', params);
-
-  if (!data.payloadJson) {
-    throw new Error('Gemini AI could not update this Active Recall draft.');
-  }
-  return {
-    payloadJson: data.payloadJson,
-    notesSummary: Array.isArray(data.notesSummary) ? data.notesSummary : [],
-    message: data.message || 'Updated with Gemini AI.',
-  };
-}
-
-export interface SuggestedActiveRecallStructure {
-  exam: { title: string; shortCode: string; description: string };
-  subExams: Array<{
-    title: string;
-    shortCode: string;
-    description: string;
-    sections: Array<{ title: string; shortCode: string; description: string }>;
-  }>;
-}
-
-export async function suggestActiveRecallTreeWithAi(params: {
-  examName: string;
-  extraInstructions?: string;
-}): Promise<SuggestedActiveRecallStructure> {
-  const data = await callAuthenticatedAdminApi<{
-    ok?: boolean;
-    structure?: SuggestedActiveRecallStructure;
-  }>('/api/admin/active-recall/suggest-structure', params);
-
-  if (!data.structure) {
-    throw new Error('Gemini AI could not design the hierarchy structure.');
-  }
-  return data.structure;
 }

@@ -33,15 +33,15 @@ import { AnimatedPadlock, UnlockSheenOverlay } from './MotionPrimitives';
 import { VaultHeroStage } from './VaultHeroStage';
 import { ACTIVE_RECALL_ROOT_ID } from '../data/seedActiveRecall';
 import {
+  buildUpscTestAccessDescriptor,
+  collectKnownTreeNodeIds,
   hasTestAccess,
-  normalizeCategoryTag,
   type TestAccessDescriptor,
 } from '../lib/accessControl';
 import { DEFAULT_HUB_BUTTONS } from '../lib/hubButtonsService';
 import { UPSC_BOARD_ID } from '../lib/upscTreeService';
 import { listActiveExamDrafts, type ExamSessionDraft } from '../lib/studyVault';
 import {
-  hasActivePass,
   type ActiveRecallGame,
   type ActiveRecallTreeNode,
   type ActiveUserPass,
@@ -284,15 +284,27 @@ export function UpscExplorerFlow({
       ? activeHubButton.rootNodeId
       : ACTIVE_RECALL_ROOT_ID;
 
-  const hasPass = useMemo(() => {
-    if (isAdmin || hasActivePass(profile)) return true;
-    const now = Date.now();
-    return userPasses.some(
-      (p) => p.status === 'active' && p.validUntil && p.validUntil.toMillis() > now
-    );
-  }, [isAdmin, profile, userPasses]);
-
   const nodesById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  const knownTreeNodeIds = useMemo(() => collectKnownTreeNodeIds(nodes), [nodes]);
+
+  const hasPassOrItemForBranch = (branchNode: UpscTreeNode): boolean => {
+    const desc = buildUpscTestAccessDescriptor(branchNode, nodesById, false);
+    const branchScopedDesc: TestAccessDescriptor = {
+      ...desc,
+      isFree: false,
+      isFreeSample: false,
+      isDailyDose: false,
+      ancestorExamIds: [branchNode.id, ...(desc.ancestorExamIds || [])],
+    };
+    return hasTestAccess(
+      activeUserPasses,
+      branchScopedDesc,
+      Date.now(),
+      unlockedItemIds,
+      undefined,
+      knownTreeNodeIds
+    );
+  };
 
   const activeDrafts = useMemo<ExamSessionDraft[]>(
     () => listActiveExamDrafts(profile?.uid),
@@ -331,7 +343,7 @@ export function UpscExplorerFlow({
       return sortNodes(
         nodes.filter(
           (n) =>
-            n.nodeType === 'exam' &&
+            (n.nodeType === 'exam' || n.nodeType === 'sub_exam') &&
             (n.parentId === UPSC_BOARD_ID ||
               !n.parentId ||
               (!n.parentId.startsWith('custom_root_') && !nodesById.has(n.parentId)))
@@ -339,7 +351,9 @@ export function UpscExplorerFlow({
       );
     }
     return sortNodes(
-      nodes.filter((n) => n.nodeType === 'exam' && n.parentId === activeRootBoardId)
+      nodes.filter(
+        (n) => (n.nodeType === 'exam' || n.nodeType === 'sub_exam') && n.parentId === activeRootBoardId
+      )
     );
   }, [nodes, nodesById, activeRootBoardId]);
 
@@ -629,28 +643,25 @@ export function UpscExplorerFlow({
           const isLiveNow = hasLiveWindow && nowMs >= lwStart && nowMs <= lwEnd;
           const isLiveUpcoming = hasLiveWindow && nowMs < lwStart;
           const isFree = testNode.isFree !== false || isLiveNow;
-          const parentCat = nodesById.get(testNode.parentId);
-          const rootExamAncestorId = pathIds[0] || parentCat?.parentId || testNode.parentId;
-          const rootExamNode = nodesById.get(rootExamAncestorId);
-          const inferredCat = normalizeCategoryTag(
-            rootExamNode?.title || parentCat?.title || testNode.title
+          const nodeDescriptor: TestAccessDescriptor = buildUpscTestAccessDescriptor(
+            testNode,
+            nodesById,
+            isLiveNow
           );
-          const nodeDescriptor: TestAccessDescriptor = {
-            id: testNode.id,
-            examId: rootExamAncestorId,
-            category: inferredCat,
-            isFree,
-            title: testNode.title,
-            singlePriceINR: testNode.singlePriceINR,
-          };
           const unlocked =
             isAdmin ||
             isFree ||
             isLiveNow ||
             Boolean(unlockedItemIds?.has(testNode.id)) ||
-            (activeUserPasses.length > 0
-              ? hasTestAccess(activeUserPasses, nodeDescriptor, nowMs, unlockedItemIds)
-              : hasPass);
+            hasTestAccess(
+              activeUserPasses,
+              nodeDescriptor,
+              nowMs,
+              unlockedItemIds,
+              undefined,
+              knownTreeNodeIds
+            );
+          const unlockedByPass = !isAdmin && !isFree && !isLiveNow && unlocked;
           const best = bestAttemptByTestId.get(testNode.id);
           const activeDraft = draftByTestId.get(testNode.id);
           const isDeepLinkedHighlight = highlightedTestId === testNode.id;
@@ -694,6 +705,12 @@ export function UpscExplorerFlow({
                     {!isLiveNow && isFree && (
                       <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
                         Free
+                      </span>
+                    )}
+                    {unlockedByPass && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Unlocked
                       </span>
                     )}
                   </div>
@@ -753,7 +770,7 @@ export function UpscExplorerFlow({
                       size={16}
                       className="text-[#FACC15]"
                     />
-                    <span>Unlock</span>
+                    <span>Unlock Exam</span>
                   </button>
                 )}
               </div>
@@ -935,6 +952,7 @@ export function UpscExplorerFlow({
                 userId={userId}
                 profile={profile}
                 userPasses={userPasses}
+                activeUserPasses={activeUserPasses}
                 isAdmin={isAdmin}
                 initialExamId={controlledRecallExamId}
                 controlledPathIds={recallPathIds}
@@ -988,39 +1006,50 @@ export function UpscExplorerFlow({
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                  {topExamNodes.map((exam, idx) => (
-                    <motion.button
-                      key={exam.id}
-                      type="button"
-                      initial={{ opacity: 0, y: 14 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.32, delay: Math.min(idx * 0.045, 0.3), ease: [0.22, 1, 0.36, 1] }}
-                      onClick={() => enterNode(exam.id)}
-                      className="group relative overflow-hidden text-left rounded-3xl border border-slate-200/80 dark:border-slate-800/90 hover:border-[#FACC15] dark:hover:border-[#FACC15]/80 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-6 sm:p-7 transition-all duration-200 hover:-translate-y-1.5 active:scale-[0.99] hover:shadow-[0_22px_48px_-22px_rgba(234,179,8,0.34)] dark:hover:shadow-[0_22px_48px_-20px_rgba(250,204,21,0.22)] flex items-center justify-between gap-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
-                    >
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute -top-14 -right-14 w-32 h-32 rounded-full bg-[#FACC15]/0 group-hover:bg-[#FACC15]/18 blur-2xl transition-colors duration-300"
-                      />
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-7 top-0 h-px bg-gradient-to-r from-transparent via-[#FACC15]/0 group-hover:via-[#FACC15]/85 to-transparent transition-all duration-300"
-                      />
+                  {topExamNodes.map((exam, idx) => {
+                    const branchUnlocked = hasPassOrItemForBranch(exam);
+                    return (
+                      <motion.button
+                        key={exam.id}
+                        type="button"
+                        initial={{ opacity: 0, y: 14 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.32, delay: Math.min(idx * 0.045, 0.3), ease: [0.22, 1, 0.36, 1] }}
+                        onClick={() => enterNode(exam.id)}
+                        className="group relative overflow-hidden text-left rounded-3xl border border-slate-200/80 dark:border-slate-800/90 hover:border-[#FACC15] dark:hover:border-[#FACC15]/80 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-6 sm:p-7 transition-all duration-200 hover:-translate-y-1.5 active:scale-[0.99] hover:shadow-[0_22px_48px_-22px_rgba(234,179,8,0.34)] dark:hover:shadow-[0_22px_48px_-20px_rgba(250,204,21,0.22)] flex items-center justify-between gap-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+                      >
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -top-14 -right-14 w-32 h-32 rounded-full bg-[#FACC15]/0 group-hover:bg-[#FACC15]/18 blur-2xl transition-colors duration-300"
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-7 top-0 h-px bg-gradient-to-r from-transparent via-[#FACC15]/0 group-hover:via-[#FACC15]/85 to-transparent transition-all duration-300"
+                        />
 
-                      <div className="relative flex items-center gap-4 min-w-0">
-                        <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#0F172A] to-slate-800 dark:from-[#FACC15] dark:to-amber-400 text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0 shadow-xs transition-transform duration-200 group-hover:scale-105">
-                          <Landmark className="w-5 h-5" />
+                        <div className="relative flex items-center gap-4 min-w-0">
+                          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#0F172A] to-slate-800 dark:from-[#FACC15] dark:to-amber-400 text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0 shadow-xs transition-transform duration-200 group-hover:scale-105">
+                            <Landmark className="w-5 h-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="font-display text-xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
+                              {exam.title}
+                            </h3>
+                            {branchUnlocked && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">
+                                <CheckCircle2 className="w-3 h-3" />
+                                Unlocked
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <h3 className="font-display text-xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
-                          {exam.title}
-                        </h3>
-                      </div>
 
-                      <span className="relative w-9 h-9 rounded-xl bg-[#FEF9C3] dark:bg-amber-500/15 group-hover:bg-[#FACC15] text-[#0F172A] dark:text-[#FACC15] dark:group-hover:text-[#0F172A] flex items-center justify-center shrink-0 transition-all duration-200">
-                        <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
-                      </span>
-                    </motion.button>
-                  ))}
+                        <span className="relative w-9 h-9 rounded-xl bg-[#FEF9C3] dark:bg-amber-500/15 group-hover:bg-[#FACC15] text-[#0F172A] dark:text-[#FACC15] dark:group-hover:text-[#0F172A] flex items-center justify-center shrink-0 transition-all duration-200">
+                          <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+                        </span>
+                      </motion.button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1043,39 +1072,50 @@ export function UpscExplorerFlow({
               {/* 1. Nested Sub-Exams (Heading-Only Luminous Cards) */}
               {directSubExams.length > 0 && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                  {directSubExams.map((sub, idx) => (
-                    <motion.button
-                      key={sub.id}
-                      type="button"
-                      initial={{ opacity: 0, y: 14 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.3, delay: Math.min(idx * 0.045, 0.25), ease: [0.22, 1, 0.36, 1] }}
-                      onClick={() => enterNode(sub.id)}
-                      className="group relative overflow-hidden text-left rounded-3xl border border-slate-200/80 dark:border-slate-800/90 hover:border-[#FACC15] dark:hover:border-[#FACC15]/80 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-6 transition-all duration-200 hover:-translate-y-1.5 active:scale-[0.99] hover:shadow-[0_22px_48px_-22px_rgba(234,179,8,0.32)] dark:hover:shadow-[0_22px_48px_-20px_rgba(250,204,21,0.2)] flex items-center justify-between gap-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
-                    >
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute -top-14 -right-14 w-32 h-32 rounded-full bg-[#FACC15]/0 group-hover:bg-[#FACC15]/18 blur-2xl transition-colors duration-300"
-                      />
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-7 top-0 h-px bg-gradient-to-r from-transparent via-[#FACC15]/0 group-hover:via-[#FACC15]/85 to-transparent transition-all duration-300"
-                      />
+                  {directSubExams.map((sub, idx) => {
+                    const branchUnlocked = hasPassOrItemForBranch(sub);
+                    return (
+                      <motion.button
+                        key={sub.id}
+                        type="button"
+                        initial={{ opacity: 0, y: 14 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.3, delay: Math.min(idx * 0.045, 0.25), ease: [0.22, 1, 0.36, 1] }}
+                        onClick={() => enterNode(sub.id)}
+                        className="group relative overflow-hidden text-left rounded-3xl border border-slate-200/80 dark:border-slate-800/90 hover:border-[#FACC15] dark:hover:border-[#FACC15]/80 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-6 transition-all duration-200 hover:-translate-y-1.5 active:scale-[0.99] hover:shadow-[0_22px_48px_-22px_rgba(234,179,8,0.32)] dark:hover:shadow-[0_22px_48px_-20px_rgba(250,204,21,0.2)] flex items-center justify-between gap-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+                      >
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -top-14 -right-14 w-32 h-32 rounded-full bg-[#FACC15]/0 group-hover:bg-[#FACC15]/18 blur-2xl transition-colors duration-300"
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-7 top-0 h-px bg-gradient-to-r from-transparent via-[#FACC15]/0 group-hover:via-[#FACC15]/85 to-transparent transition-all duration-300"
+                        />
 
-                      <div className="relative flex items-center gap-3.5 min-w-0">
-                        <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#0F172A] to-slate-800 dark:from-[#FACC15] dark:to-amber-400 text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0 shadow-xs transition-transform duration-200 group-hover:scale-105">
-                          <GitBranch className="w-5 h-5" />
+                        <div className="relative flex items-center gap-3.5 min-w-0">
+                          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#0F172A] to-slate-800 dark:from-[#FACC15] dark:to-amber-400 text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0 shadow-xs transition-transform duration-200 group-hover:scale-105">
+                            <GitBranch className="w-5 h-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="font-display text-lg font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
+                              {sub.title}
+                            </h3>
+                            {branchUnlocked && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">
+                                <CheckCircle2 className="w-3 h-3" />
+                                Unlocked
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <h3 className="font-display text-lg font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
-                          {sub.title}
-                        </h3>
-                      </div>
 
-                      <span className="relative w-9 h-9 rounded-xl bg-[#FEF9C3] dark:bg-amber-500/15 group-hover:bg-[#FACC15] text-[#0F172A] dark:text-[#FACC15] dark:group-hover:text-[#0F172A] flex items-center justify-center shrink-0 transition-all duration-200">
-                        <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
-                      </span>
-                    </motion.button>
-                  ))}
+                        <span className="relative w-9 h-9 rounded-xl bg-[#FEF9C3] dark:bg-amber-500/15 group-hover:bg-[#FACC15] text-[#0F172A] dark:text-[#FACC15] dark:group-hover:text-[#0F172A] flex items-center justify-center shrink-0 transition-all duration-200">
+                          <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+                        </span>
+                      </motion.button>
+                    );
+                  })}
                 </div>
               )}
 
@@ -1185,13 +1225,14 @@ export function UpscExplorerFlow({
                 </div>
               )}
 
-              {/* 3. Direct Category View Fallback */}
-              {currentNode.nodeType === 'category' &&
+              {/* 3. Direct Tests attached to current level (whether Category or intermediate Branch) */}
+              {(currentNode.nodeType === 'category' || directTests.length > 0) &&
                 renderTestRows(directTests, `No tests published in ${currentNode.title} yet.`)}
 
               {currentNode.nodeType !== 'category' &&
                 directSubExams.length === 0 &&
-                directCategories.length === 0 && (
+                directCategories.length === 0 &&
+                directTests.length === 0 && (
                   <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-10 text-center">
                     <p className="text-sm font-medium text-slate-600 dark:text-slate-400">
                       No tests published under {currentNode.title} yet.

@@ -6,7 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Gift,
-  GraduationCap,
   HeartHandshake,
   HelpCircle,
   MessageSquarePlus,
@@ -20,7 +19,6 @@ import {
 import { motion } from 'motion/react';
 import { TAB_SPRING, TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
 import {
-  getActivePassScopes,
   type ActiveUserPass,
   type AppRoute,
   type Exam,
@@ -85,9 +83,6 @@ export function EdTechSidebar({
   siteSettings,
   route,
   user = null,
-  profile,
-  userPasses,
-  activeUserPasses = [],
   unreadNotificationsCount = 0,
   isAdmin,
   walletBalanceInr,
@@ -104,19 +99,6 @@ export function EdTechSidebar({
   const calendarEnabled = siteSettings.calendarEnabled !== false;
   const passesEnabled = siteSettings.passesEnabled !== false;
   const referralEnabled = siteSettings.referralEnabled !== false;
-  const nowMs = Date.now();
-  const liveDirectPassesCount = activeUserPasses.filter((p) => {
-    if (p.status !== 'active' || !p.expiresAt) return false;
-    const ms = typeof p.expiresAt === 'number' ? p.expiresAt : p.expiresAt.toMillis();
-    return ms > nowMs;
-  }).length;
-  const legacyActive = getActivePassScopes(profile, userPasses).hasAnyActive;
-  const activePassesBadge =
-    liveDirectPassesCount > 0
-      ? String(liveDirectPassesCount)
-      : legacyActive
-      ? '1'
-      : undefined;
 
   const go = (target: AppRoute) => {
     onNavigate(target);
@@ -138,15 +120,6 @@ export function EdTechSidebar({
 
     if (user) {
       list.push(
-        {
-          id: 'purchased_courses',
-          label: 'My Unlocked Exams',
-          icon: GraduationCap,
-          active: route.view === 'purchased_courses',
-          metaText: activePassesBadge,
-          metaTone: 'emerald',
-          onClick: () => go({ view: 'purchased_courses' }),
-        },
         {
           id: 'revision',
           label: 'Mistake Vault',

@@ -10,7 +10,6 @@ import {
   Globe2,
   Layers,
   MapPin,
-  Sparkles,
   Ticket,
   TrendingUp,
   Trophy,
@@ -364,7 +363,7 @@ export function AdminOverviewTab({
   const quickActions = useMemo(() => {
     const all: Array<{ id: AdminTabId; label: string; icon: typeof Layers }> = [
       { id: 'upsc_tree', label: 'Test Series Tree', icon: Layers },
-      { id: 'active_recall', label: 'Active Recall Games', icon: Sparkles },
+      { id: 'active_recall', label: 'Active Recall Sheets', icon: BookOpen },
       { id: 'users', label: 'Students & Vault Fuel', icon: Users },
       { id: 'locations', label: 'Live Locations Map', icon: MapPin },
       { id: 'plans', label: 'Pass Plans', icon: Ticket },

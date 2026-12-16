@@ -13,6 +13,7 @@ import {
 import { motion } from 'motion/react';
 import {
   buildSelectableExamOptions,
+  collectKnownTreeNodeIds,
   describeAccessScope,
   hasTestAccess,
   normalizeCategoryTag,
@@ -89,7 +90,25 @@ export function PurchasedCoursesPage({
     [exams, upscNodes]
   );
 
+  const knownTreeNodeIds = useMemo(
+    () => collectKnownTreeNodeIds(exams, upscNodes),
+    [exams, upscNodes]
+  );
+
   const unlockedExams = useMemo(() => {
+    const nodesById = new Map(upscNodes.map((n) => [n.id, n]));
+    const getAncestors = (nodeId: string): string[] => {
+      const chain: string[] = [];
+      const seen = new Set<string>();
+      let cursor = nodesById.get(nodeId);
+      while (cursor && !seen.has(cursor.id)) {
+        seen.add(cursor.id);
+        chain.push(cursor.id);
+        cursor = cursor.parentId ? nodesById.get(cursor.parentId) : undefined;
+      }
+      return chain;
+    };
+
     const map = new Map<
       string,
       {
@@ -107,11 +126,17 @@ export function PurchasedCoursesPage({
       const cat = normalizeCategoryTag(exam.category || exam.name);
       const accessible =
         isAdmin ||
-        hasTestAccess(livePasses, {
-          examId: exam.id,
-          category: cat,
-          title: exam.name,
-        });
+        hasTestAccess(
+          livePasses,
+          {
+            examId: exam.id,
+            ancestorExamIds: [exam.id, ...(exam.parentId ? [exam.parentId] : [])],
+            category: cat,
+            title: exam.name,
+          },
+          undefined,
+          knownTreeNodeIds
+        );
       if (!accessible) continue;
       const testCount = tests.filter((t) => t.examId === exam.id && t.isPublished).length;
       map.set(exam.id, {
@@ -129,13 +154,20 @@ export function PurchasedCoursesPage({
       if (node.sectionTag === '__active_recall_node__') continue;
       if (map.has(node.id)) continue;
       const cat = normalizeCategoryTag(node.title);
+      const ancestorExamIds = getAncestors(node.id);
       const accessible =
         isAdmin ||
-        hasTestAccess(livePasses, {
-          examId: node.id,
-          category: cat,
-          title: node.title,
-        });
+        hasTestAccess(
+          livePasses,
+          {
+            examId: node.id,
+            ancestorExamIds,
+            category: cat,
+            title: node.title,
+          },
+          undefined,
+          knownTreeNodeIds
+        );
       if (!accessible) continue;
       const childTests = upscNodes.filter(
         (n) => n.isPublished && n.nodeType === 'test' && n.parentId === node.id
@@ -150,7 +182,7 @@ export function PurchasedCoursesPage({
     }
 
     return Array.from(map.values());
-  }, [exams, upscNodes, tests, livePasses, isAdmin]);
+  }, [exams, upscNodes, tests, livePasses, isAdmin, knownTreeNodeIds]);
 
   const maxDaysRemaining = useMemo(() => {
     if (livePasses.length === 0) return 0;
@@ -267,7 +299,7 @@ export function PurchasedCoursesPage({
                     Math.ceil((expMs - nowMs) / (1000 * 60 * 60 * 24))
                   );
                   const isNewlyUnlocked = justUnlockedPlanId === pass.planId;
-                  const scopeText = describeAccessScope(pass.accessScope, examOptions).summary;
+                  const scopeText = describeAccessScope(pass.accessScope, examOptions, upscNodes).summary;
                   const expiryDate = new Date(expMs).toLocaleDateString('en-IN', {
                     day: 'numeric',
                     month: 'short',
@@ -423,7 +455,7 @@ export function PurchasedCoursesPage({
                         {pass.planTitle}
                       </p>
                       <p className="text-slate-500 dark:text-slate-400">
-                        {describeAccessScope(pass.accessScope, examOptions).summary}
+                        {describeAccessScope(pass.accessScope, examOptions, upscNodes).summary}
                       </p>
                     </div>
                     <div className="flex items-center gap-3 font-mono text-slate-500 dark:text-slate-400 tabular-nums">

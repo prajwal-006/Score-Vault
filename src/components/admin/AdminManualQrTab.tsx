@@ -112,7 +112,7 @@ export function AdminManualQrTab({
     const map = new Map<string, PricingPlan>();
     FIXED_BANKING_PRICING_PLANS.forEach((p) => map.set(p.id, p));
     pricingPlans.forEach((p) => {
-      if (!map.has(p.id)) map.set(p.id, p);
+      map.set(p.id, p);
     });
     return Array.from(map.values()).sort((a, b) => a.sortOrder - b.sortOrder || a.priceINR - b.priceINR);
   }, [pricingPlans]);

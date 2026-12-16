@@ -227,31 +227,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setGoogleReadyGlow(false);
     setGoogleBusy(true);
 
-    // Detect the exact instant focus/pointer returns after closing the Google account chooser popup
+    // Detect focus return only after the window actually lost focus to the Google popup
+    let sawWindowBlur = false;
+    const onWindowBlur = () => {
+      sawWindowBlur = true;
+    };
     const onReturnedFromPopup = () => {
       if (attemptId !== googleAttemptIdRef.current) return;
-      if (Date.now() - openedAt < 280) return;
+      if (!sawWindowBlur && Date.now() - openedAt < 1200) return;
       clearPopupReturnWatchers();
       setGoogleBusy(false);
       setGoogleReadyGlow(true);
     };
 
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'hidden') {
+        sawWindowBlur = true;
+      } else if (document.visibilityState === 'visible' && sawWindowBlur) {
         onReturnedFromPopup();
       }
     };
 
     if (typeof window !== 'undefined') {
+      window.addEventListener('blur', onWindowBlur);
       window.addEventListener('focus', onReturnedFromPopup);
       document.addEventListener('visibilitychange', onVisibilityChange);
-      window.addEventListener('pointermove', onReturnedFromPopup, { passive: true });
-      window.addEventListener('pointerdown', onReturnedFromPopup, { passive: true });
       popupReturnCleanupRef.current = () => {
+        window.removeEventListener('blur', onWindowBlur);
         window.removeEventListener('focus', onReturnedFromPopup);
         document.removeEventListener('visibilitychange', onVisibilityChange);
-        window.removeEventListener('pointermove', onReturnedFromPopup);
-        window.removeEventListener('pointerdown', onReturnedFromPopup);
       };
     }
 
@@ -350,6 +354,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       } else if (code === 'auth/unauthorized-domain') {
         setProviderHint('domain');
         setError(`Add "${currentHost}" to Authorized Domains in Firebase Authentication.`);
+      } else if (code === 'auth/operation-not-allowed') {
+        setError(
+          'Google Sign-In is not enabled in Firebase Authentication providers yet. Enable Google or use Email/Password below.'
+        );
+      } else if (code === 'auth/account-exists-with-different-credential') {
+        setError(
+          'An account already exists with this email using Email & Password. Sign in with your password below.'
+        );
+      } else if (code === 'auth/user-disabled') {
+        setError('This account has been disabled. Contact support at scorevault47@gmail.com.');
       } else if (code === 'auth/network-request-failed') {
         setGoogleReadyGlow(true);
         setError('Network error during sign-in. Check your mobile data or Wi-Fi and try again.');
@@ -403,34 +417,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       await authPersistenceReady;
       if (tab === 'register') {
         const cleanName = sanitizeNameInput(fullName).trim();
+        setPendingName(cleanName);
         const cred = await createUserWithEmailAndPassword(auth, trimmedEmail, passwordInput);
         try {
           await updateProfile(cred.user, { displayName: cleanName });
         } catch {
           // Non-fatal
         }
-        // Send verification email softly in the background without blocking student sign-in
-        void sendEmailVerification(cred.user).catch(() => {});
 
-        let profile: UserProfile;
-        try {
-          profile = await ensureUserProfile(cred.user);
-        } catch {
-          profile = {
-            uid: cred.user.uid,
-            email: cred.user.email || trimmedEmail,
-            displayName: cleanName,
-            photoUrl: '',
-            phone: '',
-            authMethod: 'email',
-            registrationCompleted: true,
-            activePassPlanId: '',
-            activePassName: '',
-            validUntil: null,
-            lastPassId: '',
-          };
+        if (!cred.user.emailVerified) {
+          try {
+            await sendEmailVerification(cred.user);
+            setInfoBanner(
+              `Verification link sent to ${trimmedEmail}. Click the link in your inbox, then tap Continue below.`
+            );
+          } catch {
+            setInfoBanner(
+              `Account created for ${trimmedEmail}. Verify your email link (or tap Resend Link below) before continuing.`
+            );
+          }
+          setSignedInUser(cred.user);
+          setStep('verify_email');
+          return;
         }
 
+        const profile = await ensureUserProfile(cred.user);
         const loc = resolveEnteredLocationFields();
         const finalState = profile.state || loc.storedState;
         const finalCity = profile.city || loc.storedCity;
@@ -474,23 +485,47 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
 
       const cred = await signInWithEmailAndPassword(auth, trimmedEmail, passwordInput);
-      let profile: UserProfile;
-      try {
-        profile = await ensureUserProfile(cred.user);
-      } catch {
-        profile = {
-          uid: cred.user.uid,
-          email: cred.user.email || trimmedEmail,
-          displayName: cred.user.displayName || trimmedEmail.split('@')[0] || 'Learner',
-          photoUrl: cred.user.photoURL || '',
-          phone: cred.user.phoneNumber || '',
-          authMethod: 'email',
-          registrationCompleted: true,
-          activePassPlanId: '',
-          activePassName: '',
-          validUntil: null,
-          lastPassId: '',
-        };
+      if (!cred.user.emailVerified) {
+        try {
+          await cred.user.reload();
+          await cred.user.getIdToken(true);
+        } catch {
+          // Ignore refresh error; check current flag below
+        }
+      }
+      if (!cred.user.emailVerified) {
+        setSignedInUser(cred.user);
+        setStep('verify_email');
+        setInfoBanner(
+          `Please verify ${trimmedEmail} first. Check your inbox or tap Resend Link below.`
+        );
+        return;
+      }
+
+      let profile = await ensureUserProfile(cred.user);
+      if (!profile.registrationCompleted) {
+        const fallbackName =
+          sanitizeNameInput(profile.displayName || cred.user.displayName || '').trim() ||
+          trimmedEmail.split('@')[0] ||
+          'Learner';
+        const loc = resolveEnteredLocationFields();
+        try {
+          await completeStudentRegistration(cred.user.uid, {
+            displayName: fallbackName,
+            authMethod: 'email',
+            state: profile.state || loc.storedState,
+            city: profile.city || loc.storedCity,
+            targetExam: profile.targetExam || 'banking',
+            qualification: profile.qualification || QUALIFICATIONS[0],
+          });
+          profile = {
+            ...profile,
+            registrationCompleted: true,
+            displayName: fallbackName,
+          };
+        } catch {
+          // Non-fatal
+        }
       }
       onAuthComplete(cred.user, profile, `Welcome back, ${profile.displayName}!`);
     } catch (err: unknown) {
@@ -502,6 +537,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         );
       } else if (code === 'auth/email-already-in-use') {
         setError('An account with this email already exists. Switch to Sign In or Continue with Google.');
+      } else if (code === 'auth/invalid-email') {
+        setError('Enter a valid email address.');
+      } else if (code === 'auth/user-disabled') {
+        setError('This account has been disabled. Contact support at scorevault47@gmail.com.');
       } else if (
         code === 'auth/invalid-credential' ||
         code === 'auth/wrong-password' ||
@@ -565,7 +604,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           authMethod: 'email',
           state: finalState,
           city: finalCity,
-          targetExam: profile.targetExam || 'upsc_psc',
+          targetExam: profile.targetExam || 'banking',
           qualification: profile.qualification || QUALIFICATIONS[0],
         });
         void syncEnteredLocationToUserRecord({
@@ -588,7 +627,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           state: finalState,
           city: finalCity,
           registrationCompleted: true,
-          targetExam: profile.targetExam || 'upsc_psc',
+          targetExam: profile.targetExam || 'banking',
           ...(isFounderEmail(activeUser.email)
             ? { username: FOUNDER_USERNAME, usernameLower: FOUNDER_USERNAME }
             : {}),
@@ -596,7 +635,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         `Welcome to ${siteTitle}, ${finalName}!`
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not verify status yet.');
+      setError(formatCleanAuthError(err, 'Could not verify status yet.'));
     } finally {
       setBusy(false);
     }

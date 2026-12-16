@@ -16,12 +16,10 @@ import {
   Megaphone,
   MessageCircle,
   Palette,
-  PenLine,
   QrCode,
   Radio,
   Search,
   ShieldCheck,
-  Sparkles,
   Tag,
   Ticket,
   Users,
@@ -62,7 +60,6 @@ import {
 } from '../types/platform';
 import { AdminActiveRecallTab } from './admin/AdminActiveRecallTab';
 import { AdminAppearanceTab } from './admin/AdminAppearanceTab';
-import { AdminAutoBatchGeneratorTab } from './admin/AdminAutoBatchGeneratorTab';
 import { AdminBannersTab } from './admin/AdminBannersTab';
 import { AdminCalendarScheduleTab } from './admin/AdminCalendarScheduleTab';
 import { AdminCommentsTab } from './admin/AdminCommentsTab';
@@ -77,7 +74,6 @@ import { AdminPassPlansTab } from './admin/AdminPassPlansTab';
 import { AdminPaymentsTab } from './admin/AdminPaymentsTab';
 import { AdminPushNotificationsTab } from './admin/AdminPushNotificationsTab';
 import { AdminQueriesInboxTab } from './admin/AdminQueriesInboxTab';
-import { AdminQuestionStudioTab } from './admin/AdminQuestionStudioTab';
 import { AdminReferralsTab } from './admin/AdminReferralsTab';
 import { AdminUpscTreeTab } from './admin/AdminUpscTreeTab';
 import { AdminUsersTab } from './admin/AdminUsersTab';
@@ -86,17 +82,9 @@ export type AdminTabId =
   | 'overview'
   | 'hub_buttons'
   | 'upsc_tree'
-  | 'question_studio'
-  | 'batch_generator'
   | 'free_mocks'
   | 'active_recall'
-  | 'active_recall_create'
-  | 'active_recall_tree'
   | 'test_calendar'
-  | 'ai_architect'
-  | 'curriculum'
-  | 'questions'
-  | 'ai_factory'
   | 'plans'
   | 'manual_qr'
   | 'payments_ledger'
@@ -178,14 +166,8 @@ interface WorkspaceDef {
 
 function normalizeInitialTab(tab?: AdminTabId): AdminTabId | undefined {
   if (!tab) return undefined;
-  if (tab === 'active_recall_create' || tab === 'active_recall_tree' || tab === 'hub_buttons') {
+  if (tab === 'hub_buttons') {
     return 'active_recall';
-  }
-  if (tab === 'questions' || tab === 'ai_factory') {
-    return 'question_studio';
-  }
-  if (tab === 'curriculum' || tab === 'ai_architect') {
-    return 'upsc_tree';
   }
   return tab;
 }
@@ -219,23 +201,7 @@ const ADMIN_WORKSPACES: WorkspaceDef[] = [
         shortLabel: 'Exam Tree',
         icon: Layers,
         requiredPerms: ['manage_curriculum', 'manage_questions'],
-        keywords: 'exams banking upsc ssc pyq sections mock tests ai csv upload manual',
-      },
-      {
-        id: 'question_studio',
-        label: 'Question Creation Studio',
-        shortLabel: 'Question Studio',
-        icon: PenLine,
-        requiredPerms: ['manage_curriculum', 'manage_questions'],
-        keywords: 'question studio create ai csv json paste text pdf excel sheets manual upload loading bar progress',
-      },
-      {
-        id: 'batch_generator',
-        label: 'Auto Test Generator',
-        shortLabel: 'Auto Generator',
-        icon: Sparkles,
-        requiredPerms: ['manage_curriculum', 'manage_questions'],
-        keywords: 'zero touch automated bulk batch queue generator gemini draft review publish pyq sectional full length',
+        keywords: 'exams banking upsc ssc pyq sections mock tests csv json upload manual import',
       },
       {
         id: 'free_mocks',
@@ -251,7 +217,7 @@ const ADMIN_WORKSPACES: WorkspaceDef[] = [
         shortLabel: 'Active Recall',
         icon: Brain,
         requiredPerms: ['manage_curriculum', 'manage_questions'],
-        keywords: 'active recall games crossword puzzle flashcards match pairs cloze ai',
+        keywords: 'active recall flashcards sheets csv json import tree',
       },
       {
         id: 'test_calendar',
@@ -1064,20 +1030,6 @@ export function AdminControlPanel({
                 />
               )}
 
-              {activeTab === 'question_studio' && (
-                <AdminQuestionStudioTab
-                  upscNodes={upscNodes}
-                  onNotify={notify}
-                />
-              )}
-
-              {activeTab === 'batch_generator' && (
-                <AdminAutoBatchGeneratorTab
-                  upscNodes={upscNodes}
-                  onNotify={notify}
-                />
-              )}
-
               {activeTab === 'free_mocks' && (
                 <AdminFreeMocksTab
                   siteSettings={siteSettings}
@@ -1160,6 +1112,7 @@ export function AdminControlPanel({
                   siteSettings={siteSettings}
                   users={users}
                   plans={mergedCouponPlans}
+                  pricingPlans={pricingPlans}
                   passes={passes}
                   payments={payments}
                   attempts={attempts}

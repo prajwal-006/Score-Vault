@@ -1,21 +1,21 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Brain,
   CheckCircle2,
+  Download,
   Edit3,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   FolderPlus,
-  Grid3X3,
   Layers,
   Loader2,
+  Lock,
   Plus,
-  Puzzle,
-  RefreshCw,
-  Shuffle,
-  Sparkles,
-  TextCursorInput,
   Trash2,
+  Unlock,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -25,13 +25,10 @@ import {
 import {
   deleteActiveRecallGame,
   deleteActiveRecallTreeNodeCascade,
-  generateActiveRecallGameWithBot,
-  parseActiveRecallPayload,
   reorderActiveRecallTreeSiblings,
   saveActiveRecallGame,
   saveActiveRecallTreeNode,
   seedStarterActiveRecallGames,
-  type GeneratedActiveRecallDraft,
 } from '../../lib/activeRecallService';
 import {
   DEFAULT_HUB_BUTTONS,
@@ -39,10 +36,14 @@ import {
   saveHubButton,
   seedDefaultHubButtons,
 } from '../../lib/hubButtonsService';
+import {
+  parseActiveRecallSheetFileAsync,
+  SAMPLE_ACTIVE_RECALL_CSV,
+  SAMPLE_ACTIVE_RECALL_JSON,
+  type ActiveRecallSheetImportResult,
+} from '../../lib/questionParsers';
 import type {
-  ActiveRecallDifficulty,
   ActiveRecallGame,
-  ActiveRecallGameType,
   ActiveRecallNodeType,
   ActiveRecallTreeNode,
   HubButtonConfig,
@@ -60,24 +61,19 @@ interface AdminActiveRecallTabProps {
   onNotify: (message: string, tone?: 'success' | 'error') => void;
 }
 
-const GAME_FORMATS: Array<{
-  id: ActiveRecallGameType;
-  label: string;
-  desc: string;
-  icon: typeof Grid3X3;
-}> = [
-  { id: 'crossword', label: 'Crossword', desc: 'Intersecting clues grid', icon: Grid3X3 },
-  { id: 'puzzle', label: 'Sequence Puzzle', desc: 'Chronology & ordering', icon: Puzzle },
-  { id: 'match_pairs', label: 'Match Pairs', desc: 'Term-to-fact matching', icon: Shuffle },
-  { id: 'flashcards', label: 'Flashcards', desc: 'Flip cards + mnemonics', icon: Layers },
-  { id: 'cloze', label: 'Cloze Quiz', desc: 'Fill-in-the-blank recall', icon: TextCursorInput },
-];
+const SHEET_TYPE_LABELS: Record<string, string> = {
+  flashcards: 'Recall Sheet',
+  crossword: 'Crossword',
+  puzzle: 'Sequence',
+  match_pairs: 'Match Pairs',
+  cloze: 'Cloze',
+};
 
 type ActiveModal =
   | null
   | { kind: 'hub_button'; editing?: HubButtonConfig }
   | { kind: 'folder'; parentId: string; nodeType: ActiveRecallNodeType; editing?: ActiveRecallTreeNode }
-  | { kind: 'ai_game'; parentNode: ActiveRecallTreeNode; editingGame?: ActiveRecallGame };
+  | { kind: 'import_sheet'; parentNodeId: string; editingGame?: ActiveRecallGame };
 
 export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
   games,
@@ -136,28 +132,32 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [togglingSheetId, setTogglingSheetId] = useState<string | null>(null);
 
   // Page 2 Hub Button modal fields
   const [btnTitle, setBtnTitle] = useState('');
   const [btnSubtitle, setBtnSubtitle] = useState('');
-  const [btnTag, setBtnTag] = useState('Games');
+  const [btnTag, setBtnTag] = useState('Recall');
 
   // Folder (Exam / Sub-Exam / Section) modal fields
   const [folderTitle, setFolderTitle] = useState('');
   const [folderDesc, setFolderDesc] = useState('');
   const [folderPublished, setFolderPublished] = useState(true);
 
-  // 3-Step AI Puzzle Wizard state
-  const [aiStep, setAiStep] = useState<1 | 2 | 3>(1);
-  const [aiGameType, setAiGameType] = useState<ActiveRecallGameType>('crossword');
-  const [aiDifficulty, setAiDifficulty] = useState<ActiveRecallDifficulty>('moderate');
-  const [aiCount, setAiCount] = useState(6);
-  const [aiTopic, setAiTopic] = useState('');
-  const [aiNotes, setAiNotes] = useState('');
-  const [aiGenerating, setAiGenerating] = useState(false);
-  const [aiDraft, setAiDraft] = useState<GeneratedActiveRecallDraft | null>(null);
-  const [draftTitle, setDraftTitle] = useState('');
-  const [draftPublished, setDraftPublished] = useState(true);
+  // Direct Active Recall Sheet CSV / JSON Importer modal state
+  const sheetFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [sheetNodeId, setSheetNodeId] = useState('');
+  const [sheetTitle, setSheetTitle] = useState('');
+  const [sheetSubject, setSheetSubject] = useState('');
+  const [sheetDescription, setSheetDescription] = useState('');
+  const [sheetIsFree, setSheetIsFree] = useState(true);
+  const [sheetPublished, setSheetPublished] = useState(true);
+  const [sheetFileName, setSheetFileName] = useState('');
+  const [sheetImportResult, setSheetImportResult] = useState<ActiveRecallSheetImportResult | null>(
+    null
+  );
+  const [sheetImportError, setSheetImportError] = useState<string | null>(null);
+  const [sheetParsing, setSheetParsing] = useState(false);
 
   const getPathLabel = (nodeId: string): string => {
     const parts: string[] = [];
@@ -202,38 +202,23 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
     setModal({ kind: 'folder', parentId, nodeType, editing });
   };
 
-  const openAiGameModal = (parentNode: ActiveRecallTreeNode, editingGame?: ActiveRecallGame) => {
-    setAiStep(editingGame ? 3 : 1);
-    setAiGameType(editingGame?.gameType || 'crossword');
-    setAiDifficulty(editingGame?.difficulty || 'moderate');
-    setAiCount(6);
-    setAiTopic(editingGame?.subject || parentNode.title);
-    setAiNotes('');
-    if (editingGame) {
-      setAiDraft({
-        examId: editingGame.examId,
-        examTitle: editingGame.examTitle,
-        nodeId: editingGame.nodeId,
-        nodePathLabel: editingGame.nodePathLabel,
-        subject: editingGame.subject,
-        title: editingGame.title,
-        description: editingGame.description,
-        notesSummary: editingGame.notesSummary || [],
-        gameType: editingGame.gameType,
-        difficulty: editingGame.difficulty,
-        estimatedMinutes: editingGame.estimatedMinutes,
-        createdByBot: Boolean(editingGame.createdByBot),
-        botPrompt: editingGame.botPrompt || '',
-        payloadJson: editingGame.payloadJson,
-      });
-      setDraftTitle(editingGame.title);
-      setDraftPublished(editingGame.isPublished);
-    } else {
-      setAiDraft(null);
-      setDraftTitle('');
-      setDraftPublished(true);
-    }
-    setModal({ kind: 'ai_game', parentNode, editingGame });
+  const openImportSheetModal = (parentNodeId: string, editingGame?: ActiveRecallGame) => {
+    const fallbackNodeId =
+      parentNodeId ||
+      effectiveNodes.find((n) => n.nodeType === 'section')?.id ||
+      effectiveNodes[0]?.id ||
+      '';
+    const targetNode = nodesById.get(fallbackNodeId);
+    setSheetNodeId(editingGame?.nodeId || fallbackNodeId);
+    setSheetTitle(editingGame?.title || '');
+    setSheetSubject(editingGame?.subject || targetNode?.title || '');
+    setSheetDescription(editingGame?.description || '');
+    setSheetIsFree(editingGame ? editingGame.isFree !== false : true);
+    setSheetPublished(editingGame ? editingGame.isPublished : true);
+    setSheetFileName('');
+    setSheetImportResult(null);
+    setSheetImportError(null);
+    setModal({ kind: 'import_sheet', parentNodeId: fallbackNodeId, editingGame });
   };
 
   const handleSaveHubButton = async () => {
@@ -254,8 +239,8 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
       await saveHubButton({
         id: nextId,
         title: btnTitle.trim(),
-        subtitle: btnSubtitle.trim() || 'Interactive AI puzzles, flashcards & recall drills',
-        badgeText: btnTag.trim() || 'Games',
+        subtitle: btnSubtitle.trim() || 'Interactive flashcards & Active Recall sheets',
+        badgeText: btnTag.trim() || 'Recall',
         iconKey: editing?.iconKey || 'brain',
         targetType: editing?.targetType || 'custom_tree',
         treeMode: 'active_recall',
@@ -304,68 +289,155 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
     }
   };
 
-  const handleGenerateAiGame = async () => {
-    if (modal?.kind !== 'ai_game') return;
-    const node = modal.parentNode;
-    const rootExam = getRootExam(node.id);
-    setAiGenerating(true);
+  const triggerDownload = (content: string, filename: string, mimeType: string) => {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadSampleRecallCsv = () => {
+    triggerDownload(
+      SAMPLE_ACTIVE_RECALL_CSV,
+      'scorevault_active_recall_sample.csv',
+      'text/csv;charset=utf-8;'
+    );
+    onNotify('Downloaded Sample Active Recall CSV.', 'success');
+  };
+
+  const handleDownloadSampleRecallJson = () => {
+    triggerDownload(
+      SAMPLE_ACTIVE_RECALL_JSON,
+      'scorevault_active_recall_sample.json',
+      'application/json;charset=utf-8;'
+    );
+    onNotify('Downloaded Sample Active Recall JSON.', 'success');
+  };
+
+  const handleSheetFileUpload = async (file: File | null) => {
+    if (!file) return;
+    setSheetParsing(true);
+    setSheetImportError(null);
+    setSheetFileName(file.name);
     try {
-      const draft = await generateActiveRecallGameWithBot({
-        examId: rootExam.id,
-        examTitle: rootExam.title,
-        nodeId: node.id,
-        nodePathLabel: getPathLabel(node.id),
-        subject: aiTopic.trim() || node.title,
-        gameType: aiGameType,
-        difficulty: aiDifficulty,
-        itemCount: aiCount,
-        customRequirement: 'Keep clues crisp, exam-focused, engaging, and accurate.',
-        sourceNotes: aiNotes.trim() || undefined,
-        deepReasoning: false,
-      });
-      setAiDraft(draft);
-      setDraftTitle(draft.title);
-      setAiStep(3);
-      onNotify('AI generated your puzzle! Review and confirm to publish.', 'success');
+      const text = await file.text();
+      const isJson =
+        file.name.toLowerCase().endsWith('.json') ||
+        file.type.includes('json') ||
+        text.trim().startsWith('[') ||
+        text.trim().startsWith('{');
+      const result = await parseActiveRecallSheetFileAsync(
+        text,
+        isJson ? 'json' : 'csv',
+        sheetSubject.trim() || nodesById.get(sheetNodeId)?.title || 'Revision'
+      );
+      setSheetImportResult(result);
+      if (!sheetTitle.trim()) {
+        const clean = file.name.replace(/\.(csv|json)$/i, '').replace(/[_-]+/g, ' ').trim();
+        if (clean) setSheetTitle(clean);
+      }
+      if (!sheetSubject.trim() && result.topics.length > 0) {
+        setSheetSubject(result.topics[0]);
+      }
+      if (result.validCount === 0) {
+        setSheetImportError(
+          'No valid recall cards found. Include columns: topic, front, back, hint, tags.'
+        );
+      }
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'AI generation failed.', 'error');
+      setSheetImportResult(null);
+      setSheetImportError(err instanceof Error ? err.message : 'Could not parse uploaded file.');
     } finally {
-      setAiGenerating(false);
+      setSheetParsing(false);
+      if (sheetFileInputRef.current) {
+        sheetFileInputRef.current.value = '';
+      }
     }
   };
 
-  const handleConfirmPublishGame = async () => {
-    if (modal?.kind !== 'ai_game' || !aiDraft) return;
+  const handlePublishImportedSheet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (modal?.kind !== 'import_sheet') return;
+    if (!sheetNodeId) {
+      onNotify('Select a folder in the Active Recall tree.', 'error');
+      return;
+    }
+    if (!sheetTitle.trim()) {
+      onNotify('Enter an Active Recall Sheet Title.', 'error');
+      return;
+    }
+    const editing = modal.editingGame;
+    if (!editing && (!sheetImportResult || sheetImportResult.validCount === 0)) {
+      onNotify('Upload a valid CSV or JSON Active Recall file first.', 'error');
+      return;
+    }
+
     setSaving(true);
     try {
       if (isTreeFallback) await seedStarterActiveRecallGames();
-      const node = modal.parentNode;
-      const rootExam = getRootExam(node.id);
+      const targetNode = nodesById.get(sheetNodeId);
+      const rootExam = getRootExam(sheetNodeId);
+      const cardCount = sheetImportResult?.validCount ?? 6;
+      const estimatedMinutes = Math.max(2, Math.min(30, Math.ceil(cardCount / 2)));
+
       await saveActiveRecallGame({
-        id: modal.editingGame?.id || `ar_ai_${Date.now()}`,
+        id: editing?.id || `ar_sheet_${Date.now().toString(36)}`,
         examId: rootExam.id,
         examTitle: rootExam.title,
-        nodeId: node.id,
-        nodePathLabel: getPathLabel(node.id),
-        subject: aiDraft.subject || node.title,
-        title: draftTitle.trim() || aiDraft.title,
-        description: aiDraft.description,
-        notesSummary: aiDraft.notesSummary || [],
-        gameType: aiDraft.gameType,
-        difficulty: aiDraft.difficulty,
-        estimatedMinutes: aiDraft.estimatedMinutes || 4,
-        isPublished: draftPublished,
-        sortOrder: modal.editingGame?.sortOrder ?? games.length + 1,
-        createdByBot: true,
-        botPrompt: aiDraft.botPrompt || aiTopic,
-        payloadJson: aiDraft.payloadJson,
+        nodeId: sheetNodeId,
+        nodePathLabel: getPathLabel(sheetNodeId) || targetNode?.title || rootExam.title,
+        subject: sheetSubject.trim() || targetNode?.title || rootExam.title,
+        title: sheetTitle.trim(),
+        description:
+          sheetDescription.trim() ||
+          `Interactive recall sheet with ${cardCount} flashcard${cardCount === 1 ? '' : 's'}.`,
+        notesSummary: sheetImportResult?.notesSummary || editing?.notesSummary || [],
+        gameType: sheetImportResult ? 'flashcards' : editing?.gameType || 'flashcards',
+        difficulty: editing?.difficulty || 'moderate',
+        estimatedMinutes: sheetImportResult ? estimatedMinutes : editing?.estimatedMinutes || 4,
+        isFree: sheetIsFree,
+        isPublished: sheetPublished,
+        sortOrder: editing?.sortOrder ?? games.length + 1,
+        createdByBot: false,
+        botPrompt: '',
+        payloadJson: sheetImportResult
+          ? JSON.stringify(sheetImportResult.payload)
+          : editing!.payloadJson,
       });
+
       setModal(null);
-      onNotify(`Published "${draftTitle.trim() || aiDraft.title}" under ${node.title}!`, 'success');
+      onNotify(
+        `${editing ? 'Updated' : sheetPublished ? 'Published' : 'Saved'} "${sheetTitle.trim()}" (${sheetIsFree ? 'Free' : 'Paid'}).`,
+        'success'
+      );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not publish game.', 'error');
+      onNotify(err instanceof Error ? err.message : 'Could not save Active Recall sheet.', 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleToggleSheetFree = async (game: ActiveRecallGame) => {
+    if (togglingSheetId) return;
+    const nextIsFree = !(game.isFree !== false);
+    setTogglingSheetId(game.id);
+    try {
+      await saveActiveRecallGame({ ...game, isFree: nextIsFree });
+      onNotify(
+        nextIsFree
+          ? `Marked "${game.title}" as Free — opens immediately.`
+          : `Marked "${game.title}" as Paid — requires an active Pass.`,
+        'success'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not update access tier.', 'error');
+    } finally {
+      setTogglingSheetId(null);
     }
   };
 
@@ -400,16 +472,30 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
   // Build VisualDataTree nodes: Root Buttons -> Exams -> Sub-Exams -> Sections -> Games
   const visualRoots = useMemo<VisualTreeNode[]>(() => {
     const buildGameLeaf = (game: ActiveRecallGame, parentNode: ActiveRecallTreeNode): VisualTreeNode => {
-      const fmt = GAME_FORMATS.find((f) => f.id === game.gameType);
+      const sheetType = SHEET_TYPE_LABELS[game.gameType] || 'Recall Sheet';
+      const isFree = game.isFree !== false;
       return {
         id: `game:${game.id}`,
         parentId: parentNode.id,
-        kindLabel: fmt?.label || 'Recall Game',
+        kindLabel: sheetType,
         title: game.title,
         subtitle: game.description,
-        meta: [`${game.estimatedMinutes}m`, game.difficulty, game.isPublished ? 'Live' : 'Draft'],
+        meta: [
+          isFree ? 'Free' : 'Paid',
+          `${game.estimatedMinutes}m`,
+          game.isPublished ? 'Live' : 'Draft',
+        ],
         accent: 'indigo',
         paused: !game.isPublished,
+        actions: [
+          {
+            id: `toggle-free-${game.id}`,
+            label: togglingSheetId === game.id ? 'Updating...' : isFree ? 'Set Paid' : 'Set Free',
+            tone: isFree ? 'subtle' : 'primary',
+            icon: isFree ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />,
+            onClick: () => void handleToggleSheetFree(game),
+          },
+        ],
         iconActions: [
           {
             id: 'toggle',
@@ -422,9 +508,9 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
           },
           {
             id: 'edit',
-            label: 'Edit / Regenerate',
+            label: 'Edit / Replace CSV or JSON',
             icon: <Edit3 className="w-3.5 h-3.5" />,
-            onClick: () => openAiGameModal(parentNode, game),
+            onClick: () => openImportSheetModal(parentNode.id, game),
           },
           {
             id: 'delete',
@@ -486,7 +572,7 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
         subtitle: node.description || undefined,
         meta: [
           ...(subFolders.length > 0 ? [`${subFolders.length} folders`] : []),
-          `${attachedGames.length} ${attachedGames.length === 1 ? 'game' : 'games'}`,
+          `${attachedGames.length} ${attachedGames.length === 1 ? 'sheet' : 'sheets'}`,
         ],
         accent,
         paused: node.isPublished === false,
@@ -525,11 +611,11 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
               ]
             : []),
           {
-            id: 'add-ai-game',
-            label: '+ AI Game',
+            id: 'import-sheet',
+            label: 'Import Active Recall Sheet (CSV / JSON)',
             tone: 'primary' as const,
-            icon: <Sparkles className="w-3 h-3" />,
-            onClick: () => openAiGameModal(node),
+            icon: <Upload className="w-3 h-3" />,
+            onClick: () => openImportSheetModal(node.id),
           },
         ],
         inlineConfirm:
@@ -651,12 +737,7 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
         children: topExams.map((exam, idx) => buildFolderBranch(exam, idx, topExams.length)),
       };
     });
-  }, [effectiveButtons, childrenByParent, gamesByNodeId, confirmDeleteId, effectiveNodes]);
-
-  const parsedPreview = useMemo(() => {
-    if (!aiDraft) return null;
-    return parseActiveRecallPayload({ payloadJson: aiDraft.payloadJson, gameType: aiDraft.gameType });
-  }, [aiDraft]);
+  }, [effectiveButtons, childrenByParent, gamesByNodeId, confirmDeleteId, effectiveNodes, togglingSheetId]);
 
   return (
     <div className="space-y-5">
@@ -668,13 +749,23 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
           </p>
           <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight flex items-center gap-2">
             <Brain className="w-5 h-5 text-[#FACC15]" />
-            Active Recall Tree &amp; AI Game Builder
+            Active Recall Tree &amp; Sheet Importer
           </h2>
           <p className="text-xs text-slate-300">
-            Click any box in the tree to add Page 2 buttons, exams, sections, or generate puzzles with AI.
+            Organize exams and sections, or import Active Recall flashcard sheets directly from CSV or JSON files.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {effectiveNodes.length > 0 && (
+            <button
+              type="button"
+              onClick={() => openImportSheetModal(effectiveNodes.find((n) => n.nodeType === 'section')?.id || effectiveNodes[0].id)}
+              className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0F172A] text-xs font-extrabold cursor-pointer whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Import Active Recall Sheet (CSV / JSON)
+            </button>
+          )}
           <button
             type="button"
             onClick={() => openHubButtonModal()}
@@ -689,8 +780,8 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
             onClick={() => void handleSeedStarters()}
             className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white border border-white/15 cursor-pointer disabled:opacity-50 whitespace-nowrap"
           >
-            {seeding ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5 text-[#FACC15]" />}
-            Sync Starter Games
+            {seeding ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Layers className="w-3.5 h-3.5 text-[#FACC15]" />}
+            Sync Starter Sheets
           </button>
         </div>
       </div>
@@ -699,15 +790,15 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
       <VisualDataTree
         roots={visualRoots}
         defaultLayout="diagram"
-        searchPlaceholder="Search exams, sections, or recall games..."
+        searchPlaceholder="Search exams, sections, or recall sheets..."
         legendItems={[
           { label: 'Page 2 Button', colorClass: 'bg-[#0F172A]' },
           { label: 'Exam', colorClass: 'bg-amber-400' },
           { label: 'Sub-Exam', colorClass: 'bg-amber-200' },
           { label: 'Section', colorClass: 'bg-emerald-500' },
-          { label: 'AI Recall Game', colorClass: 'bg-indigo-500' },
+          { label: 'Active Recall Sheet', colorClass: 'bg-indigo-500' },
         ]}
-        legendHint="Click + Exam, + Section, or + AI Game on any node · Use arrows to reorder"
+        legendHint="Click Import Active Recall Sheet (CSV / JSON) on any node · Use Free/Paid toggle to control access"
       />
 
       {/* MODAL 1: Add / Edit Page 2 Active Recall Button */}
@@ -753,7 +844,7 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
                   type="text"
                   value={btnSubtitle}
                   onChange={(e) => setBtnSubtitle(e.target.value)}
-                  placeholder="e.g., 5-minute AI crosswords & flashcards"
+                  placeholder="e.g., 5-minute flashcards & Active Recall sheets"
                   className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
                 />
               </div>
@@ -766,7 +857,7 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
                   maxLength={20}
                   value={btnTag}
                   onChange={(e) => setBtnTag(e.target.value)}
-                  placeholder="e.g., AI Games"
+                  placeholder="e.g., Recall Sheets"
                   className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
                 />
               </div>
@@ -874,19 +965,25 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
         </div>
       )}
 
-      {/* MODAL 3: Crisp 3-Step AI Puzzle Generator Wizard */}
-      {modal?.kind === 'ai_game' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]">
-          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
-            {/* Step Progress Header */}
+      {/* MODAL 3: Direct CSV / JSON Active Recall Sheet Importer */}
+      {modal?.kind === 'import_sheet' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px] overflow-y-auto">
+          <div className="w-full max-w-3xl rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#FACC15] shadow-2xl overflow-hidden my-auto">
             <div className="px-5 py-4 bg-[#0F172A] text-white flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold text-[#FACC15] truncate">
-                  {getPathLabel(modal.parentNode.id)}
-                </p>
-                <h3 className="text-sm sm:text-base font-bold">
-                  AI Active Recall Builder · Step {aiStep} of 3
-                </h3>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-9 h-9 rounded-xl bg-[#FACC15] text-[#0F172A] flex items-center justify-center shrink-0">
+                  <FileSpreadsheet className="w-5 h-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold text-[#FACC15] truncate">
+                    {getPathLabel(sheetNodeId || modal.parentNodeId) || 'Active Recall Tree'}
+                  </p>
+                  <h3 className="text-base font-extrabold">
+                    {modal.editingGame
+                      ? `Edit / Replace "${modal.editingGame.title}"`
+                      : 'Import Active Recall Sheet (CSV / JSON)'}
+                  </h3>
+                </div>
               </div>
               <button
                 type="button"
@@ -897,241 +994,266 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
               </button>
             </div>
 
-            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
-              {/* Step 1: Pick Game Format */}
-              {aiStep === 1 && (
-                <div className="space-y-4">
-                  <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                    1. Choose which interactive puzzle AI should build:
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {GAME_FORMATS.map((fmt) => {
-                      const Icon = fmt.icon;
-                      const active = aiGameType === fmt.id;
-                      return (
-                        <button
-                          key={fmt.id}
-                          type="button"
-                          onClick={() => setAiGameType(fmt.id)}
-                          className={`p-3 rounded-xl border text-left transition-colors cursor-pointer flex items-start gap-2.5 ${
-                            active
-                              ? 'border-[#0F172A] dark:border-[#FACC15] bg-amber-50/80 dark:bg-amber-500/15'
-                              : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60'
-                          }`}
-                        >
-                          <Icon className="w-4 h-4 text-amber-700 dark:text-[#FACC15] mt-0.5 shrink-0" />
-                          <div>
-                            <p className="text-xs font-bold text-slate-900 dark:text-white">{fmt.label}</p>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">{fmt.desc}</p>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3 pt-1">
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Difficulty</label>
-                      <select
-                        value={aiDifficulty}
-                        onChange={(e) => setAiDifficulty(e.target.value as ActiveRecallDifficulty)}
-                        className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-bold text-slate-900 dark:text-white"
-                      >
-                        <option value="foundation">Foundation</option>
-                        <option value="moderate">Exam Moderate</option>
-                        <option value="advanced">Advanced</option>
-                      </select>
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Questions / Items</label>
-                      <select
-                        value={aiCount}
-                        onChange={(e) => setAiCount(Number(e.target.value))}
-                        className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-bold text-slate-900 dark:text-white"
-                      >
-                        <option value={5}>5 items (Quick 2m)</option>
-                        <option value={6}>6 items (Standard 4m)</option>
-                        <option value={8}>8 items (Deep 6m)</option>
-                        <option value={10}>10 items (Full Drill)</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
-                    <button
-                      type="button"
-                      onClick={() => setAiStep(2)}
-                      className="px-4 py-2 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold cursor-pointer"
-                    >
-                      Next: Enter Topic →
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Step 2: Topic & AI Generate */}
-              {aiStep === 2 && (
-                <div className="space-y-4">
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                      Topic / Chapter *
-                    </label>
-                    <input
-                      type="text"
-                      value={aiTopic}
-                      onChange={(e) => setAiTopic(e.target.value)}
-                      placeholder="e.g., Fundamental Rights Articles 12–35, RBI Monetary Tools"
-                      className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                      Paste Study Notes (optional — AI turns your notes into the puzzle)
-                    </label>
-                    <textarea
-                      rows={4}
-                      value={aiNotes}
-                      onChange={(e) => setAiNotes(e.target.value)}
-                      placeholder="Leave empty to let AI generate fresh exam-accurate questions automatically..."
-                      className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
-                    <button
-                      type="button"
-                      disabled={aiGenerating}
-                      onClick={() => setAiStep(1)}
-                      className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
-                    >
-                      ← Back
-                    </button>
-                    <button
-                      type="button"
-                      disabled={aiGenerating}
-                      onClick={() => void handleGenerateAiGame()}
-                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-60"
-                    >
-                      {aiGenerating ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          Generating with AI...
-                        </>
-                      ) : (
-                        <>
-                          <Sparkles className="w-3.5 h-3.5" />
-                          Generate Puzzle with AI
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Step 3: Preview & Confirm */}
-              {aiStep === 3 && aiDraft && (
-                <div className="space-y-4">
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                      Game Title
-                    </label>
-                    <input
-                      type="text"
-                      value={draftTitle}
-                      onChange={(e) => setDraftTitle(e.target.value)}
-                      className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-bold text-slate-900 dark:text-white"
-                    />
-                  </div>
-
-                  {/* Clean Preview of AI Output */}
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3.5 space-y-2 text-xs">
-                    <p className="font-bold text-slate-900 dark:text-white">
-                      AI Preview · {GAME_FORMATS.find((f) => f.id === aiDraft.gameType)?.label}
-                    </p>
-                    <p className="text-slate-600 dark:text-slate-400">{aiDraft.description}</p>
-                    {parsedPreview?.kind === 'crossword' && (
-                      <ul className="space-y-1 pt-1 text-[11px] text-slate-700 dark:text-slate-300">
-                        {parsedPreview.entries.slice(0, 6).map((e) => (
-                          <li key={`${e.number}-${e.direction}`}>
-                            <strong className="font-mono">{e.answer}</strong> — {e.clue}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {parsedPreview?.kind === 'flashcards' && (
-                      <ul className="space-y-1 pt-1 text-[11px] text-slate-700 dark:text-slate-300">
-                        {parsedPreview.cards.slice(0, 5).map((c) => (
-                          <li key={c.id}>
-                            <strong>Q:</strong> {c.front} → {c.back}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {parsedPreview?.kind === 'match_pairs' && (
-                      <ul className="space-y-1 pt-1 text-[11px] text-slate-700 dark:text-slate-300">
-                        {parsedPreview.pairs.slice(0, 5).map((p) => (
-                          <li key={p.id}>
-                            <strong>{p.left}</strong> ↔ {p.right}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {parsedPreview?.kind === 'puzzle' && (
-                      <ol className="list-decimal list-inside space-y-1 pt-1 text-[11px] text-slate-700 dark:text-slate-300">
-                        {parsedPreview.items.slice(0, 6).map((it) => (
-                          <li key={it.id}>{it.label}</li>
-                        ))}
-                      </ol>
-                    )}
-                    {parsedPreview?.kind === 'cloze' && (
-                      <ul className="space-y-1 pt-1 text-[11px] text-slate-700 dark:text-slate-300">
-                        {parsedPreview.items.slice(0, 5).map((it) => (
-                          <li key={it.id}>
-                            {it.promptBefore} <strong>[{it.blankAnswer}]</strong> {it.promptAfter}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={draftPublished}
-                      onChange={(e) => setDraftPublished(e.target.checked)}
-                      className="h-4 w-4 accent-[#0F172A] rounded"
-                    />
-                    Publish live to students right away
+            <form
+              onSubmit={(e) => void handlePublishImportedSheet(e)}
+              className="p-5 space-y-4 max-h-[82vh] overflow-y-auto"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Active Recall Folder *
                   </label>
+                  <select
+                    required
+                    value={sheetNodeId}
+                    onChange={(e) => setSheetNodeId(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                  >
+                    {effectiveNodes.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {getPathLabel(n.id) || n.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Sheet Title *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={sheetTitle}
+                    onChange={(e) => setSheetTitle(e.target.value)}
+                    placeholder="e.g., RBI Monetary Tools — Rapid Recall"
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Topic / Subject
+                  </label>
+                  <input
+                    type="text"
+                    value={sheetSubject}
+                    onChange={(e) => setSheetSubject(e.target.value)}
+                    placeholder="e.g., Banking Awareness"
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Short Description
+                  </label>
+                  <input
+                    type="text"
+                    value={sheetDescription}
+                    onChange={(e) => setSheetDescription(e.target.value)}
+                    placeholder="Shown on sheet card"
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Access Tier
+                  </label>
+                  <div className="grid grid-cols-2 rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-slate-50 dark:bg-slate-800 h-10">
                     <button
                       type="button"
-                      disabled={saving}
-                      onClick={() => setAiStep(2)}
-                      className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                      onClick={() => setSheetIsFree(true)}
+                      className={`text-xs font-extrabold cursor-pointer transition-colors ${
+                        sheetIsFree
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
                     >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      Regenerate
+                      Free
                     </button>
                     <button
                       type="button"
-                      disabled={saving}
-                      onClick={() => void handleConfirmPublishGame()}
-                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                      onClick={() => setSheetIsFree(false)}
+                      className={`text-xs font-extrabold cursor-pointer transition-colors ${
+                        !sheetIsFree
+                          ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
                     >
-                      {saving ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      )}
-                      Confirm &amp; Publish
+                      Paid
                     </button>
                   </div>
                 </div>
+              </div>
+
+              {/* File Upload + Sample CSV/JSON Download */}
+              <div className="rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/50 p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-extrabold text-[#0F172A] dark:text-white">
+                      {modal.editingGame
+                        ? 'Upload New CSV / JSON File (optional if only changing Free/Paid or details)'
+                        : 'Upload Active Recall Sheet (.csv or .json)'}
+                    </p>
+                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+                      topic, front, back, hint, tags (also accepts prompt, answer, explanation, shortcutTip)
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleDownloadSampleRecallCsv}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-xs font-bold text-[#0F172A] dark:text-white cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#CA8A04]" />
+                      Sample Active Recall CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadSampleRecallJson}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-xs font-bold text-[#0F172A] dark:text-white cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#CA8A04]" />
+                      Sample JSON
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <input
+                    ref={sheetFileInputRef}
+                    type="file"
+                    accept=".csv,.json,text/csv,application/json"
+                    onChange={(ev) => void handleSheetFileUpload(ev.target.files?.[0] || null)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={sheetParsing}
+                    onClick={() => sheetFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] hover:opacity-90 text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                  >
+                    {sheetParsing ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    {sheetFileName ? `Replace File (${sheetFileName})` : 'Choose .CSV or .JSON File'}
+                  </button>
+
+                  {sheetImportResult && (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                      <CheckCircle2 className="w-4 h-4" />
+                      {sheetImportResult.validCount} valid card{sheetImportResult.validCount === 1 ? '' : 's'}
+                      {sheetImportResult.skippedCount > 0 ? ` · ${sheetImportResult.skippedCount} skipped` : ''}
+                    </span>
+                  )}
+                </div>
+
+                {sheetImportError && (
+                  <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{sheetImportError}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Skipped Diagnostics */}
+              {sheetImportResult && sheetImportResult.skippedCount > 0 && (
+                <div className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50/80 dark:bg-amber-950/25 p-3 space-y-1">
+                  <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                    Skipped Rows ({sheetImportResult.skippedCount})
+                  </p>
+                  <ul className="space-y-1 max-h-24 overflow-y-auto text-[11px] text-amber-900 dark:text-amber-200">
+                    {sheetImportResult.diagnostics
+                      .filter((d) => d.status === 'skipped')
+                      .map((d) => (
+                        <li key={d.rowNumber} className="font-mono">
+                          Row {d.rowNumber}: {d.reason} — &ldquo;{d.preview}&rdquo;
+                        </li>
+                      ))}
+                  </ul>
+                </div>
               )}
-            </div>
+
+              {/* Preview Table */}
+              {sheetImportResult && sheetImportResult.previewRows.length > 0 && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+                  <div className="bg-slate-100 dark:bg-slate-800 px-3 py-2 flex items-center justify-between text-xs font-bold text-[#0F172A] dark:text-white">
+                    <span>Preview ({sheetImportResult.validCount} Flashcards)</span>
+                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      {sheetFileName}
+                    </span>
+                  </div>
+                  <div className="max-h-56 overflow-auto">
+                    <table className="w-full text-left text-[11px] border-collapse">
+                      <thead className="bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 sticky top-0 border-b border-slate-200 dark:border-slate-700">
+                        <tr>
+                          <th className="px-2.5 py-2 font-bold">#</th>
+                          <th className="px-2.5 py-2 font-bold">Topic</th>
+                          <th className="px-2.5 py-2 font-bold min-w-[180px]">Front</th>
+                          <th className="px-2.5 py-2 font-bold min-w-[180px]">Back</th>
+                          <th className="px-2.5 py-2 font-bold min-w-[120px]">Hint</th>
+                          <th className="px-2.5 py-2 font-bold">Tags</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-200">
+                        {sheetImportResult.previewRows.slice(0, 60).map((row) => (
+                          <tr key={row.rowNumber} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                            <td className="px-2.5 py-2 font-mono font-bold">{row.rowNumber}</td>
+                            <td className="px-2.5 py-2 font-semibold whitespace-nowrap">{row.topic}</td>
+                            <td className="px-2.5 py-2 font-medium">{row.front}</td>
+                            <td className="px-2.5 py-2">{row.back}</td>
+                            <td className="px-2.5 py-2 text-slate-500 dark:text-slate-400">{row.hint}</td>
+                            <td className="px-2.5 py-2 font-mono text-[10px]">{row.tags}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={sheetPublished}
+                    onChange={(ev) => setSheetPublished(ev.target.checked)}
+                    className="h-4 w-4 accent-[#0F172A] rounded"
+                  />
+                  Publish live to students right away
+                </label>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setModal(null)}
+                    className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving || (!modal.editingGame && (!sheetImportResult || sheetImportResult.validCount === 0))}
+                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                  >
+                    {saving ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    )}
+                    {modal.editingGame
+                      ? 'Save Changes'
+                      : sheetPublished
+                      ? `Publish Sheet (${sheetImportResult?.validCount ?? 0} Cards)`
+                      : `Save Draft (${sheetImportResult?.validCount ?? 0} Cards)`}
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
         </div>
       )}

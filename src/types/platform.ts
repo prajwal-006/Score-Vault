@@ -222,8 +222,8 @@ export const ADMIN_PERMISSION_META: Record<
     description: 'Create, edit, publish, or delete Exams, Subjects, and Mock Tests.',
   },
   manage_questions: {
-    label: 'AI Generator & Questions',
-    description: 'Add, edit, import CSV, or AI-generate questions inside mock tests.',
+    label: 'Test & CSV/JSON Importer',
+    description: 'Import CSV or JSON tests and Active Recall sheets inside the exam tree.',
   },
   manage_calendar: {
     label: 'Test Calendar & Push Alerts',
@@ -1263,6 +1263,7 @@ export interface ActiveRecallGame {
   difficulty: ActiveRecallDifficulty;
   estimatedMinutes: number;
   isPublished: boolean;
+  isFree?: boolean;
   sortOrder: number;
   createdByBot?: boolean;
   botPrompt?: string;

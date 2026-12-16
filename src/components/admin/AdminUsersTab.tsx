@@ -41,6 +41,9 @@ import {
   sanitizeSupportPhoneInput,
   SUPPORT_PHONE_RULE_HINT,
 } from '../../lib/inputValidation';
+import { FIXED_BANKING_PRICING_PLANS } from '../../data/scoreVaultCatalog';
+import { passPlanToPricingPlan, type PricingPlan } from '../../lib/accessControl';
+import { adminGrantPricingPlanToUser } from '../../lib/pricingService';
 import {
   formatDateShort,
   getDaysRemaining,
@@ -69,6 +72,7 @@ import { DoubleConfirmModal, type DoubleConfirmSpec } from './DoubleConfirmModal
 interface AdminUsersTabProps {
   users: UserProfile[];
   plans: PassPlan[];
+  pricingPlans?: PricingPlan[];
   passes: PassPurchase[];
   payments?: import('../../types/platform').ScoreVaultPaymentRecord[];
   attempts: TestAttempt[];
@@ -126,6 +130,7 @@ function formatDateTimeFull(ts?: { toDate?: () => Date } | null): string {
 export function AdminUsersTab({
   users,
   plans,
+  pricingPlans = [],
   passes,
   payments = [],
   attempts,
@@ -135,6 +140,15 @@ export function AdminUsersTab({
   adminAccess,
   onNotify,
 }: AdminUsersTabProps) {
+  const mergedPricingPlansMap = useMemo(() => {
+    const map = new Map<string, PricingPlan>();
+    FIXED_BANKING_PRICING_PLANS.forEach((p) => map.set(p.id, p));
+    plans.forEach((p) => {
+      if (!map.has(p.id)) map.set(p.id, passPlanToPricingPlan(p));
+    });
+    pricingPlans.forEach((p) => map.set(p.id, p));
+    return map;
+  }, [pricingPlans, plans]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'none'>('all');
   const [expandedUid, setExpandedUid] = useState<string | null>(null);
@@ -275,7 +289,8 @@ export function AdminUsersTab({
       step2ConfirmLabel: 'Confirm & Add User',
       onConfirm: async () => {
         try {
-          await adminCreateUserAccount({
+          const matchedPricingPlan = chosenPlan ? mergedPricingPlansMap.get(chosenPlan.id) : undefined;
+          const createdUid = await adminCreateUserAccount({
             displayName: newUserDraft.displayName,
             email: newUserDraft.email,
             phone: newUserDraft.phone,
@@ -286,6 +301,19 @@ export function AdminUsersTab({
                 ? Math.max(1, Number(newUserDraft.customDays) || 15)
                 : 0,
           });
+          if (matchedPricingPlan && createdUid) {
+            await adminGrantPricingPlanToUser({
+              targetUser: {
+                uid: createdUid,
+                displayName: newUserDraft.displayName.trim(),
+                email: newUserDraft.email.trim().toLowerCase(),
+                phone: newUserDraft.phone.trim(),
+                photoUrl: '',
+              } as UserProfile,
+              plan: matchedPricingPlan,
+              customDays: matchedPricingPlan.validityDays,
+            });
+          }
           onNotify(`Added customer account for ${newUserDraft.email.trim().toLowerCase()}.`);
           setNewUserDraft(null);
         } catch (err) {
@@ -371,16 +399,41 @@ export function AdminUsersTab({
       step2ConfirmLabel: 'Confirm & Save Account Changes',
       onConfirm: async () => {
         try {
-          await adminUpdateUserAccount({
-            targetUser: editUserDraft.target,
-            displayName: editUserDraft.displayName,
-            email: editUserDraft.email,
-            phone: editUserDraft.phone,
-            notes: editUserDraft.notes,
-            passMode: editUserDraft.passMode,
-            plan: chosenPlan,
-            customExpiryIso: editUserDraft.customExpiryIso,
-          });
+          const matchedPricingPlan =
+            editUserDraft.passMode === 'plan' && chosenPlan
+              ? mergedPricingPlansMap.get(chosenPlan.id)
+              : undefined;
+          if (matchedPricingPlan) {
+            await adminUpdateUserAccount({
+              targetUser: editUserDraft.target,
+              displayName: editUserDraft.displayName,
+              email: editUserDraft.email,
+              phone: editUserDraft.phone,
+              notes: editUserDraft.notes,
+              passMode: 'keep',
+            });
+            await adminGrantPricingPlanToUser({
+              targetUser: {
+                ...editUserDraft.target,
+                displayName: editUserDraft.displayName.trim(),
+                email: editUserDraft.email.trim().toLowerCase(),
+                phone: editUserDraft.phone.trim(),
+              },
+              plan: matchedPricingPlan,
+              customDays: matchedPricingPlan.validityDays,
+            });
+          } else {
+            await adminUpdateUserAccount({
+              targetUser: editUserDraft.target,
+              displayName: editUserDraft.displayName,
+              email: editUserDraft.email,
+              phone: editUserDraft.phone,
+              notes: editUserDraft.notes,
+              passMode: editUserDraft.passMode,
+              plan: chosenPlan,
+              customExpiryIso: editUserDraft.customExpiryIso,
+            });
+          }
           onNotify(`Updated account details for ${editUserDraft.displayName.trim()}.`);
           setEditUserDraft(null);
         } catch (err) {
@@ -423,23 +476,33 @@ export function AdminUsersTab({
       ],
       step1NextLabel: 'Continue to Final Check',
       step2Title: 'Final Safety Check — Activate Customer Pass',
-      step2Warning:
-        'This immediately unlocks every paid exam and mock test for this customer without charging Razorpay.',
+      step2Warning: chosenPlan
+        ? `This immediately unlocks ONLY the exam courses mapped to "${planName}" without charging Razorpay.`
+        : 'This grants temporary full-access pass validity without charging Razorpay.',
       step2Impacts: [
         `Adds +${daysToAdd} days and updates active pass type to "${planName}".`,
         `New valid-until expiry will be ${projectedExpiry}.`,
-        'Logs a permanent Admin Grant receipt under Pass Receipts for auditing.',
+        'Writes exact tree-mapped pass entitlement to active_passes.',
       ],
       step2AcknowledgeLabel: `I confirm granting "${planName}" (+${daysToAdd} days) to ${grantUser.email}.`,
       step2ConfirmLabel: 'Confirm & Apply Pass',
       onConfirm: async () => {
         try {
-          await adminGrantOrExtendPass({
-            targetUser: grantUser,
-            planId,
-            planName,
-            daysToAdd,
-          });
+          const matchedPricingPlan = chosenPlan ? mergedPricingPlansMap.get(chosenPlan.id) : undefined;
+          if (matchedPricingPlan) {
+            await adminGrantPricingPlanToUser({
+              targetUser: grantUser,
+              plan: matchedPricingPlan,
+              customDays: daysToAdd,
+            });
+          } else {
+            await adminGrantOrExtendPass({
+              targetUser: grantUser,
+              planId,
+              planName,
+              daysToAdd,
+            });
+          }
           onNotify(`Applied ${planName} (+${daysToAdd} days) to ${grantUser.email}.`);
           setGrantUser(null);
         } catch (err) {

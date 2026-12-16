@@ -9,6 +9,7 @@ import {
   Copy,
   Crown,
   Edit3,
+  FolderTree,
   Layers,
   Loader2,
   Plus,
@@ -20,6 +21,7 @@ import {
   UserX,
   X,
 } from 'lucide-react';
+import { FIXED_BANKING_PRICING_PLANS } from '../../data/scoreVaultCatalog';
 import {
   buildSelectableExamOptions,
   CANONICAL_CATEGORIES,
@@ -34,6 +36,7 @@ import {
   savePricingPlan,
   seedStarterPricingPlans,
 } from '../../lib/pricingService';
+import { PassTreeLinker } from './PassTreeLinker';
 import type {
   Exam,
   PassPlan,
@@ -82,9 +85,16 @@ export function AdminPassPlansTab({
   onNotify,
 }: AdminPassPlansTabProps) {
   const effectivePlans = useMemo<PricingPlan[]>(() => {
-    const base =
-      pricingPlans.length > 0 ? pricingPlans : plans.map((p) => passPlanToPricingPlan(p));
-    return [...base].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+    const byId = new Map<string, PricingPlan>();
+    FIXED_BANKING_PRICING_PLANS.forEach((p) => byId.set(p.id, p));
+    if (pricingPlans.length > 0) {
+      pricingPlans.forEach((p) => byId.set(p.id, p));
+    } else {
+      plans.map((p) => passPlanToPricingPlan(p)).forEach((p) => {
+        if (!byId.has(p.id)) byId.set(p.id, p);
+      });
+    }
+    return Array.from(byId.values()).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
   }, [pricingPlans, plans]);
 
   const examOptions = useMemo(
@@ -160,28 +170,34 @@ export function AdminPassPlansTab({
 
   const openCreateWizard = () => {
     setEditingId(null);
-    setPassType('full_category');
-    setSelectedCategories(['UPSC']);
+    setPassType('single_exam');
+    setSelectedCategories([]);
     setSelectedExams([]);
     setTitle('');
     setDescription('');
-    setPriceINR(299);
+    setPriceINR(499);
     setValidityDays(180);
     setBadgeText('');
     setSortOrder(effectivePlans.length + 1);
     setIsActive(true);
     setHighlightsText(
-      'All full-length & sectional mock tests\nDetailed solutions with analytics\nActive Recall games & bookmark vault'
+      'All full-length & sectional mock tests\nDetailed solutions with analytics\nActive Recall sheets & Mistake Vault'
     );
     setWizardError(null);
     setStep(1);
     setWizardOpen(true);
   };
 
-  const openEditWizard = (plan: PricingPlan) => {
+  const openEditWizard = (plan: PricingPlan, initialStep: PassWizardStep = 1) => {
+    const resolvedType = classifyPlanType(plan);
     setEditingId(plan.id);
-    setPassType(classifyPlanType(plan));
-    setSelectedCategories(plan.accessScope.allowedCategories || []);
+    if (initialStep === 2 && resolvedType === 'all_access') {
+      setPassType('combo');
+      setSelectedCategories([]);
+    } else {
+      setPassType(resolvedType);
+      setSelectedCategories(plan.accessScope.allowedCategories || []);
+    }
     setSelectedExams(plan.accessScope.allowedExams || []);
     setTitle(plan.title);
     setDescription(plan.description);
@@ -192,7 +208,7 @@ export function AdminPassPlansTab({
     setIsActive(plan.isActive);
     setHighlightsText((plan.highlights || []).join('\n'));
     setWizardError(null);
-    setStep(1);
+    setStep(initialStep);
     setWizardOpen(true);
   };
 
@@ -219,11 +235,11 @@ export function AdminPassPlansTab({
     if (next === 'all_access') {
       setSelectedCategories([]);
       setSelectedExams([]);
-    } else if (next === 'single_exam') {
+    } else if (next === 'single_exam' || next === 'combo') {
       setSelectedCategories([]);
     } else if (next === 'full_category') {
       setSelectedExams([]);
-      if (selectedCategories.length === 0) setSelectedCategories(['UPSC']);
+      if (selectedCategories.length === 0) setSelectedCategories(['Banking']);
       else if (selectedCategories.length > 1) setSelectedCategories([selectedCategories[0]]);
     }
   };
@@ -235,12 +251,6 @@ export function AdminPassPlansTab({
     }
     setSelectedCategories((prev) =>
       prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
-    );
-  };
-
-  const toggleExam = (examId: string) => {
-    setSelectedExams((prev) =>
-      prev.includes(examId) ? prev.filter((id) => id !== examId) : [...prev, examId]
     );
   };
 
@@ -432,9 +442,10 @@ export function AdminPassPlansTab({
         allowedCategories: isAllAccess || passType === 'single_exam' ? [] : selectedCategories,
         allowedExams: isAllAccess || passType === 'full_category' ? [] : selectedExams,
       },
-      examOptions
+      examOptions,
+      upscNodes
     ).summary;
-  }, [passType, selectedCategories, selectedExams, examOptions]);
+  }, [passType, selectedCategories, selectedExams, examOptions, upscNodes]);
 
   const liveCount = effectivePlans.filter((p) => p.isActive).length;
 
@@ -553,7 +564,7 @@ export function AdminPassPlansTab({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredPlans.map((plan) => {
             const fullIdx = effectivePlans.findIndex((p) => p.id === plan.id);
-            const scopeLabel = describeAccessScope(plan.accessScope, examOptions).summary;
+            const scopeLabel = describeAccessScope(plan.accessScope, examOptions, upscNodes).summary;
             const type = classifyPlanType(plan);
             const typeLabel =
               PASS_TYPE_OPTIONS.find((o) => o.id === type)?.label || 'Custom Pass';
@@ -665,7 +676,16 @@ export function AdminPassPlansTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() => openEditWizard(plan)}
+                        onClick={() => openEditWizard(plan, 2)}
+                        className="h-8 px-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-500/10 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 inline-flex items-center gap-1 cursor-pointer"
+                        title="Map exam tree nodes unlocked by this pass"
+                      >
+                        <FolderTree className="w-3.5 h-3.5" />
+                        <span>Map Tree</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditWizard(plan, 1)}
                         className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
@@ -725,8 +745,15 @@ export function AdminPassPlansTab({
 
             <div className="h-1 bg-slate-100 dark:bg-slate-800">
               <div
-                className="h-full bg-[#FACC15] transition-all duration-200"
-                style={{ width: `${(step / 4) * 100}%` }}
+                className={`h-full bg-[#FACC15] transition-all duration-200 ${
+                  step === 1
+                    ? 'w-1/4'
+                    : step === 2
+                    ? 'w-2/4'
+                    : step === 3
+                    ? 'w-3/4'
+                    : 'w-full'
+                }`}
               />
             </div>
 
@@ -768,15 +795,13 @@ export function AdminPassPlansTab({
                 </div>
               )}
 
-              {/* STEP 2: PICK SCOPE */}
+              {/* STEP 2: TREE-BASED EXAM NODE LINKER */}
               {step === 2 && (
                 <div className="space-y-4">
-                  {(passType === 'full_category' || passType === 'combo') && (
+                  {passType === 'full_category' ? (
                     <div className="space-y-2">
                       <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                        {passType === 'full_category'
-                          ? 'Pick 1 Exam Category'
-                          : 'Pick Exam Categories Included'}
+                        Pick 1 Exam Category
                       </p>
                       <div className="flex flex-wrap gap-2">
                         {CANONICAL_CATEGORIES.map((cat) => {
@@ -799,38 +824,39 @@ export function AdminPassPlansTab({
                         })}
                       </div>
                     </div>
-                  )}
-
-                  {(passType === 'single_exam' || passType === 'combo') && (
-                    <div className="space-y-2">
-                      <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                        {passType === 'single_exam'
-                          ? 'Select Exact Exam(s) to Unlock'
-                          : 'Optional: Also Add Individual Exams'}
-                      </p>
-                      <div className="flex flex-wrap gap-2 max-h-52 overflow-y-auto p-1">
-                        {examOptions.map((exam) => {
-                          const selected = selectedExams.includes(exam.id);
-                          return (
-                            <button
-                              key={exam.id}
-                              type="button"
-                              onClick={() => toggleExam(exam.id)}
-                              className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border cursor-pointer ${
-                                selected
-                                  ? 'bg-emerald-600 text-white border-emerald-600'
-                                  : 'bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-400'
-                              }`}
-                            >
-                              {selected && <Check className="w-3 h-3" />}
-                              <span>{exam.name}</span>
-                              <span className="text-[10px] opacity-70 font-mono">
-                                ({exam.category})
-                              </span>
-                            </button>
-                          );
-                        })}
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200/80 dark:border-slate-800 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
+                        Checking a parent node (e.g. <strong>SBI</strong>) automatically unlocks every
+                        child beneath it. Checking a single child (e.g. <strong>SBI Clerk</strong>)
+                        unlocks only that branch and keeps siblings locked.
                       </div>
+
+                      <PassTreeLinker
+                        upscNodes={upscNodes}
+                        selectedNodeIds={selectedExams}
+                        onChange={(nextIds) => {
+                          setSelectedExams(nextIds);
+                          if (passType === 'combo' && selectedCategories.length > 0) {
+                            setSelectedCategories([]);
+                          }
+                        }}
+                      />
+
+                      {passType === 'combo' && selectedCategories.length > 0 && (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 px-3 py-2 text-[11px]">
+                          <span className="text-amber-900 dark:text-amber-200 font-semibold">
+                            Legacy category scope active: {selectedCategories.join(', ')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCategories([])}
+                            className="font-bold text-amber-800 dark:text-[#FACC15] hover:underline cursor-pointer"
+                          >
+                            Use strict tree only
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

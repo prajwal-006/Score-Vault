@@ -32,6 +32,8 @@ import { usePWAInstall } from './hooks/usePWAInstall';
 import { useUserTierAndScope } from './hooks/useUserTierAndScope';
 import {
   buildUnionActivePasses,
+  buildUpscTestAccessDescriptor,
+  collectKnownTreeNodeIds,
   hasTestAccess,
   normalizeCategoryTag,
   passPlanToPricingPlan,
@@ -233,9 +235,6 @@ const NotificationsPage = lazyWithRetry(() =>
 );
 const PassesPage = lazyWithRetry(() =>
   import('./components/PassesPage').then((m) => ({ default: m.PassesPage }))
-);
-const PurchasedCoursesPage = lazyWithRetry(() =>
-  import('./components/PurchasedCoursesPage').then((m) => ({ default: m.PurchasedCoursesPage }))
 );
 const UnlockExamModal = lazyWithRetry(() =>
   import('./components/UnlockExamModal').then((m) => ({ default: m.UnlockExamModal }))
@@ -743,6 +742,16 @@ export default function App() {
   const [pricingPlans, setPricingPlans] = useState<PricingPlan[]>([]);
   const [directActivePasses, setDirectActivePasses] = useState<ActiveUserPass[]>([]);
   const [unlockTarget, setUnlockTarget] = useState<TestAccessDescriptor | null>(null);
+  const [returnExplorerSnapshot, setReturnExplorerSnapshot] = useState<{
+    explorerView: ExplorerScreenView;
+    explorerPathIds: string[];
+    explorerCategoryId: string | null;
+    activeHubButtonId: string | null;
+    highlightedTestId: string | null;
+    label: string;
+    descriptor?: TestAccessDescriptor | null;
+  } | null>(null);
+  const pendingCheckoutPlanIdRef = useRef<string | null>(null);
   const [justUnlockedPlanId, setJustUnlockedPlanId] = useState<string | null>(null);
   const [justUnlockedAt, setJustUnlockedAt] = useState<number>(0);
 
@@ -1112,6 +1121,22 @@ export default function App() {
         return;
       }
 
+      const primaryProviderId = nextUser.providerData[0]?.providerId || '';
+      const isPhoneOnly =
+        Boolean(nextUser.phoneNumber && !nextUser.email) || primaryProviderId === 'phone';
+      if (!isPhoneOnly && !nextUser.emailVerified) {
+        await nextUser.reload().catch(() => {});
+        if (!nextUser.emailVerified) {
+          setUser(null);
+          setProfile(null);
+          setAdminAccess(buildEmptyAdminContext(null));
+          setActiveAdminAuditContext(null);
+          setAuthLoading(false);
+          return;
+        }
+      }
+
+      await nextUser.getIdToken().catch(() => {});
       wasSignedInRef.current = true;
       setUser(nextUser);
 
@@ -1418,10 +1443,15 @@ export default function App() {
         ? pricingPlans
         : passPlans.map((p) => passPlanToPricingPlan(p));
     source.forEach((plan) => {
-      if (!merged.has(plan.id)) merged.set(plan.id, plan);
+      merged.set(plan.id, plan);
     });
     return Array.from(merged.values());
   }, [pricingPlans, passPlans]);
+
+  const knownTreeNodeIds = useMemo(
+    () => collectKnownTreeNodeIds(upscNodes),
+    [upscNodes]
+  );
 
   const unionActivePasses = useMemo<ActiveUserPass[]>(
     () => buildUnionActivePasses(directActivePasses, userPasses, profile),
@@ -1680,6 +1710,8 @@ export default function App() {
     try {
       await signOut(auth);
       wasSignedInRef.current = false;
+      pendingCheckoutPlanIdRef.current = null;
+      setReturnExplorerSnapshot(null);
       setProfilePromptDismissed(false);
       setMobileSidebarOpen(false);
       // Always return signed-out users to Page 1 with zero Back button option
@@ -1699,6 +1731,40 @@ export default function App() {
     }
   }, [showNotice, scrollMainToTop]);
 
+  const buildCurrentExplorerLabel = useCallback(
+    (categoryOverrideId?: string | null) => {
+      const nodeMap = new Map(upscNodes.map((n) => [n.id, n]));
+      const parts = explorerPathIds
+        .map((id) => nodeMap.get(id)?.title)
+        .filter((t): t is string => Boolean(t));
+      const catId = categoryOverrideId ?? explorerCategoryId;
+      if (catId && catId !== '__all__') {
+        const catTitle = nodeMap.get(catId)?.title;
+        if (catTitle) parts.push(catTitle);
+      }
+      return parts.join(' > ') || 'Exams';
+    },
+    [upscNodes, explorerPathIds, explorerCategoryId]
+  );
+
+  const restoreReturnExplorerSnapshot = useCallback(() => {
+    const snap = returnExplorerSnapshot;
+    setReturnExplorerSnapshot(null);
+    if (!snap) {
+      navigate({ view: 'home' }, { preserveExplorer: true });
+      return;
+    }
+    pendingDeepLinkPathRef.current = null;
+    setExplorerView(snap.explorerView);
+    setExplorerPathIds(snap.explorerPathIds);
+    setExplorerCategoryId(snap.explorerCategoryId);
+    setActiveHubButtonId(snap.activeHubButtonId);
+    setHighlightedTestId(snap.highlightedTestId);
+    setExplorerMode('test_series');
+    setRecallExamId(undefined);
+    navigate({ view: 'home' }, { preserveExplorer: true });
+  }, [returnExplorerSnapshot, navigate]);
+
   // Checkout helpers (course-category & dynamic plan scoped)
   const openCheckoutForPlan = useCallback(
     (plan?: PassPlan, testTitleForLock?: string, requiredCategory?: ExamCategory) => {
@@ -1717,7 +1783,9 @@ export default function App() {
   const openCheckoutForPlanId = useCallback(
     (planId: string) => {
       if (!user) {
-        openAuthModal('register');
+        pendingCheckoutPlanIdRef.current = planId;
+        setAuthPromptReason('Sign in to complete your Exam Pass unlock');
+        openAuthModal('login');
         return;
       }
       setUnlockTarget(null);
@@ -1731,14 +1799,34 @@ export default function App() {
 
   const openUnlockModalForTest = useCallback(
     (descriptor: TestAccessDescriptor) => {
-      if (!user) {
-        showNotice('Sign in to unlock this exam pass.', 'error');
-        openAuthModal('register');
-        return;
-      }
-      setUnlockTarget(descriptor);
+      const testNode = descriptor.id ? upscNodes.find((n) => n.id === descriptor.id) : undefined;
+      const parentCatId =
+        explorerCategoryId ??
+        (testNode?.parentId &&
+        upscNodes.some((n) => n.id === testNode.parentId && n.nodeType === 'category')
+          ? testNode.parentId
+          : null);
+      setReturnExplorerSnapshot({
+        explorerView: explorerView === 'portal' ? 'exams' : explorerView,
+        explorerPathIds: [...explorerPathIds],
+        explorerCategoryId: parentCatId,
+        activeHubButtonId,
+        highlightedTestId: descriptor.id ?? null,
+        label: buildCurrentExplorerLabel(parentCatId),
+        descriptor,
+      });
+      setUnlockTarget(null);
+      navigate({ view: 'passes' });
     },
-    [user, showNotice, openAuthModal]
+    [
+      upscNodes,
+      explorerCategoryId,
+      explorerView,
+      explorerPathIds,
+      activeHubButtonId,
+      buildCurrentExplorerLabel,
+      navigate,
+    ]
   );
 
   // Razorpay Subscription AutoPay Checkout Launcher
@@ -1775,8 +1863,11 @@ export default function App() {
               setJustUnlockedPlanId((cur) => (cur === plan.id ? null : cur));
             }, 4800);
             showNotice(
-              `${result.planName} activated! All test series & Active Recall sheets are now unlocked.`
+              `${result.planName} activated! Returning you to your exam page.`
             );
+            if (returnExplorerSnapshot) {
+              restoreReturnExplorerSnapshot();
+            }
           },
         });
       } catch (err) {
@@ -1787,7 +1878,7 @@ export default function App() {
         );
       }
     },
-    [user, profile, openAuthModal, showNotice]
+    [user, profile, openAuthModal, showNotice, returnExplorerSnapshot, restoreReturnExplorerSnapshot]
   );
 
   // Access-gated Test Launch:
@@ -1864,31 +1955,22 @@ export default function App() {
         return;
       }
 
-      const parentCat = upscNodes.find((n) => n.id === testNode.parentId);
-      const rootExamId = parentCat?.parentId || testNode.parentId;
-      const rootExamNode = upscNodes.find((n) => n.id === rootExamId);
-      const isFreeOrLive = testNode.isFree !== false || isLiveNow;
-      const descriptor: TestAccessDescriptor = {
-        id: testNode.id,
-        examId: rootExamId,
-        category: normalizeCategoryTag(rootExamNode?.title || parentCat?.title || testNode.title),
-        isFree: isFreeOrLive,
-        isFreeSample: isFreeOrLive,
-        title: testNode.title,
-        singlePriceINR: testNode.singlePriceINR,
-      };
+      const nodeMap = new Map(upscNodes.map((n) => [n.id, n]));
+      const descriptor = buildUpscTestAccessDescriptor(testNode, nodeMap, isLiveNow);
       const hasPurchasedAccess =
         isAdmin ||
-        isFreeOrLive ||
-        hasTestAccess(unionActivePasses, descriptor, nowMs, unlockedItemIdSet, userSubscriptions) ||
-        hasActivePass(profile) ||
-        userPasses.some(
-          (p) => p.status === 'active' && p.validUntil && p.validUntil.toMillis() > nowMs
-        ) ||
-        userSubscriptions.some((s) => isSubscriptionEntitled(s));
+        Boolean(descriptor.isFree) ||
+        hasTestAccess(
+          unionActivePasses,
+          descriptor,
+          nowMs,
+          unlockedItemIdSet,
+          userSubscriptions,
+          knownTreeNodeIds
+        );
 
       if (!hasPurchasedAccess) {
-        setUnlockTarget(descriptor);
+        openUnlockModalForTest(descriptor);
         return;
       }
       const bundle = adaptUpscTestNodeToMockTest(testNode, upscNodes);
@@ -1906,11 +1988,11 @@ export default function App() {
       user,
       isAdmin,
       upscNodes,
+      knownTreeNodeIds,
       unionActivePasses,
       unlockedItemIdSet,
-      profile,
-      userPasses,
       userSubscriptions,
+      openUnlockModalForTest,
       openAuthModal,
       showNotice,
     ]
@@ -3067,7 +3149,7 @@ export default function App() {
                   isPreviewLocked={runnerPreviewLocked}
                   loading={runnerLoading}
                   submitting={runnerSubmitting}
-                  onExit={() => navigate({ view: 'home' })}
+                  onExit={() => navigate({ view: 'home' }, { preserveExplorer: true })}
                   onUnlockPass={() =>
                     openCheckoutForPlan(undefined, runnerTest.title, 'upsc_psc')
                   }
@@ -3162,7 +3244,7 @@ export default function App() {
                     });
                   }}
                   onStartNextTest={(nextTest) => handleRequestStartTest(nextTest)}
-                  onBackToExam={() => navigate({ view: 'home' })}
+                  onBackToExam={() => navigate({ view: 'home' }, { preserveExplorer: true })}
                   onOpenRevision={() => navigate({ view: 'revision' })}
                   onOpenAiPlanner={() => navigate({ view: 'planner' })}
                   onSignInToSave={() => void handleSignIn()}
@@ -3185,9 +3267,14 @@ export default function App() {
                   walletBalanceInr={walletBalanceInr}
                   justUnlockedPlanId={justUnlockedPlanId}
                   subscriptionBusyPlanId={subscriptionBusyPlanId}
+                  returnLabel={returnExplorerSnapshot?.label ?? null}
+                  lockedTestTitle={returnExplorerSnapshot?.descriptor?.title ?? null}
+                  highlightedDescriptor={returnExplorerSnapshot?.descriptor ?? null}
+                  onReturnToTree={
+                    returnExplorerSnapshot ? restoreReturnExplorerSnapshot : undefined
+                  }
                   onSelectPlan={openCheckoutForPlanId}
                   onSelectSubscriptionPlan={(plan) => void handleStartSubscriptionCheckout(plan)}
-                  onOpenPurchasedCourses={() => navigate({ view: 'purchased_courses' })}
                   onOpenManageSubscription={() => navigate({ view: 'profile' })}
                   onOpenRefer={() => navigate({ view: 'refer' })}
                   onOpenLegal={(section) => navigate({ view: 'legal', section })}
@@ -3199,22 +3286,25 @@ export default function App() {
               )}
 
               {route.view === 'purchased_courses' && (
-                <PurchasedCoursesPage
-                  profile={profile}
-                  activePasses={unionActivePasses}
-                  exams={exams}
-                  tests={tests}
-                  upscNodes={upscNodes}
-                  isAdmin={isAdmin}
-                  justUnlockedPlanId={justUnlockedPlanId}
-                  onOpenExam={(examId) => navigate({ view: 'exam', examId })}
-                  onOpenUpscExam={(nodeId) => {
-                    setExplorerView('branch');
-                    setExplorerPathIds([nodeId]);
-                    navigate({ view: 'home' }, { preserveExplorer: true });
-                  }}
-                  onOpenStore={() => navigate({ view: 'passes' })}
-                />
+                <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
+                  <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+                    Explore Exams
+                  </h1>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
+                    All free and unlocked tests live directly inside the exam tree.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExplorerView('exams');
+                      setExplorerPathIds([]);
+                      navigate({ view: 'home' }, { preserveExplorer: true });
+                    }}
+                    className="px-5 py-2.5 text-sm font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                  >
+                    Open Exams Tree
+                  </button>
+                </div>
               )}
 
               {route.view === 'history' && (
@@ -3609,6 +3699,18 @@ export default function App() {
                 setProfilePromptDismissed(false);
                 if (msg) showNotice(msg);
 
+                const pendingPlanId = pendingCheckoutPlanIdRef.current;
+                pendingCheckoutPlanIdRef.current = null;
+                if (pendingPlanId) {
+                  window.setTimeout(() => {
+                    setCheckoutPlanId(pendingPlanId);
+                    setCheckoutRequiredCategory(null);
+                    setLockedTestTitle(null);
+                    setCheckoutOpen(true);
+                  }, 120);
+                  return;
+                }
+
                 const queued = pendingTestActionRef.current;
                 pendingTestActionRef.current = null;
                 if (queued) {
@@ -3632,26 +3734,29 @@ export default function App() {
                         setUnlockTarget(descriptor);
                       }
                     } else {
-                      const parentCat = upscNodes.find((n) => n.id === queued.node.parentId);
-                      const rootExamId = parentCat?.parentId || queued.node.parentId;
-                      const rootExamNode = upscNodes.find((n) => n.id === rootExamId);
-                      const descriptor: TestAccessDescriptor = {
-                        id: queued.node.id,
-                        examId: rootExamId,
-                        category: normalizeCategoryTag(
-                          rootExamNode?.title || parentCat?.title || queued.node.title
-                        ),
-                        isFree: false,
-                        isFreeSample: false,
-                        title: queued.node.title,
-                        singlePriceINR: queued.node.singlePriceINR,
-                      };
-                      if (hasProfileActive) {
+                      const nodeMap = new Map(upscNodes.map((n) => [n.id, n]));
+                      const descriptor = buildUpscTestAccessDescriptor(queued.node, nodeMap, false);
+                      const effectivePasses = buildUnionActivePasses(
+                        directActivePasses,
+                        userPasses,
+                        updatedProfile
+                      );
+                      if (
+                        descriptor.isFree ||
+                        hasTestAccess(
+                          effectivePasses,
+                          descriptor,
+                          Date.now(),
+                          unlockedItemIdSet,
+                          userSubscriptions,
+                          knownTreeNodeIds
+                        )
+                      ) {
                         const bundle = adaptUpscTestNodeToMockTest(queued.node, upscNodes);
                         setActiveUpscBundle(bundle);
                         setPreTestTarget(bundle.mockTest);
                       } else {
-                        setUnlockTarget(descriptor);
+                        openUnlockModalForTest(descriptor);
                       }
                     }
                   }, 120);
@@ -3736,6 +3841,7 @@ export default function App() {
                 onClose={() => setCheckoutOpen(false)}
                 onOpenLegal={(section) => navigate({ view: 'legal', section })}
                 onSuccess={(receipt) => {
+                  setCheckoutOpen(false);
                   setJustUnlockedPlanId(receipt.planId);
                   setJustUnlockedAt(Date.now());
                   window.setTimeout(() => {
@@ -3750,11 +3856,16 @@ export default function App() {
                         resolveExamCategory(examsById.get(runnerTest.examId), exams)
                       ));
                   showNotice(
-                    `${receipt.planName} activated! Your enrolled course tests are now unlocked.`
+                    returnExplorerSnapshot
+                      ? `${receipt.planName} activated! Returning you directly to ${returnExplorerSnapshot.label}.`
+                      : `${receipt.planName} activated! Your enrolled course tests are now unlocked.`
                   );
-                  // If learner unlocked a matching Pass from inside a Free Preview exam, immediately unlock all questions!
                   if (coversCurrentRunner && runnerTest && runnerPreviewLocked) {
                     void handleBeginTest(runnerTest, route.mode, true);
+                    return;
+                  }
+                  if (returnExplorerSnapshot) {
+                    restoreReturnExplorerSnapshot();
                   }
                 }}
               />

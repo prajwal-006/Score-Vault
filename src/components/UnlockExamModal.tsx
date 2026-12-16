@@ -15,6 +15,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import {
   buildSelectableExamOptions,
+  collectKnownTreeNodeIds,
   describeAccessScope,
   findMatchingPlansForTest,
   type TestAccessDescriptor,
@@ -59,19 +60,21 @@ export function UnlockExamModal({
   onSelectPlan,
   onBrowseStore,
 }: UnlockExamModalProps) {
-  const [billingTab, setBillingTab] = useState<'autopay' | 'one_time'>('autopay');
+  const [billingTab, setBillingTab] = useState<'autopay' | 'one_time'>('one_time');
 
   const examOptions = useMemo(
     () => buildSelectableExamOptions(exams, upscNodes),
     [exams, upscNodes]
   );
 
+  const knownTreeNodeIds = useMemo(() => collectKnownTreeNodeIds(upscNodes), [upscNodes]);
+
   const matchingPlans = useMemo(() => {
     if (!testDescriptor) return [];
-    const matched = findMatchingPlansForTest(pricingPlans, testDescriptor);
+    const matched = findMatchingPlansForTest(pricingPlans, testDescriptor, knownTreeNodeIds);
     if (matched.length > 0) return matched;
     return pricingPlans.filter((p) => p.isActive).slice(0, 3);
-  }, [pricingPlans, testDescriptor]);
+  }, [pricingPlans, testDescriptor, knownTreeNodeIds]);
 
   const singlePriceINR =
     typeof testDescriptor?.singlePriceINR === 'number' && testDescriptor.singlePriceINR > 0
@@ -325,7 +328,11 @@ export function UnlockExamModal({
                   ) : (
                     matchingPlans.map((plan, index) => {
                       const isRecommended = index === 0;
-                      const scopeSummary = describeAccessScope(plan.accessScope, examOptions).summary;
+                      const scopeSummary = describeAccessScope(
+                        plan.accessScope,
+                        examOptions,
+                        upscNodes
+                      ).summary;
                       return (
                         <div
                           key={plan.id}

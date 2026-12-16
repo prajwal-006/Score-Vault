@@ -36,12 +36,17 @@ import {
   syncDailyCommitmentToProfile,
 } from '../../lib/dailyCommitment';
 import {
+  collectKnownTreeNodeIds,
+  hasTestAccess,
+} from '../../lib/accessControl';
+import {
   EXAM_CATEGORY_LABELS,
   hasPassAccessForCategory,
   inferExamCategoryFromText,
   type ActiveRecallGame,
   type ActiveRecallGameType,
   type ActiveRecallTreeNode,
+  type ActiveUserPass,
   type ExamCategory,
   type PassPurchase,
   type UpscTreeNode,
@@ -63,6 +68,7 @@ interface ActiveRecallHubProps {
   userId?: string | null;
   profile?: UserProfile | null;
   userPasses?: PassPurchase[];
+  activeUserPasses?: ActiveUserPass[];
   isAdmin?: boolean;
   initialExamId?: string;
   initialGameId?: string;
@@ -138,10 +144,11 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
   treeNodes = [],
   rootNodeId = ACTIVE_RECALL_ROOT_ID,
   hubTitle = 'Active Recall',
-  hubSubtitle = 'Sharpen your memory reflexes — pick an exam arena to drill topic sheets and rapid recall challenges.',
+  upscNodes = [],
   userId = null,
   profile = null,
   userPasses = [],
+  activeUserPasses = [],
   isAdmin = false,
   initialExamId,
   initialGameId,
@@ -276,11 +283,41 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     return directGames.filter((g) => g.gameType === typeFilter);
   }, [directGames, typeFilter]);
 
-  const getExamAccess = (examHint: string) => {
+  const knownTreeNodeIds = useMemo(() => collectKnownTreeNodeIds(upscNodes), [upscNodes]);
+
+  const getRecallAncestorIds = (startNodeId?: string): string[] => {
+    const chain: string[] = [];
+    const seen = new Set<string>();
+    let cur = startNodeId ? nodesById.get(startNodeId) : undefined;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      chain.push(cur.id);
+      cur = nodesById.get(cur.parentId);
+    }
+    return chain;
+  };
+
+  const getExamAccess = (examHint: string, game?: ActiveRecallGame) => {
     const category = inferExamCategoryFromText(examHint);
-    const unlocked =
-      isAdmin || (Boolean(userId) && hasPassAccessForCategory(profile, userPasses, category));
-    return { unlocked, category };
+    if (isAdmin) return { unlocked: true, category };
+    if (game && game.isFree !== false) {
+      return { unlocked: true, category };
+    }
+    const ancestorIds = getRecallAncestorIds(game?.nodeId);
+    const hasScopedPass =
+      Boolean(userId) &&
+      (hasTestAccess(
+        activeUserPasses,
+        {
+          testId: game?.id,
+          nodeId: game?.nodeId,
+          ancestorExamIds: [game?.examId || '', ...ancestorIds].filter(Boolean),
+          knownTreeNodeIds,
+        },
+        upscNodes
+      ) ||
+        hasPassAccessForCategory(profile, userPasses, category));
+    return { unlocked: hasScopedPass, category };
   };
 
   const activeGame = useMemo(
@@ -358,7 +395,10 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
   // ============================================================================
   if (activeGame && activePayload) {
     const rootExamTitle = pathNodes[0]?.title || activeGame.examTitle || activeGame.examId;
-    const { unlocked, category } = getExamAccess(`${activeGame.examId} ${rootExamTitle}`);
+    const { unlocked, category } = getExamAccess(
+      `${activeGame.examId} ${rootExamTitle}`,
+      activeGame
+    );
 
     if (!unlocked) {
       return (
@@ -378,14 +418,13 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
             </div>
             <div className="space-y-2 max-w-lg mx-auto">
               <p className="text-xs font-bold text-amber-700 dark:text-[#FACC15]">
-                Paid Course Feature · {EXAM_CATEGORY_LABELS[category]}
+                Paid Active Recall Sheet · {EXAM_CATEGORY_LABELS[category]}
               </p>
               <h2 className="font-display text-2xl font-extrabold text-[#0F172A] dark:text-white">
                 Unlock {activeGame.title}
               </h2>
               <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                Play interactive Crosswords, Logic Puzzles, Match Pairs, Flashcards, and Cloze notes
-                with your{' '}
+                Practice interactive Flashcards and Active Recall sheets with your{' '}
                 <strong className="text-[#0F172A] dark:text-white">
                   {EXAM_CATEGORY_LABELS[category]} Pass
                 </strong>
@@ -539,7 +578,7 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
 
   const handleLaunchSurpriseDrill = () => {
     const pool = rootDescendantGames.filter((g) => {
-      const { unlocked } = getExamAccess(`${g.examId} ${pathNodes[0]?.title || g.examTitle}`);
+      const { unlocked } = getExamAccess(`${g.examId} ${pathNodes[0]?.title || g.examTitle}`, g);
       return unlocked;
     });
     const candidates = pool.length > 0 ? pool : rootDescendantGames;
@@ -678,7 +717,10 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
             const nestedGames = collectDescendantGames(node.id);
             const Icon = nodeIcon(node.nodeType);
             const rootExamHint = pathNodes[0]?.title || node.title;
-            const { unlocked } = getExamAccess(`${node.id} ${rootExamHint}`);
+            const hasLockedPaid = nestedGames.some(
+              (g) => !getExamAccess(`${node.id} ${rootExamHint}`, g).unlocked
+            );
+            const unlocked = !hasLockedPaid;
             const indexLabel = String(idx + 1).padStart(2, '0');
             const formatsPresent = Array.from(new Set(nestedGames.map((g) => g.gameType)))
               .slice(0, 3)
@@ -820,8 +862,10 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
               const reviewInfo = reviewQueue.statusByGameId.get(game.id);
               const hasNotes = Array.isArray(game.notesSummary) && game.notesSummary.length > 0;
               const { unlocked } = getExamAccess(
-                `${game.examId} ${pathNodes[0]?.title || game.examTitle}`
+                `${game.examId} ${pathNodes[0]?.title || game.examTitle}`,
+                game
               );
+              const isFreeSheet = game.isFree !== false;
 
               return (
                 <button
@@ -864,14 +908,14 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
                   </div>
 
                   <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
-                    <span className="inline-flex items-center gap-1 font-mono capitalize">
+                    <span className="inline-flex items-center gap-1.5 font-mono capitalize">
                       <Clock className="w-3.5 h-3.5" />
-                      {game.estimatedMinutes}m · {game.difficulty}
+                      {game.estimatedMinutes}m · {isFreeSheet ? 'Free' : 'Paid'}
                     </span>
                     <span className="inline-flex items-center gap-1 font-bold text-[#0F172A] dark:text-[#FACC15]">
                       {unlocked ? (
                         <>
-                          Play <ArrowRight className="w-3.5 h-3.5" />
+                          Open <ArrowRight className="w-3.5 h-3.5" />
                         </>
                       ) : (
                         <>

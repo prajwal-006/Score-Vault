@@ -44,7 +44,7 @@ function sanitizeAccessScope(scope: AccessScope): AccessScope {
         .map((e) => e.trim())
         .filter((e) => e.length > 0 && e.length <= 128)
     )
-  ).slice(0, 40);
+  ).slice(0, 50);
 
   return {
     isAllAccess: false,

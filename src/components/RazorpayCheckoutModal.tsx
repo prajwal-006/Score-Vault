@@ -75,17 +75,14 @@ export function RazorpayCheckoutModal({
   );
 
   const activePricingPlans = useMemo<PricingPlan[]>(() => {
-    // Always prioritize the 4 authoritative fixed banking exam courses with exact INR prices
     const merged = new Map<string, PricingPlan>();
     FIXED_BANKING_PRICING_PLANS.forEach((course) => merged.set(course.id, course));
     const source =
       pricingPlans.length > 0 ? pricingPlans : plans.map((p) => passPlanToPricingPlan(p));
-    source
-      .filter((p) => p.isActive && !merged.has(p.id))
-      .forEach((p) => merged.set(p.id, p));
-    return Array.from(merged.values()).sort(
-      (a, b) => a.sortOrder - b.sortOrder || a.priceINR - b.priceINR
-    );
+    source.forEach((p) => merged.set(p.id, p));
+    return Array.from(merged.values())
+      .filter((p) => p.isActive)
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.priceINR - b.priceINR);
   }, [pricingPlans, plans]);
 
   const activePlans = useMemo<PassPlan[]>(
@@ -94,10 +91,13 @@ export function RazorpayCheckoutModal({
         const mapped = pricingPlanToPassPlan(p);
         return {
           ...mapped,
-          scopeLabel: describeAccessScope(p.accessScope, examOptions).summary.slice(0, 80),
+          scopeLabel: describeAccessScope(p.accessScope, examOptions, upscNodes).summary.slice(
+            0,
+            80
+          ),
         };
       }),
-    [activePricingPlans, examOptions]
+    [activePricingPlans, examOptions, upscNodes]
   );
 
   const [selectedPlanId, setSelectedPlanId] = useState<string>(

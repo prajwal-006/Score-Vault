@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
   BookOpen,
@@ -14,32 +15,37 @@ import {
   Landmark,
   Layers,
   Loader2,
+  Lock,
   Plus,
   Shield,
-  Sparkles,
   Table2,
   Trash2,
+  Unlock,
   Upload,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { auth } from '../../lib/firebase';
 import {
   parseDelimitedQuestionsAsync,
   parseJsonQuestionsAsync,
   parseSmartTextQuestionsAsync,
+  parseTestImportFileAsync,
+  SAMPLE_QUESTIONS_CSV,
   SAMPLE_QUESTIONS_JSON,
   SAMPLE_SMART_TEXT,
   SAMPLE_SPREADSHEET_TSV,
+  type TestImportResult,
 } from '../../lib/questionParsers';
 import {
   UPSC_BOARD_ID,
   deleteUpscTreeNodeCascade,
+  insertIntermediateUpscNode,
   moveUpscTreeNodeToPosition,
   reorderUpscTreeSiblings,
   saveUpscCategoryNode,
   saveUpscExamNode,
   saveUpscTestNode,
+  toggleUpscTestFree,
 } from '../../lib/upscTreeService';
 import type {
   HubButtonConfig,
@@ -48,13 +54,6 @@ import type {
   UpscTreeNode,
   UpscTreeQuestion,
 } from '../../types/platform';
-import {
-  appendOperationStep,
-  createStartOperation,
-  IDLE_OPERATION,
-  QuestionProgressMonitor,
-  type LiveOperationState,
-} from './QuestionProgressMonitor';
 import {
   VisualDataTree,
   type VisualTreeAction,
@@ -73,16 +72,11 @@ type ModalScreen =
   | null
   | { type: 'exam'; parentId: string; isSubExam: boolean; editing?: UpscTreeNode }
   | { type: 'category'; parentExamId: string; editing?: UpscTreeNode }
-  | { type: 'test'; parentCategoryId: string; editing?: UpscTreeNode };
+  | { type: 'test'; parentCategoryId: string; editing?: UpscTreeNode }
+  | { type: 'import_test'; parentCategoryId: string }
+  | { type: 'insert_level'; parentId: string; parentTitle: string };
 
-type QuestionCreatorMode = 'ai' | 'csv' | 'json' | 'smart_text' | 'sheets' | 'manual';
-
-const SAMPLE_QUESTIONS_CSV = [
-  'topic,prompt,optionA,optionB,optionC,optionD,correctIndex,explanation,shortcutTip',
-  '"Indian Polity","Which Article of the Constitution of India deals with the Right to Constitutional Remedies?","Article 14","Article 19","Article 21","Article 32","D","Article 32 empowers citizens to move the Supreme Court directly for enforcement of Fundamental Rights.","Dr. B.R. Ambedkar called Article 32 the heart and soul of the Constitution."',
-  '"Indian Economy","Which institution regulates the Repo Rate in India?","SEBI","Reserve Bank of India (RBI)","NITI Aayog","Ministry of Finance","B","The Monetary Policy Committee (MPC) of the RBI determines the policy repo rate.","Repo = RBI lends to banks against government securities."',
-  '"Modern History","The Dandi March (Salt Satyagraha) was launched in which year?","1920","1928","1930","1942","C","Mahatma Gandhi began the 24-day Dandi March from Sabarmati Ashram on 12 March 1930.","1930 marks the launch of the Civil Disobedience Movement."',
-].join('\n');
+type QuestionCreatorMode = 'csv' | 'json' | 'smart_text' | 'sheets' | 'manual';
 
 export function AdminUpscTreeTab({
   nodes,
@@ -112,32 +106,42 @@ export function AdminUpscTreeTab({
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [togglingTestId, setTogglingTestId] = useState<string | null>(null);
   const [reordering, setReordering] = useState(false);
   const [modal, setModal] = useState<ModalScreen>(null);
   const [saving, setSaving] = useState(false);
-  const [questionMode, setQuestionMode] = useState<QuestionCreatorMode>('ai');
+
+  // Insert Intermediate Level form state
+  const [insertTitle, setInsertTitle] = useState('');
+  const [insertShortCode, setInsertShortCode] = useState('');
+  const [insertDesc, setInsertDesc] = useState('');
+  const [insertSelectedChildIds, setInsertSelectedChildIds] = useState<string[]>([]);
+  const [insertPublished, setInsertPublished] = useState(true);
+  const [questionMode, setQuestionMode] = useState<QuestionCreatorMode>('csv');
   const [csvImportSummary, setCsvImportSummary] = useState<string | null>(null);
   const csvFileInputRef = useRef<HTMLInputElement | null>(null);
   const jsonFileInputRef = useRef<HTMLInputElement | null>(null);
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
   const [jsonPasteText, setJsonPasteText] = useState('');
   const [smartPasteText, setSmartPasteText] = useState('');
   const [sheetsPasteText, setSheetsPasteText] = useState('');
-  const [creatorOps, setCreatorOps] = useState<Record<QuestionCreatorMode, LiveOperationState>>({
-    ai: IDLE_OPERATION,
-    csv: IDLE_OPERATION,
-    json: IDLE_OPERATION,
-    smart_text: IDLE_OPERATION,
-    sheets: IDLE_OPERATION,
-    manual: IDLE_OPERATION,
-  });
-  const aiAbortRef = useRef<AbortController | null>(null);
+  const [creatorStatus, setCreatorStatus] = useState<{ tone: 'success' | 'error'; text: string } | null>(
+    null
+  );
 
-  const updateCreatorOp = (
-    modeKey: QuestionCreatorMode,
-    updater: (prev: LiveOperationState) => LiveOperationState
-  ) => {
-    setCreatorOps((prev) => ({ ...prev, [modeKey]: updater(prev[modeKey]) }));
-  };
+  // Direct Test Importer (CSV / JSON) modal state
+  const [importSectionId, setImportSectionId] = useState('');
+  const [importTitle, setImportTitle] = useState('');
+  const [importSectionTag, setImportSectionTag] = useState('Mock Test');
+  const [importDuration, setImportDuration] = useState('60');
+  const [importPos, setImportPos] = useState('1');
+  const [importNeg, setImportNeg] = useState('0.25');
+  const [importIsFree, setImportIsFree] = useState(true);
+  const [importPublished, setImportPublished] = useState(true);
+  const [importFileName, setImportFileName] = useState('');
+  const [importResult, setImportResult] = useState<TestImportResult | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importParsing, setImportParsing] = useState(false);
 
   // Screen 1 — Exam / Sub-Exam Node form state
   const [examParentId, setExamParentId] = useState(UPSC_BOARD_ID);
@@ -157,7 +161,7 @@ export function AdminUpscTreeTab({
   const [catPosition, setCatPosition] = useState('1');
   const [catPublished, setCatPublished] = useState(true);
 
-  // Screen 3 — Actual Test Node + AI Generator + Questions state
+  // Screen 3 — Actual Test Node + Questions state
   const [testParentCatId, setTestParentCatId] = useState('');
   const [testTitle, setTestTitle] = useState('');
   const [testDesc, setTestDesc] = useState('');
@@ -174,14 +178,6 @@ export function AdminUpscTreeTab({
   const [testLiveResultsReleaseAt, setTestLiveResultsReleaseAt] = useState('');
   const [testPublished, setTestPublished] = useState(true);
   const [testQuestions, setTestQuestions] = useState<UpscTreeQuestion[]>([]);
-
-  // AI Question Generator controls inside Screen 3
-  const [aiTopic, setAiTopic] = useState('Indian Polity & Constitution');
-  const [aiCount, setAiCount] = useState('5');
-  const [aiDifficulty, setAiDifficulty] = useState<'moderate' | 'upsc_prelims' | 'hard'>(
-    'upsc_prelims'
-  );
-  const [aiGenerating, setAiGenerating] = useState(false);
 
   // Quick Manual MCQ composer inside Screen 3
   const [manualType, setManualType] = useState<QuestionType>('single_mcq');
@@ -208,7 +204,7 @@ export function AdminUpscTreeTab({
       return sortNodes(
         nodes.filter(
           (n) =>
-            n.nodeType === 'exam' &&
+            (n.nodeType === 'exam' || n.nodeType === 'sub_exam') &&
             (n.parentId === UPSC_BOARD_ID ||
               !n.parentId ||
               (!n.parentId.startsWith('custom_root_') && !nodesById.has(n.parentId)))
@@ -216,7 +212,9 @@ export function AdminUpscTreeTab({
       );
     }
     return sortNodes(
-      nodes.filter((n) => n.nodeType === 'exam' && n.parentId === activeRootBoardId)
+      nodes.filter(
+        (n) => (n.nodeType === 'exam' || n.nodeType === 'sub_exam') && n.parentId === activeRootBoardId
+      )
     );
   }, [nodes, nodesById, activeRootBoardId]);
 
@@ -225,11 +223,10 @@ export function AdminUpscTreeTab({
       sortNodes(
         nodes.filter(
           (n) =>
-            n.nodeType === 'sub_exam' ||
-            (n.nodeType === 'exam' &&
-              n.parentId !== activeRootBoardId &&
-              !n.parentId.startsWith('custom_root_') &&
-              nodesById.has(n.parentId))
+            (n.nodeType === 'sub_exam' || n.nodeType === 'exam') &&
+            n.parentId !== activeRootBoardId &&
+            !n.parentId.startsWith('custom_root_') &&
+            nodesById.has(n.parentId)
         )
       ),
     [nodes, nodesById, activeRootBoardId]
@@ -263,7 +260,7 @@ export function AdminUpscTreeTab({
     return chain.join(' → ');
   };
 
-  // Find nearest exam/sub_exam ancestor for marking defaults & AI generation context
+  // Find nearest exam/sub_exam ancestor for marking defaults
   const findNearestExamAncestor = (startId: string): UpscTreeNode | undefined => {
     const seen = new Set<string>();
     let cursor = nodesById.get(startId);
@@ -382,59 +379,176 @@ export function AdminUpscTreeTab({
     setTestLiveResultsReleaseAt(toLocalInput(editing?.liveWindow?.resultsReleaseAt));
     setTestPublished(editing?.isPublished !== false);
     setTestQuestions(Array.isArray(editing?.questions) ? [...editing.questions] : []);
-    setQuestionMode('ai');
+    setQuestionMode('csv');
     setCsvImportSummary(null);
     setJsonPasteText('');
     setSmartPasteText('');
     setSheetsPasteText('');
-    setCreatorOps({
-      ai: IDLE_OPERATION,
-      csv: IDLE_OPERATION,
-      json: IDLE_OPERATION,
-      smart_text: IDLE_OPERATION,
-      sheets: IDLE_OPERATION,
-      manual: IDLE_OPERATION,
-    });
+    setCreatorStatus(null);
     setModal({ type: 'test', parentCategoryId: resolvedCatId, editing });
   };
 
-  const handleDownloadSampleCsv = () => {
-    const blob = new Blob([SAMPLE_QUESTIONS_CSV], { type: 'text/csv;charset=utf-8;' });
+  const openTestImportModal = (parentCategoryId: string) => {
+    const resolvedCatId = parentCategoryId || categoryNodes[0]?.id || allExamBranchNodes[0]?.id || '';
+    const cat = nodesById.get(resolvedCatId);
+    const parentExam = cat ? findNearestExamAncestor(cat.parentId) : undefined;
+    setImportSectionId(resolvedCatId);
+    setImportTitle('');
+    setImportSectionTag(cat?.title || 'Mock Test');
+    setImportDuration(String(cat?.categoryType === 'full' ? 120 : 60));
+    setImportPos(String(parentExam?.defaultMarking?.positive ?? 1));
+    setImportNeg(String(parentExam?.defaultMarking?.negative ?? 0.25));
+    setImportIsFree(true);
+    setImportPublished(true);
+    setImportFileName('');
+    setImportResult(null);
+    setImportError(null);
+    setModal({ type: 'import_test', parentCategoryId: resolvedCatId });
+  };
+
+  const openInsertLevelScreen = (parentId: string, parentTitle: string) => {
+    const directChildren = sortNodes(
+      nodes.filter((n) => n.nodeType !== 'board' && n.parentId === parentId)
+    );
+    setInsertTitle('');
+    setInsertShortCode('');
+    setInsertDesc('');
+    setInsertSelectedChildIds(directChildren.map((c) => c.id));
+    setInsertPublished(true);
+    setModal({ type: 'insert_level', parentId, parentTitle });
+  };
+
+  const triggerDownload = (content: string, filename: string, mimeType: string) => {
+    const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'scorevault_sample_questions.csv';
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    onNotify('Sample CSV downloaded (scorevault_sample_questions.csv).');
+  };
+
+  const handleDownloadSampleCsv = () => {
+    triggerDownload(SAMPLE_QUESTIONS_CSV, 'scorevault_sample_test.csv', 'text/csv;charset=utf-8;');
+    onNotify('Downloaded Sample CSV (scorevault_sample_test.csv).');
+  };
+
+  const handleDownloadSampleJson = () => {
+    triggerDownload(
+      SAMPLE_QUESTIONS_JSON,
+      'scorevault_sample_test.json',
+      'application/json;charset=utf-8;'
+    );
+    onNotify('Downloaded Sample JSON (scorevault_sample_test.json).');
+  };
+
+  const handleDirectTestImportFile = async (file: File | null) => {
+    if (!file) return;
+    setImportParsing(true);
+    setImportError(null);
+    setImportFileName(file.name);
+    try {
+      const text = await file.text();
+      const isJson =
+        file.name.toLowerCase().endsWith('.json') ||
+        file.type.includes('json') ||
+        text.trim().startsWith('[') ||
+        text.trim().startsWith('{');
+      const result = await parseTestImportFileAsync(
+        text,
+        isJson ? 'json' : 'csv',
+        importSectionTag || 'General'
+      );
+      setImportResult(result);
+      if (!importTitle.trim()) {
+        const cleanTitle = file.name
+          .replace(/\.(csv|json)$/i, '')
+          .replace(/[_-]+/g, ' ')
+          .trim();
+        if (cleanTitle) setImportTitle(cleanTitle);
+      }
+      if (result.validCount === 0) {
+        setImportError(
+          'No valid questions were found. Verify columns: topic, prompt, optionA, optionB, optionC, optionD, correctIndex (A/B/C/D), explanation, shortcutTip.'
+        );
+      }
+    } catch (err) {
+      setImportResult(null);
+      setImportError(err instanceof Error ? err.message : 'Could not parse uploaded file.');
+    } finally {
+      setImportParsing(false);
+      if (importFileInputRef.current) {
+        importFileInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handlePublishImportedTest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!importSectionId) {
+      onNotify('Select an Exam Section to save this test into.', 'error');
+      return;
+    }
+    if (!importTitle.trim()) {
+      onNotify('Enter a Test Title.', 'error');
+      return;
+    }
+    if (!importResult || importResult.questions.length === 0) {
+      onNotify('Upload a valid CSV or JSON file with at least 1 question first.', 'error');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const siblings = sortNodes(testNodes.filter((t) => t.parentId === importSectionId));
+      const desiredPosition = siblings.length + 1;
+      const savedId = await saveUpscTestNode({
+        parentId: importSectionId,
+        title: importTitle.trim(),
+        description: `Imported ${importResult.questions.length} verified questions.`,
+        sectionTag: importSectionTag.trim() || 'Mock Test',
+        durationMinutes: Math.max(5, Number(importDuration) || 60),
+        marksPerCorrect: Number(importPos) || 1,
+        negativeMarks: Number(importNeg) >= 0 ? Number(importNeg) : 0.25,
+        isFree: importIsFree,
+        isPublished: importPublished,
+        sortOrder: desiredPosition,
+        questions: importResult.questions,
+      });
+
+      const siblingIds = siblings.map((s) => s.id);
+      if (!siblingIds.includes(savedId)) siblingIds.push(savedId);
+      await moveUpscTreeNodeToPosition(savedId, siblingIds, desiredPosition);
+
+      onNotify(
+        `${importPublished ? 'Published' : 'Saved'} "${importTitle.trim()}" (${importResult.questions.length} Qs · ${importIsFree ? 'Free' : 'Paid'}).`
+      );
+      setModal(null);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to save imported test.', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleCsvFileUpload = async (file: File | null) => {
     if (!file) return;
-    updateCreatorOp('csv', () =>
-      createStartOperation(`CSV Upload (${file.name})`, `Reading ${file.name}`, `${(file.size / 1024).toFixed(1)} KB`)
-    );
     try {
       const text = await file.text();
       const result = await parseDelimitedQuestionsAsync(text, {
         defaultTopic: testSectionTag || 'General Studies',
         sourceLabel: 'CSV',
-        onProgress: (pct, label, detail) => {
-          updateCreatorOp('csv', (prev) => appendOperationStep(prev, Math.min(92, pct), label, detail));
-        },
       });
       setTestQuestions((prev) => [...prev, ...result.questions]);
-      const summary = `Imported ${result.questions.length} question${result.questions.length === 1 ? '' : 's'} from ${file.name}${result.skippedCount > 0 ? ` (${result.skippedCount} incomplete row${result.skippedCount === 1 ? '' : 's'} skipped)` : ''}.`;
+      const summary = `Imported ${result.questions.length} question${result.questions.length === 1 ? '' : 's'} from ${file.name}${result.skippedCount > 0 ? ` (${result.skippedCount} skipped)` : ''}.`;
       setCsvImportSummary(summary);
-      updateCreatorOp('csv', (prev) =>
-        appendOperationStep(prev, 100, `Appended ${result.questions.length} questions to test draft`, summary, 'success')
-      );
+      setCreatorStatus({ tone: 'success', text: summary });
       onNotify(summary);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not read CSV file.';
-      updateCreatorOp('csv', (prev) => appendOperationStep(prev, prev.percent, 'CSV import failed', msg, 'error'));
+      setCreatorStatus({ tone: 'error', text: msg });
       onNotify(msg, 'error');
     } finally {
       if (csvFileInputRef.current) {
@@ -443,90 +557,51 @@ export function AdminUpscTreeTab({
     }
   };
 
-  const handleJsonImportModal = async (raw: string, label = 'JSON Input') => {
-    updateCreatorOp('json', () =>
-      createStartOperation(`JSON Import (${label})`, 'Reading JSON payload', `${(raw.length / 1024).toFixed(1)} KB`)
-    );
+  const handleJsonImportModal = async (raw: string) => {
     try {
       const result = await parseJsonQuestionsAsync(raw, {
         defaultTopic: testSectionTag || 'General Studies',
-        onProgress: (pct, stepLabel, detail) => {
-          updateCreatorOp('json', (prev) => appendOperationStep(prev, Math.min(92, pct), stepLabel, detail));
-        },
       });
       setTestQuestions((prev) => [...prev, ...result.questions]);
-      updateCreatorOp('json', (prev) =>
-        appendOperationStep(
-          prev,
-          100,
-          `Appended ${result.questions.length} JSON question${result.questions.length === 1 ? '' : 's'}`,
-          result.skippedCount > 0 ? `${result.skippedCount} skipped` : 'All entries validated',
-          'success'
-        )
-      );
-      onNotify(`Imported ${result.questions.length} question(s) from JSON.`);
+      const msg = `Imported ${result.questions.length} JSON question(s)${result.skippedCount > 0 ? ` (${result.skippedCount} skipped)` : ''}.`;
+      setCreatorStatus({ tone: 'success', text: msg });
+      onNotify(msg);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'JSON import failed.';
-      updateCreatorOp('json', (prev) => appendOperationStep(prev, prev.percent, 'JSON import failed', msg, 'error'));
+      setCreatorStatus({ tone: 'error', text: msg });
       onNotify(msg, 'error');
     }
   };
 
   const handleSmartTextImportModal = async () => {
-    updateCreatorOp('smart_text', () =>
-      createStartOperation('Smart Text Extractor', 'Scanning pasted questions', `${smartPasteText.length} characters`)
-    );
     try {
       const result = await parseSmartTextQuestionsAsync(smartPasteText, {
         defaultTopic: testSectionTag || 'General Studies',
-        onProgress: (pct, stepLabel, detail) => {
-          updateCreatorOp('smart_text', (prev) => appendOperationStep(prev, Math.min(92, pct), stepLabel, detail));
-        },
       });
       setTestQuestions((prev) => [...prev, ...result.questions]);
-      updateCreatorOp('smart_text', (prev) =>
-        appendOperationStep(
-          prev,
-          100,
-          `Extracted & appended ${result.questions.length} MCQ${result.questions.length === 1 ? '' : 's'}`,
-          result.skippedCount > 0 ? `${result.skippedCount} block(s) skipped` : 'All blocks parsed',
-          'success'
-        )
-      );
-      onNotify(`Extracted ${result.questions.length} MCQ(s) from text.`);
+      const msg = `Extracted ${result.questions.length} MCQ(s) from text.`;
+      setCreatorStatus({ tone: 'success', text: msg });
+      onNotify(msg);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Text extraction failed.';
-      updateCreatorOp('smart_text', (prev) => appendOperationStep(prev, prev.percent, 'Text extraction failed', msg, 'error'));
+      setCreatorStatus({ tone: 'error', text: msg });
       onNotify(msg, 'error');
     }
   };
 
   const handleSheetsImportModal = async () => {
-    updateCreatorOp('sheets', () =>
-      createStartOperation('Excel / Sheets Paste', 'Reading pasted spreadsheet rows', `${sheetsPasteText.length} characters`)
-    );
     try {
       const result = await parseDelimitedQuestionsAsync(sheetsPasteText, {
         defaultTopic: testSectionTag || 'General Studies',
         sourceLabel: 'Spreadsheet',
-        onProgress: (pct, stepLabel, detail) => {
-          updateCreatorOp('sheets', (prev) => appendOperationStep(prev, Math.min(92, pct), stepLabel, detail));
-        },
       });
       setTestQuestions((prev) => [...prev, ...result.questions]);
-      updateCreatorOp('sheets', (prev) =>
-        appendOperationStep(
-          prev,
-          100,
-          `Appended ${result.questions.length} spreadsheet question${result.questions.length === 1 ? '' : 's'}`,
-          result.skippedCount > 0 ? `${result.skippedCount} row(s) skipped` : 'All rows parsed cleanly',
-          'success'
-        )
-      );
-      onNotify(`Imported ${result.questions.length} question(s) from spreadsheet.`);
+      const msg = `Imported ${result.questions.length} question(s) from spreadsheet.`;
+      setCreatorStatus({ tone: 'success', text: msg });
+      onNotify(msg);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Spreadsheet parse failed.';
-      updateCreatorOp('sheets', (prev) => appendOperationStep(prev, prev.percent, 'Spreadsheet parse failed', msg, 'error'));
+      setCreatorStatus({ tone: 'error', text: msg });
       onNotify(msg, 'error');
     }
   };
@@ -576,8 +651,13 @@ export function AdminUpscTreeTab({
     try {
       const editing = modal?.type === 'exam' ? modal.editing : undefined;
       const targetParent = examParentId || activeRootBoardId;
-      const targetNodeType: 'exam' | 'sub_exam' =
-        targetParent === activeRootBoardId ? 'exam' : 'sub_exam';
+      const targetNodeType: 'exam' | 'sub_exam' = editing
+        ? editing.nodeType === 'exam' || editing.nodeType === 'sub_exam'
+          ? editing.nodeType
+          : 'sub_exam'
+        : targetParent === activeRootBoardId
+        ? 'exam'
+        : 'sub_exam';
       const siblings = sortNodes(
         nodes.filter(
           (n) =>
@@ -665,7 +745,7 @@ export function AdminUpscTreeTab({
       return;
     }
     if (testQuestions.length === 0) {
-      onNotify('Add at least 1 question manually or click "Generate with AI" first.', 'error');
+      onNotify('Import questions via CSV / JSON or add at least 1 question manually first.', 'error');
       return;
     }
     setSaving(true);
@@ -740,128 +820,7 @@ export function AdminUpscTreeTab({
     }
   };
 
-  const handleGenerateAiQuestions = async () => {
-    const user = auth.currentUser;
-    if (!user) {
-      onNotify('Please sign in as an Admin to generate questions.', 'error');
-      return;
-    }
-    const requestedCount = Math.max(3, Math.min(20, Number(aiCount) || 5));
-    const topicLabel = aiTopic.trim() || testSectionTag || 'Indian Polity';
-    aiAbortRef.current?.abort();
-    const controller = new AbortController();
-    aiAbortRef.current = controller;
-
-    setAiGenerating(true);
-    updateCreatorOp('ai', () =>
-      createStartOperation(`AI Generator (${requestedCount} MCQs)`, 'Authenticating admin session', `Topic: ${topicLabel}`)
-    );
-
-    try {
-      const token = await user.getIdToken();
-      const cat = nodesById.get(testParentCatId);
-      const exam = cat ? findNearestExamAncestor(cat.parentId) : undefined;
-      const examBreadcrumb = cat ? getNodeBreadcrumb(cat.parentId) : 'UPSC CSE (Civil Services)';
-
-      updateCreatorOp('ai', (prev) =>
-        appendOperationStep(
-          prev,
-          35,
-          `Requesting ${requestedCount} structured MCQs from Gemini`,
-          `${examBreadcrumb || exam?.title || 'Exam'} · Difficulty: ${aiDifficulty}`
-        )
-      );
-
-      const requestPayload = JSON.stringify({
-        examTitle: examBreadcrumb || exam?.title || 'UPSC CSE (Civil Services)',
-        categoryTitle: cat?.title || 'Full-Length Tests',
-        sectionTag: testSectionTag || 'General Studies',
-        topic: topicLabel,
-        count: requestedCount,
-        difficulty: aiDifficulty,
-      });
-
-      let res: Response | null = null;
-      let data: { questions?: UpscTreeQuestion[]; error?: string } = {};
-
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        if (attempt > 0) {
-          updateCreatorOp('ai', (prev) =>
-            appendOperationStep(
-              prev,
-              48,
-              'AI model momentarily busy — retrying automatically',
-              'Switching to fast backup capacity'
-            )
-          );
-          await new Promise((r) => setTimeout(r, 900));
-        }
-
-        res = await fetch('/api/admin/upsc-tree/generate-questions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          signal: controller.signal,
-          body: requestPayload,
-        });
-
-        data = (await res.json().catch(() => ({}))) as {
-          questions?: UpscTreeQuestion[];
-          error?: string;
-        };
-
-        if (res.ok && Array.isArray(data.questions)) {
-          break;
-        }
-        const isTransient = res.status === 502 || res.status === 503 || res.status === 504;
-        if (!isTransient || attempt === 1) {
-          throw new Error(data.error || `AI question generation failed (HTTP ${res.status}).`);
-        }
-      }
-
-      updateCreatorOp('ai', (prev) =>
-        appendOperationStep(prev, 78, 'Parsing & validating structured JSON response', 'Checking options and solutions')
-      );
-
-      if (!res?.ok || !Array.isArray(data.questions)) {
-        throw new Error(data.error || 'AI question generation failed.');
-      }
-      setTestQuestions((prev) => [...prev, ...data.questions!]);
-      if (!testTitle.trim()) {
-        setTestTitle(`${exam?.shortCode || 'UPSC'} — ${aiTopic.trim() || testSectionTag} Mock`);
-      }
-      updateCreatorOp('ai', (prev) =>
-        appendOperationStep(
-          prev,
-          100,
-          `Appended ${data.questions!.length} AI question${data.questions!.length === 1 ? '' : 's'} to test draft`,
-          'Click Save / Publish Test below to commit to Firestore',
-          'success'
-        )
-      );
-      onNotify(`Generated ${data.questions.length} authentic MCQs!`);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        updateCreatorOp('ai', (prev) =>
-          appendOperationStep(prev, prev.percent, 'Generation stopped by admin', undefined, 'cancelled')
-        );
-      } else {
-        const msg = err instanceof Error ? err.message : 'AI generation failed.';
-        updateCreatorOp('ai', (prev) => appendOperationStep(prev, prev.percent, 'AI generation failed', msg, 'error'));
-        onNotify(msg, 'error');
-      }
-    } finally {
-      aiAbortRef.current = null;
-      setAiGenerating(false);
-    }
-  };
-
   const handleAddManualQuestion = () => {
-    updateCreatorOp('manual', () =>
-      createStartOperation('Manual Question Entry', 'Validating stem and 4 options')
-    );
     if (
       !manualPrompt.trim() ||
       !manualOptA.trim() ||
@@ -869,9 +828,7 @@ export function AdminUpscTreeTab({
       !manualOptC.trim() ||
       !manualOptD.trim()
     ) {
-      updateCreatorOp('manual', (prev) =>
-        appendOperationStep(prev, 35, 'Validation failed', 'Fill in the question prompt and all 4 options.', 'error')
-      );
+      setCreatorStatus({ tone: 'error', text: 'Fill in the question prompt and all 4 options.' });
       onNotify('Fill in the question prompt and all 4 options.', 'error');
       return;
     }
@@ -899,15 +856,10 @@ export function AdminUpscTreeTab({
     setManualOptD('');
     setManualExplanation('');
     setManualTip('');
-    updateCreatorOp('manual', (prev) =>
-      appendOperationStep(
-        prev,
-        100,
-        'Added manual question to test draft',
-        `Option ${['A', 'B', 'C', 'D'][manualCorrect]} marked correct`,
-        'success'
-      )
-    );
+    setCreatorStatus({
+      tone: 'success',
+      text: `Added manual question (Option ${['A', 'B', 'C', 'D'][manualCorrect]} marked correct).`,
+    });
     onNotify('Question added to test draft.');
   };
 
@@ -921,6 +873,60 @@ export function AdminUpscTreeTab({
       onNotify(err instanceof Error ? err.message : 'Delete failed.', 'error');
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleToggleTestFree = async (node: UpscTreeNode) => {
+    if (togglingTestId) return;
+    const nextIsFree = !(node.isFree !== false);
+    setTogglingTestId(node.id);
+    try {
+      await toggleUpscTestFree(node.id, nextIsFree);
+      onNotify(
+        nextIsFree
+          ? `Marked "${node.title}" as Free — opens immediately for students.`
+          : `Marked "${node.title}" as Paid — shows "Unlock Exam" & Pass screen.`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not update test access.', 'error');
+    } finally {
+      setTogglingTestId(null);
+    }
+  };
+
+  const handleSaveInsertLevel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (modal?.type !== 'insert_level') return;
+    if (!insertTitle.trim() || !insertShortCode.trim()) {
+      onNotify('Enter both Level Name and Short Code.', 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      const parentNode = nodesById.get(modal.parentId);
+      await insertIntermediateUpscNode({
+        parentId: modal.parentId,
+        title: insertTitle,
+        shortCode: insertShortCode,
+        description: insertDesc || `${insertTitle.trim()} track.`,
+        positiveMarks: parentNode?.defaultMarking?.positive ?? 1,
+        negativeMarks: parentNode?.defaultMarking?.negative ?? 0.25,
+        childIdsToMove: insertSelectedChildIds,
+        sortOrder: 1,
+        isPublished: insertPublished,
+      });
+      onNotify(
+        `Inserted level "${insertTitle.trim()}" under "${modal.parentTitle}"${
+          insertSelectedChildIds.length > 0
+            ? ` and moved ${insertSelectedChildIds.length} child node(s) inside it`
+            : ''
+        }.`
+      );
+      setModal(null);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not insert level.', 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -1033,6 +1039,22 @@ export function AdminUpscTreeTab({
             onClick: () => openExamScreen(node.id),
             title: `Add a Sub-Exam inside ${node.title}`,
           },
+          {
+            id: `insert-lvl-${node.id}`,
+            label: 'Insert Level',
+            tone: 'subtle',
+            icon: <Layers className="w-3 h-3" />,
+            onClick: () => openInsertLevelScreen(node.id, node.title),
+            title: `Insert an extra intermediate level inside ${node.title} and move selected items beneath it`,
+          },
+          {
+            id: `add-direct-test-${node.id}`,
+            label: 'Add Test',
+            tone: 'subtle',
+            icon: <Plus className="w-3 h-3" />,
+            onClick: () => openTestScreen(node.id),
+            title: `Create a test directly inside ${node.title}`,
+          },
         ];
 
         return {
@@ -1095,12 +1117,20 @@ export function AdminUpscTreeTab({
           reorderControls: buildReorderControls(node, categorySiblings, 'section'),
           actions: [
             {
+              id: `import-test-${node.id}`,
+              label: 'Import Test (CSV / JSON)',
+              tone: 'primary',
+              icon: <Upload className="w-3 h-3" />,
+              onClick: () => openTestImportModal(node.id),
+              title: `Upload a CSV or JSON question file directly into ${node.title}`,
+            },
+            {
               id: `add-test-${node.id}`,
               label: 'Add Test',
-              tone: 'primary',
+              tone: 'subtle',
               icon: <Plus className="w-3 h-3" />,
               onClick: () => openTestScreen(node.id),
-              title: `Create a test inside ${node.title} using AI Generator, CSV upload, or manual entry`,
+              title: `Create a test inside ${node.title} using CSV/JSON upload or manual entry`,
             },
           ],
           iconActions: [
@@ -1129,6 +1159,7 @@ export function AdminUpscTreeTab({
       // Leaf: Actual Test Node
       const testSiblings = siblingPool.filter((s) => s.nodeType === 'test');
       const qLen = Array.isArray(node.questions) ? node.questions.length : 0;
+      const isCurrentlyFree = node.isFree !== false;
       return {
         id: node.id,
         parentId: node.parentId,
@@ -1136,7 +1167,7 @@ export function AdminUpscTreeTab({
         title: node.title,
         subtitle: node.sectionTag || 'Mock Test',
         meta: [
-          node.isFree !== false ? 'Free' : 'Pro Pass',
+          isCurrentlyFree ? 'Free' : 'Paid',
           `${qLen} Qs`,
           `${node.durationMinutes ?? 60}m`,
         ],
@@ -1144,6 +1175,21 @@ export function AdminUpscTreeTab({
         paused: node.isPublished === false,
         reorderControls: buildReorderControls(node, testSiblings, 'test'),
         actions: [
+          {
+            id: `toggle-free-${node.id}`,
+            label:
+              togglingTestId === node.id
+                ? 'Updating...'
+                : isCurrentlyFree
+                ? 'Set Paid'
+                : 'Set Free',
+            tone: isCurrentlyFree ? 'subtle' : 'primary',
+            icon: isCurrentlyFree ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />,
+            onClick: () => void handleToggleTestFree(node),
+            title: isCurrentlyFree
+              ? 'Switch this test to Paid (shows Unlock Exam & Pass screen)'
+              : 'Switch this test to Free (opens immediately)',
+          },
           {
             id: `edit-qs-${node.id}`,
             label: 'Edit / Questions',
@@ -1197,6 +1243,14 @@ export function AdminUpscTreeTab({
             onClick: () => openExamScreen(activeRootBoardId),
             title: 'Add a new main exam to this track',
           },
+          {
+            id: 'root-insert-level',
+            label: 'Insert Level',
+            tone: 'dark',
+            icon: <Layers className="w-3 h-3" />,
+            onClick: () => openInsertLevelScreen(activeRootBoardId, activeRootLabel),
+            title: 'Insert a new intermediate level at root and group existing exams inside it',
+          },
         ],
         children: topLevelVisualChildren,
       },
@@ -1208,6 +1262,7 @@ export function AdminUpscTreeTab({
     activeRootLabel,
     confirmDeleteId,
     deletingId,
+    togglingTestId,
     reordering,
     topExamNodes.length,
     subExamNodes.length,
@@ -1270,9 +1325,20 @@ export function AdminUpscTreeTab({
               {seeding ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Sparkles className="w-3.5 h-3.5 text-[#FACC15]" />
+                <Layers className="w-3.5 h-3.5 text-[#FACC15]" />
               )}
               <span>Load Sample UPSC Setup</span>
+            </button>
+          )}
+
+          {(categoryNodes.length > 0 || allExamBranchNodes.length > 0) && (
+            <button
+              type="button"
+              onClick={() => openTestImportModal(categoryNodes[0]?.id || allExamBranchNodes[0]?.id || '')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0F172A] text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Import Test (CSV / JSON)</span>
             </button>
           )}
 
@@ -1382,7 +1448,11 @@ export function AdminUpscTreeTab({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
               className={`w-full ${
-                modal.type === 'test' ? 'max-w-3xl' : 'max-w-lg'
+                modal.type === 'import_test'
+                  ? 'max-w-4xl'
+                  : modal.type === 'test'
+                  ? 'max-w-3xl'
+                  : 'max-w-lg'
               } rounded-2xl border-2 border-[#FACC15] bg-white dark:bg-slate-900 shadow-2xl overflow-hidden my-auto`}
             >
               {/* Modal Header */}
@@ -1393,6 +1463,8 @@ export function AdminUpscTreeTab({
                       <Shield className="w-5 h-5" />
                     ) : modal.type === 'category' ? (
                       <Layers className="w-5 h-5" />
+                    ) : modal.type === 'import_test' ? (
+                      <FileSpreadsheet className="w-5 h-5" />
                     ) : (
                       <FileText className="w-5 h-5" />
                     )}
@@ -1405,17 +1477,26 @@ export function AdminUpscTreeTab({
                           : 'Sub-Exam Inside an Exam'
                         : modal.type === 'category'
                         ? 'Horizontal Section Tab'
+                        : modal.type === 'import_test'
+                        ? 'Direct File Importer'
+                        : modal.type === 'insert_level'
+                        ? 'Insert Intermediate Level'
                         : 'Playable Student Test'}
                     </p>
                     <h3 className="text-base font-extrabold">
-                      {modal.editing ? 'Edit' : 'Add'}{' '}
-                      {modal.type === 'exam'
-                        ? examParentId === activeRootBoardId
-                          ? 'Exam'
-                          : 'Sub-Exam'
-                        : modal.type === 'category'
-                        ? 'Section Tab'
-                        : 'Test & Questions'}
+                      {modal.type === 'insert_level'
+                        ? `Insert Level inside "${modal.parentTitle}"`
+                        : modal.type === 'import_test'
+                        ? 'Import Test (CSV / JSON)'
+                        : `${modal.editing ? 'Edit' : 'Add'} ${
+                            modal.type === 'exam'
+                              ? examParentId === activeRootBoardId
+                                ? 'Exam'
+                                : 'Sub-Exam'
+                              : modal.type === 'category'
+                              ? 'Section Tab'
+                              : 'Test & Questions'
+                          }`}
                     </h3>
                   </div>
                 </div>
@@ -1731,7 +1812,7 @@ export function AdminUpscTreeTab({
                 </form>
               )}
 
-              {/* TYPE 3 SCREEN: ACTUAL TEST NODE + AI GENERATOR + QUESTIONS */}
+              {/* TYPE 3 SCREEN: ACTUAL TEST NODE + CSV/JSON IMPORT + QUESTIONS */}
               {modal.type === 'test' && (
                 <form
                   onSubmit={(e) => void handleSaveTest(e)}
@@ -1740,7 +1821,7 @@ export function AdminUpscTreeTab({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-bold text-[#0F172A] dark:text-slate-200 mb-1">
-                        Parent Test Series Tab *
+                        Parent Section or Exam Level *
                       </label>
                       <select
                         required
@@ -1748,15 +1829,28 @@ export function AdminUpscTreeTab({
                         onChange={(e) => setTestParentCatId(e.target.value)}
                         className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white"
                       >
-                        {categoryNodes.map((c) => {
-                          const path = getNodeBreadcrumb(c.parentId);
-                          return (
-                            <option key={c.id} value={c.id}>
-                              {path ? `${path} → ` : ''}
-                              {c.title}
-                            </option>
-                          );
-                        })}
+                        {categoryNodes.length > 0 && (
+                          <optgroup label="Sections (PYQ / Full Length / Sectional)">
+                            {categoryNodes.map((c) => {
+                              const path = getNodeBreadcrumb(c.parentId);
+                              return (
+                                <option key={c.id} value={c.id}>
+                                  {path ? `${path} → ` : ''}
+                                  {c.title}
+                                </option>
+                              );
+                            })}
+                          </optgroup>
+                        )}
+                        {allExamBranchNodes.length > 0 && (
+                          <optgroup label="Direct Exam / Sub-Exam Levels">
+                            {allExamBranchNodes.map((ex) => (
+                              <option key={ex.id} value={ex.id}>
+                                {getNodeBreadcrumb(ex.id) || ex.title}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
                       </select>
                     </div>
                     <div>
@@ -1941,7 +2035,7 @@ export function AdminUpscTreeTab({
                     )}
                   </div>
 
-                  {/* SIMPLE 3-MODE QUESTION BUILDER: AI GENERATOR | CSV UPLOAD | MANUAL */}
+                  {/* QUESTION BUILDER MODES: CSV | JSON | TEXT | SHEETS | MANUAL */}
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-extrabold text-[#0F172A] dark:text-white inline-flex items-center gap-1.5">
@@ -1956,7 +2050,6 @@ export function AdminUpscTreeTab({
                       >
                         {(
                           [
-                            { id: 'ai', label: 'AI', icon: Sparkles },
                             { id: 'csv', label: 'CSV', icon: FileSpreadsheet },
                             { id: 'json', label: 'JSON', icon: Code2 },
                             { id: 'smart_text', label: 'Paste Text', icon: FileText },
@@ -1987,92 +2080,28 @@ export function AdminUpscTreeTab({
                       </div>
                     </div>
 
-                    {/* Dedicated Live Progress Bar for Active Creation Mode */}
-                    {creatorOps[questionMode].status !== 'idle' && (
-                      <QuestionProgressMonitor
-                        compact
-                        operation={creatorOps[questionMode]}
-                        onStop={
-                          questionMode === 'ai' && aiGenerating
-                            ? () => aiAbortRef.current?.abort()
-                            : undefined
-                        }
-                        onDismiss={() => updateCreatorOp(questionMode, () => IDLE_OPERATION)}
-                      />
-                    )}
-
-                    {/* MODE 1: AI GENERATOR */}
-                    {questionMode === 'ai' && (
-                      <div className="rounded-2xl bg-[#0F172A] text-white p-4 space-y-3 border border-[#FACC15]/40">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#FACC15]">
-                            <Sparkles className="w-4 h-4" />
-                            Generate Exam MCQs with AI
-                          </span>
-                          <span className="text-[10px] text-slate-400">
-                            Multi-Statement · Pair-Matching · Assertion-Reason
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                          <input
-                            type="text"
-                            value={aiTopic}
-                            onChange={(e) => setAiTopic(e.target.value)}
-                            placeholder="Topic (e.g. Fundamental Rights, Monetary Policy, Ecology)"
-                            className="sm:col-span-6 px-3 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-[#FACC15]"
-                          />
-                          <select
-                            value={aiCount}
-                            onChange={(e) => setAiCount(e.target.value)}
-                            className="sm:col-span-2 px-2.5 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white"
-                          >
-                            <option value="5" className="text-slate-900">
-                              5 Qs
-                            </option>
-                            <option value="10" className="text-slate-900">
-                              10 Qs
-                            </option>
-                            <option value="15" className="text-slate-900">
-                              15 Qs
-                            </option>
-                            <option value="20" className="text-slate-900">
-                              20 Qs
-                            </option>
-                          </select>
-                          <select
-                            value={aiDifficulty}
-                            onChange={(e) =>
-                              setAiDifficulty(
-                                e.target.value as 'moderate' | 'upsc_prelims' | 'hard'
-                              )
-                            }
-                            className="sm:col-span-4 px-2.5 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white"
-                          >
-                            <option value="upsc_prelims" className="text-slate-900">
-                              UPSC Prelims Standard
-                            </option>
-                            <option value="moderate" className="text-slate-900">
-                              Moderate (NCERT)
-                            </option>
-                            <option value="hard" className="text-slate-900">
-                              Hard Elimination
-                            </option>
-                          </select>
-                        </div>
-
+                    {creatorStatus && (
+                      <div
+                        className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold flex items-center justify-between gap-2 border ${
+                          creatorStatus.tone === 'success'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+                            : 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-300'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          {creatorStatus.tone === 'success' ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          {creatorStatus.text}
+                        </span>
                         <button
                           type="button"
-                          disabled={aiGenerating}
-                          onClick={() => void handleGenerateAiQuestions()}
-                          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                          onClick={() => setCreatorStatus(null)}
+                          className="text-[11px] opacity-70 hover:opacity-100 cursor-pointer"
                         >
-                          {aiGenerating ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Sparkles className="w-3.5 h-3.5" />
-                          )}
-                          {aiGenerating ? 'Generating MCQs...' : 'Generate with AI & Append'}
+                          Dismiss
                         </button>
                       </div>
                     )}
@@ -2142,7 +2171,7 @@ export function AdminUpscTreeTab({
                                 if (!file) return;
                                 const txt = await file.text();
                                 setJsonPasteText(txt);
-                                await handleJsonImportModal(txt, file.name);
+                                await handleJsonImportModal(txt);
                                 if (jsonFileInputRef.current) jsonFileInputRef.current.value = '';
                               }}
                               className="hidden"
@@ -2437,6 +2466,457 @@ export function AdminUpscTreeTab({
                       >
                         {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                         Save Test ({testQuestions.length} Qs)
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
+
+              {/* TYPE 4 SCREEN: INSERT INTERMEDIATE LEVEL BETWEEN EXISTING NODES */}
+              {modal.type === 'insert_level' && (() => {
+                const directChildren = sortNodes(
+                  nodes.filter((n) => n.nodeType !== 'board' && n.parentId === modal.parentId)
+                );
+                return (
+                  <form onSubmit={(e) => void handleSaveInsertLevel(e)} className="p-5 space-y-4">
+                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                      Creates a new page/level directly inside{' '}
+                      <span className="font-bold text-[#0F172A] dark:text-white">
+                        {modal.parentTitle}
+                      </span>{' '}
+                      and moves the checked items below into it without losing any tests or sections.
+                    </p>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-bold text-[#0F172A] dark:text-slate-200 mb-1">
+                          New Level Name *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={insertTitle}
+                          onChange={(e) => setInsertTitle(e.target.value)}
+                          placeholder="e.g. Prelims, Mains, Regional Rural Banks"
+                          className="w-full px-3 py-2.5 text-sm border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white rounded-xl"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#0F172A] dark:text-slate-200 mb-1">
+                          Short Code *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={insertShortCode}
+                          onChange={(e) => setInsertShortCode(e.target.value.toUpperCase())}
+                          placeholder="PRELIMS"
+                          className="w-full px-3 py-2.5 text-sm font-mono uppercase border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white rounded-xl"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#0F172A] dark:text-slate-200 mb-1">
+                        Short Description
+                      </label>
+                      <input
+                        type="text"
+                        value={insertDesc}
+                        onChange={(e) => setInsertDesc(e.target.value)}
+                        placeholder="Optional subtitle shown in admin tree"
+                        className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white rounded-xl"
+                      />
+                    </div>
+
+                    {directChildren.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-xs font-bold text-[#0F172A] dark:text-slate-200">
+                            Move existing items inside this new level ({insertSelectedChildIds.length}/
+                            {directChildren.length})
+                          </label>
+                          <div className="flex items-center gap-2 text-[11px] font-bold">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setInsertSelectedChildIds(directChildren.map((c) => c.id))
+                              }
+                              className="text-amber-700 dark:text-[#FACC15] hover:underline cursor-pointer"
+                            >
+                              Select All
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setInsertSelectedChildIds([])}
+                              className="text-slate-500 hover:underline cursor-pointer"
+                            >
+                              None
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="max-h-44 overflow-y-auto space-y-1.5 rounded-xl border border-slate-200 dark:border-slate-700 p-2.5 bg-slate-50/70 dark:bg-slate-800/50">
+                          {directChildren.map((child) => {
+                            const checked = insertSelectedChildIds.includes(child.id);
+                            return (
+                              <label
+                                key={child.id}
+                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 text-xs cursor-pointer"
+                              >
+                                <span className="inline-flex items-center gap-2 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(ev) => {
+                                      if (ev.target.checked) {
+                                        setInsertSelectedChildIds((prev) =>
+                                          prev.includes(child.id) ? prev : [...prev, child.id]
+                                        );
+                                      } else {
+                                        setInsertSelectedChildIds((prev) =>
+                                          prev.filter((id) => id !== child.id)
+                                        );
+                                      }
+                                    }}
+                                  />
+                                  <span className="font-bold text-[#0F172A] dark:text-white truncate">
+                                    {child.title}
+                                  </span>
+                                </span>
+                                <span className="text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 shrink-0">
+                                  {child.nodeType}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={insertPublished}
+                        onChange={(e) => setInsertPublished(e.target.checked)}
+                      />
+                      Visible to students immediately
+                    </label>
+
+                    <div className="pt-2 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setModal(null)}
+                        className="px-4 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={saving}
+                        className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                      >
+                        {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        Insert Level
+                      </button>
+                    </div>
+                  </form>
+                );
+              })()}
+
+              {/* TYPE 5 SCREEN: DIRECT TEST CSV / JSON FILE IMPORTER WITH PREVIEW */}
+              {modal.type === 'import_test' && (
+                <form
+                  onSubmit={(e) => void handlePublishImportedTest(e)}
+                  className="p-5 max-h-[84vh] overflow-y-auto space-y-4"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-[#0F172A] dark:text-slate-200 mb-1">
+                        Target Exam Section *
+                      </label>
+                      <select
+                        required
+                        value={importSectionId}
+                        onChange={(e) => setImportSectionId(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white"
+                      >
+                        {categoryNodes.length > 0 && (
+                          <optgroup label="Exam Sections">
+                            {categoryNodes.map((c) => {
+                              const path = getNodeBreadcrumb(c.parentId);
+                              return (
+                                <option key={c.id} value={c.id}>
+                                  {path ? `${path} → ` : ''}
+                                  {c.title}
+                                </option>
+                              );
+                            })}
+                          </optgroup>
+                        )}
+                        {allExamBranchNodes.length > 0 && (
+                          <optgroup label="Exam / Sub-Exam Levels">
+                            {allExamBranchNodes.map((ex) => (
+                              <option key={ex.id} value={ex.id}>
+                                {getNodeBreadcrumb(ex.id) || ex.title}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#0F172A] dark:text-slate-200 mb-1">
+                        Test Title *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={importTitle}
+                        onChange={(e) => setImportTitle(e.target.value)}
+                        placeholder="e.g. SBI Clerk Prelims Mock 01"
+                        className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white rounded-xl"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                        Duration (mins)
+                      </label>
+                      <input
+                        type="number"
+                        min="5"
+                        max="360"
+                        value={importDuration}
+                        onChange={(e) => setImportDuration(e.target.value)}
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white rounded-xl"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                        Right (+)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.25"
+                        min="0.25"
+                        max="20"
+                        value={importPos}
+                        onChange={(e) => setImportPos(e.target.value)}
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white rounded-xl"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                        Wrong (-)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max="10"
+                        value={importNeg}
+                        onChange={(e) => setImportNeg(e.target.value)}
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white rounded-xl"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                        Access Tier
+                      </label>
+                      <div className="grid grid-cols-2 rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-slate-50 dark:bg-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => setImportIsFree(true)}
+                          className={`py-2 text-xs font-extrabold cursor-pointer transition-colors ${
+                            importIsFree
+                              ? 'bg-emerald-600 text-white'
+                              : 'text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          Free
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setImportIsFree(false)}
+                          className={`py-2 text-xs font-extrabold cursor-pointer transition-colors ${
+                            !importIsFree
+                              ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
+                              : 'text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          Paid
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Upload Box + One-Click Sample Templates */}
+                  <div className="rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/50 p-4 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-extrabold text-[#0F172A] dark:text-white">
+                          Upload Test File (.csv or .json)
+                        </p>
+                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+                          topic, prompt, optionA, optionB, optionC, optionD, correctIndex (A/B/C/D), explanation, shortcutTip
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={handleDownloadSampleCsv}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-xs font-bold text-[#0F172A] dark:text-white cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5 text-[#CA8A04]" />
+                          Sample CSV
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleDownloadSampleJson}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-xs font-bold text-[#0F172A] dark:text-white cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5 text-[#CA8A04]" />
+                          Sample JSON
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      <input
+                        ref={importFileInputRef}
+                        type="file"
+                        accept=".csv,.json,text/csv,application/json"
+                        onChange={(ev) => void handleDirectTestImportFile(ev.target.files?.[0] || null)}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={importParsing}
+                        onClick={() => importFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] hover:opacity-90 text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                      >
+                        {importParsing ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="w-3.5 h-3.5" />
+                        )}
+                        {importFileName ? `Replace File (${importFileName})` : 'Choose .CSV or .JSON File'}
+                      </button>
+
+                      {importResult && (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                          <CheckCircle2 className="w-4 h-4" />
+                          {importResult.validCount} valid row{importResult.validCount === 1 ? '' : 's'}
+                          {importResult.skippedCount > 0 ? ` · ${importResult.skippedCount} skipped` : ''}
+                        </span>
+                      )}
+                    </div>
+
+                    {importError && (
+                      <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>{importError}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Skipped Rows Diagnostics */}
+                  {importResult && importResult.skippedCount > 0 && (
+                    <div className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50/80 dark:bg-amber-950/25 p-3 space-y-1.5">
+                      <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                        Skipped Rows ({importResult.skippedCount})
+                      </p>
+                      <ul className="space-y-1 max-h-28 overflow-y-auto text-[11px] text-amber-900 dark:text-amber-200">
+                        {importResult.diagnostics
+                          .filter((d) => d.status === 'skipped')
+                          .map((d) => (
+                            <li key={d.rowNumber} className="font-mono">
+                              Row {d.rowNumber}: {d.reason} — &ldquo;{d.preview}&rdquo;
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* Row Preview Table */}
+                  {importResult && importResult.previewRows.length > 0 && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+                      <div className="bg-slate-100 dark:bg-slate-800 px-3 py-2 flex items-center justify-between text-xs font-bold text-[#0F172A] dark:text-white">
+                        <span>Preview ({importResult.validCount} Valid Questions)</span>
+                        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          {importFileName}
+                        </span>
+                      </div>
+                      <div className="max-h-60 overflow-auto">
+                        <table className="w-full text-left text-[11px] border-collapse">
+                          <thead className="bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 sticky top-0 border-b border-slate-200 dark:border-slate-700">
+                            <tr>
+                              <th className="px-2.5 py-2 font-bold">#</th>
+                              <th className="px-2.5 py-2 font-bold">Topic</th>
+                              <th className="px-2.5 py-2 font-bold min-w-[200px]">Prompt</th>
+                              <th className="px-2.5 py-2 font-bold min-w-[160px]">Options A–D</th>
+                              <th className="px-2.5 py-2 font-bold">Key</th>
+                              <th className="px-2.5 py-2 font-bold min-w-[140px]">Explanation</th>
+                              <th className="px-2.5 py-2 font-bold min-w-[110px]">Shortcut</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-200">
+                            {importResult.previewRows.slice(0, 50).map((row) => (
+                              <tr key={row.rowNumber} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                                <td className="px-2.5 py-2 font-mono font-bold">{row.rowNumber}</td>
+                                <td className="px-2.5 py-2 font-semibold whitespace-nowrap">{row.topic}</td>
+                                <td className="px-2.5 py-2">{row.prompt}</td>
+                                <td className="px-2.5 py-2 font-mono text-[10px]">
+                                  A: {row.optionA} | B: {row.optionB} | C: {row.optionC} | D: {row.optionD}
+                                </td>
+                                <td className="px-2.5 py-2">
+                                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300 font-mono font-extrabold">
+                                    {row.correctLetter}
+                                  </span>
+                                </td>
+                                <td className="px-2.5 py-2 text-slate-500 dark:text-slate-400">
+                                  {row.explanation}
+                                </td>
+                                <td className="px-2.5 py-2 text-slate-500 dark:text-slate-400">
+                                  {row.shortcutTip}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={importPublished}
+                        onChange={(ev) => setImportPublished(ev.target.checked)}
+                      />
+                      Publish live to students
+                    </label>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setModal(null)}
+                        className="px-4 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={saving || !importResult || importResult.validCount === 0}
+                        className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                      >
+                        {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        {importPublished ? 'Publish Test' : 'Save Draft Test'} (
+                        {importResult?.validCount ?? 0} Qs)
                       </button>
                     </div>
                   </div>

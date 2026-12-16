@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  ArrowLeft,
   ArrowRight,
   BookOpen,
   CalendarClock,
@@ -14,6 +15,12 @@ import {
   FIXED_BANKING_COURSES,
   type PassFilterCategory,
 } from '../data/scoreVaultCatalog';
+import {
+  collectKnownTreeNodeIds,
+  doesPricingPlanCoverTest,
+  type AccessScope,
+  type TestAccessDescriptor,
+} from '../lib/accessControl';
 import {
   type ActiveUserPass,
   type Exam,
@@ -42,6 +49,10 @@ interface PassesPageProps {
   walletBalanceInr?: number;
   justUnlockedPlanId?: string | null;
   subscriptionBusyPlanId?: string | null;
+  returnLabel?: string | null;
+  lockedTestTitle?: string | null;
+  highlightedDescriptor?: TestAccessDescriptor | null;
+  onReturnToTree?: () => void;
   onSelectPlan: (planId: string) => void;
   onSelectSubscriptionPlan?: (plan: SubscriptionPlanConfig) => void;
   onOpenPurchasedCourses?: () => void;
@@ -65,6 +76,7 @@ interface NormalizedPassItem {
   formattedPrice: string;
   validityLabel: string;
   inclusions: string[];
+  accessScope: AccessScope;
   sortOrder: number;
 }
 
@@ -101,22 +113,24 @@ function categoryLabelFor(cat: PassFilterCategory): string {
 }
 
 /**
- * Neat, High-Efficiency, Crawler-Friendly Courses & Passes Page for SCORE VAULT.
- * - Immediately renders all active INR passes in semantic HTML matching Course/Offer JSON-LD.
- * - Single-row segmented filter bar (`All Passes`, `Single Exam`, `Multiple Exam`, `Combo`).
- * - Equal-height 2-column grid with concise scannable inclusions and direct Unlock Pass CTA.
- * - Zero custom exam picker, zero bottom notes, zero clutter.
+ * Neat, High-Efficiency Pass Selection Screen for SCORE VAULT.
+ * Once a pass is unlocked or user taps Back, returns directly to the exact exam tree page.
  */
 export function PassesPage({
   pricingPlans = [],
+  upscNodes = [],
   activeUserPasses = [],
   userPasses = [],
   justUnlockedPlanId = null,
+  returnLabel = null,
+  lockedTestTitle = null,
+  highlightedDescriptor = null,
+  onReturnToTree,
   onSelectPlan,
-  onOpenPurchasedCourses,
 }: PassesPageProps) {
   const [selectedCategory, setSelectedCategory] = useState<PassCategoryTab>('all');
   const nowMs = Date.now();
+  const knownTreeNodeIds = useMemo(() => collectKnownTreeNodeIds(upscNodes), [upscNodes]);
 
   const ownedPlanIds = useMemo(() => {
     const ids = new Set<string>();
@@ -160,6 +174,7 @@ export function PassesPage({
           override?.highlights && override.highlights.length > 0
             ? override.highlights
             : course.inclusions,
+        accessScope: override?.accessScope || course.accessScope,
         sortOrder: override?.sortOrder ?? course.sortOrder,
       });
     });
@@ -176,6 +191,7 @@ export function PassesPage({
         formattedPrice: `₹${plan.priceINR.toLocaleString('en-IN')}`,
         validityLabel: `${plan.validityDays} Days`,
         inclusions: plan.highlights?.length ? plan.highlights : [plan.description].filter(Boolean),
+        accessScope: plan.accessScope,
         sortOrder: plan.sortOrder ?? 99,
       });
     });
@@ -193,10 +209,21 @@ export function PassesPage({
     return catalogPasses.filter((item) => item.category === tab).length;
   };
 
-  const activePassCount = ownedPlanIds.size;
-
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-9 space-y-6">
+      {onReturnToTree && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={onReturnToTree}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1624] text-xs font-bold text-slate-800 dark:text-slate-100 hover:border-[#0F172A] dark:hover:border-[#FACC15] transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to {returnLabel || 'Exams'}</span>
+          </button>
+        </div>
+      )}
+
       {/* Compact Header & Segmented Category Filter Bar */}
       <header className="flex flex-col gap-4 border-b border-slate-200/90 dark:border-slate-800 pb-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -205,20 +232,11 @@ export function PassesPage({
               Courses &amp; Passes
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
-              Structured banking mock test series, sectional drills, and previous year question papers.
+              {lockedTestTitle
+                ? `Unlock "${lockedTestTitle}" with a matching pass below — you will return straight back to this page once unlocked.`
+                : 'Structured banking mock test series, sectional drills, and previous year question papers.'}
             </p>
           </div>
-
-          {activePassCount > 0 && onOpenPurchasedCourses && (
-            <button
-              type="button"
-              onClick={onOpenPurchasedCourses}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1624] text-xs font-bold text-slate-900 dark:text-white hover:border-emerald-500 dark:hover:border-emerald-400 transition-colors cursor-pointer"
-            >
-              <span>My Unlocked Exams ({activePassCount})</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          )}
         </div>
 
         {/* Crisp Segmented Filter Tabs */}
@@ -260,7 +278,7 @@ export function PassesPage({
         </nav>
       </header>
 
-      {/* Equal-Height, Cleanly Aligned Pass Cards Grid (Always Crawlable Semantic HTML) */}
+      {/* Equal-Height, Cleanly Aligned Pass Cards Grid */}
       <section
         aria-label="Available exam passes"
         className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 items-stretch"
@@ -274,6 +292,13 @@ export function PassesPage({
             const isOwned = ownedPlanIds.has(pass.id);
             const isJustUnlocked = justUnlockedPlanId === pass.id;
             const isCombo = pass.category === 'combo';
+            const matchesLockedTest =
+              Boolean(highlightedDescriptor) &&
+              doesPricingPlanCoverTest(
+                { accessScope: pass.accessScope },
+                highlightedDescriptor!,
+                knownTreeNodeIds
+              );
 
             return (
               <motion.article
@@ -285,6 +310,8 @@ export function PassesPage({
                 className={`sv-specular-card sv-tactile-card rounded-2xl border p-5 sm:p-6 flex flex-col justify-between gap-5 transition-all ${
                   isOwned
                     ? 'sv-tier-glow border-emerald-500/70 dark:border-emerald-400/60 bg-white dark:bg-[#0F1624]'
+                    : matchesLockedTest
+                    ? 'sv-tier-glow border-[#FACC15] ring-2 ring-[#FACC15]/40 bg-gradient-to-b from-[#FFFDF4] to-white dark:from-[#0F1624] dark:to-[#090C14]'
                     : isCombo
                     ? 'sv-tier-glow border-amber-300/90 dark:border-[#FACC15]/50 bg-gradient-to-b from-[#FFFDF4] to-white dark:from-[#0F1624] dark:to-[#090C14]'
                     : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624]'
@@ -309,12 +336,16 @@ export function PassesPage({
                       </span>
                     </div>
 
-                    {isOwned && (
+                    {isOwned ? (
                       <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         {isJustUnlocked ? 'Unlocked' : 'Active'}
                       </span>
-                    )}
+                    ) : matchesLockedTest ? (
+                      <span className="text-[11px] font-extrabold text-amber-700 dark:text-[#FACC15]">
+                        Unlocks this test
+                      </span>
+                    ) : null}
                   </div>
 
                   {/* Pass Title & Price */}
@@ -346,7 +377,7 @@ export function PassesPage({
                   type="button"
                   onClick={() => onSelectPlan(pass.id)}
                   className={`w-full h-11 rounded-xl font-extrabold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
-                    isCombo
+                    isCombo || matchesLockedTest
                       ? 'bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A]'
                       : 'bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-[#FACC15] dark:text-[#0F172A]'
                   }`}

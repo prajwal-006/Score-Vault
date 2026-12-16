@@ -1,4 +1,9 @@
-import type { QuestionType, UpscTreeQuestion } from '../types/platform';
+import type {
+  FlashcardItem,
+  FlashcardsPayload,
+  QuestionType,
+  UpscTreeQuestion,
+} from '../types/platform';
 
 export type ProgressCallback = (
   percent: number,
@@ -20,42 +25,119 @@ export interface QuestionParseResult {
   detectedColumns?: string[];
 }
 
+export interface TestImportPreviewRow {
+  rowNumber: number;
+  topic: string;
+  prompt: string;
+  optionA: string;
+  optionB: string;
+  optionC: string;
+  optionD: string;
+  correctIndex: number;
+  correctLetter: 'A' | 'B' | 'C' | 'D';
+  explanation: string;
+  shortcutTip: string;
+}
+
+export interface TestImportResult {
+  questions: UpscTreeQuestion[];
+  validCount: number;
+  skippedCount: number;
+  previewRows: TestImportPreviewRow[];
+  diagnostics: ParseDiagnosticsRow[];
+}
+
+export interface ActiveRecallSheetPreviewRow {
+  rowNumber: number;
+  topic: string;
+  front: string;
+  back: string;
+  hint: string;
+  tags: string;
+}
+
+export interface ActiveRecallSheetImportResult {
+  payload: FlashcardsPayload;
+  cards: FlashcardItem[];
+  notesSummary: string[];
+  topics: string[];
+  validCount: number;
+  skippedCount: number;
+  previewRows: ActiveRecallSheetPreviewRow[];
+  diagnostics: ParseDiagnosticsRow[];
+}
+
 export const SAMPLE_QUESTIONS_CSV = [
-  'topic,prompt,optionA,optionB,optionC,optionD,correctIndex,explanation,shortcutTip,difficulty',
-  '"Indian Polity","Which Article of the Constitution of India deals with the Right to Constitutional Remedies?","Article 14","Article 19","Article 21","Article 32","D","Article 32 empowers citizens to move the Supreme Court directly for enforcement of Fundamental Rights.","Dr. B.R. Ambedkar called Article 32 the heart and soul of the Constitution.","moderate"',
-  '"Banking Awareness","Which committee recommended the establishment of NABARD in India?","Narasimham Committee","B. Sivaraman Committee","Rangarajan Committee","Urjit Patel Committee","B","NABARD was established in 1982 on the recommendations of the B. Sivaraman Committee (CRAFICARD).","Remember: Sivaraman = Rural & Agriculture (NABARD 1982).","easy"',
-  '"Quantitative Aptitude","A sum of Rs. 8,000 invested at 10% p.a. compounded annually amounts to how much after 2 years?","Rs. 9,600","Rs. 9,680","Rs. 9,720","Rs. 9,800","B","Effective 2-year CI rate at 10% is 10 + 10 + (10*10)/100 = 21%. So Amount = 8000 × 1.21 = Rs. 9,680.","Use successive % formula: a + b + ab/100.","moderate"',
+  'topic,prompt,optionA,optionB,optionC,optionD,correctIndex,explanation,shortcutTip',
+  '"Banking Awareness","Which committee recommended the establishment of NABARD in India?","Narasimham Committee","B. Sivaraman Committee","Rangarajan Committee","Urjit Patel Committee","B","NABARD was established in 1982 on the recommendations of the B. Sivaraman Committee (CRAFICARD).","Sivaraman = Agriculture & Rural (NABARD 1982)."',
+  '"Quantitative Aptitude","A sum of Rs. 8,000 invested at 10% p.a. compounded annually amounts to how much after 2 years?","Rs. 9,600","Rs. 9,680","Rs. 9,720","Rs. 9,800","B","Effective 2-year CI rate at 10% is 10 + 10 + (10*10)/100 = 21%. Amount = 8000 x 1.21 = Rs. 9,680.","Use successive % formula: a + b + ab/100."',
+  '"Indian Polity","Which Article of the Constitution of India deals with the Right to Constitutional Remedies?","Article 14","Article 19","Article 21","Article 32","D","Article 32 empowers citizens to move the Supreme Court directly for enforcement of Fundamental Rights.","Ambedkar called Article 32 the heart and soul of the Constitution."',
 ].join('\n');
 
 export const SAMPLE_QUESTIONS_JSON = JSON.stringify(
-  {
-    questions: [
-      {
-        topic: 'Banking & RBI',
-        questionType: 'single_mcq',
-        prompt:
-          'What is the minimum paid-up equity capital required to set up a Small Finance Bank (SFB) in India as per revised RBI guidelines?',
-        options: ['Rs. 100 crore', 'Rs. 200 crore', 'Rs. 300 crore', 'Rs. 500 crore'],
-        correctIndex: 1,
-        explanation:
-          'Under RBI on-tap licensing guidelines for Small Finance Banks, the minimum paid-up voting equity capital is Rs. 200 crore.',
-        shortcutTip: 'SFB = Rs. 200 Cr; Universal Bank = Rs. 500 Cr.',
-        difficulty: 'moderate',
-      },
-      {
-        topic: 'Reasoning Ability',
-        questionType: 'single_mcq',
-        prompt:
-          'In a certain code language, VAULT is written as WBVUM. How is SCORE written in the same code?',
-        options: ['TDPSF', 'TDPSE', 'TDQSF', 'SCPSF'],
-        correctIndex: 0,
-        explanation:
-          'Each letter is shifted forward by +1 position in the alphabet: S→T, C→D, O→P, R→S, E→F gives TDPSF.',
-        shortcutTip: 'Check first and last letters first (+1 shift) to eliminate quickly.',
-        difficulty: 'easy',
-      },
-    ],
-  },
+  [
+    {
+      topic: 'Banking & RBI',
+      prompt:
+        'What is the minimum paid-up equity capital required to set up a Small Finance Bank (SFB) in India as per RBI guidelines?',
+      optionA: 'Rs. 100 crore',
+      optionB: 'Rs. 200 crore',
+      optionC: 'Rs. 300 crore',
+      optionD: 'Rs. 500 crore',
+      correctIndex: 'B',
+      explanation:
+        'Under RBI on-tap licensing guidelines for Small Finance Banks, the minimum paid-up voting equity capital is Rs. 200 crore.',
+      shortcutTip: 'SFB = Rs. 200 Cr; Universal Bank = Rs. 500 Cr.',
+    },
+    {
+      topic: 'Reasoning Ability',
+      prompt:
+        'In a certain code language, VAULT is written as WBVUM. How is SCORE written in the same code?',
+      optionA: 'TDPSF',
+      optionB: 'TDPSE',
+      optionC: 'TDQSF',
+      optionD: 'SCPSF',
+      correctIndex: 'A',
+      explanation:
+        'Each letter is shifted forward by +1 position in the alphabet: S->T, C->D, O->P, R->S, E->F gives TDPSF.',
+      shortcutTip: 'Check first and last letters first (+1 shift) to eliminate quickly.',
+    },
+  ],
+  null,
+  2
+);
+
+export const SAMPLE_ACTIVE_RECALL_CSV = [
+  'topic,front,back,hint,tags',
+  '"RBI Policy Tools","What is the Repo Rate?","The interest rate at which RBI lends short-term funds to commercial banks against government securities.","Think: Repurchase Agreement for bank liquidity","RBI,Monetary Policy,Banking"',
+  '"Banking Committees","Which committee recommended Regional Rural Banks (RRBs)?","Narasimham Working Group (1975); first RRB Prathama Bank set up in Oct 1975.","1975 Narasimham = RRBs","Committees,RRB,Static GK"',
+  '"Constitutional Articles","What is Article 280 of the Indian Constitution?","Establishes the Finance Commission every 5 years to recommend Centre-State tax sharing.","280 = Money split between Centre & States","Polity,Finance Commission"',
+].join('\n');
+
+export const SAMPLE_ACTIVE_RECALL_JSON = JSON.stringify(
+  [
+    {
+      topic: 'RBI Policy Tools',
+      front: 'What is the Cash Reserve Ratio (CRR)?',
+      back: 'The minimum percentage of Net Demand and Time Liabilities (NDTL) that scheduled banks must keep as cash with the RBI.',
+      hint: 'Cash parked with RBI earns 0% interest.',
+      tags: 'RBI,CRR,Monetary Policy',
+    },
+    {
+      topic: 'Payment Systems',
+      front: 'Who operates UPI and IMPS in India?',
+      back: 'National Payments Corporation of India (NPCI), established in 2008 as an umbrella retail payment body.',
+      hint: 'NPCI = Retail payments umbrella under RBI & IBA.',
+      tags: 'NPCI,UPI,Digital Banking',
+    },
+    {
+      topic: 'Quantitative Shortcuts',
+      front: 'What is the Compound Interest effective rate for 2 years at R% p.a.?',
+      back: 'Effective Rate = R + R + (R^2 / 100)%',
+      hint: 'At 10% for 2 years: 10 + 10 + 1 = 21%.',
+      tags: 'Quant,CI,Formula',
+    },
+  ],
   null,
   2
 );
@@ -770,4 +852,436 @@ export function deduplicateUpscQuestions(
   }
 
   return { unique, duplicateCount };
+}
+
+function parseStrictCorrectIndex(raw: unknown): 0 | 1 | 2 | 3 | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const n = Math.floor(raw);
+    if (n >= 0 && n <= 3) return n as 0 | 1 | 2 | 3;
+    return null;
+  }
+  const s = String(raw)
+    .trim()
+    .toUpperCase()
+    .replace(/^[(\s]+|[)\s.]+$/g, '');
+  if (!s) return null;
+  if (s === 'A' || s === '0' || s === 'OPTION A') return 0;
+  if (s === 'B' || s === '1' || s === 'OPTION B') return 1;
+  if (s === 'C' || s === '2' || s === 'OPTION C') return 2;
+  if (s === 'D' || s === '3' || s === 'OPTION D') return 3;
+  return null;
+}
+
+const INDEX_LETTERS: ['A', 'B', 'C', 'D'] = ['A', 'B', 'C', 'D'];
+
+export async function parseTestImportFileAsync(
+  rawText: string,
+  format: 'csv' | 'json',
+  defaultTopic = 'General'
+): Promise<TestImportResult> {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    throw new Error(`Uploaded ${format.toUpperCase()} file is empty.`);
+  }
+  await yieldFrame();
+
+  const questions: UpscTreeQuestion[] = [];
+  const previewRows: TestImportPreviewRow[] = [];
+  const diagnostics: ParseDiagnosticsRow[] = [];
+  let skippedCount = 0;
+  const stamp = Date.now().toString(36);
+
+  if (format === 'json') {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (err) {
+      throw new Error(
+        `Invalid JSON syntax: ${err instanceof Error ? err.message : 'Check commas and quotes.'}`
+      );
+    }
+
+    let rawList: unknown[] = [];
+    if (Array.isArray(parsed)) rawList = parsed;
+    else if (parsed && typeof parsed === 'object') {
+      const obj = parsed as Record<string, unknown>;
+      if (Array.isArray(obj.questions)) rawList = obj.questions;
+      else if (Array.isArray(obj.items)) rawList = obj.items;
+      else if (Array.isArray(obj.data)) rawList = obj.data;
+    }
+
+    if (rawList.length === 0) {
+      throw new Error('JSON must be an array of question objects or have a "questions" array.');
+    }
+
+    rawList.forEach((rawItem, idx) => {
+      const rowNumber = idx + 1;
+      if (!rawItem || typeof rawItem !== 'object') {
+        skippedCount += 1;
+        diagnostics.push({
+          rowNumber,
+          status: 'skipped',
+          reason: 'Entry is not a JSON object',
+          preview: String(rawItem),
+        });
+        return;
+      }
+      const item = rawItem as Record<string, unknown>;
+      const topic = String(item.topic ?? item.subject ?? defaultTopic).trim().slice(0, 80) || defaultTopic;
+      const prompt = String(item.prompt ?? item.question ?? '').trim();
+      const opts = Array.isArray(item.options)
+        ? item.options.map((o) => String(o ?? '').trim())
+        : [
+            String(item.optionA ?? item.option_a ?? '').trim(),
+            String(item.optionB ?? item.option_b ?? '').trim(),
+            String(item.optionC ?? item.option_c ?? '').trim(),
+            String(item.optionD ?? item.option_d ?? '').trim(),
+          ];
+      const [optA = '', optB = '', optC = '', optD = ''] = opts;
+      const parsedIdx = parseStrictCorrectIndex(
+        item.correctIndex ?? item.correctOption ?? item.answer
+      );
+      const explanation = String(item.explanation ?? item.solution ?? '').trim();
+      const shortcutTip = String(item.shortcutTip ?? item.shortcut_tip ?? item.tip ?? '').trim();
+
+      if (!prompt) {
+        skippedCount += 1;
+        diagnostics.push({ rowNumber, status: 'skipped', reason: 'Missing prompt', preview: '(empty)' });
+        return;
+      }
+      if (!optA || !optB || !optC || !optD) {
+        skippedCount += 1;
+        diagnostics.push({
+          rowNumber,
+          status: 'skipped',
+          reason: 'Missing one or more options (optionA..optionD)',
+          preview: prompt.slice(0, 70),
+        });
+        return;
+      }
+      if (parsedIdx === null) {
+        skippedCount += 1;
+        diagnostics.push({
+          rowNumber,
+          status: 'skipped',
+          reason: 'correctIndex must be A/B/C/D or 0–3',
+          preview: prompt.slice(0, 70),
+        });
+        return;
+      }
+
+      questions.push({
+        id: `imp_${stamp}_${rowNumber}`,
+        questionType: normalizeQuestionType(item.questionType),
+        topic,
+        prompt: prompt.slice(0, 1950),
+        options: [optA.slice(0, 480), optB.slice(0, 480), optC.slice(0, 480), optD.slice(0, 480)],
+        correctIndex: parsedIdx,
+        explanation: (explanation || 'Verified answer explanation.').slice(0, 1950),
+        ...(shortcutTip ? { shortcutTip: shortcutTip.slice(0, 500) } : {}),
+      });
+      previewRows.push({
+        rowNumber,
+        topic,
+        prompt,
+        optionA: optA,
+        optionB: optB,
+        optionC: optC,
+        optionD: optD,
+        correctIndex: parsedIdx,
+        correctLetter: INDEX_LETTERS[parsedIdx],
+        explanation: explanation || '—',
+        shortcutTip: shortcutTip || '—',
+      });
+      diagnostics.push({ rowNumber, status: 'valid', preview: prompt.slice(0, 75) });
+    });
+  } else {
+    const firstLine = trimmed.split(/\r?\n/)[0] || '';
+    const tabCount = (firstLine.match(/\t/g) || []).length;
+    const semiCount = (firstLine.match(/;/g) || []).length;
+    const commaCount = (firstLine.match(/,/g) || []).length;
+    const delimiter: ',' | '\t' | ';' =
+      tabCount >= 4 && tabCount >= commaCount
+        ? '\t'
+        : semiCount >= 4 && semiCount > commaCount
+          ? ';'
+          : ',';
+
+    const rows = parseDelimitedGrid(trimmed, delimiter);
+    if (rows.length < 2) {
+      throw new Error('CSV needs a header row and at least 1 question row.');
+    }
+    const headers = rows[0].map((h) => h.trim().toLowerCase().replace(/[^a-z0-9_]/g, ''));
+    const findCol = (names: string[], fallback: number): number => {
+      const idx = headers.findIndex((h) => names.includes(h));
+      if (idx >= 0) return idx;
+      const flat = names.map((n) => n.replace(/_/g, ''));
+      const fIdx = headers.findIndex((h) => flat.includes(h.replace(/_/g, '')));
+      return fIdx >= 0 ? fIdx : fallback;
+    };
+
+    const idxTopic = findCol(['topic', 'subject', 'section'], 0);
+    const idxPrompt = findCol(['prompt', 'question', 'questiontext', 'question_text'], 1);
+    const idxA = findCol(['optiona', 'option_a', 'opta', 'opt_a', 'a'], 2);
+    const idxB = findCol(['optionb', 'option_b', 'optb', 'opt_b', 'b'], 3);
+    const idxC = findCol(['optionc', 'option_c', 'optc', 'opt_c', 'c'], 4);
+    const idxD = findCol(['optiond', 'option_d', 'optd', 'opt_d', 'd'], 5);
+    const idxCorrect = findCol(['correctindex', 'correct_index', 'correctoption', 'answer'], 6);
+    const idxExpl = findCol(['explanation', 'solution', 'rationale'], 7);
+    const idxTip = findCol(['shortcuttip', 'shortcut_tip', 'tip', 'shortcut'], 8);
+
+    for (let r = 1; r < rows.length; r += 1) {
+      const cells = rows[r];
+      const rowNumber = r + 1;
+      const topic = (cells[idxTopic] || defaultTopic).trim().slice(0, 80) || defaultTopic;
+      const prompt = (cells[idxPrompt] || '').trim();
+      const optA = (cells[idxA] || '').trim();
+      const optB = (cells[idxB] || '').trim();
+      const optC = (cells[idxC] || '').trim();
+      const optD = (cells[idxD] || '').trim();
+      const parsedIdx = parseStrictCorrectIndex(cells[idxCorrect]);
+      const explanation = (cells[idxExpl] || '').trim();
+      const shortcutTip = (cells[idxTip] || '').trim();
+
+      if (!prompt) {
+        skippedCount += 1;
+        diagnostics.push({ rowNumber, status: 'skipped', reason: 'Missing prompt', preview: '(empty)' });
+        continue;
+      }
+      if (!optA || !optB || !optC || !optD) {
+        skippedCount += 1;
+        diagnostics.push({
+          rowNumber,
+          status: 'skipped',
+          reason: 'All 4 options (optionA–optionD) are required',
+          preview: prompt.slice(0, 70),
+        });
+        continue;
+      }
+      if (parsedIdx === null) {
+        skippedCount += 1;
+        diagnostics.push({
+          rowNumber,
+          status: 'skipped',
+          reason: 'correctIndex must be A, B, C, or D (or 0–3)',
+          preview: prompt.slice(0, 70),
+        });
+        continue;
+      }
+
+      questions.push({
+        id: `imp_${stamp}_${rowNumber}`,
+        questionType: 'single_mcq',
+        topic,
+        prompt: prompt.slice(0, 1950),
+        options: [optA.slice(0, 480), optB.slice(0, 480), optC.slice(0, 480), optD.slice(0, 480)],
+        correctIndex: parsedIdx,
+        explanation: (explanation || 'Verified answer explanation.').slice(0, 1950),
+        ...(shortcutTip ? { shortcutTip: shortcutTip.slice(0, 500) } : {}),
+      });
+      previewRows.push({
+        rowNumber,
+        topic,
+        prompt,
+        optionA: optA,
+        optionB: optB,
+        optionC: optC,
+        optionD: optD,
+        correctIndex: parsedIdx,
+        correctLetter: INDEX_LETTERS[parsedIdx],
+        explanation: explanation || '—',
+        shortcutTip: shortcutTip || '—',
+      });
+      diagnostics.push({ rowNumber, status: 'valid', preview: prompt.slice(0, 75) });
+    }
+  }
+
+  return {
+    questions,
+    validCount: questions.length,
+    skippedCount,
+    previewRows,
+    diagnostics,
+  };
+}
+
+export async function parseActiveRecallSheetFileAsync(
+  rawText: string,
+  format: 'csv' | 'json',
+  defaultTopic = 'General'
+): Promise<ActiveRecallSheetImportResult> {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    throw new Error(`Uploaded ${format.toUpperCase()} file is empty.`);
+  }
+  await yieldFrame();
+
+  const cards: FlashcardItem[] = [];
+  const previewRows: ActiveRecallSheetPreviewRow[] = [];
+  const diagnostics: ParseDiagnosticsRow[] = [];
+  const topicSet = new Set<string>();
+  const notesSet = new Set<string>();
+  let skippedCount = 0;
+
+  const pushCard = (
+    rowNumber: number,
+    rawTopic: string,
+    rawFront: string,
+    rawBack: string,
+    rawHint: string,
+    rawTags: string
+  ) => {
+    const front = rawFront.trim();
+    const back = rawBack.trim();
+    const topic = rawTopic.trim().slice(0, 80) || defaultTopic;
+    const hint = rawHint.trim();
+    const tags = rawTags.trim();
+
+    if (!front || !back) {
+      skippedCount += 1;
+      diagnostics.push({
+        rowNumber,
+        status: 'skipped',
+        reason: !front ? 'Missing front / prompt' : 'Missing back / answer',
+        preview: (front || back || '(empty)').slice(0, 70),
+      });
+      return;
+    }
+
+    const firstTag = tags
+      .split(/[,;|]/)
+      .map((t) => t.trim())
+      .filter(Boolean)[0];
+
+    cards.push({
+      id: `fc_${rowNumber}`,
+      front: front.slice(0, 420),
+      back: back.slice(0, 600),
+      ...(hint ? { mnemonic: hint.slice(0, 300) } : {}),
+      tag: (firstTag || topic).slice(0, 60),
+    });
+
+    topicSet.add(topic);
+    if (notesSet.size < 8) {
+      notesSet.add(`${front.slice(0, 90)} — ${back.slice(0, 120)}`);
+    }
+
+    previewRows.push({
+      rowNumber,
+      topic,
+      front,
+      back,
+      hint: hint || '—',
+      tags: tags || topic,
+    });
+    diagnostics.push({ rowNumber, status: 'valid', preview: front.slice(0, 75) });
+  };
+
+  if (format === 'json') {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (err) {
+      throw new Error(
+        `Invalid JSON syntax: ${err instanceof Error ? err.message : 'Check quotes and commas.'}`
+      );
+    }
+
+    let rawList: unknown[] = [];
+    if (Array.isArray(parsed)) rawList = parsed;
+    else if (parsed && typeof parsed === 'object') {
+      const obj = parsed as Record<string, unknown>;
+      if (Array.isArray(obj.cards)) rawList = obj.cards;
+      else if (Array.isArray(obj.items)) rawList = obj.items;
+      else if (Array.isArray(obj.rows)) rawList = obj.rows;
+      else if (Array.isArray(obj.data)) rawList = obj.data;
+    }
+
+    if (rawList.length === 0) {
+      throw new Error(
+        'JSON must be an array of Active Recall cards or an object with a "cards" / "items" array.'
+      );
+    }
+
+    rawList.forEach((rawItem, idx) => {
+      const rowNumber = idx + 1;
+      if (!rawItem || typeof rawItem !== 'object') {
+        skippedCount += 1;
+        diagnostics.push({
+          rowNumber,
+          status: 'skipped',
+          reason: 'Entry is not a JSON object',
+          preview: String(rawItem),
+        });
+        return;
+      }
+      const item = rawItem as Record<string, unknown>;
+      const rawTags = Array.isArray(item.tags)
+        ? item.tags.map((t) => String(t ?? '').trim()).filter(Boolean).join(', ')
+        : String(item.tags ?? item.tag ?? item.shortcutTip ?? '');
+      pushCard(
+        rowNumber,
+        String(item.topic ?? item.subject ?? defaultTopic),
+        String(item.front ?? item.prompt ?? item.question ?? ''),
+        String(item.back ?? item.answer ?? ''),
+        String(item.hint ?? item.mnemonic ?? item.explanation ?? ''),
+        rawTags
+      );
+    });
+  } else {
+    const firstLine = trimmed.split(/\r?\n/)[0] || '';
+    const tabCount = (firstLine.match(/\t/g) || []).length;
+    const semiCount = (firstLine.match(/;/g) || []).length;
+    const commaCount = (firstLine.match(/,/g) || []).length;
+    const delimiter: ',' | '\t' | ';' =
+      tabCount >= 2 && tabCount >= commaCount
+        ? '\t'
+        : semiCount >= 2 && semiCount > commaCount
+          ? ';'
+          : ',';
+
+    const rows = parseDelimitedGrid(trimmed, delimiter);
+    if (rows.length < 2) {
+      throw new Error('CSV needs a header row and at least 1 Active Recall row.');
+    }
+
+    const headers = rows[0].map((h) => h.trim().toLowerCase().replace(/[^a-z0-9_]/g, ''));
+    const findCol = (names: string[], fallback: number): number => {
+      const idx = headers.findIndex((h) => names.includes(h));
+      if (idx >= 0) return idx;
+      const flat = names.map((n) => n.replace(/_/g, ''));
+      const fIdx = headers.findIndex((h) => flat.includes(h.replace(/_/g, '')));
+      return fIdx >= 0 ? fIdx : fallback;
+    };
+
+    const idxTopic = findCol(['topic', 'subject', 'section'], 0);
+    const idxFront = findCol(['front', 'prompt', 'question', 'term', 'clue'], 1);
+    const idxBack = findCol(['back', 'answer', 'definition', 'solution'], 2);
+    const idxHint = findCol(['hint', 'mnemonic', 'explanation', 'note'], 3);
+    const idxTags = findCol(['tags', 'tag', 'shortcuttip', 'shortcut_tip', 'keywords'], 4);
+
+    for (let r = 1; r < rows.length; r += 1) {
+      const cells = rows[r];
+      pushCard(
+        r + 1,
+        cells[idxTopic] || defaultTopic,
+        cells[idxFront] || '',
+        cells[idxBack] || '',
+        cells[idxHint] || '',
+        cells[idxTags] || ''
+      );
+    }
+  }
+
+  return {
+    payload: { kind: 'flashcards', cards },
+    cards,
+    notesSummary: Array.from(notesSet),
+    topics: Array.from(topicSet),
+    validCount: cards.length,
+    skippedCount,
+    previewRows,
+    diagnostics,
+  };
 }

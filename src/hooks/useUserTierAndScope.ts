@@ -2,7 +2,10 @@ import { useMemo } from 'react';
 import type { User } from 'firebase/auth';
 import {
   buildSelectableExamOptions,
+  buildTreeNodePathLabelMap,
   buildUnionActivePasses,
+  collectKnownTreeNodeIds,
+  doesAllowedExamMatchTest,
   inferCategoryFromLabel,
   normalizeCategoryTag,
   normalizeExamIdTag,
@@ -158,6 +161,8 @@ export function useUserTierAndScope({
     const allowedExams = Array.from(examSet).sort((a, b) => a.localeCompare(b));
 
     // Resolve concrete exam preference cards strictly within unlockedScopes
+    const knownTreeNodeIds = collectKnownTreeNodeIds(upscNodes);
+    const treeLabelMap = buildTreeNodePathLabelMap(upscNodes);
     const allOptions = buildSelectableExamOptions(exams, upscNodes);
     const matchedEntriesMap = new Map<string, UnlockedExamEntry>();
 
@@ -189,13 +194,14 @@ export function useUserTierAndScope({
           addOption(opt);
         }
       }
-      // If user purchased a specific exam ID not yet in selectable options, still render its card
+      // If user purchased a specific exam/tree node ID not yet in selectable options, still render its card
       for (const eid of allowedExams) {
         if (!matchedEntriesMap.has(eid)) {
-          const entry = resolveExamRegistryEntry(eid, eid);
+          const treeLabel = treeLabelMap.get(eid);
+          const entry = resolveExamRegistryEntry(eid, treeLabel || eid);
           matchedEntriesMap.set(eid, {
             id: eid,
-            label: entry.label || eid.toUpperCase(),
+            label: treeLabel || entry.label || eid.toUpperCase(),
             category: entry.category,
             policyKey: entry.key,
             requiresStateCircle: entry.mode === 'state_circle_regional',
@@ -216,23 +222,21 @@ export function useUserTierAndScope({
       );
       if (cat && categorySet.has(cat)) return true;
 
-      const candidateIds = new Set<string>();
-      if (descriptor.id) candidateIds.add(normalizeExamIdTag(descriptor.id));
-      if (descriptor.examId) candidateIds.add(normalizeExamIdTag(descriptor.examId));
-      if (Array.isArray(descriptor.ancestorExamIds)) {
-        for (const aid of descriptor.ancestorExamIds) {
-          const norm = normalizeExamIdTag(aid);
-          if (norm) candidateIds.add(norm);
-        }
-      }
-      for (const eid of allowedExams) {
-        if (candidateIds.has(eid)) return true;
-        // Soft title/slug match for well-known exam slugs (e.g. 'sbi-clerk' matches 'SBI Clerk Prelims')
-        const readable = eid.replace(/[-_]+/g, ' ');
-        const hay = `${descriptor.name || ''} ${descriptor.title || ''}`.toLowerCase();
-        if (readable.length >= 4 && hay.includes(readable)) return true;
-      }
-      return false;
+      const fullDescriptor = {
+        id: descriptor.id,
+        examId: descriptor.examId,
+        ancestorExamIds: descriptor.ancestorExamIds,
+        ancestorTokens: [
+          descriptor.name || '',
+          descriptor.title || '',
+          ...(descriptor.ancestorExamIds || []),
+        ].filter(Boolean),
+        category: cat,
+        title: descriptor.title || descriptor.name,
+      };
+      return allowedExams.some((eid) =>
+        doesAllowedExamMatchTest(eid, fullDescriptor, knownTreeNodeIds)
+      );
     };
 
     const matchesAttemptScope: UserTierAndScope['matchesAttemptScope'] = (attempt) => {

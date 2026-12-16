@@ -2,12 +2,10 @@ import type { User } from 'firebase/auth';
 import {
   BookOpen,
   Calendar,
-  GraduationCap,
   Menu,
   ShoppingBag,
 } from 'lucide-react';
 import {
-  getActivePassScopes,
   type ActiveUserPass,
   type AppRoute,
   type PassPurchase,
@@ -36,26 +34,9 @@ interface MobileBottomNavProps {
 export function MobileBottomNav({
   siteSettings,
   route,
-  user = null,
-  profile,
-  userPasses = [],
-  activeUserPasses = [],
-  isAdmin,
-  userTier,
   onNavigate,
   onOpenDrawer,
 }: MobileBottomNavProps) {
-  const nowMs = Date.now();
-  const hasDirectPass = activeUserPasses.some((p) => {
-    if (p.status !== 'active' || !p.expiresAt) return false;
-    const ms = typeof p.expiresAt === 'number' ? p.expiresAt : p.expiresAt.toMillis();
-    return ms > nowMs;
-  });
-  const hasCourseAccess =
-    userTier !== undefined
-      ? userTier === 'paid'
-      : isAdmin ||
-        (Boolean(user) && (hasDirectPass || getActivePassScopes(profile, userPasses).hasAnyActive));
   const passesEnabled = siteSettings.passesEnabled !== false;
   const calendarEnabled = siteSettings.calendarEnabled !== false;
 
@@ -78,15 +59,7 @@ export function MobileBottomNav({
     },
   ];
 
-  if (user && hasCourseAccess) {
-    items.push({
-      id: 'purchased_courses',
-      label: 'Unlocked',
-      icon: GraduationCap,
-      active: route.view === 'purchased_courses',
-      onClick: () => onNavigate({ view: 'purchased_courses' }),
-    });
-  } else if (passesEnabled) {
+  if (passesEnabled) {
     items.push({
       id: 'store',
       label: 'Courses',

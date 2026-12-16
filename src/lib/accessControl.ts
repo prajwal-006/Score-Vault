@@ -70,6 +70,7 @@ export interface TestAccessDescriptor {
   id?: string;
   examId?: string;
   ancestorExamIds?: string[];
+  ancestorTokens?: string[];
   category?: string;
   title?: string;
   isFree?: boolean;
@@ -166,6 +167,172 @@ export function toMillisSafe(value?: Timestamp | number | Date | null): number {
   return 0;
 }
 
+function collectTestExamIds(test: TestAccessDescriptor): Set<string> {
+  const ids = new Set<string>();
+  if (test.id) ids.add(normalizeExamIdTag(test.id));
+  if (test.examId) ids.add(normalizeExamIdTag(test.examId));
+  if (Array.isArray(test.ancestorExamIds)) {
+    for (const aid of test.ancestorExamIds) {
+      const norm = normalizeExamIdTag(aid);
+      if (norm) ids.add(norm);
+    }
+  }
+  return ids;
+}
+
+export function collectKnownTreeNodeIds(upscNodes: UpscTreeNode[]): Set<string> {
+  const set = new Set<string>();
+  for (const node of upscNodes) {
+    const norm = normalizeExamIdTag(node.id);
+    if (norm) set.add(norm);
+  }
+  return set;
+}
+
+function isLikelyTreeNodeId(normId: string, knownTreeNodeIds?: Set<string>): boolean {
+  if (knownTreeNodeIds && (knownTreeNodeIds.has(normId) || knownTreeNodeIds.has(normId.trim()))) {
+    return true;
+  }
+  return /^(board|exam|subexam|cat|test|custom_root)_/.test(normId) || normId === 'upsc_board';
+}
+
+function extractWordTokens(input: string): string[] {
+  return (input || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+/**
+ * Matches a scoped exam identifier (a tree node ID such as `'subexam_sbi_clerk'`,
+ * `'exam_sbi'`, `'cat_sectional'`, `'test_1'`, or a legacy slug like `'sbi-clerk'`)
+ * against a test's own ID and full ancestor chain.
+ * Concrete tree node IDs use STRICT exact-ID matching only (zero fuzzy bleed across branches).
+ */
+export function doesAllowedExamMatchTest(
+  allowedExamId: string,
+  test: TestAccessDescriptor,
+  knownTreeNodeIds?: Set<string>
+): boolean {
+  const normAllowed = normalizeExamIdTag(allowedExamId);
+  if (!normAllowed) return false;
+
+  const testExamIds = collectTestExamIds(test);
+  if (testExamIds.has(normAllowed)) return true;
+
+  // Strict enforcement: concrete tree node IDs never fall back to fuzzy word matching
+  if (isLikelyTreeNodeId(normAllowed, knownTreeNodeIds)) {
+    return false;
+  }
+
+  // Legacy slug fallback (e.g. 'sbi-clerk', 'ibps-po')
+  const allowedWords = extractWordTokens(normAllowed);
+  if (allowedWords.length === 0) return false;
+
+  const haystackPieces: string[] = [];
+  if (Array.isArray(test.ancestorTokens) && test.ancestorTokens.length > 0) {
+    haystackPieces.push(...test.ancestorTokens);
+  } else if (test.title) {
+    haystackPieces.push(test.title);
+  }
+  if (test.examId) haystackPieces.push(test.examId);
+  if (Array.isArray(test.ancestorExamIds)) haystackPieces.push(...test.ancestorExamIds);
+
+  const haystackWordSet = new Set(extractWordTokens(haystackPieces.join(' ')));
+  if (allowedWords.every((w) => haystackWordSet.has(w))) return true;
+
+  const compactAllowed = allowedWords.join('');
+  if (compactAllowed.length >= 4) {
+    const compactHaystack = Array.from(haystackWordSet).join('');
+    if (compactHaystack.includes(compactAllowed)) return true;
+  }
+
+  return false;
+}
+
+/**
+ * Builds a complete TestAccessDescriptor for any test inside `upscTree`, walking up
+ * arbitrary ancestor depth (Domain/Board -> Body -> Post/Exam -> Stage -> Section -> Test)
+ * so passes linked at ANY tree level unlock all descendant tests strictly.
+ */
+export function buildUpscTestAccessDescriptor(
+  testNode: UpscTreeNode,
+  nodesById: Map<string, UpscTreeNode>,
+  isLiveNow = false
+): TestAccessDescriptor {
+  const ancestorChain: UpscTreeNode[] = [];
+  const seen = new Set<string>();
+  let cursor = testNode.parentId ? nodesById.get(testNode.parentId) : undefined;
+  while (cursor && !seen.has(cursor.id)) {
+    seen.add(cursor.id);
+    ancestorChain.unshift(cursor);
+    cursor = cursor.parentId ? nodesById.get(cursor.parentId) : undefined;
+  }
+
+  const rootExamNode =
+    ancestorChain.find((n) => n.nodeType === 'exam' || n.nodeType === 'sub_exam') ||
+    ancestorChain[0];
+  const ancestorExamIds = ancestorChain.map((n) => n.id);
+  const ancestorTokens: string[] = [];
+  for (const node of ancestorChain) {
+    if (node.title) ancestorTokens.push(node.title);
+    if (node.shortCode) ancestorTokens.push(node.shortCode);
+  }
+  const examTitlesOnly = ancestorChain
+    .filter((n) => n.nodeType === 'board' || n.nodeType === 'exam' || n.nodeType === 'sub_exam')
+    .map((n) => n.title.trim())
+    .filter(Boolean);
+  if (examTitlesOnly.length >= 2) {
+    ancestorTokens.push(examTitlesOnly.join('-'));
+    ancestorTokens.push(examTitlesOnly.slice(-2).join('-'));
+  }
+
+  const isFree = testNode.isFree !== false || isLiveNow;
+  const inferredCat = normalizeCategoryTag(
+    inferCategoryFromLabel(
+      `${rootExamNode?.title || ''} ${ancestorTokens.join(' ')} ${testNode.title}`
+    )
+  );
+
+  return {
+    id: testNode.id,
+    examId: rootExamNode?.id || testNode.parentId,
+    ancestorExamIds,
+    ancestorTokens,
+    category: inferredCat,
+    isFree,
+    isFreeSample: isFree,
+    title: testNode.title,
+    singlePriceINR: testNode.singlePriceINR,
+  };
+}
+
+function inferKnownScopedExamsFromLegacyPass(planId?: string, planName?: string): {
+  isKnownComboOrAll: boolean;
+  allowedExams: string[];
+  allowedCategories: string[];
+} {
+  const idLower = (planId || '').toLowerCase();
+  const titleLower = (planName || '').toLowerCase();
+
+  if (idLower === 'course_sbi_clerk_499' || (titleLower.includes('sbi') && titleLower.includes('clerk') && !titleLower.includes('combo') && !titleLower.includes('all-in-one'))) {
+    return { isKnownComboOrAll: false, allowedExams: ['sbi-clerk'], allowedCategories: [] };
+  }
+  if (idLower === 'course_ibps_clerk_499' || (titleLower.includes('ibps') && titleLower.includes('clerk') && !titleLower.includes('combo') && !titleLower.includes('all-in-one'))) {
+    return { isKnownComboOrAll: false, allowedExams: ['ibps-clerk'], allowedCategories: [] };
+  }
+  if (idLower === 'course_sbi_ibps_po_999' || (titleLower.includes('sbi po') && titleLower.includes('ibps po'))) {
+    return { isKnownComboOrAll: false, allowedExams: ['sbi-po', 'ibps-po'], allowedCategories: [] };
+  }
+  if (idLower === 'plan_sbi_clerk_single') {
+    return { isKnownComboOrAll: false, allowedExams: ['sbi-clerk'], allowedCategories: [] };
+  }
+  if (idLower === 'course_banking_combo_1499' || idLower === 'plan_mega_all_access' || titleLower.includes('all-in-one') || titleLower.includes('mega')) {
+    return { isKnownComboOrAll: true, allowedExams: ['sbi-clerk', 'ibps-clerk', 'sbi-po', 'ibps-po'], allowedCategories: ['Banking'] };
+  }
+  return { isKnownComboOrAll: false, allowedExams: [], allowedCategories: [] };
+}
+
 // ---------------------------------------------------------------------------
 // 3. Single Shared Access Guard: hasTestAccess(activePasses, test)
 // ---------------------------------------------------------------------------
@@ -174,7 +341,8 @@ export function hasTestAccess(
   test: TestAccessDescriptor,
   nowMs: number = Date.now(),
   unlockedItemIds?: Set<string> | string[],
-  userSubscriptions?: UserSubscriptionRecord[]
+  userSubscriptions?: UserSubscriptionRecord[],
+  knownTreeNodeIds?: Set<string>
 ): boolean {
   if (test.isFree === true || test.isFreeSample === true || test.isDailyDose === true) {
     return true;
@@ -198,32 +366,27 @@ export function hasTestAccess(
   if (activePasses.length === 0) return false;
 
   const testCat = normalizeCategoryTag(test.category);
-  const testExamIds = new Set<string>();
-  if (test.examId) testExamIds.add(normalizeExamIdTag(test.examId));
-  if (Array.isArray(test.ancestorExamIds)) {
-    for (const aid of test.ancestorExamIds) {
-      const norm = normalizeExamIdTag(aid);
-      if (norm) testExamIds.add(norm);
-    }
-  }
 
   for (const pass of activePasses) {
     const scope = pass.accessScope;
     if (!scope) continue;
     if (scope.isAllAccess === true) return true;
 
-    if (testCat && Array.isArray(scope.allowedCategories)) {
-      const matchesCat = scope.allowedCategories.some(
-        (c) => normalizeCategoryTag(c) === testCat
-      );
-      if (matchesCat) return true;
+    const scopedExams = Array.isArray(scope.allowedExams) ? scope.allowedExams.filter(Boolean) : [];
+    const scopedCats = Array.isArray(scope.allowedCategories)
+      ? scope.allowedCategories.filter(Boolean)
+      : [];
+
+    if (
+      scopedExams.length > 0 &&
+      scopedExams.some((eid) => doesAllowedExamMatchTest(eid, test, knownTreeNodeIds))
+    ) {
+      return true;
     }
 
-    if (testExamIds.size > 0 && Array.isArray(scope.allowedExams)) {
-      const matchesExam = scope.allowedExams.some((eid) =>
-        testExamIds.has(normalizeExamIdTag(eid))
-      );
-      if (matchesExam) return true;
+    if (testCat && scopedCats.length > 0) {
+      const matchesCat = scopedCats.some((c) => normalizeCategoryTag(c) === testCat);
+      if (matchesCat) return true;
     }
   }
 
@@ -239,41 +402,37 @@ export function classifyPlanType(plan: Pick<PricingPlan, 'passType' | 'accessSco
   const exams = (plan.accessScope?.allowedExams || []).filter(Boolean);
 
   if (plan.passType) return plan.passType;
-  if (cats.length > 1 || (cats.length >= 1 && exams.length >= 1)) return 'combo';
+  if (cats.length > 1 || (cats.length >= 1 && exams.length >= 1) || exams.length > 1) return 'combo';
   if (cats.length === 1 && exams.length === 0) return 'full_category';
-  if (exams.length >= 1) return 'single_exam';
-  return 'all_access';
+  if (exams.length === 1) return 'single_exam';
+  return 'single_exam';
 }
 
 export function doesPricingPlanCoverTest(
   plan: Pick<PricingPlan, 'accessScope'>,
-  test: TestAccessDescriptor
+  test: TestAccessDescriptor,
+  knownTreeNodeIds?: Set<string>
 ): boolean {
   const scope = plan.accessScope;
   if (!scope) return false;
   if (scope.isAllAccess) return true;
 
-  const testCat = normalizeCategoryTag(test.category);
+  const scopedExams = Array.isArray(scope.allowedExams) ? scope.allowedExams.filter(Boolean) : [];
   if (
-    testCat &&
-    Array.isArray(scope.allowedCategories) &&
-    scope.allowedCategories.some((c) => normalizeCategoryTag(c) === testCat)
+    scopedExams.length > 0 &&
+    scopedExams.some((eid) => doesAllowedExamMatchTest(eid, test, knownTreeNodeIds))
   ) {
     return true;
   }
 
-  const testExamIds = new Set<string>();
-  if (test.examId) testExamIds.add(normalizeExamIdTag(test.examId));
-  if (Array.isArray(test.ancestorExamIds)) {
-    for (const aid of test.ancestorExamIds) {
-      const norm = normalizeExamIdTag(aid);
-      if (norm) testExamIds.add(norm);
-    }
-  }
+  const testCat = normalizeCategoryTag(test.category);
+  const scopedCats = Array.isArray(scope.allowedCategories)
+    ? scope.allowedCategories.filter(Boolean)
+    : [];
   if (
-    testExamIds.size > 0 &&
-    Array.isArray(scope.allowedExams) &&
-    scope.allowedExams.some((eid) => testExamIds.has(normalizeExamIdTag(eid)))
+    testCat &&
+    scopedCats.length > 0 &&
+    scopedCats.some((c) => normalizeCategoryTag(c) === testCat)
   ) {
     return true;
   }
@@ -283,7 +442,8 @@ export function doesPricingPlanCoverTest(
 
 export function findMatchingPlansForTest(
   plans: PricingPlan[],
-  test: TestAccessDescriptor
+  test: TestAccessDescriptor,
+  knownTreeNodeIds?: Set<string>
 ): PricingPlan[] {
   const rankMap: Record<PricingPlanType, number> = {
     single_exam: 1,
@@ -292,7 +452,7 @@ export function findMatchingPlansForTest(
     all_access: 4,
   };
   return plans
-    .filter((p) => p.isActive && doesPricingPlanCoverTest(p, test))
+    .filter((p) => p.isActive && doesPricingPlanCoverTest(p, test, knownTreeNodeIds))
     .sort((a, b) => {
       const ra = rankMap[classifyPlanType(a)] ?? 9;
       const rb = rankMap[classifyPlanType(b)] ?? 9;
@@ -302,13 +462,21 @@ export function findMatchingPlansForTest(
 }
 
 export function passPlanToPricingPlan(plan: PassPlan): PricingPlan {
+  const inferred = inferKnownScopedExamsFromLegacyPass(plan.id, plan.name);
   const rawCats = Array.isArray(plan.allowedCategories) ? plan.allowedCategories : [];
-  const normalizedCats = rawCats.map((c) => normalizeCategoryTag(c)).filter(Boolean);
-  const isAllAccess = normalizedCats.length === 0;
+  const normalizedCats =
+    inferred.allowedExams.length > 0 && !inferred.isKnownComboOrAll
+      ? []
+      : rawCats.map((c) => normalizeCategoryTag(c)).filter(Boolean);
+  const isAllAccess =
+    inferred.isKnownComboOrAll ||
+    (normalizedCats.length === 0 &&
+      inferred.allowedExams.length === 0 &&
+      (plan.scopeLabel || '').toLowerCase().includes('all'));
   const accessScope: AccessScope = {
     isAllAccess,
     allowedCategories: normalizedCats,
-    allowedExams: [],
+    allowedExams: inferred.allowedExams,
   };
 
   return {
@@ -374,22 +542,71 @@ export function buildUnionActivePasses(
   const byId = new Map<string, ActiveUserPass>();
 
   for (const ap of directActivePasses) {
-    byId.set(ap.paymentId || ap.id, ap);
+    const scope = ap.accessScope;
+    const rawExams = Array.isArray(scope?.allowedExams) ? scope.allowedExams.filter(Boolean) : [];
+    const rawCats = Array.isArray(scope?.allowedCategories) ? scope.allowedCategories.filter(Boolean) : [];
+    const hasExplicitTreeOrCustomScope =
+      Boolean(scope) &&
+      (scope.isAllAccess === true || (rawExams.length > 0 && rawCats.length === 0) || rawCats.length > 0);
+
+    let normalizedScope: AccessScope;
+    if (hasExplicitTreeOrCustomScope) {
+      // Only strip legacy 'Banking' category leak if scope ONLY uses legacy single-exam slugs
+      const onlyLegacySlugs =
+        rawExams.length > 0 &&
+        rawExams.every((eid) =>
+          ['sbi-clerk', 'ibps-clerk', 'sbi-po', 'ibps-po'].includes(eid.toLowerCase())
+        );
+      const inferred = inferKnownScopedExamsFromLegacyPass(ap.planId, ap.planTitle);
+      if (onlyLegacySlugs && rawCats.length > 0 && inferred.allowedExams.length > 0 && !inferred.isKnownComboOrAll) {
+        normalizedScope = {
+          isAllAccess: false,
+          allowedCategories: [],
+          allowedExams: rawExams,
+        };
+      } else {
+        normalizedScope = {
+          isAllAccess: Boolean(scope.isAllAccess),
+          allowedCategories: rawCats,
+          allowedExams: rawExams,
+        };
+      }
+    } else {
+      const inferred = inferKnownScopedExamsFromLegacyPass(ap.planId, ap.planTitle);
+      normalizedScope =
+        inferred.allowedExams.length > 0 || inferred.isKnownComboOrAll
+          ? {
+              isAllAccess: inferred.isKnownComboOrAll,
+              allowedCategories: inferred.allowedCategories,
+              allowedExams: inferred.allowedExams,
+            }
+          : { isAllAccess: false, allowedCategories: [], allowedExams: [] };
+    }
+    byId.set(ap.paymentId || ap.id, { ...ap, accessScope: normalizedScope });
   }
 
   for (const lp of legacyPasses) {
     const key = lp.razorpayPaymentId || lp.id;
     if (byId.has(key)) continue;
+    const inferred = inferKnownScopedExamsFromLegacyPass(lp.planId, lp.planName);
     const rawCats = Array.isArray(lp.allowedCategories) ? lp.allowedCategories : [];
-    const normCats = rawCats.map((c) => normalizeCategoryTag(c)).filter(Boolean);
+    const normCats =
+      inferred.allowedExams.length > 0 && !inferred.isKnownComboOrAll
+        ? []
+        : rawCats.map((c) => normalizeCategoryTag(c)).filter(Boolean);
+    const isAllAccess =
+      inferred.isKnownComboOrAll ||
+      (normCats.length === 0 &&
+        inferred.allowedExams.length === 0 &&
+        (lp.scopeLabel || '').toLowerCase().includes('all'));
     byId.set(key, {
       id: lp.id,
       planId: lp.planId,
       planTitle: lp.planName,
       accessScope: {
-        isAllAccess: normCats.length === 0,
+        isAllAccess,
         allowedCategories: normCats,
-        allowedExams: [],
+        allowedExams: inferred.allowedExams,
       },
       paymentId: lp.razorpayPaymentId || lp.id,
       orderId: lp.razorpayOrderId || '',
@@ -402,10 +619,17 @@ export function buildUnionActivePasses(
 
   // Fallback for admin-granted profile passes that have no separate pass doc yet
   if (byId.size === 0 && profile && hasActivePass(profile)) {
-    const cats = Array.isArray(profile.enrolledCategories)
-      ? profile.enrolledCategories.map((c) => normalizeCategoryTag(c)).filter(Boolean)
-      : [];
-    const isAll = profile.hasAllAccessPass === true || cats.length === 0;
+    const inferred = inferKnownScopedExamsFromLegacyPass(
+      profile.activePassPlanId,
+      profile.activePassName
+    );
+    const cats =
+      inferred.allowedExams.length > 0 && !inferred.isKnownComboOrAll
+        ? []
+        : Array.isArray(profile.enrolledCategories)
+        ? profile.enrolledCategories.map((c) => normalizeCategoryTag(c)).filter(Boolean)
+        : [];
+    const isAll = profile.hasAllAccessPass === true || inferred.isKnownComboOrAll;
     byId.set(profile.lastPassId || 'profile_active_pass', {
       id: profile.lastPassId || 'profile_active_pass',
       planId: profile.activePassPlanId || 'legacy',
@@ -413,7 +637,7 @@ export function buildUnionActivePasses(
       accessScope: {
         isAllAccess: isAll,
         allowedCategories: isAll ? [] : cats,
-        allowedExams: [],
+        allowedExams: inferred.allowedExams,
       },
       paymentId: profile.lastPassId || 'profile_active_pass',
       orderId: '',
@@ -488,9 +712,29 @@ export function inferCategoryFromLabel(text: string): string {
   return 'UPSC';
 }
 
+export function buildTreeNodePathLabelMap(upscNodes: UpscTreeNode[]): Map<string, string> {
+  const byId = new Map(upscNodes.map((n) => [n.id, n]));
+  const labels = new Map<string, string>();
+  for (const node of upscNodes) {
+    const parts: string[] = [];
+    const seen = new Set<string>();
+    let cur: UpscTreeNode | undefined = node;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (cur.id !== 'upsc_board' && cur.title?.trim()) {
+        parts.unshift(cur.title.trim());
+      }
+      cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    }
+    labels.set(node.id.toLowerCase(), parts.join(' > ') || node.title || node.id);
+  }
+  return labels;
+}
+
 export function describeAccessScope(
   scope: AccessScope,
-  examOptions: ExamOptionDescriptor[] = []
+  examOptions: ExamOptionDescriptor[] = [],
+  upscNodes: UpscTreeNode[] = []
 ): { summary: string; items: string[] } {
   if (scope.isAllAccess) {
     return {
@@ -499,6 +743,10 @@ export function describeAccessScope(
     };
   }
   const examNameById = new Map(examOptions.map((e) => [e.id.toLowerCase(), e.name]));
+  const treeLabelById = upscNodes.length > 0 ? buildTreeNodePathLabelMap(upscNodes) : null;
+  const resolveLabel = (eid: string) =>
+    treeLabelById?.get(eid.toLowerCase()) || examNameById.get(eid.toLowerCase()) || eid;
+
   const items: string[] = [];
 
   for (const cat of scope.allowedCategories || []) {
@@ -507,21 +755,20 @@ export function describeAccessScope(
     items.push(`Full ${norm} Pack (${EXAM_CATEGORY_LABELS[legacy] || norm})`);
   }
   for (const eid of scope.allowedExams || []) {
-    const label = examNameById.get(eid.toLowerCase()) || eid;
-    items.push(`Exam: ${label}`);
+    items.push(resolveLabel(eid));
   }
 
   if (items.length === 0) {
-    return { summary: 'Custom Exam Pass', items: ['Selected Mock Tests'] };
+    return { summary: 'No Exam Nodes Linked Yet', items: ['Select exam tree nodes to unlock'] };
   }
   const summary =
     scope.allowedCategories.length > 0 && scope.allowedExams.length > 0
-      ? `${scope.allowedCategories.join(' + ')} + ${scope.allowedExams.length} Exam(s)`
+      ? `${scope.allowedCategories.join(' + ')} + ${scope.allowedExams.length} Tree Node(s)`
       : scope.allowedCategories.length > 0
       ? scope.allowedCategories.join(' + ')
       : scope.allowedExams
           .slice(0, 2)
-          .map((id) => examNameById.get(id.toLowerCase()) || id)
+          .map((id) => resolveLabel(id))
           .join(' + ') + (scope.allowedExams.length > 2 ? ` +${scope.allowedExams.length - 2}` : '');
 
   return { summary, items };

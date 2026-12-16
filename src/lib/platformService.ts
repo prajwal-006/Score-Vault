@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   increment,
   limit,
@@ -469,7 +470,8 @@ async function ensureUserProfileInternal(user: User): Promise<UserProfile> {
   // Credit one-time registration welcome points (admin-controlled via site_settings/global)
   let registrationWelcomeInr = 0;
   try {
-    const settingsSnap = await getDoc(doc(db, 'site_settings', 'global'));
+    const settingsRef = doc(db, 'site_settings', 'global');
+    const settingsSnap = await getDocFromServer(settingsRef).catch(() => getDoc(settingsRef));
     if (settingsSnap.exists()) {
       const sData = settingsSnap.data() as Partial<SiteSettings>;
       if (sData.referralEnabled !== false) {
@@ -546,6 +548,25 @@ async function ensureUserProfileInternal(user: User): Promise<UserProfile> {
       }
     } catch {
       // Fall through
+    }
+    // If initial write failed due to welcome reward mismatch in security rules, retry safely with 0 welcome reward
+    if (registrationWelcomeInr > 0) {
+      try {
+        await setDoc(userRef, { ...payload, walletEarnedInr: 0 });
+        const createdFallback = await getDoc(userRef);
+        return createdFallback.exists()
+          ? normalizeUserProfileDoc(
+              user,
+              createdFallback.data() as Partial<UserProfile>,
+              safeName,
+              safePhoto,
+              safePhone,
+              detectedAuthMethod
+            )
+          : normalizeUserProfileDoc(user, {}, safeName, safePhoto, safePhone, detectedAuthMethod);
+      } catch {
+        // Fall through to error handling
+      }
     }
     const msg = error instanceof Error ? error.message.toLowerCase() : '';
     if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
@@ -2758,13 +2779,29 @@ export async function adminRevokeUserPass(targetUser: UserProfile): Promise<void
     throw new Error('Ultimate Owner (scorevault47@gmail.com) is permanently protected and cannot be modified.');
   }
   try {
-    await updateDoc(doc(db, 'users', targetUser.uid), {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', targetUser.uid), {
       activePassPlanId: '',
       activePassName: '',
       validUntil: null,
       lastPassId: '',
+      enrolledCategories: [],
+      hasAllAccessPass: false,
       updatedAt: serverTimestamp(),
     });
+
+    try {
+      const activeSnap = await getDocs(
+        query(collection(db, 'users', targetUser.uid, 'active_passes'), limit(100))
+      );
+      activeSnap.docs.forEach((d) => {
+        batch.update(d.ref, { status: 'revoked' });
+      });
+    } catch {
+      // Continue with profile revocation even if subcollection query is empty/unavailable
+    }
+
+    await batch.commit();
     void logAdminActivity({
       action: 'Revoked user pass',
       category: 'manage_users',
@@ -2958,80 +2995,6 @@ export async function adminDeleteUserAccount(targetUser: UserProfile): Promise<v
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `users/${targetUser.uid}`);
-  }
-}
-
-// ============================================================================
-// Admin Gemini AI Latest-UPSC-Trend Question Generator
-// ============================================================================
-export async function generateAiQuestions(params: {
-  examName: string;
-  subjectName: string;
-  topic: string;
-  count: number;
-  difficulty: 'moderate' | 'upsc_prelims' | 'hard';
-}): Promise<GeneratedDraftQuestion[]> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/generate-questions', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(params),
-  });
-  if (!res.ok) {
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(data.error || 'AI question generation failed.');
-  }
-  const data = (await res.json()) as { questions: GeneratedDraftQuestion[] };
-  return data.questions || [];
-}
-
-export async function publishGeneratedQuestions(
-  test: MockTest,
-  drafts: GeneratedDraftQuestion[]
-): Promise<number> {
-  if (drafts.length === 0) return 0;
-  try {
-    const existingSnap = await getDocs(collection(db, 'tests', test.id, 'questions'));
-    let idx = existingSnap.size;
-    const batch = writeBatch(db);
-
-    const previewLimit = Math.max(0, Math.floor(test.freePreviewCount ?? 0));
-    for (const q of drafts) {
-      const qId = makeUniqueId('aiq');
-      batch.set(doc(db, 'tests', test.id, 'questions', qId), {
-        id: qId,
-        testId: test.id,
-        examId: test.examId,
-        subjectId: test.subjectId || '',
-        topic: (q.topic || 'General').trim().slice(0, LIMITS.topicMax),
-        prompt: q.prompt.trim().slice(0, LIMITS.promptMax),
-        options: q.options.map((o) => o.trim().slice(0, LIMITS.optionMax)),
-        correctIndex: Math.max(0, Math.min(3, Math.floor(q.correctIndex))),
-        explanation: q.explanation.trim().slice(0, LIMITS.explanationMax),
-        orderIndex: idx,
-        isFreeSample: Boolean(test.isFreeSample || test.isDailyDose || idx < previewLimit),
-        isPublished: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      idx += 1;
-    }
-
-    batch.update(doc(db, 'tests', test.id), {
-      questionCount: Math.min(500, idx),
-      updatedAt: serverTimestamp(),
-    });
-
-    await batch.commit();
-    void logAdminActivity({
-      action: 'Published AI questions',
-      category: 'manage_questions',
-      targetLabel: test.title,
-      details: `${drafts.length} AI question(s)`,
-    });
-    return drafts.length;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `tests/${test.id}/ai_publish`);
   }
 }
 
@@ -4396,136 +4359,6 @@ export async function deleteTestComment(
 }
 
 // ============================================================================
-// Automatic Question Factory (Bulk 20..1000 Questions Streaming Client)
-// ============================================================================
-export interface BulkFactoryQuestionPreview {
-  id: string;
-  testId: string;
-  topic: string;
-  prompt: string;
-  optionA: string;
-  optionB: string;
-  optionC: string;
-  optionD: string;
-  correctIndex: number;
-  explanation: string;
-}
-
-export interface BulkFactorySource {
-  title: string;
-  uri: string;
-}
-
-export type BulkFactoryStreamEvent =
-  | {
-      type: 'start';
-      testId: string;
-      examPath: string;
-      totalRequested: number;
-      totalBatches: number;
-      existingCount: number;
-    }
-  | {
-      type: 'status';
-      message: string;
-    }
-  | {
-      type: 'trends';
-      summary: string;
-      sources: BulkFactorySource[];
-    }
-  | {
-      type: 'batch';
-      batchIndex: number;
-      totalBatches: number;
-      batchSaved: number;
-      savedCount: number;
-      totalRequested: number;
-      skippedDuplicates: number;
-      newTestQuestionCount: number;
-      questions: BulkFactoryQuestionPreview[];
-    }
-  | {
-      type: 'done';
-      testId: string;
-      savedCount: number;
-      totalRequested: number;
-      skippedDuplicates: number;
-      newTestQuestionCount: number;
-      aborted: boolean;
-      sources?: BulkFactorySource[];
-    }
-  | {
-      type: 'error';
-      error: string;
-      savedCount?: number;
-    };
-
-export async function streamBulkQuestionFactory(
-  payload: {
-    examPath: string;
-    testId: string;
-    subject: string;
-    topics: string[];
-    totalQuestions: number;
-    includeLatestTrends: boolean;
-  },
-  onEvent: (event: BulkFactoryStreamEvent) => void,
-  signal?: AbortSignal
-): Promise<void> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/generate-bulk-questions', {
-    method: 'POST',
-    headers: {
-      ...headers,
-      Accept: 'text/event-stream',
-    },
-    body: JSON.stringify(payload),
-    signal,
-  });
-
-  if (!res.ok) {
-    const errData = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errData.error || `Bulk generation failed (${res.status}).`);
-  }
-
-  if (!res.body) {
-    throw new Error('Server did not return a readable progress stream.');
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const parts = buffer.split('\n\n');
-      buffer = parts.pop() || '';
-
-      for (const chunk of parts) {
-        const lines = chunk.split('\n');
-        for (const line of lines) {
-          if (!line.startsWith('data:')) continue;
-          const jsonText = line.slice('data:'.length).trim();
-          if (!jsonText) continue;
-          try {
-            const evt = JSON.parse(jsonText) as BulkFactoryStreamEvent;
-            onEvent(evt);
-          } catch {
-            // Ignore partial or malformed keep-alive chunk
-          }
-        }
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-// ============================================================================
 // Backend Course-Scoped Gemini AI Doubt Solver & AI Study Coach
 // ============================================================================
 export interface AiCourseEntitlements {
@@ -5392,345 +5225,6 @@ export async function seedAllSixFlagshipCategories(): Promise<{
 
   if (extraWrites > 0) await batch.commit();
   return { examsAdded, testsAdded, questionsAdded };
-}
-
-export interface AiArchitectBlueprint {
-  category: ExamCategory;
-  categoryName: string;
-  organizationName: string;
-  subExamName: string;
-  testTitle: string;
-  testDescription: string;
-  testType: TestType;
-  sectionLabel: string;
-  durationMinutes: number;
-  positiveMarks: number;
-  negativeMarks: number;
-  allowSectionSwitching: boolean;
-  sectionalTimers: SectionTimerConfig[];
-  totalQuestions: number;
-  topics: string[];
-  questionFormats: QuestionType[];
-  useSearchGrounding: boolean;
-  isFreeSample: boolean;
-  xpReward: number;
-}
-
-export async function planAiExamArchitect(prompt: string): Promise<AiArchitectBlueprint> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/ai-architect/plan', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ prompt }),
-  });
-  const data = (await res.json().catch(() => ({}))) as {
-    blueprint?: AiArchitectBlueprint;
-    error?: string;
-  };
-  if (!res.ok || !data.blueprint) {
-    throw new Error(data.error || 'Could not plan exam blueprint from prompt.');
-  }
-  return data.blueprint;
-}
-
-export async function executeAiExamArchitectStream(
-  blueprint: AiArchitectBlueprint,
-  onProgress: (info: {
-    batchIndex: number;
-    totalBatches: number;
-    generatedCount: number;
-    totalTarget: number;
-    statusText: string;
-  }) => void
-): Promise<{ questions: GeneratedDraftQuestion[]; groundedWithSearch: boolean }> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/ai-architect/execute', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ blueprint }),
-  });
-  if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(err.error || 'AI Exam Architect generation failed.');
-  }
-  const reader = res.body?.getReader();
-  if (!reader) {
-    throw new Error('Streaming response unavailable.');
-  }
-
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let finalQuestions: GeneratedDraftQuestion[] = [];
-  let groundedWithSearch = false;
-
-  const handleEvent = (line: string) => {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith('data:')) return;
-    const raw = trimmed.slice(5).trim();
-    if (!raw || raw === '[DONE]') return;
-    try {
-      const parsed = JSON.parse(raw) as {
-        type?: string;
-        batchIndex?: number;
-        totalBatches?: number;
-        generatedCount?: number;
-        totalTarget?: number;
-        statusText?: string;
-        questions?: GeneratedDraftQuestion[];
-        groundedWithSearch?: boolean;
-        error?: string;
-      };
-      if (parsed.type === 'error' || parsed.error) {
-        throw new Error(parsed.error || 'AI generation batch failed.');
-      }
-      if (parsed.type === 'progress') {
-        onProgress({
-          batchIndex: parsed.batchIndex ?? 1,
-          totalBatches: parsed.totalBatches ?? 1,
-          generatedCount: parsed.generatedCount ?? 0,
-          totalTarget: parsed.totalTarget ?? blueprint.totalQuestions,
-          statusText: parsed.statusText || 'Generating questions…',
-        });
-      } else if (parsed.type === 'complete' && Array.isArray(parsed.questions)) {
-        finalQuestions = parsed.questions;
-        groundedWithSearch = Boolean(parsed.groundedWithSearch);
-      }
-    } catch (e) {
-      if (e instanceof Error && e.message && !e.message.includes('JSON')) {
-        throw e;
-      }
-    }
-  };
-
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? '';
-      for (const l of lines) handleEvent(l);
-    }
-    if (buffer.trim()) {
-      for (const l of buffer.split(/\r?\n/)) handleEvent(l);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  return { questions: finalQuestions, groundedWithSearch };
-}
-
-export async function saveAiArchitectTestBundle(params: {
-  blueprint: AiArchitectBlueprint;
-  questions: GeneratedDraftQuestion[];
-  existingExams: Exam[];
-  publishImmediately: boolean;
-}): Promise<{ examId: string; testId: string; savedQuestions: number }> {
-  const { blueprint, questions, existingExams, publishImmediately } = params;
-  const findByName = (name: string, parentId: string) =>
-    existingExams.find(
-      (e) =>
-        (e.parentId || '') === parentId &&
-        e.name.trim().toLowerCase() === name.trim().toLowerCase()
-    );
-
-  const categoryNode =
-    findByName(blueprint.categoryName, '') ||
-    existingExams.find((e) => !e.parentId && e.category === blueprint.category);
-  const categoryId = categoryNode
-    ? categoryNode.id
-    : await upsertExam({
-        parentId: '',
-        nodeType: 'category',
-        name: blueprint.categoryName,
-        shortCode: blueprint.categoryName.slice(0, 8).toUpperCase(),
-        description: `${blueprint.categoryName} competitive exam preparation hub.`,
-        badgeText: blueprint.categoryName.slice(0, 32),
-        coverKey: 'economics_finance',
-        category: blueprint.category,
-        isActive: true,
-        sortOrder: existingExams.length + 1,
-      });
-
-  const orgNode = findByName(blueprint.organizationName, categoryId);
-  const orgId = orgNode
-    ? orgNode.id
-    : await upsertExam({
-        parentId: categoryId,
-        nodeType: 'organization',
-        name: blueprint.organizationName,
-        shortCode: blueprint.organizationName.slice(0, 10).toUpperCase(),
-        description: `${blueprint.organizationName} official recruitment exam suite.`,
-        badgeText: blueprint.organizationName.slice(0, 32),
-        coverKey: 'economics_finance',
-        category: blueprint.category,
-        isActive: true,
-        sortOrder: 1,
-      });
-
-  const subNode = findByName(blueprint.subExamName, orgId);
-  const subExamId = subNode
-    ? subNode.id
-    : await upsertExam({
-        parentId: orgId,
-        nodeType: 'exam',
-        name: blueprint.subExamName,
-        shortCode: blueprint.subExamName.slice(0, 14).toUpperCase(),
-        description: `${blueprint.subExamName} mock test series (+${blueprint.positiveMarks} / -${blueprint.negativeMarks}).`,
-        badgeText: blueprint.subExamName.slice(0, 32),
-        coverKey: 'economics_finance',
-        category: blueprint.category,
-        isActive: true,
-        sortOrder: 1,
-      });
-
-  const maxScore = Math.max(1, questions.length * blueprint.positiveMarks);
-  const testId = await upsertTest({
-    examId: subExamId,
-    subjectId: '',
-    title: blueprint.testTitle,
-    description: blueprint.testDescription,
-    testType: blueprint.testType,
-    sectionLabel: blueprint.sectionLabel || blueprint.subExamName,
-    topicLabel: blueprint.topics.slice(0, 3).join(', '),
-    durationMinutes: blueprint.durationMinutes,
-    positiveMarks: blueprint.positiveMarks,
-    negativeMarks: blueprint.negativeMarks,
-    questionCount: questions.length,
-    isFreeSample: blueprint.isFreeSample,
-    isPublished: publishImmediately,
-    allowSectionSwitching: blueprint.allowSectionSwitching,
-    xpReward: blueprint.xpReward || 200,
-    expectedCutoff: Number((maxScore * 0.6).toFixed(1)),
-    sectionalTimers: blueprint.sectionalTimers || [],
-    benchmarkAvgScore: Number((maxScore * 0.52).toFixed(1)),
-    benchmarkTopperScore: Number((maxScore * 0.88).toFixed(1)),
-  });
-
-  const chunkSize = 350;
-  for (let start = 0; start < questions.length; start += chunkSize) {
-    const chunk = questions.slice(start, start + chunkSize);
-    const batch = writeBatch(db);
-    chunk.forEach((q, offset) => {
-      const idx = start + offset;
-      const qId = makeUniqueId('aiq');
-      const docData: Record<string, unknown> = {
-        id: qId,
-        testId,
-        examId: subExamId,
-        subjectId: '',
-        topic: (q.topic || 'General').trim().slice(0, LIMITS.topicMax),
-        questionType: q.questionType || 'single_mcq',
-        prompt: q.prompt.trim().slice(0, LIMITS.promptMax),
-        options: q.options.map((o) => o.trim().slice(0, LIMITS.optionMax)),
-        correctIndex: Math.max(0, Math.min(3, Math.floor(q.correctIndex))),
-        explanation: q.explanation.trim().slice(0, LIMITS.explanationMax),
-        difficulty: q.difficulty === 1 || q.difficulty === 3 ? q.difficulty : 2,
-        status: publishImmediately ? 'approved' : 'draft',
-        orderIndex: idx,
-        isFreeSample: Boolean(blueprint.isFreeSample),
-        isPublished: publishImmediately,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      if (q.passageOrSetData && q.passageOrSetData.trim()) {
-        docData.passageOrSetData = q.passageOrSetData.trim().slice(0, 4000);
-      }
-      if (Array.isArray(q.statements) && q.statements.length > 0) {
-        docData.statements = q.statements.slice(0, 8).map((s) => s.trim().slice(0, 400));
-      }
-      if (q.shortcutTip && q.shortcutTip.trim()) {
-        docData.shortcutTip = q.shortcutTip.trim().slice(0, 600);
-      }
-      if (q.pyqTag && q.pyqTag.trim()) {
-        docData.pyqTag = q.pyqTag.trim().slice(0, 80);
-      }
-      batch.set(doc(db, 'tests', testId, 'questions', qId), docData);
-    });
-    await batch.commit();
-  }
-
-  void logAdminActivity({
-    action: publishImmediately ? 'AI Architect published test' : 'AI Architect queued draft test',
-    category: 'manage_questions',
-    targetLabel: blueprint.testTitle,
-    details: `${questions.length} AI questions under ${blueprint.categoryName} → ${blueprint.organizationName} → ${blueprint.subExamName}`,
-  });
-
-  return { examId: subExamId, testId, savedQuestions: questions.length };
-}
-
-export async function updateQuestionReviewItem(
-  testId: string,
-  questionId: string,
-  updates: {
-    topic?: string;
-    prompt?: string;
-    options?: [string, string, string, string];
-    correctIndex?: number;
-    explanation?: string;
-    shortcutTip?: string;
-    status?: 'draft' | 'approved';
-    isPublished?: boolean;
-  }
-): Promise<void> {
-  try {
-    const clean: Record<string, unknown> = { updatedAt: serverTimestamp() };
-    if (updates.topic !== undefined) clean.topic = updates.topic.trim().slice(0, LIMITS.topicMax);
-    if (updates.prompt !== undefined) clean.prompt = updates.prompt.trim().slice(0, LIMITS.promptMax);
-    if (updates.options !== undefined) {
-      clean.options = updates.options.map((o) => o.trim().slice(0, LIMITS.optionMax));
-    }
-    if (updates.correctIndex !== undefined) {
-      clean.correctIndex = Math.max(0, Math.min(3, Math.floor(updates.correctIndex)));
-    }
-    if (updates.explanation !== undefined) {
-      clean.explanation = updates.explanation.trim().slice(0, LIMITS.explanationMax);
-    }
-    if (updates.shortcutTip !== undefined) {
-      clean.shortcutTip = updates.shortcutTip.trim().slice(0, 600);
-    }
-    if (updates.status !== undefined) clean.status = updates.status;
-    if (updates.isPublished !== undefined) clean.isPublished = Boolean(updates.isPublished);
-
-    await updateDoc(doc(db, 'tests', testId, 'questions', questionId), clean);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `tests/${testId}/questions/${questionId}`);
-  }
-}
-
-export async function bulkApproveTestQuestions(
-  testId: string,
-  questionIds: string[],
-  alsoPublishTest = true
-): Promise<void> {
-  if (questionIds.length === 0) return;
-  try {
-    const batch = writeBatch(db);
-    for (const qId of questionIds) {
-      batch.update(doc(db, 'tests', testId, 'questions', qId), {
-        status: 'approved',
-        isPublished: true,
-        updatedAt: serverTimestamp(),
-      });
-    }
-    if (alsoPublishTest) {
-      batch.update(doc(db, 'tests', testId), {
-        isPublished: true,
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await batch.commit();
-    void logAdminActivity({
-      action: 'Bulk approved draft questions',
-      category: 'manage_questions',
-      targetLabel: testId,
-      details: `${questionIds.length} question(s) approved & published`,
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `tests/${testId}/bulk_approve`);
-  }
 }
 
 export async function generateWeakAreaRemedialDrill(payload: {

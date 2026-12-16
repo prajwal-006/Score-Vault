@@ -72,7 +72,7 @@ export const FIXED_BANKING_COURSES: FixedBankingCourseSpec[] = [
     allowedCategories: ['banking'],
     accessScope: {
       isAllAccess: false,
-      allowedCategories: ['Banking'],
+      allowedCategories: [],
       allowedExams: ['sbi-clerk'],
     },
     isPopular: false,
@@ -99,7 +99,7 @@ export const FIXED_BANKING_COURSES: FixedBankingCourseSpec[] = [
     allowedCategories: ['banking'],
     accessScope: {
       isAllAccess: false,
-      allowedCategories: ['Banking'],
+      allowedCategories: [],
       allowedExams: ['ibps-clerk'],
     },
     isPopular: false,
@@ -126,7 +126,7 @@ export const FIXED_BANKING_COURSES: FixedBankingCourseSpec[] = [
     allowedCategories: ['banking'],
     accessScope: {
       isAllAccess: false,
-      allowedCategories: ['Banking'],
+      allowedCategories: [],
       allowedExams: ['sbi-po', 'ibps-po'],
     },
     isPopular: true,
