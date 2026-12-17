@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  APILoadingStatus,
   APIProvider,
   AdvancedMarker,
   InfoWindow,
   Map as GoogleMap,
+  useAdvancedMarkerRef,
+  useApiLoadingStatus,
   useMap,
 } from '@vis.gl/react-google-maps';
 import {
@@ -232,6 +235,87 @@ function MapPointerPin({
   );
 }
 
+function InteractiveMapPin({
+  position,
+  zIndex,
+  title,
+  onSelect,
+  glyph,
+  label,
+  showLabel,
+  fillColor,
+  ringColor,
+  textColor,
+  emphasized,
+}: {
+  position: { lat: number; lng: number };
+  zIndex: number;
+  title: string;
+  onSelect: (anchor: google.maps.marker.AdvancedMarkerElement | null) => void;
+  glyph: string;
+  label?: string;
+  showLabel?: boolean;
+  fillColor: string;
+  ringColor?: string;
+  textColor?: string;
+  emphasized?: boolean;
+}) {
+  const [markerRef, marker] = useAdvancedMarkerRef();
+  return (
+    <AdvancedMarker
+      ref={markerRef}
+      position={position}
+      zIndex={zIndex}
+      title={title}
+      onClick={() => onSelect(marker)}
+    >
+      <MapPointerPin
+        glyph={glyph}
+        label={label}
+        showLabel={showLabel}
+        fillColor={fillColor}
+        ringColor={ringColor}
+        textColor={textColor}
+        emphasized={emphasized}
+      />
+    </AdvancedMarker>
+  );
+}
+
+function MapLoadStatusOverlay() {
+  const status = useApiLoadingStatus();
+  if (status === APILoadingStatus.LOADED) return null;
+
+  if (status === APILoadingStatus.AUTH_FAILURE || status === APILoadingStatus.FAILED) {
+    return (
+      <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-6 text-center bg-slate-100/95 dark:bg-slate-950/95 backdrop-blur-xs space-y-2">
+        <Compass className="w-8 h-8 text-rose-500" />
+        <p className="text-sm font-bold text-[#0F172A] dark:text-white">
+          {status === APILoadingStatus.AUTH_FAILURE
+            ? 'Google Maps API authorization failed'
+            : 'Unable to load Google Maps'}
+        </p>
+        <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md">
+          {status === APILoadingStatus.AUTH_FAILURE
+            ? 'Check that Maps JavaScript API and billing/referrer permissions are enabled for VITE_GOOGLE_MAPS_API_KEY.'
+            : 'Please check your network connection or Maps API quota and refresh the map.'}
+        </p>
+      </div>
+    );
+  }
+
+  if (status === APILoadingStatus.LOADING) {
+    return (
+      <div className="pointer-events-none absolute top-3 left-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 shadow-xs">
+        <Loader2 className="w-3 h-3 animate-spin text-[#CA8A04]" />
+        Loading map...
+      </div>
+    );
+  }
+
+  return null;
+}
+
 /**
  * Imperative Google Maps camera & trail controller.
  * Frames all global user locations worldwide (or India when chosen), capping zoom
@@ -281,11 +365,11 @@ function MapViewportAndTrailController({
     const bounds = new google.maps.LatLngBounds();
     pts.forEach((p) => bounds.extend(p));
     map.fitBounds(bounds, { top: 48, right: 48, bottom: 48, left: 48 });
-    // Cap overview zoom so map never dives into street-level detail
+    // Cap overview zoom so map keeps clear regional/city context without street-level zoom
     const listener = google.maps.event.addListenerOnce(map, 'idle', () => {
       const currentZoom = map.getZoom();
-      if (typeof currentZoom === 'number' && currentZoom > 6) {
-        map.setZoom(6);
+      if (typeof currentZoom === 'number' && currentZoom > 10) {
+        map.setZoom(10);
       }
     });
     return () => {
@@ -293,11 +377,11 @@ function MapViewportAndTrailController({
     };
   }, [map, boundsSignature, fitNonce, viewPreset]);
 
-  // Gently center on a selected point while keeping a broad regional/city zoom
+  // Gently center on a selected point while keeping a clear city/district view
   useEffect(() => {
     if (!map || !focusPoint) return;
     map.panTo({ lat: focusPoint.lat, lng: focusPoint.lng });
-    map.setZoom(6);
+    map.setZoom(10);
   }, [map, focusPoint?.lat, focusPoint?.lng, focusPoint?.nonce]);
 
   // Draw chronological trail polyline when inspecting a single user with >=2 locations
@@ -369,6 +453,8 @@ export function AdminLocationsTab({
   const [loadingAllVisits, setLoadingAllVisits] = useState(false);
 
   const [activeMarkerInfo, setActiveMarkerInfo] = useState<MarkerPopupInfo | null>(null);
+  const [activeMarkerAnchor, setActiveMarkerAnchor] =
+    useState<google.maps.marker.AdvancedMarkerElement | null>(null);
   const [focusPoint, setFocusPoint] = useState<{ lat: number; lng: number; nonce: number } | null>(
     null
   );
@@ -416,6 +502,7 @@ export function AdminLocationsTab({
     let cancelled = false;
     setHistoryLoading(true);
     setActiveMarkerInfo(null);
+    setActiveMarkerAnchor(null);
     void fetchUserLocationHistory(selectedUid, 60)
       .then((visits) => {
         if (!cancelled) {
@@ -999,6 +1086,7 @@ export function AdminLocationsTab({
                       if (isSelected) {
                         setSelectedUid(null);
                         setActiveMarkerInfo(null);
+                        setActiveMarkerAnchor(null);
                       } else {
                         setSelectedUid(u.uid);
                       }
@@ -1090,6 +1178,7 @@ export function AdminLocationsTab({
                     onClick={() => {
                       setSelectedUid(null);
                       setActiveMarkerInfo(null);
+                      setActiveMarkerAnchor(null);
                     }}
                     className="h-8 inline-flex items-center gap-1.5 px-3 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                   >
@@ -1103,6 +1192,7 @@ export function AdminLocationsTab({
                       onClick={() => {
                         setMapScope('all_users');
                         setActiveMarkerInfo(null);
+                        setActiveMarkerAnchor(null);
                       }}
                       className={`h-7 inline-flex items-center gap-1.5 px-2.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                         mapScope === 'all_users'
@@ -1118,6 +1208,7 @@ export function AdminLocationsTab({
                       onClick={() => {
                         setMapScope('all_visits');
                         setActiveMarkerInfo(null);
+                        setActiveMarkerAnchor(null);
                       }}
                       className={`h-7 inline-flex items-center gap-1.5 px-2.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                         mapScope === 'all_visits'
@@ -1199,11 +1290,12 @@ export function AdminLocationsTab({
                 </div>
               ) : (
                 <APIProvider apiKey={MAPS_API_KEY} libraries={['marker']} language="en">
+                  <MapLoadStatusOverlay />
                   <GoogleMap
                     defaultCenter={WORLD_CENTER}
                     defaultZoom={WORLD_DEFAULT_ZOOM}
                     minZoom={2}
-                    maxZoom={8}
+                    maxZoom={14}
                     mapId="DEMO_MAP_ID"
                     gestureHandling="greedy"
                     streetViewControl={false}
@@ -1211,7 +1303,10 @@ export function AdminLocationsTab({
                     fullscreenControl={true}
                     internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
                     style={{ width: '100%', height: '100%' }}
-                    onClick={() => setActiveMarkerInfo(null)}
+                    onClick={() => {
+                      setActiveMarkerInfo(null);
+                      setActiveMarkerAnchor(null);
+                    }}
                   >
                     <MapViewportAndTrailController
                       points={mapPoints}
@@ -1232,12 +1327,13 @@ export function AdminLocationsTab({
                         const isActive = activeMarkerInfo?.id === u.uid;
                         const actualLoc = u.actualLabel || 'Recorded location';
                         return (
-                          <AdvancedMarker
+                          <InteractiveMapPin
                             key={u.uid}
                             position={{ lat, lng }}
                             zIndex={isActive ? 80 : 20}
                             title={`${u.displayName} — ${actualLoc}`}
-                            onClick={() =>
+                            onSelect={(anchor) => {
+                              setActiveMarkerAnchor(anchor);
                               setActiveMarkerInfo({
                                 id: u.uid,
                                 uid: u.uid,
@@ -1247,19 +1343,16 @@ export function AdminLocationsTab({
                                 subtitle: u.username ? `@${u.username}` : u.email,
                                 actualLocation: actualLoc,
                                 capturedAt: formatTimestampMs(u.lastCapturedMs),
-                              })
-                            }
-                          >
-                            <MapPointerPin
-                              glyph={getInitials(u.displayName)}
-                              label={u.username ? `@${u.username}` : u.displayName}
-                              showLabel={showPinLabels || isActive}
-                              fillColor={fillColor}
-                              ringColor="#FFFFFF"
-                              textColor="#FFFFFF"
-                              emphasized={isActive}
-                            />
-                          </AdvancedMarker>
+                              });
+                            }}
+                            glyph={getInitials(u.displayName)}
+                            label={u.username ? `@${u.username}` : u.displayName}
+                            showLabel={showPinLabels || isActive}
+                            fillColor={fillColor}
+                            ringColor="#FFFFFF"
+                            textColor="#FFFFFF"
+                            emphasized={isActive}
+                          />
                         );
                       })}
 
@@ -1269,12 +1362,13 @@ export function AdminLocationsTab({
                       allVisitsPins.map((pin) => {
                         const isActive = activeMarkerInfo?.id === pin.id;
                         return (
-                          <AdvancedMarker
+                          <InteractiveMapPin
                             key={pin.id}
                             position={{ lat: pin.lat, lng: pin.lng }}
                             zIndex={isActive ? 90 : pin.isLatest ? 35 : 15}
                             title={`${pin.displayName} — ${pin.actualLabel}`}
-                            onClick={() =>
+                            onSelect={(anchor) => {
+                              setActiveMarkerAnchor(anchor);
                               setActiveMarkerInfo({
                                 id: pin.id,
                                 uid: pin.uid,
@@ -1286,29 +1380,26 @@ export function AdminLocationsTab({
                                 subtitle: pin.username ? `@${pin.username}` : pin.email,
                                 actualLocation: pin.actualLabel || 'Recorded location',
                                 capturedAt: formatTimestampMs(pin.capturedMs),
-                              })
+                              });
+                            }}
+                            glyph={
+                              pin.isLatest
+                                ? getInitials(pin.displayName)
+                                : String(pin.visitOrder)
                             }
-                          >
-                            <MapPointerPin
-                              glyph={
-                                pin.isLatest
-                                  ? getInitials(pin.displayName)
-                                  : String(pin.visitOrder)
-                              }
-                              label={
-                                pin.isLatest
-                                  ? pin.username
-                                    ? `@${pin.username}`
-                                    : pin.displayName
-                                  : `${pin.displayName} #${pin.visitOrder}`
-                              }
-                              showLabel={(showPinLabels && pin.isLatest) || isActive}
-                              fillColor={pin.color}
-                              ringColor={pin.isLatest ? '#FACC15' : '#FFFFFF'}
-                              textColor="#FFFFFF"
-                              emphasized={isActive || pin.isLatest}
-                            />
-                          </AdvancedMarker>
+                            label={
+                              pin.isLatest
+                                ? pin.username
+                                  ? `@${pin.username}`
+                                  : pin.displayName
+                                : `${pin.displayName} #${pin.visitOrder}`
+                            }
+                            showLabel={(showPinLabels && pin.isLatest) || isActive}
+                            fillColor={pin.color}
+                            ringColor={pin.isLatest ? '#FACC15' : '#FFFFFF'}
+                            textColor="#FFFFFF"
+                            emphasized={isActive || pin.isLatest}
+                          />
                         );
                       })}
 
@@ -1325,12 +1416,13 @@ export function AdminLocationsTab({
                           formattedAddress: visit.formattedAddress,
                         });
                         return (
-                          <AdvancedMarker
+                          <InteractiveMapPin
                             key={visit.id}
                             position={{ lat: visit.lat, lng: visit.lng }}
                             zIndex={isActive ? 95 : isLatest ? 60 : 30 - Math.min(idx, 25)}
                             title={`Check-in #${labelNum} — ${visitActual}`}
-                            onClick={() =>
+                            onSelect={(anchor) => {
+                              setActiveMarkerAnchor(anchor);
                               setActiveMarkerInfo({
                                 id: visit.id,
                                 uid: selectedUser.uid,
@@ -1344,26 +1436,32 @@ export function AdminLocationsTab({
                                   : selectedUser.email,
                                 actualLocation: visitActual,
                                 capturedAt: formatTimestampMs(getTimestampMs(visit.capturedAt)),
-                              })
-                            }
-                          >
-                            <MapPointerPin
-                              glyph={String(labelNum)}
-                              label={isLatest ? 'Latest' : `#${labelNum}`}
-                              showLabel={showPinLabels && (isLatest || isActive)}
-                              fillColor={isLatest ? '#FACC15' : '#0F172A'}
-                              ringColor={isLatest ? '#0F172A' : '#FFFFFF'}
-                              textColor={isLatest ? '#0F172A' : '#FACC15'}
-                              emphasized={isLatest || isActive}
-                            />
-                          </AdvancedMarker>
+                              });
+                            }}
+                            glyph={String(labelNum)}
+                            label={isLatest ? 'Latest' : `#${labelNum}`}
+                            showLabel={showPinLabels && (isLatest || isActive)}
+                            fillColor={isLatest ? '#FACC15' : '#0F172A'}
+                            ringColor={isLatest ? '#0F172A' : '#FFFFFF'}
+                            textColor={isLatest ? '#0F172A' : '#FACC15'}
+                            emphasized={isLatest || isActive}
+                          />
                         );
                       })}
 
                     {activeMarkerInfo && (
                       <InfoWindow
-                        position={{ lat: activeMarkerInfo.lat, lng: activeMarkerInfo.lng }}
-                        onCloseClick={() => setActiveMarkerInfo(null)}
+                        anchor={activeMarkerAnchor || undefined}
+                        position={
+                          activeMarkerAnchor
+                            ? undefined
+                            : { lat: activeMarkerInfo.lat, lng: activeMarkerInfo.lng }
+                        }
+                        pixelOffset={activeMarkerAnchor ? undefined : [0, -40]}
+                        onCloseClick={() => {
+                          setActiveMarkerInfo(null);
+                          setActiveMarkerAnchor(null);
+                        }}
                       >
                         <div className="p-1 max-w-[240px] text-[#0F172A] space-y-1.5">
                           <div>
@@ -1488,6 +1586,7 @@ export function AdminLocationsTab({
                           key={visit.id}
                           type="button"
                           onClick={() => {
+                            setActiveMarkerAnchor(null);
                             setFocusPoint({
                               lat: visit.lat,
                               lng: visit.lng,

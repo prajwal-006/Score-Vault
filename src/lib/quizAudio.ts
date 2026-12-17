@@ -1,7 +1,7 @@
 /**
- * Subtle Web Audio API feedback synthesizer for quizzes and practice sessions.
+ * Subtle Web Audio API feedback synthesizer for quizzes and mock test sessions.
  * Uses a single lazy-initialized AudioContext with soft envelopes and low-pass
- * filtering so correct/incorrect cues feel calm, crisp, and non-distracting.
+ * filtering so correct-answer chimes and countdown pulses feel calm and crisp.
  */
 
 const MUTE_STORAGE_KEY = 'sv_quiz_audio_muted';
@@ -53,8 +53,8 @@ export function playCorrectFeedback(muted = isQuizAudioMuted()): void {
 
     const now = ctx.currentTime;
     const notes = [
-      { freq: 523.25, start: now, duration: 0.14, peak: 0.055 }, // C5
-      { freq: 783.99, start: now + 0.075, duration: 0.2, peak: 0.05 }, // G5
+      { freq: 523.25, start: now, duration: 0.15, peak: 0.05 }, // C5
+      { freq: 783.99, start: now + 0.075, duration: 0.22, peak: 0.045 }, // G5
     ];
 
     for (const note of notes) {
@@ -78,7 +78,7 @@ export function playCorrectFeedback(muted = isQuizAudioMuted()): void {
 }
 
 /**
- * Subtle low-passed soft descending tone for an incorrect answer (E4 -> C#4).
+ * Subtle low-passed soft descending tone for an incorrect answer (E4 -> B3).
  */
 export function playIncorrectFeedback(muted = isQuizAudioMuted()): void {
   if (muted) return;
@@ -99,7 +99,7 @@ export function playIncorrectFeedback(muted = isQuizAudioMuted()): void {
     filter.frequency.setValueAtTime(720, now);
 
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.05, now + 0.015);
+    gain.gain.linearRampToValueAtTime(0.045, now + 0.015);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.21);
 
     osc.connect(filter);
@@ -108,6 +108,54 @@ export function playIncorrectFeedback(muted = isQuizAudioMuted()): void {
 
     osc.start(now);
     osc.stop(now + 0.23);
+  } catch {
+    // Ignore audio context restrictions
+  }
+}
+
+/**
+ * Soft, non-jarring low-passed pulse for countdown timer milestone and final-seconds alerts.
+ */
+export function playCountdownPulseFeedback(
+  intensity: 'warning' | 'urgent' = 'warning',
+  muted = isQuizAudioMuted()
+): void {
+  if (muted) return;
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const pulses =
+      intensity === 'urgent'
+        ? [
+            { freq: 523.25, start: now, duration: 0.11, peak: 0.04 },
+            { freq: 587.33, start: now + 0.12, duration: 0.12, peak: 0.035 },
+          ]
+        : [{ freq: 440, start: now, duration: 0.14, peak: 0.038 }];
+
+    for (const pulse of pulses) {
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(pulse.freq, pulse.start);
+
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(680, pulse.start);
+
+      gain.gain.setValueAtTime(0.0001, pulse.start);
+      gain.gain.linearRampToValueAtTime(pulse.peak, pulse.start + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, pulse.start + pulse.duration);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(pulse.start);
+      osc.stop(pulse.start + pulse.duration + 0.02);
+    }
   } catch {
     // Ignore audio context restrictions
   }

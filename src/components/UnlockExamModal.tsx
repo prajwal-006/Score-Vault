@@ -39,6 +39,7 @@ interface UnlockExamModalProps {
   singleUnlockBusy?: boolean;
   subscriptionBusyPlanId?: string | null;
   manualQrModeEnabled?: boolean;
+  razorpayEnabled?: boolean;
   onUnlockSingleTest?: (test: TestAccessDescriptor) => void;
   onSelectSubscriptionPlan?: (plan: SubscriptionPlanConfig) => void;
   onClose: () => void;
@@ -56,6 +57,7 @@ export function UnlockExamModal({
   singleUnlockBusy = false,
   subscriptionBusyPlanId = null,
   manualQrModeEnabled = false,
+  razorpayEnabled = true,
   onUnlockSingleTest,
   onSelectSubscriptionPlan,
   onClose,
@@ -162,39 +164,41 @@ export function UnlockExamModal({
               </div>
             </div>
 
-            {/* Segmented Billing Mode Switch */}
-            <div className="px-6 pt-4 pb-2 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 shrink-0">
-              <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/90 gap-1">
-                <button
-                  type="button"
-                  onClick={() => setBillingTab('one_time')}
-                  className={`h-9 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                    billingTab === 'one_time'
-                      ? 'bg-white dark:bg-slate-900 text-slate-950 dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  <ShoppingBag className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
-                  <span>Exam Passes &amp; Combos</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBillingTab('autopay')}
-                  className={`h-9 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                    billingTab === 'autopay'
-                      ? 'bg-white dark:bg-slate-900 text-slate-950 dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  <Repeat className="w-3.5 h-3.5 text-[#4A7C59] dark:text-emerald-400" />
-                  <span>AutoPay · Cancel Anytime</span>
-                </button>
+            {/* Segmented Billing Mode Switch (only show AutoPay when Razorpay is active) */}
+            {razorpayEnabled && (
+              <div className="px-6 pt-4 pb-2 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 shrink-0">
+                <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/90 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setBillingTab('one_time')}
+                    className={`h-9 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      billingTab === 'one_time'
+                        ? 'bg-white dark:bg-slate-900 text-slate-950 dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
+                    <span>Exam Passes &amp; Combos</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBillingTab('autopay')}
+                    className={`h-9 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      billingTab === 'autopay'
+                        ? 'bg-white dark:bg-slate-900 text-slate-950 dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <Repeat className="w-3.5 h-3.5 text-[#4A7C59] dark:text-emerald-400" />
+                    <span>AutoPay · Cancel Anytime</span>
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Plan List */}
             <div className="p-6 space-y-3 overflow-y-auto overscroll-contain">
-              {billingTab === 'autopay' ? (
+              {razorpayEnabled && billingTab === 'autopay' ? (
                 <>
                   {subscriptionPlans.map((plan) => {
                     const isBusy = subscriptionBusyPlanId === plan.id;
@@ -308,7 +312,7 @@ export function UnlockExamModal({
                       >
                         <span>
                           {singleUnlockBusy
-                            ? 'Opening Razorpay…'
+                            ? 'Opening Checkout…'
                             : `Activate Just This Test (₹${singlePriceINR})`}
                         </span>
                         <ArrowRight className="w-3.5 h-3.5" />
@@ -392,8 +396,10 @@ export function UnlockExamModal({
             <div className="px-6 py-3.5 bg-slate-50 dark:bg-slate-950/80 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
               <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                 <ShieldCheck className="w-3.5 h-3.5 text-[#4A7C59] dark:text-emerald-400 shrink-0" />
-                {manualQrModeEnabled
+                {!razorpayEnabled && manualQrModeEnabled
                   ? 'Pay via UPI QR & verify instantly back into your exam.'
+                  : manualQrModeEnabled
+                  ? 'UPI QR & Razorpay supported — returns you straight to this exam.'
                   : 'Instant unlock via Razorpay & UPI — returns you to this exam.'}
               </span>
               <CircuitButton

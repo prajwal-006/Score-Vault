@@ -53,6 +53,12 @@ export function serializeRoute(route: AppRoute): string {
       return '/planner';
     case 'faq':
       return '/faq';
+    case 'feedback':
+      return '/feedback';
+    case 'settings':
+      return '/settings';
+    case 'profile':
+      return '/profile';
     case 'refer':
       return '/refer';
     case 'legal':

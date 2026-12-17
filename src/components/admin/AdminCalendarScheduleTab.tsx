@@ -356,14 +356,22 @@ export function AdminCalendarScheduleTab({
 
       let scheduleId = editingSchedule?.id || `sched_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
+      let calendarSyncWarning = '';
       if (editingSchedule) {
         if (syncToGoogleCalendar && editingSchedule.googleCalendarEventId && calendarAuth.connected) {
-          await updateTestCalendarEvent(editingSchedule.googleCalendarEventId, {
-            title: `${cleanExamLabel}: ${cleanTitle}`,
-            startIso: computedStartIso,
-            durationMinutes,
-            reminderMinutes: Math.max(1, reminderMins),
-          }).catch(() => undefined);
+          try {
+            await updateTestCalendarEvent(editingSchedule.googleCalendarEventId, {
+              title: `${cleanExamLabel}: ${cleanTitle}`,
+              startIso: computedStartIso,
+              durationMinutes,
+              reminderMinutes: Math.max(1, reminderMins),
+            });
+          } catch (calErr) {
+            calendarSyncWarning =
+              calErr instanceof Error
+                ? ` Google Calendar update failed (${calErr.message}).`
+                : ' Google Calendar event could not be updated.';
+          }
         }
 
         await updateScheduledTestDoc(editingSchedule.id, {
@@ -386,10 +394,8 @@ export function AdminCalendarScheduleTab({
 
         if (syncToGoogleCalendar && calendarAuth.connected) {
           const created = await createTestCalendarEvent({
-            title: `${cleanExamLabel}: ${cleanTitle}`,
-            description:
-              description.trim() ||
-              `Official test date scheduled on the calendar (${cleanTitle}).`,
+            title: cleanTitle,
+            description: description.trim() || undefined,
             startIso: computedStartIso,
             durationMinutes,
             reminderMinutes: Math.max(1, reminderMins),
@@ -488,9 +494,12 @@ export function AdminCalendarScheduleTab({
       }
 
       closeWizard();
+      if (calendarSyncWarning) {
+        setErrorMsg(calendarSyncWarning.trim());
+      }
       onNotify(
-        `${isEdit ? 'Test date updated.' : 'Test date published.'}${pushNote}`,
-        'success'
+        `${isEdit ? 'Test date updated.' : 'Test date published.'}${pushNote}${calendarSyncWarning}`,
+        calendarSyncWarning ? 'error' : 'success'
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not save calendar entry.');
@@ -503,16 +512,30 @@ export function AdminCalendarScheduleTab({
     if (!deleteTarget || !canEditCalendar) return;
     setBusy(true);
     setErrorMsg(null);
+    let calendarDeleteWarning = '';
     try {
       if (alsoDeleteGoogleEvent && deleteTarget.googleCalendarEventId && calendarAuth.connected) {
-        await deleteTestCalendarEvent(
-          deleteTarget.googleCalendarEventId,
-          deleteTarget.invitedCount > 0 ? 'all' : 'none'
-        ).catch(() => undefined);
+        try {
+          await deleteTestCalendarEvent(
+            deleteTarget.googleCalendarEventId,
+            deleteTarget.invitedCount > 0 ? 'all' : 'none'
+          );
+        } catch (calErr) {
+          calendarDeleteWarning =
+            calErr instanceof Error
+              ? ` Google Calendar event could not be removed (${calErr.message}).`
+              : ' Google Calendar event could not be removed.';
+        }
       }
       await deleteScheduledTestDoc(deleteTarget.id);
       setDeleteTarget(null);
-      onNotify('Scheduled test removed.', 'success');
+      if (calendarDeleteWarning) {
+        setErrorMsg(calendarDeleteWarning.trim());
+      }
+      onNotify(
+        `Scheduled test removed.${calendarDeleteWarning}`,
+        calendarDeleteWarning ? 'error' : 'success'
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not delete scheduled test.');
     } finally {
@@ -1149,8 +1172,8 @@ export function AdminCalendarScheduleTab({
                       {testTitle}
                     </p>
                     <p>
-                      <strong>Exam Audience:</strong> {EXAM_CATEGORY_LABELS[examCategory]} paid pass
-                      holders
+                      <strong>Push &amp; Portal Audience:</strong> {EXAM_CATEGORY_LABELS[examCategory]} paid
+                      pass holders
                     </p>
                     <p>
                       <strong>Test Time:</strong>{' '}
@@ -1161,8 +1184,16 @@ export function AdminCalendarScheduleTab({
                       <strong>Google Calendar:</strong>{' '}
                       {syncToGoogleCalendar && calendarAuth.connected
                         ? `Sync to ${calendarAuth.email}${
-                            !editingSchedule && selectedEmails.length > 0
-                              ? ` (${selectedEmails.length} student invites)`
+                            !editingSchedule
+                              ? ` · Invite Audience: ${
+                                  audience === 'all'
+                                    ? 'All Students'
+                                    : audience === 'pass_holders'
+                                    ? `${EXAM_CATEGORY_LABELS[examCategory]} Pass Holders`
+                                    : 'Custom Emails'
+                                } (${selectedEmails.length} email${
+                                  selectedEmails.length === 1 ? '' : 's'
+                                })`
                               : ''
                           }`
                         : 'Website calendar only (students can still save to their Google Calendar)'}

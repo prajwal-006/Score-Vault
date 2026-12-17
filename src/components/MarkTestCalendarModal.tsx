@@ -188,7 +188,7 @@ export function MarkTestCalendarModal({
     try {
       const created = await createTestCalendarEvent({
         title: eventTitle.trim(),
-        description: note.trim() || `Mock test scheduled from Prashna (${target.title}).`,
+        description: note.trim() || undefined,
         startIso: computedStartIso,
         durationMinutes,
         reminderMinutes,

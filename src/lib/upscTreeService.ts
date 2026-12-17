@@ -11,7 +11,7 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { db } from './firebase';
+import { db, handleFirestoreError, OperationType } from './firebase';
 import type {
   LiveMockWindow,
   MainsPromptItem,
@@ -25,13 +25,19 @@ import type {
 export const UPSC_BOARD_ID = 'upsc_board';
 
 export function makeUpscNodeId(prefix: string, label: string): string {
+  const safePrefix = prefix.replace(/[^a-zA-Z0-9_\-]/g, '_') || 'node';
   const slug = label
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 42);
   const rand = Math.random().toString(36).slice(2, 7);
-  return `${prefix}_${slug || 'node'}_${rand}`;
+  return `${safePrefix}_${slug || 'node'}_${rand}`;
+}
+
+function sanitizeNodeId(raw: string | undefined, fallbackPrefix: string, label: string): string {
+  const trimmed = (raw || '').trim().replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  return trimmed.length >= 1 ? trimmed : makeUpscNodeId(fallbackPrefix, label);
 }
 
 export function subscribeToUpscTree(
@@ -171,9 +177,21 @@ export async function saveUpscTestNode(input: {
   mainsPrompts?: MainsPromptItem[];
   existingCreatedAt?: UpscTreeNode['createdAt'];
 }): Promise<string> {
-  const id = input.id?.trim() || makeUpscNodeId('test', input.title);
-  const marksPerCorrect = Math.max(0.25, Math.min(20, Number(input.marksPerCorrect) || 2));
-  const negativeMarks = Math.max(0, Math.min(10, Number(input.negativeMarks) || 0.66));
+  const id = sanitizeNodeId(input.id, 'test', input.title);
+  const safeParentId = (input.parentId || '').trim().replace(/[^a-zA-Z0-9_\-]/g, '_');
+  if (!safeParentId) {
+    throw new Error('Please pick a valid Section before saving this test.');
+  }
+  const rawPos = Number(input.marksPerCorrect);
+  const marksPerCorrect = Math.max(
+    0.25,
+    Math.min(20, Number.isFinite(rawPos) && rawPos > 0 ? rawPos : 2)
+  );
+  const rawNeg = Number(input.negativeMarks);
+  const negativeMarks = Math.max(
+    0,
+    Math.min(10, Number.isFinite(rawNeg) && rawNeg >= 0 ? rawNeg : 0.66)
+  );
   const testStage: 'prelims_mcq' | 'mains_qcab' =
     input.testStage === 'mains_qcab' ? 'mains_qcab' : 'prelims_mcq';
 
@@ -259,33 +277,37 @@ export async function saveUpscTestNode(input: {
     : 0;
   const safeTotalMarks = Math.max(0, Math.min(10000, Number.isFinite(totalMarks) ? totalMarks : 0));
 
-  await setDoc(doc(db, 'upscTree', id), {
-    id,
-    nodeType: 'test',
-    parentId: input.parentId.trim(),
-    title: safeTitle,
-    description: (input.description || 'UPSC CBT Mock Test with detailed explanations.')
-      .trim()
-      .slice(0, 400),
-    sectionTag: (input.sectionTag || 'General Studies').trim().slice(0, 80),
-    testStage,
-    ...(input.isLiveWindow || cleanedLiveWindow ? { isLiveWindow: true } : {}),
-    ...(cleanedLiveWindow ? { liveWindow: cleanedLiveWindow } : {}),
-    durationMinutes: safeDuration,
-    totalMarks: safeTotalMarks,
-    marksPerCorrect,
-    negativeMarks,
-    isFree: Boolean(input.isFree),
-    ...(!input.isFree && typeof input.singlePriceINR === 'number' && Number.isFinite(input.singlePriceINR) && input.singlePriceINR > 0
-      ? { singlePriceINR: Math.max(1, Math.min(50000, Math.round(input.singlePriceINR))) }
-      : {}),
-    isPublished: input.isPublished !== false,
-    sortOrder: safeSortOrder,
-    questions: cleanedQuestions,
-    ...(cleanedMainsPrompts.length > 0 ? { mainsPrompts: cleanedMainsPrompts } : {}),
-    createdAt: input.existingCreatedAt ?? serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  try {
+    await setDoc(doc(db, 'upscTree', id), {
+      id,
+      nodeType: 'test',
+      parentId: safeParentId,
+      title: safeTitle,
+      description: (input.description || 'UPSC CBT Mock Test with detailed explanations.')
+        .trim()
+        .slice(0, 400),
+      sectionTag: (input.sectionTag || 'General Studies').trim().slice(0, 80),
+      testStage,
+      ...(input.isLiveWindow || cleanedLiveWindow ? { isLiveWindow: true } : {}),
+      ...(cleanedLiveWindow ? { liveWindow: cleanedLiveWindow } : {}),
+      durationMinutes: safeDuration,
+      totalMarks: safeTotalMarks,
+      marksPerCorrect,
+      negativeMarks,
+      isFree: Boolean(input.isFree),
+      ...(!input.isFree && typeof input.singlePriceINR === 'number' && Number.isFinite(input.singlePriceINR) && input.singlePriceINR > 0
+        ? { singlePriceINR: Math.max(1, Math.min(50000, Math.round(input.singlePriceINR))) }
+        : {}),
+      isPublished: input.isPublished !== false,
+      sortOrder: safeSortOrder,
+      questions: cleanedQuestions,
+      ...(cleanedMainsPrompts.length > 0 ? { mainsPrompts: cleanedMainsPrompts } : {}),
+      createdAt: input.existingCreatedAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `upscTree/${id}`);
+  }
   return id;
 }
 
@@ -336,19 +358,33 @@ export async function deleteUpscTreeNodeCascade(
  * so changes made in the Admin Panel immediately reflect across the student website.
  */
 export async function reorderUpscTreeSiblings(orderedNodeIds: string[]): Promise<void> {
-  const uniqueIds = Array.from(new Set(orderedNodeIds.filter((id) => id && id !== UPSC_BOARD_ID)));
+  const uniqueIds = Array.from(
+    new Set(orderedNodeIds.filter((id) => id && id !== UPSC_BOARD_ID))
+  );
   if (uniqueIds.length === 0) return;
 
-  const chunkSize = 400;
-  for (let i = 0; i < uniqueIds.length; i += chunkSize) {
-    const batch = writeBatch(db);
-    uniqueIds.slice(i, i + chunkSize).forEach((id, offset) => {
-      batch.update(doc(db, 'upscTree', id), {
-        sortOrder: i + offset + 1,
-        updatedAt: serverTimestamp(),
+  try {
+    const chunkSize = 400;
+    for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      uniqueIds.slice(i, i + chunkSize).forEach((id, offset) => {
+        batch.update(doc(db, 'upscTree', id), {
+          sortOrder: i + offset + 1,
+          updatedAt: serverTimestamp(),
+        });
       });
-    });
-    await batch.commit();
+      await batch.commit();
+    }
+  } catch {
+    // Fallback per-doc so one stale/deleted sibling ID never fails saving an active test
+    await Promise.all(
+      uniqueIds.map((id, idx) =>
+        updateDoc(doc(db, 'upscTree', id), {
+          sortOrder: idx + 1,
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined)
+      )
+    );
   }
 }
 
@@ -378,10 +414,14 @@ export async function moveUpscTreeNodeToPosition(
  * Toggles whether a test node is Free (`isFree: true`) or Paid (`isFree: false`).
  */
 export async function toggleUpscTestFree(testId: string, isFree: boolean): Promise<void> {
-  await updateDoc(doc(db, 'upscTree', testId), {
-    isFree: Boolean(isFree),
-    updatedAt: serverTimestamp(),
-  });
+  try {
+    await updateDoc(doc(db, 'upscTree', testId), {
+      isFree: Boolean(isFree),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `upscTree/${testId}`);
+  }
 }
 
 /**

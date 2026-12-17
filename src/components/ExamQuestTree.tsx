@@ -142,18 +142,19 @@ function MasteryRing({
           cy={size / 2}
           r={r}
           fill="none"
-          stroke={active ? '#FACC15' : clamped === 100 ? '#10B981' : '#0F172A'}
+          stroke={active ? '#FACC15' : clamped === 100 ? '#10B981' : 'currentColor'}
           strokeWidth={stroke}
           strokeDasharray={c}
           initial={{ strokeDashoffset: c }}
           animate={{ strokeDashoffset: offset }}
           transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
           strokeLinecap="round"
+          className={!active && clamped !== 100 ? 'text-[#0F172A] dark:text-slate-200' : undefined}
         />
       </svg>
       <span
         className={`absolute font-mono text-[10px] font-bold tabular-nums ${
-          active ? 'text-[#FACC15]' : 'text-[#0F172A]'
+          active ? 'text-[#FACC15]' : 'text-[#0F172A] dark:text-slate-100'
         }`}
       >
         {clamped}%
@@ -710,7 +711,7 @@ export function ExamQuestTree({
 
   const renderSidebarTree = (nodes: Exam[], depth = 0) => {
     return (
-      <ul className={depth === 0 ? 'space-y-1' : 'ml-3 pl-2.5 border-l border-slate-200 mt-1 space-y-0.5'}>
+      <ul className={depth === 0 ? 'space-y-1' : 'ml-3 pl-2.5 border-l border-slate-200 dark:border-slate-700 mt-1 space-y-0.5'}>
         {nodes.map((node) => {
           const children = getChildExams(activeExams, node.id);
           const isInPath = selectedPathIds.includes(node.id);
@@ -724,10 +725,10 @@ export function ExamQuestTree({
               <div
                 className={`group flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs transition-colors ${
                   isDeepest
-                    ? 'bg-[#0F172A] text-[#FACC15] font-extrabold shadow-2xs'
+                    ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] font-extrabold shadow-2xs'
                     : isInPath
-                    ? 'bg-[#FEF9C3] text-[#0F172A] font-bold'
-                    : 'text-slate-700 hover:bg-slate-100 font-medium'
+                    ? 'bg-[#FEF9C3] dark:bg-amber-950/50 text-[#0F172A] dark:text-amber-200 font-bold'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium'
                 }`}
               >
                 {children.length > 0 ? (
@@ -739,7 +740,9 @@ export function ExamQuestTree({
                     }}
                     aria-label={isExpanded ? `Collapse ${node.name}` : `Expand ${node.name}`}
                     className={`p-0.5 rounded cursor-pointer ${
-                      isDeepest ? 'text-[#FACC15]' : 'text-slate-400 hover:text-[#0F172A]'
+                      isDeepest
+                        ? 'text-[#FACC15] dark:text-[#0F172A]'
+                        : 'text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
                     }`}
                   >
                     {isExpanded ? (
@@ -768,7 +771,7 @@ export function ExamQuestTree({
                       <CategoryEmblem
                         category={nodeCat}
                         className={`w-3.5 h-3.5 shrink-0 ${
-                          isDeepest ? 'text-[#FACC15]' : 'text-[#CA8A04]'
+                          isDeepest ? 'text-[#FACC15] dark:text-[#0F172A]' : 'text-[#CA8A04] dark:text-amber-400'
                         }`}
                       />
                     )}
@@ -778,8 +781,8 @@ export function ExamQuestTree({
                     <span
                       className={`font-mono text-[10px] tabular-nums px-1.5 py-0.2 rounded shrink-0 ${
                         isDeepest
-                          ? 'bg-white/15 text-[#FACC15]'
-                          : 'bg-slate-100 text-slate-500 group-hover:bg-white'
+                          ? 'bg-white/15 dark:bg-[#0F172A]/15 text-[#FACC15] dark:text-[#0F172A]'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 group-hover:bg-white dark:group-hover:bg-slate-700'
                       }`}
                     >
                       {stats.totalTests}
@@ -807,9 +810,9 @@ export function ExamQuestTree({
               exit={{ width: 0, opacity: 0 }}
               transition={{ duration: 0.2 }}
               aria-label="Exam Catalog Tree Sidebar"
-              className="hidden lg:flex lg:flex-col shrink-0 sticky top-20 max-h-[calc(100vh-6rem)] bg-white border border-[#FDE68A] rounded-2xl overflow-hidden shadow-xs"
+              className="hidden lg:flex lg:flex-col shrink-0 sticky top-20 max-h-[calc(100vh-6rem)] bg-white dark:bg-slate-900 border border-[#FDE68A] dark:border-slate-700 rounded-2xl overflow-hidden shadow-xs"
             >
-              <div className="px-4 py-3.5 bg-[#0F172A] text-white flex items-center justify-between gap-2">
+              <div className="px-4 py-3.5 bg-[#0F172A] dark:bg-slate-950 text-white flex items-center justify-between gap-2 border-b border-transparent dark:border-slate-800">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="w-7 h-7 rounded-lg bg-[#FACC15] text-[#0F172A] flex items-center justify-center shrink-0">
                     <Network className="w-4 h-4" />
@@ -829,7 +832,7 @@ export function ExamQuestTree({
                 </button>
               </div>
 
-              <div className="p-3 border-b border-slate-100">
+              <div className="p-3 border-b border-slate-100 dark:border-slate-800">
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
@@ -837,14 +840,14 @@ export function ExamQuestTree({
                     value={treeSearch}
                     onChange={(e) => setTreeSearch(e.target.value)}
                     placeholder="Find SBI PO, UPSC, SSC..."
-                    className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#FFFDF7] border border-slate-200 rounded-xl focus:outline-none focus:border-[#0F172A]"
+                    className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#FFFDF7] dark:bg-slate-800 text-[#0F172A] dark:text-slate-100 placeholder:text-slate-400 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
                   />
                   {treeSearch && (
                     <button
                       type="button"
                       onClick={() => setTreeSearch('')}
                       aria-label="Clear exam search"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -855,7 +858,7 @@ export function ExamQuestTree({
               <div className="flex-1 overflow-y-auto p-3 space-y-2">
                 {treeSearch.trim() ? (
                   sidebarSearchMatches.length === 0 ? (
-                    <p className="text-xs text-slate-500 text-center py-6">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-6">
                       No exams match &ldquo;{treeSearch}&rdquo;
                     </p>
                   ) : (
@@ -871,10 +874,10 @@ export function ExamQuestTree({
                             handleJumpToExamNode(m.id);
                             setTreeSearch('');
                           }}
-                          className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[#FEF9C3] text-xs font-bold text-[#0F172A] flex items-center justify-between gap-2 cursor-pointer"
+                          className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[#FEF9C3] dark:hover:bg-slate-800 text-xs font-bold text-[#0F172A] dark:text-slate-100 flex items-center justify-between gap-2 cursor-pointer"
                         >
                           <span className="truncate">{m.name}</span>
-                          <span className="font-mono text-[10px] text-[#CA8A04] shrink-0">
+                          <span className="font-mono text-[10px] text-[#CA8A04] dark:text-amber-400 shrink-0">
                             {m.shortCode}
                           </span>
                         </button>
@@ -889,7 +892,7 @@ export function ExamQuestTree({
                       className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
                         validPath.length === 0
                           ? 'bg-[#FACC15] text-[#0F172A]'
-                          : 'text-slate-700 hover:bg-slate-100'
+                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                       }`}
                     >
                       <span className="inline-flex items-center gap-1.5">
@@ -922,9 +925,9 @@ export function ExamQuestTree({
                 animate={{ x: 0 }}
                 exit={{ x: -300 }}
                 transition={{ type: 'spring', stiffness: 360, damping: 32 }}
-                className="relative z-10 w-80 max-w-[85vw] bg-white h-full flex flex-col shadow-2xl"
+                className="relative z-10 w-80 max-w-[85vw] bg-white dark:bg-slate-900 h-full flex flex-col shadow-2xl border-r border-slate-200 dark:border-slate-700"
               >
-                <div className="px-4 py-3.5 bg-[#0F172A] text-white flex items-center justify-between">
+                <div className="px-4 py-3.5 bg-[#0F172A] dark:bg-slate-950 text-white flex items-center justify-between border-b border-transparent dark:border-slate-800">
                   <span className="text-xs font-extrabold flex items-center gap-2">
                     <Network className="w-4 h-4 text-[#FACC15]" />
                     Exam Tree Navigator
@@ -938,7 +941,7 @@ export function ExamQuestTree({
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="p-3 border-b border-slate-100">
+                <div className="p-3 border-b border-slate-100 dark:border-slate-800">
                   <div className="relative">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                     <input
@@ -946,7 +949,7 @@ export function ExamQuestTree({
                       value={treeSearch}
                       onChange={(e) => setTreeSearch(e.target.value)}
                       placeholder="Find SBI PO, UPSC, SSC..."
-                      className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#FFFDF7] border border-slate-200 rounded-xl focus:outline-none focus:border-[#0F172A]"
+                      className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#FFFDF7] dark:bg-slate-800 text-[#0F172A] dark:text-slate-100 placeholder:text-slate-400 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
                     />
                   </div>
                 </div>
@@ -961,14 +964,14 @@ export function ExamQuestTree({
         {/* MAIN 4-TIER GAMIFIED EXAM CATALOG CONTENT */}
         <div className="flex-1 min-w-0 space-y-5">
           {/* STICKY BREADCRUMB + QUICK CATEGORY BAR + TREE SIDEBAR TOGGLE */}
-          <div className="sticky top-16 z-20 bg-white/95 backdrop-blur-md border border-[#FDE68A] rounded-2xl p-3 sm:px-4 shadow-xs space-y-2.5">
+          <div className="sticky top-16 z-20 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-[#FDE68A] dark:border-slate-700 rounded-2xl p-3 sm:px-4 shadow-xs space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm min-w-0">
                 {!sidebarOpen && (
                   <button
                     type="button"
                     onClick={() => setSidebarOpen(true)}
-                    className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FEF9C3] border border-[#FDE68A] text-[#0F172A] text-xs font-bold hover:bg-[#FACC15] transition-colors cursor-pointer mr-1"
+                    className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FEF9C3] dark:bg-amber-950/60 border border-[#FDE68A] dark:border-amber-700/60 text-[#0F172A] dark:text-amber-200 text-xs font-bold hover:bg-[#FACC15] dark:hover:bg-[#FACC15] dark:hover:text-[#0F172A] transition-colors cursor-pointer mr-1"
                   >
                     <PanelLeftOpen className="w-3.5 h-3.5" />
                     Exam Tree
@@ -978,7 +981,7 @@ export function ExamQuestTree({
                 <button
                   type="button"
                   onClick={() => setMobileTreeOpen(true)}
-                  className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FEF9C3] border border-[#FDE68A] text-[#0F172A] text-xs font-bold cursor-pointer mr-1"
+                  className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FEF9C3] dark:bg-amber-950/60 border border-[#FDE68A] dark:border-amber-700/60 text-[#0F172A] dark:text-amber-200 text-xs font-bold cursor-pointer mr-1"
                 >
                   <Network className="w-3.5 h-3.5" />
                   Tree
@@ -989,14 +992,14 @@ export function ExamQuestTree({
                     <button
                       type="button"
                       onClick={() => handleJumpBreadcrumb(validPath.length - 2)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-[#FEF9C3] hover:text-[#0F172A] font-bold transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-[#FEF9C3] dark:hover:bg-slate-700 hover:text-[#0F172A] dark:hover:text-white font-bold transition-colors cursor-pointer"
                     >
                       <ArrowUp className="w-3.5 h-3.5 -rotate-90" />
                       Back
                     </button>
                   )}
-                  <span className="inline-flex items-center gap-1.5 font-extrabold text-[#0F172A]">
-                    <Trophy className="w-3.5 h-3.5 text-[#CA8A04]" />
+                  <span className="inline-flex items-center gap-1.5 font-extrabold text-[#0F172A] dark:text-white">
+                    <Trophy className="w-3.5 h-3.5 text-[#CA8A04] dark:text-[#FACC15]" />
                     {validPath.length > 0
                       ? validPath[validPath.length - 1].name
                       : 'All Exams'}
@@ -1005,14 +1008,14 @@ export function ExamQuestTree({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <div className="inline-flex items-center p-1 bg-[#FEF9C3]/80 border border-[#FDE68A] rounded-xl text-xs">
+                <div className="inline-flex items-center p-1 bg-[#FEF9C3]/80 dark:bg-slate-800 border border-[#FDE68A] dark:border-slate-700 rounded-xl text-xs">
                   <button
                     type="button"
                     onClick={() => setViewMode('tree')}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer whitespace-nowrap ${
                       viewMode === 'tree'
-                        ? 'bg-[#0F172A] text-[#FACC15]'
-                        : 'text-slate-700 hover:text-[#0F172A]'
+                        ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
+                        : 'text-slate-700 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
                     }`}
                   >
                     <Network className="w-3.5 h-3.5" />
@@ -1023,8 +1026,8 @@ export function ExamQuestTree({
                     onClick={() => setViewMode('grid')}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer whitespace-nowrap ${
                       viewMode === 'grid'
-                        ? 'bg-[#0F172A] text-[#FACC15]'
-                        : 'text-slate-700 hover:text-[#0F172A]'
+                        ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
+                        : 'text-slate-700 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
                     }`}
                   >
                     <LayoutGrid className="w-3.5 h-3.5" />
@@ -1036,14 +1039,14 @@ export function ExamQuestTree({
 
             {/* Sticky Tier-1 Category Pill Filter Strip */}
             {rootCategories.length > 0 && (
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 pt-1 border-t border-slate-100">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 pt-1 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => handleJumpBreadcrumb(-1)}
                   className={`px-3 py-1 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
                     validPath.length === 0
-                      ? 'bg-[#0F172A] text-[#FACC15]'
-                      : 'bg-slate-100 text-slate-700 hover:bg-[#FEF9C3]'
+                      ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-[#FEF9C3] dark:hover:bg-slate-700'
                   }`}
                 >
                   All Categories ({rootCategories.length})
@@ -1060,7 +1063,7 @@ export function ExamQuestTree({
                       className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer border ${
                         isActiveCat
                           ? 'bg-[#FACC15] text-[#0F172A] border-[#EAB308] shadow-2xs'
-                          : 'bg-white text-slate-700 border-slate-200 hover:border-[#EAB308] hover:bg-[#FFFDF7]'
+                          : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-[#EAB308] hover:bg-[#FFFDF7] dark:hover:bg-slate-700'
                       }`}
                     >
                       <CategoryEmblem category={catEnum} className="w-3.5 h-3.5" />
@@ -1068,7 +1071,9 @@ export function ExamQuestTree({
                       {st && st.totalTests > 0 && (
                         <span
                           className={`font-mono text-[10px] px-1.5 rounded ${
-                            isActiveCat ? 'bg-[#0F172A] text-[#FACC15]' : 'bg-slate-100 text-slate-500'
+                            isActiveCat
+                              ? 'bg-[#0F172A] text-[#FACC15]'
+                              : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
                           }`}
                         >
                           {st.totalTests}
@@ -1175,13 +1180,13 @@ export function ExamQuestTree({
           </motion.div>
 
           {/* NESTED TIERS 1 → 2 → 3 (DYNAMICALLY DRIVEN BY FIRESTORE) */}
-          <div className="relative rounded-3xl border border-[#FDE68A] bg-gradient-to-b from-[#FFFDF7] via-white to-[#FEF9C3]/25 p-4 sm:p-6 space-y-5 shadow-xs">
+          <div className="relative rounded-3xl border border-[#FDE68A] dark:border-slate-700 bg-gradient-to-b from-[#FFFDF7] via-white to-[#FEF9C3]/25 dark:from-slate-900 dark:via-slate-900 dark:to-slate-950 p-4 sm:p-6 space-y-5 shadow-xs">
             {rootCategories.length === 0 ? (
-              <div className="bg-white border border-[#FDE68A] rounded-2xl p-10 text-center space-y-2">
-                <p className="text-base font-bold text-[#0F172A]">
+              <div className="bg-white dark:bg-slate-800 border border-[#FDE68A] dark:border-slate-700 rounded-2xl p-10 text-center space-y-2">
+                <p className="text-base font-bold text-[#0F172A] dark:text-white">
                   No exams published in this catalog yet
                 </p>
-                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
                   Add exams, sub-exams, and mock tests anytime from the Admin Panel.
                 </p>
               </div>
@@ -1211,14 +1216,14 @@ export function ExamQuestTree({
 
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-[10px] font-extrabold tracking-widest uppercase px-2.5 py-0.5 rounded-md bg-[#0F172A] text-[#FACC15]">
+                        <span className="font-mono text-[10px] font-extrabold tracking-widest uppercase px-2.5 py-0.5 rounded-md bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]">
                           Tier {lvl.tierNumber}
                         </span>
-                        <h2 className="text-xs sm:text-sm font-extrabold text-[#0F172A]">
+                        <h2 className="text-xs sm:text-sm font-extrabold text-[#0F172A] dark:text-white">
                           {lvl.tierLabel}
                         </h2>
                       </div>
-                      <span className="font-mono text-[11px] text-slate-500">
+                      <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
                         {lvl.nodes.length} {lvl.nodes.length === 1 ? 'option' : 'options'}
                       </span>
                     </div>
@@ -1253,7 +1258,7 @@ export function ExamQuestTree({
                             className={`relative group rounded-2xl p-4 text-left border-2 transition-all cursor-pointer flex flex-col justify-between gap-3 ${
                               isSelected
                                 ? 'bg-[#0F172A] text-white border-[#FACC15] shadow-[0_0_24px_-4px_rgba(250,204,21,0.75)]'
-                                : 'bg-white text-[#0F172A] border-slate-200 hover:border-[#EAB308] hover:bg-[#FFFDF7] shadow-2xs'
+                                : 'bg-white dark:bg-slate-800/90 text-[#0F172A] dark:text-slate-100 border-slate-200 dark:border-slate-700 hover:border-[#EAB308] hover:bg-[#FFFDF7] dark:hover:bg-slate-800 shadow-2xs'
                             }`}
                           >
                             {isSelected && <GoldenBurst triggerKey={burstKey} />}
@@ -1264,7 +1269,7 @@ export function ExamQuestTree({
                                   className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                                     isSelected
                                       ? 'bg-[#FACC15] text-[#0F172A]'
-                                      : 'bg-[#FEF9C3] text-[#0F172A] border border-[#FDE68A] group-hover:bg-[#FACC15]'
+                                      : 'bg-[#FEF9C3] dark:bg-amber-950/70 text-[#0F172A] dark:text-[#FACC15] border border-[#FDE68A] dark:border-amber-700/60 group-hover:bg-[#FACC15] dark:group-hover:text-[#0F172A]'
                                   }`}
                                 >
                                   {depthIdx === 0 ? (
@@ -1278,7 +1283,7 @@ export function ExamQuestTree({
                                 <div className="min-w-0">
                                   <p
                                     className={`font-mono text-[10px] font-bold uppercase tracking-wider truncate ${
-                                      isSelected ? 'text-[#FACC15]' : 'text-[#CA8A04]'
+                                      isSelected ? 'text-[#FACC15]' : 'text-[#CA8A04] dark:text-amber-400'
                                     }`}
                                   >
                                     {node.shortCode || EXAM_CATEGORY_LABELS[nodeCat]}
@@ -1296,7 +1301,7 @@ export function ExamQuestTree({
                               className={`pt-2 border-t flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums ${
                                 isSelected
                                   ? 'border-slate-700 text-slate-300'
-                                  : 'border-slate-100 text-slate-500'
+                                  : 'border-slate-100 dark:border-slate-700 text-slate-500 dark:text-slate-400'
                               }`}
                             >
                               <span className="truncate">
@@ -1338,7 +1343,7 @@ export function ExamQuestTree({
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -8 }}
                   transition={{ duration: 0.22 }}
-                  className="pt-4 border-t-2 border-dashed border-[#FDE68A] space-y-4"
+                  className="pt-4 border-t-2 border-dashed border-[#FDE68A] dark:border-slate-700 space-y-4"
                 >
                   {/* Tier 4 Header + Prelims / Mains Toggle */}
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -1347,11 +1352,11 @@ export function ExamQuestTree({
                         <span className="font-mono text-[10px] font-extrabold tracking-widest uppercase px-2.5 py-0.5 rounded-md bg-[#FACC15] text-[#0F172A]">
                           Tier 4 · Test Series Hub
                         </span>
-                        <span className="font-mono text-[11px] text-slate-500">
+                        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
                           {filteredTests.length} of {leafTests.length} tests shown
                         </span>
                       </div>
-                      <h2 className="text-base sm:text-lg font-extrabold text-[#0F172A]">
+                      <h2 className="text-base sm:text-lg font-extrabold text-[#0F172A] dark:text-white">
                         {activeLeafExam.name} — Practice &amp; Full Mock Series
                       </h2>
                     </div>
@@ -1359,7 +1364,7 @@ export function ExamQuestTree({
                     {/* Prelims / Mains Toggle (for PO, Clerk & Multi-Stage Exams) */}
                     {supportsPrelimsMainsToggle && (
                       <div
-                        className="inline-flex items-center p-1 rounded-xl bg-[#0F172A] text-xs font-bold self-start md:self-auto"
+                        className="inline-flex items-center p-1 rounded-xl bg-[#0F172A] dark:bg-slate-800 border border-transparent dark:border-slate-700 text-xs font-bold self-start md:self-auto"
                         role="tablist"
                         aria-label="Exam Stage Filter"
                       >
@@ -1407,16 +1412,16 @@ export function ExamQuestTree({
                           onClick={() => setSelectedTypeTab(tab.id)}
                           className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap border transition-all cursor-pointer ${
                             active
-                              ? 'bg-[#0F172A] text-[#FACC15] border-[#0F172A] shadow-xs'
-                              : 'bg-white text-slate-700 border-slate-200 hover:border-[#EAB308] hover:bg-[#FFFDF7]'
+                              ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] border-[#0F172A] dark:border-[#EAB308] shadow-xs'
+                              : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-[#EAB308] hover:bg-[#FFFDF7] dark:hover:bg-slate-700'
                           }`}
                         >
                           <span>{tab.label}</span>
                           <span
                             className={`font-mono text-[10px] px-1.5 py-0.5 rounded-md tabular-nums ${
                               active
-                                ? 'bg-[#FACC15] text-[#0F172A]'
-                                : 'bg-slate-100 text-slate-600'
+                                ? 'bg-[#FACC15] dark:bg-[#0F172A] text-[#0F172A] dark:text-[#FACC15]'
+                                : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
                             }`}
                           >
                             {count}
@@ -1429,8 +1434,8 @@ export function ExamQuestTree({
                   {/* Optional Subject Filter Chips */}
                   {subjectChips.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="text-[11px] font-bold text-slate-500 mr-1 inline-flex items-center gap-1">
-                        <BookOpen className="w-3.5 h-3.5 text-[#CA8A04]" />
+                      <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 mr-1 inline-flex items-center gap-1">
+                        <BookOpen className="w-3.5 h-3.5 text-[#CA8A04] dark:text-amber-400" />
                         Subjects:
                       </span>
                       <button
@@ -1439,7 +1444,7 @@ export function ExamQuestTree({
                         className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
                           selectedSubjectKey === 'all'
                             ? 'bg-[#FACC15] text-[#0F172A]'
-                            : 'bg-white border border-slate-200 text-slate-600 hover:border-[#EAB308]'
+                            : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-[#EAB308]'
                         }`}
                       >
                         All Subjects
@@ -1452,7 +1457,7 @@ export function ExamQuestTree({
                           className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
                             selectedSubjectKey === chip.id
                               ? 'bg-[#FACC15] text-[#0F172A]'
-                              : 'bg-white border border-slate-200 text-slate-600 hover:border-[#EAB308]'
+                              : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-[#EAB308]'
                           }`}
                         >
                           {chip.name} ({chip.count})
@@ -1463,11 +1468,11 @@ export function ExamQuestTree({
 
                   {/* TEST SERIES LIST CARDS */}
                   {filteredTests.length === 0 ? (
-                    <div className="bg-white border border-dashed border-[#EAB308] rounded-2xl p-8 text-center space-y-2">
-                      <p className="text-sm font-bold text-[#0F172A]">
+                    <div className="bg-white dark:bg-slate-800/80 border border-dashed border-[#EAB308] rounded-2xl p-8 text-center space-y-2">
+                      <p className="text-sm font-bold text-[#0F172A] dark:text-white">
                         No tests published in this filter yet
                       </p>
-                      <p className="text-xs text-slate-500 max-w-md mx-auto">
+                      <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
                         Try switching back to &ldquo;All Tests&rdquo; or &ldquo;All Stages&rdquo;, or publish new mocks for {activeLeafExam.name} from the Admin Panel.
                       </p>
                       {(selectedTypeTab !== 'all' || selectedStageToggle !== 'all' || selectedSubjectKey !== 'all') && (
@@ -1520,12 +1525,12 @@ export function ExamQuestTree({
                             initial={{ opacity: 0, y: 8 }}
                             animate={{ opacity: 1, y: 0 }}
                             transition={{ duration: 0.18, delay: Math.min(idx * 0.025, 0.2) }}
-                            className={`relative overflow-hidden rounded-2xl border-2 bg-white p-4 sm:p-5 transition-all ${
+                            className={`relative overflow-hidden rounded-2xl border-2 bg-white dark:bg-slate-800/90 p-4 sm:p-5 transition-all ${
                               meta.isBoss
                                 ? 'border-[#FACC15] shadow-[0_8px_24px_-14px_rgba(234,179,8,0.6)]'
                                 : completed
-                                ? 'border-emerald-300 bg-emerald-50/20'
-                                : 'border-slate-200 hover:border-[#EAB308]'
+                                ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50/20 dark:bg-emerald-950/20'
+                                : 'border-slate-200 dark:border-slate-700 hover:border-[#EAB308]'
                             }`}
                           >
                             <UnlockSheenOverlay active={isUnlocked && justUnlockedAt > 0} />
@@ -1538,7 +1543,7 @@ export function ExamQuestTree({
                                       ? 'bg-[#0F172A] text-[#FACC15] border border-[#FACC15]'
                                       : completed
                                       ? 'bg-emerald-500 text-white'
-                                      : 'bg-[#FEF9C3] text-[#0F172A] border border-[#FDE68A]'
+                                      : 'bg-[#FEF9C3] dark:bg-amber-950/70 text-[#0F172A] dark:text-[#FACC15] border border-[#FDE68A] dark:border-amber-700/60'
                                   }`}
                                 >
                                   {completed ? (
@@ -1562,8 +1567,8 @@ export function ExamQuestTree({
                                     <span
                                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wide ${
                                         test.isFreeSample
-                                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                          : 'bg-[#0F172A] text-[#FACC15]'
+                                          ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700'
+                                          : 'bg-[#0F172A] dark:bg-slate-950 text-[#FACC15] border border-transparent dark:border-[#FACC15]/40'
                                       }`}
                                     >
                                       {test.isFreeSample ? (
@@ -1578,12 +1583,12 @@ export function ExamQuestTree({
                                     </span>
 
                                     {/* Test Type Badge */}
-                                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold">
+                                    <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold">
                                       {meta.badge}
                                     </span>
 
                                     {/* +XP Practice Points */}
-                                    <span className="px-2 py-0.5 rounded-md bg-[#FEF9C3] border border-[#FDE68A] text-[#0F172A] font-mono text-[10px] font-extrabold">
+                                    <span className="px-2 py-0.5 rounded-md bg-[#FEF9C3] dark:bg-amber-950/60 border border-[#FDE68A] dark:border-amber-700/60 text-[#0F172A] dark:text-amber-200 font-mono text-[10px] font-extrabold">
                                       +{xpReward} pts
                                     </span>
 
@@ -1595,37 +1600,37 @@ export function ExamQuestTree({
                                           className={`w-3.5 h-3.5 ${
                                             s <= stars
                                               ? 'text-[#EAB308] fill-[#FACC15]'
-                                              : 'text-slate-200 fill-slate-100'
+                                              : 'text-slate-200 dark:text-slate-700 fill-slate-100 dark:fill-slate-800'
                                           }`}
                                         />
                                       ))}
                                     </span>
                                   </div>
 
-                                  <h3 className="text-sm sm:text-base font-extrabold text-[#0F172A] leading-snug">
+                                  <h3 className="text-sm sm:text-base font-extrabold text-[#0F172A] dark:text-white leading-snug">
                                     {test.title}
                                   </h3>
 
                                   {/* Question Count · Total Marks · Duration · Syllabus Tooltip Button */}
-                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 font-mono tabular-nums">
+                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300 font-mono tabular-nums">
                                     <span className="inline-flex items-center gap-1">
                                       <FileText className="w-3.5 h-3.5 text-slate-400" />
-                                      <strong className="text-[#0F172A]">{test.questionCount}</strong> Qs
+                                      <strong className="text-[#0F172A] dark:text-white">{test.questionCount}</strong> Qs
                                     </span>
                                     <span className="inline-flex items-center gap-1">
                                       <Target className="w-3.5 h-3.5 text-slate-400" />
-                                      <strong className="text-[#0F172A]">{totalMarks}</strong> Marks
+                                      <strong className="text-[#0F172A] dark:text-white">{totalMarks}</strong> Marks
                                     </span>
                                     <span className="inline-flex items-center gap-1">
                                       <Clock className="w-3.5 h-3.5 text-slate-400" />
-                                      <strong className="text-[#0F172A]">{test.durationMinutes}</strong> Mins
+                                      <strong className="text-[#0F172A] dark:text-white">{test.durationMinutes}</strong> Mins
                                     </span>
                                     <button
                                       type="button"
                                       onClick={() =>
                                         setOpenInfoTestId((cur) => (cur === test.id ? null : test.id))
                                       }
-                                      className="inline-flex items-center gap-1 font-sans text-[11px] font-bold text-[#CA8A04] hover:text-[#0F172A] cursor-pointer"
+                                      className="inline-flex items-center gap-1 font-sans text-[11px] font-bold text-[#CA8A04] dark:text-amber-400 hover:text-[#0F172A] dark:hover:text-[#FACC15] cursor-pointer"
                                     >
                                       <Info className="w-3.5 h-3.5" />
                                       Syllabus &amp; Pattern
@@ -1703,34 +1708,34 @@ export function ExamQuestTree({
                                   exit={{ opacity: 0, height: 0 }}
                                   className="overflow-hidden"
                                 >
-                                  <div className="mt-3.5 pt-3.5 border-t border-slate-100 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs bg-[#FFFDF7] rounded-xl p-3.5 border border-[#FDE68A]">
+                                  <div className="mt-3.5 pt-3.5 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs bg-[#FFFDF7] dark:bg-slate-900 rounded-xl p-3.5 border border-[#FDE68A] dark:border-slate-700">
                                     <div className="md:col-span-2 space-y-1">
-                                      <p className="font-extrabold text-[#0F172A]">
+                                      <p className="font-extrabold text-[#0F172A] dark:text-white">
                                         Syllabus &amp; Exam Coverage
                                       </p>
-                                      <p className="text-slate-600 leading-relaxed">
+                                      <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
                                         {test.description}
                                       </p>
-                                      <p className="text-[11px] text-slate-500">
-                                        Section: <strong className="text-[#0F172A]">{test.sectionLabel}</strong>
+                                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                        Section: <strong className="text-[#0F172A] dark:text-slate-100">{test.sectionLabel}</strong>
                                         {test.topicLabel ? ` · Topic: ${test.topicLabel}` : ''}
                                       </p>
                                     </div>
-                                    <div className="space-y-1 font-mono text-[11px] bg-white rounded-lg p-2.5 border border-slate-200">
-                                      <p className="text-slate-600">
+                                    <div className="space-y-1 font-mono text-[11px] bg-white dark:bg-slate-800 rounded-lg p-2.5 border border-slate-200 dark:border-slate-700">
+                                      <p className="text-slate-600 dark:text-slate-300">
                                         Marking:{' '}
-                                        <strong className="text-emerald-700">+{test.positiveMarks}</strong> /{' '}
-                                        <strong className="text-rose-600">-{test.negativeMarks}</strong>
+                                        <strong className="text-emerald-700 dark:text-emerald-400">+{test.positiveMarks}</strong> /{' '}
+                                        <strong className="text-rose-600 dark:text-rose-400">-{test.negativeMarks}</strong>
                                       </p>
-                                      <p className="text-slate-600">
+                                      <p className="text-slate-600 dark:text-slate-300">
                                         Cutoff Target:{' '}
-                                        <strong className="text-[#0F172A]">
+                                        <strong className="text-[#0F172A] dark:text-white">
                                           {test.expectedCutoff ?? Math.round(totalMarks * 0.65)} Marks
                                         </strong>
                                       </p>
-                                      <p className="text-slate-600">
+                                      <p className="text-slate-600 dark:text-slate-300">
                                         Section Switch:{' '}
-                                        <strong className="text-[#0F172A]">
+                                        <strong className="text-[#0F172A] dark:text-white">
                                           {test.allowSectionSwitching === false ? 'Locked (Real Exam)' : 'Flexible'}
                                         </strong>
                                       </p>

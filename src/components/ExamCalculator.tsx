@@ -149,7 +149,15 @@ export function ExamCalculator({ dark = false, onClose }: ExamCalculatorProps) {
           <button type="button" onClick={() => applyUnary((x) => x / 100)} className={`py-2 rounded-lg border cursor-pointer ${fnBtn}`}>
             %
           </button>
-          <button type="button" onClick={handleClear} className="py-2 rounded-lg border border-red-200 bg-red-50 text-[#DC2626] hover:bg-red-100 cursor-pointer">
+          <button
+            type="button"
+            onClick={handleClear}
+            className={`py-2 rounded-lg border cursor-pointer ${
+              dark
+                ? 'border-red-500/35 bg-red-500/15 text-red-300 hover:bg-red-500/25'
+                : 'border-red-200 bg-red-50 text-[#DC2626] hover:bg-red-100'
+            }`}
+          >
             AC
           </button>
 

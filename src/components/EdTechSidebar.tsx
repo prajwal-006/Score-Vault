@@ -158,16 +158,13 @@ export function EdTechSidebar({
       onClick: () => go({ view: 'refer' }),
     });
   }
-  if (publicFeedEnabled && onOpenFeedback) {
+  if (publicFeedEnabled) {
     communityItems.push({
       id: 'sidebar_feedback',
-      label: 'Public Feed',
+      label: 'Feedback',
       icon: MessageSquarePlus,
-      active: false,
-      onClick: () => {
-        onCloseMobile();
-        onOpenFeedback();
-      },
+      active: route.view === 'feedback',
+      onClick: () => go({ view: 'feedback' }),
     });
   }
 

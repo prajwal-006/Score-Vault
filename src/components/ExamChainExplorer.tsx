@@ -362,11 +362,11 @@ export function ExamChainExplorer({
           className="absolute left-2 sm:left-3 top-0 bottom-4 w-px bg-[#EAB308]/60"
         />
 
-        <div className="bg-[#FFFDF7] border border-[#FDE68A] rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="bg-[#FFFDF7] dark:bg-slate-900 border border-[#FDE68A] dark:border-slate-700 rounded-2xl p-4 sm:p-5 space-y-4">
           {/* Tier Header: Test Type Tabs + Compact Search + Open Dedicated Track */}
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
-              <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#0F172A] text-[#FACC15] font-mono text-[10px] font-bold shrink-0 mr-1.5">
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] font-mono text-[10px] font-bold shrink-0 mr-1.5">
                 {stepPrefix}
               </span>
               {TEST_TYPE_TABS.map((tab) => {
@@ -382,14 +382,14 @@ export function ExamChainExplorer({
                     }}
                     className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       isSelected
-                        ? 'bg-[#0F172A] text-[#FACC15]'
-                        : 'text-slate-600 hover:text-[#0F172A] hover:bg-[#FEF9C3]'
+                        ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white hover:bg-[#FEF9C3] dark:hover:bg-slate-800'
                     }`}
                   >
                     {tab.label}
                     <span
                       className={`ml-1 font-mono text-[11px] tabular-nums ${
-                        isSelected ? 'text-slate-300' : 'text-slate-400'
+                        isSelected ? 'text-slate-300 dark:text-[#0F172A]/75' : 'text-slate-400'
                       }`}
                     >
                       {count}
@@ -408,7 +408,7 @@ export function ExamChainExplorer({
                     value={testSearch}
                     onChange={(e) => setTestSearch(e.target.value)}
                     placeholder="Filter tests..."
-                    className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0F172A]"
+                    className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-[#0F172A] dark:text-slate-100 placeholder:text-slate-400 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
                   />
                 </div>
               )}
@@ -423,7 +423,7 @@ export function ExamChainExplorer({
                         : activeTestTab
                     )
                   }
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-[#0F172A] bg-white hover:bg-[#FEF9C3] border border-[#FDE68A] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-[#0F172A] dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-[#FEF9C3] dark:hover:bg-slate-700 border border-[#FDE68A] dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
                   Full Page
                   <ArrowRight className="w-3 h-3" />
@@ -434,14 +434,14 @@ export function ExamChainExplorer({
 
           {/* Optional Subject Sub-Link Filter when Topic-Wise is active */}
           {activeTestTab === 'subject' && availableSubjects.length > 1 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pt-1 border-t border-[#FDE68A]/70">
+            <div className="flex items-center gap-1.5 overflow-x-auto pt-1 border-t border-[#FDE68A]/70 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setSelectedSubjectId('all')}
                 className={`px-2.5 py-1 text-[11px] font-bold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                   selectedSubjectId === 'all'
                     ? 'bg-[#FACC15] text-[#0F172A]'
-                    : 'text-slate-600 hover:bg-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
                 }`}
               >
                 All Subjects
@@ -454,7 +454,7 @@ export function ExamChainExplorer({
                   className={`px-2.5 py-1 text-[11px] font-bold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                     selectedSubjectId === sub.id
                       ? 'bg-[#FACC15] text-[#0F172A]'
-                      : 'text-slate-600 hover:bg-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
                   }`}
                 >
                   {sub.name}
@@ -465,11 +465,11 @@ export function ExamChainExplorer({
 
           {/* Ordered Chain List of Mock Tests (Zero grid cluster!) */}
           {visibleTests.length === 0 ? (
-            <div className="py-6 text-center text-xs text-slate-500">
+            <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
               No tests published under this filter yet. Try switching to &ldquo;All Tests&rdquo;.
             </div>
           ) : (
-            <div className="divide-y divide-slate-200/70 bg-white border border-slate-200/80 rounded-xl overflow-hidden">
+            <div className="divide-y divide-slate-200/70 dark:divide-slate-700/80 bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 rounded-xl overflow-hidden">
               {visibleTests.map((test, idx) => {
                 const isDone = completedTestIds.has(test.id);
                 const previewCount = test.freePreviewCount ?? 0;
@@ -481,7 +481,7 @@ export function ExamChainExplorer({
                 return (
                   <div
                     key={test.id}
-                    className="group px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#FFFDF7] transition-colors"
+                    className="group px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#FFFDF7] dark:hover:bg-slate-800 transition-colors"
                   >
                     <div className="flex items-start gap-3 min-w-0">
                       <span
@@ -500,15 +500,15 @@ export function ExamChainExplorer({
 
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <h4 className="text-sm font-bold text-[#0F172A] leading-snug">
+                          <h4 className="text-sm font-bold text-[#0F172A] dark:text-white leading-snug">
                             {test.title}
                           </h4>
                           {test.isFreeSample ? (
-                            <span className="text-[11px] font-semibold text-emerald-700">
+                            <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                               · Free
                             </span>
                           ) : previewCount > 0 && !unlocked ? (
-                            <span className="text-[11px] font-semibold text-[#CA8A04]">
+                            <span className="text-[11px] font-semibold text-[#CA8A04] dark:text-amber-400">
                               · {previewCount} Qs Preview
                             </span>
                           ) : !unlocked ? (
@@ -518,30 +518,30 @@ export function ExamChainExplorer({
                           ) : null}
                         </div>
 
-                        <p className="text-xs text-slate-500 font-mono tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           <span>{test.topicLabel || test.sectionLabel}</span>
-                          <span aria-hidden="true" className="text-slate-300">
+                          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
                             ·
                           </span>
                           <span>{test.questionCount} Qs</span>
-                          <span aria-hidden="true" className="text-slate-300">
+                          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
                             ·
                           </span>
                           <span>{maxMarks} Marks</span>
-                          <span aria-hidden="true" className="text-slate-300">
+                          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
                             ·
                           </span>
                           <span>{test.durationMinutes}m</span>
-                          <span aria-hidden="true" className="text-slate-300">
+                          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
                             ·
                           </span>
                           <span>
                             +{test.positiveMarks}/-{test.negativeMarks}
                           </span>
-                          <span aria-hidden="true" className="text-slate-300">
+                          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
                             ·
                           </span>
-                          <span className="text-[#CA8A04] font-semibold">+{rewardXp} XP</span>
+                          <span className="text-[#CA8A04] dark:text-amber-400 font-semibold">+{rewardXp} XP</span>
                         </p>
                       </div>
                     </div>
@@ -552,7 +552,7 @@ export function ExamChainExplorer({
                           type="button"
                           onClick={() => onStartBlitz(test)}
                           title="Play Speed Blitz"
-                          className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-bold text-white bg-[#0F172A] hover:bg-slate-800 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-bold text-white bg-[#0F172A] dark:bg-slate-950 hover:bg-slate-800 border border-transparent dark:border-slate-700 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
                         >
                           <Zap className="w-3.5 h-3.5 text-[#FACC15]" />
                           Blitz
@@ -566,7 +566,7 @@ export function ExamChainExplorer({
                           onClick={() => onStartTest(test)}
                           className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40 ${
                             isDone
-                              ? 'text-[#0F172A] bg-white hover:bg-[#FEF9C3] border border-slate-200'
+                              ? 'text-[#0F172A] dark:text-slate-100 bg-white dark:bg-slate-700 hover:bg-[#FEF9C3] dark:hover:bg-slate-600 border border-slate-200 dark:border-slate-600'
                               : 'text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308]'
                           }`}
                         >
@@ -581,7 +581,7 @@ export function ExamChainExplorer({
                               ? onUnlockPass(test.title, examCat)
                               : onStartTest(test)
                           }
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#0F172A] hover:bg-slate-800 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#0F172A] dark:bg-slate-950 hover:bg-slate-800 border border-transparent dark:border-[#FACC15]/50 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
                         >
                           <Lock className="w-3 h-3 text-[#FACC15]" />
                           Unlock
@@ -604,13 +604,13 @@ export function ExamChainExplorer({
     if (!scopedExam) return null;
     return (
       <section className="space-y-4">
-        <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-600">
-          <Link2 className="w-3.5 h-3.5 text-[#CA8A04]" />
+        <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-600 dark:text-slate-400">
+          <Link2 className="w-3.5 h-3.5 text-[#CA8A04] dark:text-amber-400" />
           <span>MOCK TEST CHAIN</span>
-          <span aria-hidden="true" className="text-slate-300">
+          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
             ·
           </span>
-          <span className="text-[#0F172A]">{scopedExam.name}</span>
+          <span className="text-[#0F172A] dark:text-white">{scopedExam.name}</span>
         </div>
         {renderTestsChain(scopedExam, '01')}
       </section>
@@ -622,10 +622,10 @@ export function ExamChainExplorer({
       {/* Section Header + Interactive Active Chain Path */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div className="space-y-1">
-          <h2 className="text-2xl font-bold text-[#0F172A]">
+          <h2 className="text-2xl font-bold text-[#0F172A] dark:text-white">
             {rootExamId ? 'Nested Exam Chain' : 'Exam Explorer Chain'}
           </h2>
-          <p className="text-sm text-slate-600">
+          <p className="text-sm text-slate-600 dark:text-slate-300">
             Open one link at a time — Category → Organization → Exam → Mock Tests — with zero clutter.
           </p>
         </div>
@@ -684,8 +684,8 @@ export function ExamChainExplorer({
               key={tier1.id}
               className={`rounded-2xl border transition-all overflow-hidden ${
                 isT1Open
-                  ? 'bg-white border-[#EAB308] shadow-sm'
-                  : 'bg-white/95 border-slate-200 hover:border-[#EAB308]/70'
+                  ? 'bg-white dark:bg-slate-900 border-[#EAB308] shadow-sm'
+                  : 'bg-white/95 dark:bg-slate-900/95 border-slate-200 dark:border-slate-700 hover:border-[#EAB308]/70'
               }`}
             >
               {/* Tier 1 Trigger Key */}
@@ -694,15 +694,17 @@ export function ExamChainExplorer({
                 onClick={() => handleToggleTier1(tier1)}
                 aria-expanded={isT1Open}
                 className={`w-full px-4 sm:px-5 py-4 flex items-center justify-between gap-4 text-left transition-colors cursor-pointer ${
-                  isT1Open ? 'bg-gradient-to-r from-[#FEF9C3]/75 via-[#FFFDF7] to-white' : 'hover:bg-[#FFFDF7]'
+                  isT1Open
+                    ? 'bg-gradient-to-r from-[#FEF9C3]/75 via-[#FFFDF7] to-white dark:from-amber-950/35 dark:via-slate-900 dark:to-slate-900'
+                    : 'hover:bg-[#FFFDF7] dark:hover:bg-slate-800/70'
                 }`}
               >
                 <div className="flex items-center gap-3.5 min-w-0">
                   <div
                     className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                       isT1Open
-                        ? 'bg-[#0F172A] text-[#FACC15]'
-                        : 'bg-[#FEF9C3] text-[#0F172A] border border-[#FDE68A]'
+                        ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
+                        : 'bg-[#FEF9C3] dark:bg-amber-950/60 text-[#0F172A] dark:text-[#FACC15] border border-[#FDE68A] dark:border-amber-700/60'
                     }`}
                   >
                     <CategoryIcon category={t1Category} className="w-5 h-5" />
@@ -710,41 +712,41 @@ export function ExamChainExplorer({
 
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="font-mono text-[11px] font-bold text-[#CA8A04] tabular-nums">
+                      <span className="font-mono text-[11px] font-bold text-[#CA8A04] dark:text-amber-400 tabular-nums">
                         {String(t1Idx + 1).padStart(2, '0')}
                       </span>
-                      <h3 className="text-base font-bold text-[#0F172A] truncate">
+                      <h3 className="text-base font-bold text-[#0F172A] dark:text-white truncate">
                         {tier1.name}
                       </h3>
                     </div>
-                    <p className="text-xs text-slate-500 truncate mt-0.5">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
                       {tier1.description || catMeta.subtitle}
                     </p>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-3 sm:gap-4 shrink-0">
-                  <div className="hidden sm:flex items-center gap-2 text-xs font-mono tabular-nums text-slate-500">
+                  <div className="hidden sm:flex items-center gap-2 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
                     {tier2Children.length > 0 && (
                       <>
                         <span>
                           {tier2Children.length}{' '}
                           {tier2Children.length === 1 ? 'track' : 'tracks'}
                         </span>
-                        <span aria-hidden="true" className="text-slate-300">
+                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
                           ·
                         </span>
                       </>
                     )}
-                    <span className="text-[#0F172A] font-semibold">
+                    <span className="text-[#0F172A] dark:text-white font-semibold">
                       {t1Stats.total} Tests
                     </span>
                     {t1Stats.free > 0 && (
                       <>
-                        <span aria-hidden="true" className="text-slate-300">
+                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
                           ·
                         </span>
-                        <span className="text-emerald-700 font-semibold">
+                        <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
                           {t1Stats.free} Free
                         </span>
                       </>
@@ -755,7 +757,7 @@ export function ExamChainExplorer({
                     className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${
                       isT1Open
                         ? 'bg-[#FACC15] text-[#0F172A]'
-                        : 'bg-slate-100 text-slate-500'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300'
                     }`}
                   >
                     {isT1Open ? (
@@ -775,9 +777,9 @@ export function ExamChainExplorer({
                     animate={{ height: 'auto', opacity: 1 }}
                     exit={{ height: 0, opacity: 0 }}
                     transition={{ duration: 0.16, ease: 'easeOut' }}
-                    className="overflow-hidden border-t border-[#FDE68A]/80"
+                    className="overflow-hidden border-t border-[#FDE68A]/80 dark:border-slate-700"
                   >
-                    <div className="px-4 sm:px-6 py-4 bg-white">
+                    <div className="px-4 sm:px-6 py-4 bg-white dark:bg-slate-900">
                       {tier2Children.length === 0 ? (
                         renderTestsChain(tier1, '02')
                       ) : (
@@ -809,16 +811,16 @@ export function ExamChainExplorer({
                                   aria-hidden="true"
                                   className={`absolute -left-[15px] sm:-left-[19px] top-[21px] w-2 h-2 rounded-full border transition-colors ${
                                     isT2Open
-                                      ? 'bg-[#FACC15] border-[#0F172A]'
-                                      : 'bg-white border-[#EAB308]'
+                                      ? 'bg-[#FACC15] border-[#0F172A] dark:border-[#FACC15]'
+                                      : 'bg-white dark:bg-slate-900 border-[#EAB308]'
                                   }`}
                                 />
 
                                 <div
                                   className={`rounded-xl border transition-all overflow-hidden ${
                                     isT2Open
-                                      ? 'border-[#0F172A]/25 bg-[#FFFDF7]/60'
-                                      : 'border-slate-200 bg-white hover:border-[#EAB308]'
+                                      ? 'border-[#0F172A]/25 dark:border-[#FACC15]/60 bg-[#FFFDF7]/60 dark:bg-slate-800/40'
+                                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/70 hover:border-[#EAB308]'
                                   }`}
                                 >
                                   <button
@@ -832,17 +834,17 @@ export function ExamChainExplorer({
                                         className={`w-7 h-7 rounded-lg font-mono text-[11px] font-bold flex items-center justify-center shrink-0 ${
                                           isT2Open
                                             ? 'bg-[#FACC15] text-[#0F172A]'
-                                            : 'bg-slate-100 text-slate-600'
+                                            : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
                                         }`}
                                       >
                                         {t1Idx + 1}.{t2Idx + 1}
                                       </span>
                                       <div className="min-w-0">
-                                        <p className="text-sm font-bold text-[#0F172A] truncate">
+                                        <p className="text-sm font-bold text-[#0F172A] dark:text-white truncate">
                                           {tier2.name}
                                         </p>
                                         {tier2.description && (
-                                          <p className="text-xs text-slate-500 truncate">
+                                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                                             {tier2.description}
                                           </p>
                                         )}
@@ -850,14 +852,14 @@ export function ExamChainExplorer({
                                     </div>
 
                                     <div className="flex items-center gap-3 shrink-0">
-                                      <span className="hidden sm:inline font-mono text-xs text-slate-500 tabular-nums">
+                                      <span className="hidden sm:inline font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                                         {tier3Children.length > 0
                                           ? `${tier3Children.length} exams · `
                                           : ''}
                                         {t2Stats.total} Tests
                                       </span>
                                       {isT2Open ? (
-                                        <ChevronDown className="w-4 h-4 text-[#0F172A]" />
+                                        <ChevronDown className="w-4 h-4 text-[#0F172A] dark:text-[#FACC15]" />
                                       ) : (
                                         <ChevronRight className="w-4 h-4 text-slate-400" />
                                       )}
@@ -872,7 +874,7 @@ export function ExamChainExplorer({
                                         animate={{ height: 'auto', opacity: 1 }}
                                         exit={{ height: 0, opacity: 0 }}
                                         transition={{ duration: 0.15, ease: 'easeOut' }}
-                                        className="overflow-hidden border-t border-slate-200/70 bg-white"
+                                        className="overflow-hidden border-t border-slate-200/70 dark:border-slate-700 bg-white dark:bg-slate-900"
                                       >
                                         <div className="px-3 sm:px-4 py-3">
                                           {tier3Children.length === 0 ? (
@@ -881,7 +883,7 @@ export function ExamChainExplorer({
                                             <div className="relative pl-5 sm:pl-6 space-y-2">
                                               <div
                                                 aria-hidden="true"
-                                                className="absolute left-2 top-0 bottom-5 w-px bg-slate-300"
+                                                className="absolute left-2 top-0 bottom-5 w-px bg-slate-300 dark:bg-slate-700"
                                               />
 
                                               {tier3Children.map((tier3, t3Idx) => {
@@ -896,20 +898,20 @@ export function ExamChainExplorer({
                                                   <div key={tier3.id} className="relative">
                                                     <span
                                                       aria-hidden="true"
-                                                      className="absolute -left-3 sm:-left-4 top-5 w-3 sm:w-4 h-px bg-slate-300"
+                                                      className="absolute -left-3 sm:-left-4 top-5 w-3 sm:w-4 h-px bg-slate-300 dark:bg-slate-700"
                                                     />
                                                     <span
                                                       aria-hidden="true"
                                                       className={`absolute -left-[15px] sm:-left-[19px] top-[17px] w-1.5 h-1.5 rounded-full ${
-                                                        isT3Open ? 'bg-[#0F172A]' : 'bg-slate-300'
+                                                        isT3Open ? 'bg-[#0F172A] dark:bg-[#FACC15]' : 'bg-slate-300 dark:bg-slate-600'
                                                       }`}
                                                     />
 
                                                     <div
                                                       className={`rounded-xl border transition-all overflow-hidden ${
                                                         isT3Open
-                                                          ? 'border-[#FACC15] bg-white'
-                                                          : 'border-slate-200/80 bg-slate-50/40 hover:bg-white hover:border-[#FDE68A]'
+                                                          ? 'border-[#FACC15] bg-white dark:bg-slate-900'
+                                                          : 'border-slate-200/80 dark:border-slate-700 bg-slate-50/40 dark:bg-slate-800/60 hover:bg-white dark:hover:bg-slate-800 hover:border-[#FDE68A]'
                                                       }`}
                                                     >
                                                       <button
@@ -922,13 +924,13 @@ export function ExamChainExplorer({
                                                           <span
                                                             className={`font-mono text-[11px] font-bold px-1.5 py-0.5 rounded ${
                                                               isT3Open
-                                                                ? 'bg-[#0F172A] text-[#FACC15]'
-                                                                : 'bg-slate-200/80 text-slate-600'
+                                                                ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
+                                                                : 'bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
                                                             }`}
                                                           >
                                                             {t1Idx + 1}.{t2Idx + 1}.{t3Idx + 1}
                                                           </span>
-                                                          <span className="text-sm font-bold text-[#0F172A] truncate">
+                                                          <span className="text-sm font-bold text-[#0F172A] dark:text-white truncate">
                                                             {tier3.name}
                                                           </span>
                                                           {tier3.shortCode && (
@@ -939,14 +941,14 @@ export function ExamChainExplorer({
                                                         </div>
 
                                                         <div className="flex items-center gap-2.5 shrink-0">
-                                                          <span className="font-mono text-xs text-slate-500 tabular-nums">
+                                                          <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                                                             {t3Stats.total} Tests
                                                             {t3Stats.done > 0
                                                               ? ` · ${t3Stats.done} Done`
                                                               : ''}
                                                           </span>
                                                           {isT3Open ? (
-                                                            <ChevronDown className="w-4 h-4 text-[#0F172A]" />
+                                                            <ChevronDown className="w-4 h-4 text-[#0F172A] dark:text-[#FACC15]" />
                                                           ) : (
                                                             <ChevronRight className="w-4 h-4 text-slate-400" />
                                                           )}
@@ -961,7 +963,7 @@ export function ExamChainExplorer({
                                                             animate={{ height: 'auto', opacity: 1 }}
                                                             exit={{ height: 0, opacity: 0 }}
                                                             transition={{ duration: 0.15, ease: 'easeOut' }}
-                                                            className="overflow-hidden border-t border-slate-100 px-2 sm:px-3 pb-3"
+                                                            className="overflow-hidden border-t border-slate-100 dark:border-slate-800 px-2 sm:px-3 pb-3"
                                                           >
                                                             {renderTestsChain(tier3, '04')}
                                                           </motion.div>
@@ -998,10 +1000,10 @@ export function ExamChainExplorer({
           return (
             <div
               key={cat}
-              className="rounded-2xl border border-dashed border-slate-200 bg-white/60 px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4"
+              className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 bg-white/60 dark:bg-slate-900/60 px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4"
             >
               <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center shrink-0">
                   <CategoryIcon category={cat} className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
@@ -1009,7 +1011,7 @@ export function ExamChainExplorer({
                     <span className="font-mono text-[11px] font-bold text-slate-400 tabular-nums">
                       {String(num).padStart(2, '0')}
                     </span>
-                    <h3 className="text-sm font-bold text-slate-700 truncate">
+                    <h3 className="text-sm font-bold text-slate-700 dark:text-slate-200 truncate">
                       {EXAM_CATEGORY_LABELS[cat]}
                     </h3>
                   </div>

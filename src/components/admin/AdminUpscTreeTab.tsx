@@ -78,6 +78,22 @@ type ModalScreen =
 
 type QuestionCreatorMode = 'csv' | 'json' | 'smart_text' | 'sheets' | 'manual';
 
+function formatTreeError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  const raw = err.message || '';
+  if (raw.startsWith('{') && raw.includes('"error"')) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: string; path?: string };
+      if (parsed.error) {
+        return parsed.path ? `${parsed.error} (${parsed.path})` : parsed.error;
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return raw || fallback;
+}
+
 export function AdminUpscTreeTab({
   nodes,
   hubButtons = [],
@@ -527,7 +543,7 @@ export function AdminUpscTreeTab({
       );
       setModal(null);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to save imported test.', 'error');
+      onNotify(formatTreeError(err, 'Failed to save imported test.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -624,7 +640,7 @@ export function AdminUpscTreeTab({
       await reorderUpscTreeSiblings(reordered.map((n) => n.id));
       onNotify(`Moved "${moved.title}" to position #${targetIndex + 1} on the website.`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not change position.', 'error');
+      onNotify(formatTreeError(err, 'Could not change position.'), 'error');
     } finally {
       setReordering(false);
     }
@@ -675,7 +691,7 @@ export function AdminUpscTreeTab({
         shortCode: examShortCode,
         description: examDesc || `${examTitle.trim()} preparation track.`,
         positiveMarks: Number(examPos) || 2,
-        negativeMarks: Number(examNeg) || 0.66,
+        negativeMarks: Number.isFinite(Number(examNeg)) && Number(examNeg) >= 0 ? Number(examNeg) : 0.66,
         sortOrder: desiredPosition,
         isPublished: examPublished,
         existingCreatedAt: editing?.createdAt,
@@ -692,7 +708,7 @@ export function AdminUpscTreeTab({
       );
       setModal(null);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to save exam.', 'error');
+      onNotify(formatTreeError(err, 'Failed to save exam.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -732,7 +748,7 @@ export function AdminUpscTreeTab({
       );
       setModal(null);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to save section.', 'error');
+      onNotify(formatTreeError(err, 'Failed to save section.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -791,7 +807,7 @@ export function AdminUpscTreeTab({
         liveWindow: resolvedLiveWindow,
         durationMinutes: Number(testDuration) || 60,
         marksPerCorrect: Number(testPos) || 2,
-        negativeMarks: Number(testNeg) || 0.66,
+        negativeMarks: Number.isFinite(Number(testNeg)) && Number(testNeg) >= 0 ? Number(testNeg) : 0.66,
         isFree: testIsFree,
         singlePriceINR:
           !testIsFree && Number(testSinglePriceINR) > 0
@@ -814,7 +830,7 @@ export function AdminUpscTreeTab({
       );
       setModal(null);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to save test.', 'error');
+      onNotify(formatTreeError(err, 'Failed to save test.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -870,7 +886,7 @@ export function AdminUpscTreeTab({
       setConfirmDeleteId(null);
       onNotify(`Deleted "${node.title}" (${removed} node${removed === 1 ? '' : 's'} removed).`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Delete failed.', 'error');
+      onNotify(formatTreeError(err, 'Delete failed.'), 'error');
     } finally {
       setDeletingId(null);
     }
@@ -888,7 +904,7 @@ export function AdminUpscTreeTab({
           : `Marked "${node.title}" as Paid — shows "Unlock Exam" & Pass screen.`
       );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not update test access.', 'error');
+      onNotify(formatTreeError(err, 'Could not update test access.'), 'error');
     } finally {
       setTogglingTestId(null);
     }
@@ -924,7 +940,7 @@ export function AdminUpscTreeTab({
       );
       setModal(null);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not insert level.', 'error');
+      onNotify(formatTreeError(err, 'Could not insert level.'), 'error');
     } finally {
       setSaving(false);
     }
@@ -1277,39 +1293,33 @@ export function AdminUpscTreeTab({
 
   return (
     <div className="space-y-5">
-      {/* Compact Header & Primary Action Bar */}
-      <div className="rounded-2xl bg-[#0F172A] text-white p-5 sm:p-6 border border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex items-start gap-3.5">
-          <div className="w-11 h-11 rounded-xl bg-[#FACC15] text-[#0F172A] flex items-center justify-center shrink-0">
+      {/* Minimalist Header & Primary Action Bar */}
+      <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-600 dark:text-[#FACC15] flex items-center justify-center shrink-0">
             <Landmark className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-lg sm:text-xl font-extrabold tracking-tight">
+            <h2 className="text-base sm:text-lg font-extrabold text-[#0F172A] dark:text-white tracking-tight">
               Exams, Sections &amp; Tests Tree
             </h2>
-            <p className="text-xs text-slate-300 mt-1 leading-relaxed max-w-2xl">
-              Control everything students see on the website. Click{' '}
-              <span className="text-[#FACC15] font-semibold">← →</span> (or{' '}
-              <span className="text-[#FACC15] font-semibold">↑ ↓</span> in Outline View) on any
-              exam, sub-exam, section tab, or test to instantly change its position and number on
-              the live website.
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 max-w-2xl">
+              Manage exams, sections, and tests. Use the order arrows on any row to reorder items live.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           {customTreeRoots.length > 0 && (
             <select
               value={activeRootBoardId}
               onChange={(e) => setActiveRootBoardId(e.target.value)}
               aria-label="Switch Exam Tree Root"
-              className="px-3 py-2 rounded-xl bg-white/10 border border-white/15 text-xs font-bold text-white"
+              className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
             >
-              <option value={UPSC_BOARD_ID} className="bg-[#0F172A] text-white">
-                Main Test Series
-              </option>
+              <option value={UPSC_BOARD_ID}>Main Test Series</option>
               {customTreeRoots.map((root) => (
-                <option key={root.id} value={root.id} className="bg-[#0F172A] text-white">
+                <option key={root.id} value={root.id}>
                   {root.label}
                 </option>
               ))}
@@ -1320,14 +1330,14 @@ export function AdminUpscTreeTab({
               type="button"
               disabled={seeding}
               onClick={onSeedUpscTree}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
             >
               {seeding ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Layers className="w-3.5 h-3.5 text-[#FACC15]" />
+                <Layers className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
               )}
-              <span>Load Sample UPSC Setup</span>
+              <span>Load Sample Setup</span>
             </button>
           )}
 
@@ -1335,7 +1345,7 @@ export function AdminUpscTreeTab({
             <button
               type="button"
               onClick={() => openTestImportModal(categoryNodes[0]?.id || allExamBranchNodes[0]?.id || '')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0F172A] text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
             >
               <Upload className="w-4 h-4" />
               <span>Import Test (CSV / JSON)</span>
@@ -1346,9 +1356,9 @@ export function AdminUpscTreeTab({
             <button
               type="button"
               onClick={() => openCategoryScreen(allExamBranchNodes[0].id)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-extrabold text-white transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <FolderPlus className="w-4 h-4 text-[#FACC15]" />
+              <FolderPlus className="w-4 h-4 text-amber-600 dark:text-[#FACC15]" />
               <span>Add Section</span>
             </button>
           )}
@@ -1422,7 +1432,7 @@ export function AdminUpscTreeTab({
       <VisualDataTree
         roots={examTreeRoots}
         searchPlaceholder="Find an exam, section, or test..."
-        defaultLayout="diagram"
+        defaultLayout="outline"
         legendItems={[
           { label: 'Website Home', colorClass: 'bg-[#0F172A] border border-[#FACC15]' },
           { label: 'Exam', colorClass: 'bg-[#FACC15]' },

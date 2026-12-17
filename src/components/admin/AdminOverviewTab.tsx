@@ -1,9 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
-  ArrowRight,
   Award,
   BarChart3,
-  BellRing,
   BookOpen,
   CheckCircle2,
   Coins,
@@ -87,8 +85,6 @@ export function AdminOverviewTab({
   attempts,
   siteSettings,
   seeding,
-  allowedTabIds,
-  onJumpToTab,
   onSeedDemoData,
 }: AdminOverviewTabProps) {
   const [trendMetric, setTrendMetric] = useState<TrendMetric>('both');
@@ -360,19 +356,6 @@ export function AdminOverviewTab({
 
   const publishedTests = tests.filter((t) => t.isPublished).length;
 
-  const quickActions = useMemo(() => {
-    const all: Array<{ id: AdminTabId; label: string; icon: typeof Layers }> = [
-      { id: 'upsc_tree', label: 'Test Series Tree', icon: Layers },
-      { id: 'active_recall', label: 'Active Recall Sheets', icon: BookOpen },
-      { id: 'users', label: 'Students & Vault Fuel', icon: Users },
-      { id: 'locations', label: 'Live Locations Map', icon: MapPin },
-      { id: 'plans', label: 'Pass Plans', icon: Ticket },
-      { id: 'push_alerts', label: 'Send Push Alert', icon: BellRing },
-    ];
-    if (!allowedTabIds) return all;
-    return all.filter((item) => allowedTabIds.has(item.id));
-  }, [allowedTabIds]);
-
   return (
     <div className="space-y-5">
       {/* Header + Neatly Aligned Controls */}
@@ -382,16 +365,16 @@ export function AdminOverviewTab({
             Website Summary
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-            Track students, active passes, test activity, and jump straight to any tool.
+            Track students, active passes, revenue, and test activity.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700">
+          <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700">
             <button
               type="button"
               onClick={() => setOverviewSection('analytics')}
-              className={`h-8 px-3 text-xs font-bold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+              className={`h-8 px-3 text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                 overviewSection === 'analytics'
                   ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
                   : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
@@ -402,7 +385,7 @@ export function AdminOverviewTab({
             <button
               type="button"
               onClick={() => setOverviewSection('activity')}
-              className={`h-8 px-3 text-xs font-bold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+              className={`h-8 px-3 text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                 overviewSection === 'activity'
                   ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
                   : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
@@ -413,29 +396,6 @@ export function AdminOverviewTab({
           </div>
         </div>
       </div>
-
-      {/* Quick Actions Strip — 1-Click Access to Common Tasks */}
-      {onJumpToTab && quickActions.length > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-          {quickActions.map((action) => {
-            const Icon = action.icon;
-            return (
-              <button
-                key={action.id}
-                type="button"
-                onClick={() => onJumpToTab(action.id)}
-                className="h-10 px-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15] rounded-xl flex items-center justify-between gap-2 text-xs font-semibold text-[#0F172A] dark:text-slate-100 transition-colors cursor-pointer group"
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <Icon className="w-3.5 h-3.5 text-[#CA8A04] shrink-0" />
-                  <span className="truncate whitespace-nowrap">{action.label}</span>
-                </span>
-                <ArrowRight className="w-3 h-3 text-slate-400 group-hover:text-[#0F172A] dark:group-hover:text-[#FACC15] shrink-0" />
-              </button>
-            );
-          })}
-        </div>
-      )}
 
       {/* 4 Core Headline KPIs (Clean, High-Signal, Full Dark Mode Support) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">

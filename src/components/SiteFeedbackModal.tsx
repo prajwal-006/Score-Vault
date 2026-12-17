@@ -12,7 +12,7 @@ import {
 import type { User } from 'firebase/auth';
 import {
   submitSiteFeedback,
-  subscribeToPublicSiteFeedback,
+  subscribeToMySiteFeedback,
 } from '../lib/feedbackService';
 import {
   formatDateShort,
@@ -48,7 +48,7 @@ export function SiteFeedbackModal({
   onClose,
   onNotify,
 }: SiteFeedbackModalProps) {
-  const [viewMode, setViewMode] = useState<'feed' | 'write'>('feed');
+  const [viewMode, setViewMode] = useState<'feed' | 'write'>('write');
   const [categoryFilter, setCategoryFilter] = useState<PublicFeedbackCategory | 'all'>('all');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -62,14 +62,18 @@ export function SiteFeedbackModal({
 
   useEffect(() => {
     if (!isOpen || !enabled) return;
-    setViewMode('feed');
+    setViewMode('write');
     setCategoryFilter('all');
     setError(null);
     setSubmitted(false);
     setName(profile?.displayName || user?.displayName || '');
     setEmail(profile?.email || user?.email || '');
-    return subscribeToPublicSiteFeedback(setEntries);
-  }, [isOpen, enabled, profile?.displayName, profile?.email, user?.displayName, user?.email]);
+    if (!user?.uid) {
+      setEntries([]);
+      return;
+    }
+    return subscribeToMySiteFeedback(user.uid, setEntries);
+  }, [isOpen, enabled, profile?.displayName, profile?.email, user?.displayName, user?.email, user?.uid]);
 
   const filteredEntries = useMemo(() => {
     if (categoryFilter === 'all') return entries;

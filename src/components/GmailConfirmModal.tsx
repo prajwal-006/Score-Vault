@@ -77,8 +77,15 @@ export function GmailConfirmModal({
 
   const handleConfirmSend = async () => {
     setError(null);
-    const cleanTo = to.trim();
-    if (!isValidEmailAddress(cleanTo)) {
+    const recipients = Array.from(
+      new Set(
+        to
+          .split(/[\s,;]+/)
+          .map((item) => item.trim())
+          .filter(Boolean)
+      )
+    );
+    if (recipients.length === 0 || recipients.some((email) => !isValidEmailAddress(email))) {
       setError('Please enter a valid recipient email address.');
       return;
     }
@@ -93,12 +100,21 @@ export function GmailConfirmModal({
 
     setBusy(true);
     try {
-      const res = await sendGmailMessage({
-        to: cleanTo,
-        subject: subject.trim(),
-        textBody: textBody.trim(),
-      });
-      const info = { id: res.id, to: cleanTo };
+      let lastId = '';
+      // Always send individually 1-to-1 so no recipient ever sees another recipient's email or details
+      for (const recipientEmail of recipients) {
+        const res = await sendGmailMessage({
+          to: recipientEmail,
+          subject: subject.trim(),
+          textBody: textBody.trim(),
+        });
+        lastId = res.id;
+      }
+      const summaryLabel =
+        recipients.length === 1
+          ? recipients[0]
+          : `${recipients.length} recipients (sent individually)`;
+      const info = { id: lastId, to: summaryLabel };
       setSentInfo(info);
       onSent?.(info);
     } catch (err) {
@@ -163,16 +179,11 @@ export function GmailConfirmModal({
               </div>
               <div className="space-y-1.5">
                 <h4 className="font-display text-lg font-bold text-slate-950 dark:text-white">
-                  Confirmation Email Sent
+                  Email Sent
                 </h4>
                 <p className="text-xs text-slate-600 dark:text-slate-300">
-                  Delivered via Gmail to <strong className="font-mono">{sentInfo.to}</strong>.
+                  Sent to <strong className="font-mono">{sentInfo.to}</strong>.
                 </p>
-                {sentInfo.id && (
-                  <p className="text-[11px] font-mono text-slate-400">
-                    Gmail Message ID: {sentInfo.id}
-                  </p>
-                )}
               </div>
               <div className="pt-2">
                 <button
@@ -242,7 +253,7 @@ export function GmailConfirmModal({
                   </label>
                   <input
                     id="gmail-confirm-to"
-                    type="email"
+                    type="text"
                     value={to}
                     onChange={(e) => {
                       setTo(e.target.value);

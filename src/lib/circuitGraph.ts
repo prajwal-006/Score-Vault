@@ -28,6 +28,7 @@ export type CircuitNodeId =
   | 'notifications'
   | 'faq'
   | 'faq_drawer'
+  | 'feedback'
   | 'feedback_modal'
   | 'donate_modal'
   | 'profile'
@@ -265,12 +266,20 @@ export const CIRCUIT_NODES: Record<CircuitNodeId, CircuitNodeDefinition> = {
     canonicalPath: '/faq',
     isModal: true,
   },
+  feedback: {
+    id: 'feedback',
+    label: 'Feedback',
+    shortLabel: 'Feedback',
+    flowGroup: 'utility',
+    canonicalPath: '/feedback',
+    defaultRoute: { view: 'feedback' },
+  },
   feedback_modal: {
     id: 'feedback_modal',
     label: 'Feedback',
     shortLabel: 'Feedback',
     flowGroup: 'utility',
-    canonicalPath: '/',
+    canonicalPath: '/feedback',
     isModal: true,
   },
   donate_modal: {
@@ -364,6 +373,10 @@ export const CIRCUIT_EDGES: readonly CircuitEdgeDefinition[] = [
   { id: 'util_profile_passes', from: 'profile', to: 'passes', label: 'Upgrade Pass', flowGroup: 'utility' },
   { id: 'util_profile_courses', from: 'profile', to: 'purchased_courses', label: 'My Unlocked Exams', flowGroup: 'utility' },
   { id: 'util_settings_passes', from: 'settings', to: 'passes', label: 'Manage Passes', flowGroup: 'utility' },
+  { id: 'util_portal_feedback', from: 'portal', to: 'feedback', label: 'Open Feedback', flowGroup: 'utility' },
+  { id: 'util_hub_feedback', from: 'hub', to: 'feedback', label: 'Open Feedback', flowGroup: 'utility' },
+  { id: 'util_feedback_passes', from: 'feedback', to: 'passes', label: 'Explore Passes', flowGroup: 'utility' },
+  { id: 'util_feedback_portal', from: 'feedback', to: 'portal', label: 'Back Home', flowGroup: 'utility' },
   { id: 'util_faq_donate', from: 'faq_drawer', to: 'donate_modal', label: 'Back the Vault', flowGroup: 'utility' },
   { id: 'util_admin_portal', from: 'admin', to: 'portal', label: 'Return to Student App', flowGroup: 'admin' },
   { id: 'util_portal_admin', from: 'portal', to: 'admin', label: 'Open Admin Panel', flowGroup: 'admin' },
@@ -422,6 +435,8 @@ export function circuitRouteToPath(route: AppRoute): string | null {
       return '/profile';
     case 'settings':
       return '/settings';
+    case 'feedback':
+      return '/feedback';
     case 'analysis':
       return route.attemptId ? `/results/${encodeURIComponent(route.attemptId)}` : null;
     case 'legal':
@@ -471,6 +486,7 @@ export function parseCircuitPathToRoute(pathname: string, search = ''): AppRoute
   if (lower === '/notifications') return { view: 'notifications' };
   if (lower === '/profile') return { view: 'profile' };
   if (lower === '/settings') return { view: 'settings' };
+  if (lower === '/feedback') return { view: 'feedback' };
   if (lower === '/about' || lower === '/about-us') return { view: 'legal', section: 'about' };
   if (lower === '/contact' || lower === '/contact-us') return { view: 'legal', section: 'contact' };
   if (lower === '/terms' || lower === '/terms-and-conditions') {
@@ -581,6 +597,8 @@ export function getCircuitNodeForState(
       return 'profile';
     case 'settings':
       return 'settings';
+    case 'feedback':
+      return 'feedback';
     case 'legal':
       return 'legal';
     case 'admin':

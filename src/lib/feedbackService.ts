@@ -34,9 +34,14 @@ export async function submitSiteFeedback(params: {
   name?: string;
   email?: string;
   category: PublicFeedbackCategory;
+  courseTitle?: string;
   rating: number;
   message: string;
 }): Promise<string> {
+  if (!params.user?.uid) {
+    throw new Error('Please sign in to submit feedback.');
+  }
+
   const cleanMessage = params.message.trim().slice(0, 1200);
   if (cleanMessage.length < 3) {
     throw new Error('Please write at least 3 characters of feedback.');
@@ -44,14 +49,15 @@ export async function submitSiteFeedback(params: {
 
   const fallbackName =
     params.profile?.displayName ||
-    params.user?.displayName ||
-    params.user?.email?.split('@')[0] ||
-    'Visitor';
+    params.user.displayName ||
+    params.user.email?.split('@')[0] ||
+    'Learner';
   const cleanName = (params.name?.trim() || fallbackName).slice(0, 80);
-  const cleanEmail = (params.email?.trim() || params.profile?.email || params.user?.email || '').slice(
+  const cleanEmail = (params.email?.trim() || params.profile?.email || params.user.email || '').slice(
     0,
     200
   );
+  const cleanCourseTitle = (params.courseTitle?.trim() || '').slice(0, 140);
   const safeRating = Math.max(1, Math.min(5, Math.round(params.rating || 5)));
 
   const feedbackId = `fb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -59,12 +65,13 @@ export async function submitSiteFeedback(params: {
   try {
     await setDoc(doc(db, 'site_feedback', feedbackId), {
       id: feedbackId,
-      authorUid: params.user?.uid || '',
+      authorUid: params.user.uid,
       authorName: cleanName,
       category: params.category,
+      courseTitle: cleanCourseTitle,
       rating: safeRating,
       message: cleanMessage,
-      isPublic: true,
+      isPublic: false,
       adminReply: '',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -85,12 +92,17 @@ export async function submitSiteFeedback(params: {
   }
 }
 
-export function subscribeToPublicSiteFeedback(
+export function subscribeToMySiteFeedback(
+  uid: string,
   onData: (entries: PublicFeedbackEntry[]) => void
 ): Unsubscribe {
+  if (!uid) {
+    onData([]);
+    return () => {};
+  }
   const q = query(
     collection(db, 'site_feedback'),
-    where('isPublic', '==', true),
+    where('authorUid', '==', uid),
     limit(50)
   );
   return onSnapshot(

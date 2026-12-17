@@ -50,6 +50,7 @@ type FeatureKey =
   | 'donationsEnabled'
   | 'faqDrawerEnabled'
   | 'queryWidgetEnabled'
+  | 'razorpayEnabled'
   | 'manualQrModeEnabled'
   | 'voiceInputEnabled'
   | 'showAnnouncement'
@@ -175,9 +176,16 @@ const FEATURE_GROUPS: FeatureGroup[] = [
         defaultOn: true,
       },
       {
+        key: 'razorpayEnabled',
+        label: 'Razorpay Checkout Gateway',
+        description: 'ON = Cards, UPI & AutoPay active (auto-uses QR if switched OFF)',
+        icon: Zap,
+        defaultOn: true,
+      },
+      {
         key: 'manualQrModeEnabled',
-        label: 'Manual QR Checkout Mode',
-        description: 'ON = UPI QR verification · OFF = Razorpay gateway',
+        label: 'Manual QR & UTR Verification',
+        description: 'ON = UPI QR + UTR approval active (auto-uses Razorpay if switched OFF)',
         icon: QrCode,
         defaultOn: false,
       },
@@ -257,11 +265,20 @@ export function AdminFeatureSwitchesTab({
     const nextValue = !isEnabled(item);
     setPendingKey(item.key);
     try {
+      const updates: Partial<SiteSettings> = { [item.key]: nextValue };
+      let failoverNote = '';
+      if (item.key === 'razorpayEnabled' && !nextValue && !siteSettings.manualQrModeEnabled) {
+        updates.manualQrModeEnabled = true;
+        failoverNote = ' Manual QR auto-enabled so checkouts keep working.';
+      } else if (item.key === 'manualQrModeEnabled' && !nextValue && siteSettings.razorpayEnabled === false) {
+        updates.razorpayEnabled = true;
+        failoverNote = ' Razorpay auto-enabled so checkouts keep working.';
+      }
       await saveSiteSettings({
         ...siteSettings,
-        [item.key]: nextValue,
+        ...updates,
       });
-      onNotify(`${item.label} turned ${nextValue ? 'ON' : 'OFF'}.`);
+      onNotify(`${item.label} turned ${nextValue ? 'ON' : 'OFF'}.${failoverNote}`);
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : `Could not update ${item.label}.`,

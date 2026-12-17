@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   AtSign,
   BookOpen,
   CheckCircle2,
@@ -13,11 +14,17 @@ import {
   Lock,
   Mail,
   MapPin,
+  MessageSquare,
   Phone,
+  RefreshCw,
   Search,
+  ShieldAlert,
   ShieldOff,
+  Star,
+  Ticket,
   Trash2,
   UserPlus,
+  Users,
   X,
   XCircle,
 } from 'lucide-react';
@@ -30,6 +37,11 @@ import {
   fetchUserAttemptsForAdmin,
   fetchUserNoteDownloadsForAdmin,
 } from '../../lib/noteDownloadService';
+import {
+  fetchUserDossierForAdmin,
+  formatInspectorTimestamp,
+  type UserInspectorDossier,
+} from '../../lib/userInspectorService';
 import { fetchOfficialPublicProfiles, getEffectiveUsername } from '../../lib/officialIdentity';
 import {
   adminCreateUserAccount,
@@ -168,6 +180,10 @@ export function AdminUsersTab({
   const [attemptsCache, setAttemptsCache] = useState<
     Record<string, TestAttempt[] | 'loading' | 'error'>
   >({});
+  const [dossierCache, setDossierCache] = useState<
+    Record<string, UserInspectorDossier | 'loading' | 'error'>
+  >({});
+  const [deletingInspectUid, setDeletingInspectUid] = useState<string | null>(null);
   const [attemptSearch, setAttemptSearch] = useState('');
   const [noteDownloadSearch, setNoteDownloadSearch] = useState('');
 
@@ -268,6 +284,21 @@ export function AdminUsersTab({
         });
     }
 
+    if (!(expandedUid in dossierCache)) {
+      setDossierCache((prev) => ({ ...prev, [expandedUid]: 'loading' }));
+      void fetchUserDossierForAdmin(target)
+        .then((dossier) => {
+          if (!cancelled) {
+            setDossierCache((prev) => ({ ...prev, [expandedUid]: dossier }));
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setDossierCache((prev) => ({ ...prev, [expandedUid]: 'error' }));
+          }
+        });
+    }
+
     return () => {
       cancelled = true;
     };
@@ -279,6 +310,7 @@ export function AdminUsersTab({
     adminAccess,
     noteDownloadsCache,
     attemptsCache,
+    dossierCache,
   ]);
 
   const resolveTargetOfficialIdentity = (u: UserProfile): OfficialAdminIdentity | null => {
@@ -629,8 +661,8 @@ export function AdminUsersTab({
     });
   };
 
-  // 5. Delete User Account (Protected by 2-Step Double Confirmation)
-  const requestDeleteUser = (target: UserProfile) => {
+  // 5. Delete User Account (Protected by Pre-Deletion Dossier + 2-Step Double Confirmation)
+  const requestDeleteUser = async (target: UserProfile) => {
     if (isBootstrapAdminEmail(target.email)) {
       onNotify('Ultimate Owner (scorevault47@gmail.com) cannot be removed by anyone.', 'error');
       return;
@@ -640,33 +672,90 @@ export function AdminUsersTab({
       onNotify('You cannot delete a higher or equal authority account.', 'error');
       return;
     }
+
+    let dossier: UserInspectorDossier | null = null;
+    const cachedDossier = dossierCache[target.uid];
+    if (cachedDossier && cachedDossier !== 'loading' && cachedDossier !== 'error') {
+      dossier = cachedDossier;
+    } else {
+      setDeletingInspectUid(target.uid);
+      try {
+        dossier = await fetchUserDossierForAdmin(target);
+        setDossierCache((prev) => ({ ...prev, [target.uid]: dossier! }));
+      } catch {
+        dossier = null;
+      } finally {
+        setDeletingInspectUid(null);
+      }
+    }
+
+    const attemptCount = attempts.filter((a) => a.userId === target.uid).length;
+    const cachedNoteState = noteDownloadsCache[target.uid];
+    const noteCount = Array.isArray(cachedNoteState) ? cachedNoteState.length : 0;
+    const triggeredFlags = dossier
+      ? dossier.riskSignals.filter((s) => s.triggered).map((s) => s.label)
+      : [];
+
+    const activePassSummary = hasActivePass(target)
+      ? `${target.activePassName} (till ${formatDateShort(target.validUntil)})`
+      : dossier && dossier.impact.activePaidPasses > 0
+      ? `${dossier.impact.activePaidPasses} active pass receipt(s)`
+      : 'None (Free Tier)';
+
     setConfirmSpec({
       tone: 'danger',
       step1Title: 'Delete Customer Account',
-      step1Question: `Are you sure you want to delete ${target.displayName}’s account from Score Vault?`,
+      step1Question: `Review all records and risk signals for ${target.displayName} before proceeding with account deletion:`,
       step1Details: [
-        { label: 'Customer Name', value: target.displayName },
-        { label: 'Customer Email', value: target.email },
-        { label: 'Account UID', value: target.uid },
+        { label: 'Customer', value: `${target.displayName} (${target.email || target.uid})` },
+        { label: 'Active Pass & Unlocks', value: `${activePassSummary} · ${dossier?.impact.unlockedNodes ?? 0} unlocked nodes` },
         {
-          label: 'Active Pass',
-          value: hasActivePass(target)
-            ? `${target.activePassName} (till ${formatDateShort(target.validUntil)})`
-            : 'None (Free Tier)',
+          label: 'Comments & Feedback',
+          value: dossier
+            ? `${dossier.impact.totalComments} comments · ${dossier.impact.totalFeedback} feedback`
+            : 'Unavailable',
+        },
+        {
+          label: 'Friends & Connections',
+          value: dossier
+            ? `${dossier.impact.totalFriends} friends · ${dossier.impact.pendingRequests} pending · ${dossier.impact.totalReferrals} referrals · ${dossier.impact.sharedFocusRooms} study rooms`
+            : 'Unavailable',
+        },
+        {
+          label: 'Tests & Notes History',
+          value: `${attemptCount} test attempt${attemptCount === 1 ? '' : 's'}${
+            noteCount > 0 ? ` · ${noteCount} note downloads` : ''
+          }`,
+        },
+        {
+          label: 'Pre-Deletion Risk Signals',
+          value:
+            triggeredFlags.length > 0
+              ? triggeredFlags.join(', ')
+              : 'No high-risk ownership or connection flags',
         },
       ],
       step1NextLabel: 'Continue to Permanent Deletion Check',
       step2Title: 'Final Safety Warning — Permanent User Deletion',
       step2Warning:
-        'This permanently deletes the customer profile record and immediately removes any active pass attached to it. Consider using "Edit Account" instead if you only want to change details.',
+        triggeredFlags.length > 0
+          ? `Caution (${triggeredFlags.join(' · ')}): Deleting this user permanently removes their profile and disrupts active access/connections listed below.`
+          : 'This permanently deletes the customer profile record and stops any active pass attached to it.',
       step2Impacts: [
-        `Permanently removes /users/${target.uid} from Firestore.`,
-        hasActivePass(target)
-          ? 'The customer’s active paid pass access will stop immediately.'
-          : 'Removes the customer from the Users & Passes directory.',
-        'This action cannot be undone automatically.',
+        `Account & Passes: Permanently deletes /users/${target.uid}, releases claimed @username, and terminates ${
+          dossier?.impact.activePaidPasses || (hasActivePass(target) ? 1 : 0)
+        } active pass(es) & ${dossier?.impact.unlockedNodes ?? 0} unlocked tree node(s) immediately.`,
+        `Comments & Feedback: ${dossier?.impact.totalComments ?? 0} test comment(s) and ${
+          dossier?.impact.totalFeedback ?? 0
+        } site feedback item(s) remain as archived posts without an active user profile.`,
+        `Friends & Connections: ${dossier?.impact.totalFriends ?? 0} friendship(s), ${
+          dossier?.impact.pendingRequests ?? 0
+        } pending request(s), ${dossier?.impact.totalReferrals ?? 0} referral link(s), and ${
+          dossier?.impact.sharedFocusRooms ?? 0
+        } shared study room link(s) will lose this member's active profile.`,
+        `Test & Note Records: ${attemptCount} test attempt(s) and note download logs lose active profile association; payment receipts remain in ledger for audit.`,
       ],
-      step2AcknowledgeLabel: `I confirm I want to permanently delete the user account for ${target.email}.`,
+      step2AcknowledgeLabel: `I have inspected all risk signals and impacts and confirm permanently deleting ${target.email || target.uid}.`,
       step2ConfirmLabel: 'Permanently Delete User',
       onConfirm: async () => {
         try {
@@ -1428,11 +1517,16 @@ export function AdminUsersTab({
 
                             <button
                               type="button"
-                              onClick={() => requestDeleteUser(u)}
-                              title="Delete customer account"
-                              className="p-1.5 text-slate-400 hover:text-[#DC2626] hover:bg-red-50 dark:hover:bg-rose-950/50 rounded-lg transition-colors cursor-pointer"
+                              disabled={deletingInspectUid === u.uid}
+                              onClick={() => void requestDeleteUser(u)}
+                              title="Inspect impact & delete customer account"
+                              className="p-1.5 text-slate-400 hover:text-[#DC2626] hover:bg-red-50 dark:hover:bg-rose-950/50 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              {deletingInspectUid === u.uid ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#DC2626]" />
+                              ) : (
+                                <Trash2 className="w-3.5 h-3.5" />
+                              )}
                             </button>
                           </>
                         )}
@@ -1542,6 +1636,330 @@ export function AdminUsersTab({
                           {u.notes}
                         </div>
                       )}
+
+                      {/* Full User Profile, Relationship Dossier & Pre-Deletion Risk Signals */}
+                      {(() => {
+                        const dossierState = dossierCache[u.uid];
+                        const dossier =
+                          dossierState && dossierState !== 'loading' && dossierState !== 'error'
+                            ? dossierState
+                            : null;
+                        const lastActiveDisplay =
+                          u.lastActiveDate ||
+                          formatInspectorTimestamp(u.lastSessionState?.lastActiveAt || u.updatedAt);
+
+                        return (
+                          <div className="space-y-3">
+                            {/* 1. Account & Access Summary */}
+                            <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 rounded-lg p-3.5 space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1.5">
+                                  <Ticket className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-blue-400" />
+                                  Account &amp; Access Summary
+                                </p>
+                                <div className="flex items-center gap-2">
+                                  {dossierState === 'loading' && (
+                                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                      Inspecting dossier...
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDossierCache((prev) => ({ ...prev, [u.uid]: 'loading' }));
+                                      void fetchUserDossierForAdmin(u)
+                                        .then((fresh) =>
+                                          setDossierCache((prev) => ({ ...prev, [u.uid]: fresh }))
+                                        )
+                                        .catch(() =>
+                                          setDossierCache((prev) => ({ ...prev, [u.uid]: 'error' }))
+                                        );
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                  >
+                                    <RefreshCw className="w-3 h-3" />
+                                    Refresh Dossier
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                                <div className="p-2 rounded bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700">
+                                  <p className="text-[10px] font-semibold uppercase text-slate-400">
+                                    Joined
+                                  </p>
+                                  <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                                    {formatInspectorTimestamp(u.createdAt)}
+                                  </p>
+                                </div>
+                                <div className="p-2 rounded bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700">
+                                  <p className="text-[10px] font-semibold uppercase text-slate-400">
+                                    Last Active
+                                  </p>
+                                  <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                                    {lastActiveDisplay}
+                                  </p>
+                                </div>
+                                <div className="p-2 rounded bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700">
+                                  <p className="text-[10px] font-semibold uppercase text-slate-400">
+                                    Status &amp; Passes
+                                  </p>
+                                  <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                                    {active ? u.activePassName || 'Active Pass' : 'Free Tier'}
+                                    {dossier
+                                      ? ` · ${dossier.impact.unlockedNodes} node unlock${
+                                          dossier.impact.unlockedNodes === 1 ? '' : 's'
+                                        }`
+                                      : ''}
+                                  </p>
+                                </div>
+                                <div className="p-2 rounded bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700">
+                                  <p className="text-[10px] font-semibold uppercase text-slate-400">
+                                    Points &amp; Referral
+                                  </p>
+                                  <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                                    {u.xp || 0} XP (Lv {u.level || 1}) · ₹
+                                    {Math.max(0, (u.walletEarnedInr || 0) - (u.walletSpentInr || 0))}{' '}
+                                    wallet · {u.referralCode ? `Code ${u.referralCode}` : 'No code'}
+                                  </p>
+                                </div>
+                              </div>
+
+                              {dossier &&
+                                (dossier.activePasses.length > 0 || dossier.unlockedItems.length > 0) && (
+                                  <div className="flex flex-wrap gap-1.5 pt-1">
+                                    {dossier.activePasses.map((ap) => (
+                                      <span
+                                        key={ap.id}
+                                        className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 font-medium text-[11px]"
+                                      >
+                                        Pass: {ap.planTitle} ({ap.status})
+                                      </span>
+                                    ))}
+                                    {dossier.unlockedItems.map((ui) => (
+                                      <span
+                                        key={ui.id}
+                                        className="px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 font-medium text-[11px]"
+                                      >
+                                        Node: {ui.title}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                            </div>
+
+                            {/* 2. Comments & Feedback + 3. Friends & Connections */}
+                            {dossier && (
+                              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                                {/* Comments & Feedback */}
+                                <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 rounded-lg p-3.5 space-y-2.5">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <p className="font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1.5">
+                                      <MessageSquare className="w-3.5 h-3.5 text-[#CA8A04] dark:text-amber-400" />
+                                      Comments &amp; Feedback ({dossier.comments.length + dossier.feedback.length})
+                                    </p>
+                                    <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                                      {dossier.comments.length} comments · {dossier.feedback.length} feedback
+                                    </span>
+                                  </div>
+
+                                  {dossier.comments.length === 0 && dossier.feedback.length === 0 ? (
+                                    <p className="text-slate-500 dark:text-slate-400">
+                                      No comments or feedback submitted by this user.
+                                    </p>
+                                  ) : (
+                                    <ul className="max-h-56 overflow-y-auto pr-1 divide-y divide-slate-200/70 dark:divide-slate-700/70">
+                                      {dossier.comments.map((c) => (
+                                        <li key={`cm_${c.id}`} className="py-2 first:pt-0 last:pb-0 space-y-1">
+                                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                            <span className="font-semibold text-slate-900 dark:text-white">
+                                              [{c.category}] {c.scopeTitle || c.scopeId}
+                                            </span>
+                                            <span className="font-mono text-[10px] text-slate-500">
+                                              {formatInspectorTimestamp(c.createdAt)}
+                                            </span>
+                                          </div>
+                                          <p className="text-slate-700 dark:text-slate-300 leading-snug">
+                                            {c.body}
+                                          </p>
+                                          {typeof c.rating === 'number' && (
+                                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                              <Star className="w-3 h-3 fill-current" />
+                                              {c.rating}/5
+                                            </span>
+                                          )}
+                                        </li>
+                                      ))}
+                                      {dossier.feedback.map((f) => (
+                                        <li key={`fb_${f.id}`} className="py-2 first:pt-0 last:pb-0 space-y-1">
+                                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                            <span className="font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1.5">
+                                              <span>[Feedback · {f.category}]</span>
+                                              <span className="inline-flex items-center gap-0.5 text-amber-700 dark:text-amber-300">
+                                                <Star className="w-3 h-3 fill-current" />
+                                                {f.rating}/5
+                                              </span>
+                                              {!f.isPublic && (
+                                                <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 text-[10px]">
+                                                  Hidden
+                                                </span>
+                                              )}
+                                            </span>
+                                            <span className="font-mono text-[10px] text-slate-500">
+                                              {formatInspectorTimestamp(f.createdAt)}
+                                            </span>
+                                          </div>
+                                          <p className="text-slate-700 dark:text-slate-300 leading-snug">
+                                            {f.message}
+                                          </p>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+
+                                {/* Friends & Connections */}
+                                <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 rounded-lg p-3.5 space-y-2.5">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <p className="font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1.5">
+                                      <Users className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                                      Friends &amp; Connections ({dossier.impact.totalConnections})
+                                    </p>
+                                    <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                                      {dossier.impact.totalFriends} friends · {dossier.impact.totalReferrals} referrals
+                                    </span>
+                                  </div>
+
+                                  {dossier.friendships.length === 0 &&
+                                  dossier.friendRequests.length === 0 &&
+                                  dossier.referrals.length === 0 &&
+                                  dossier.focusRooms.length === 0 ? (
+                                    <p className="text-slate-500 dark:text-slate-400">
+                                      No friends, friend requests, referrals, or shared study rooms linked.
+                                    </p>
+                                  ) : (
+                                    <ul className="max-h-56 overflow-y-auto pr-1 divide-y divide-slate-200/70 dark:divide-slate-700/70">
+                                      {dossier.friendships.map((fr) => {
+                                        const peerUid = fr.users.find((id) => id !== u.uid) || fr.users[0];
+                                        const peerName =
+                                          fr.displayNames?.[peerUid] ||
+                                          (fr.usernames?.[peerUid] ? `@${fr.usernames[peerUid]}` : peerUid);
+                                        return (
+                                          <li key={`fr_${fr.id}`} className="py-1.5 flex items-center justify-between gap-2">
+                                            <span className="font-semibold text-slate-900 dark:text-white truncate">
+                                              Friend: {peerName}
+                                            </span>
+                                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-mono text-[10px]">
+                                              Connected
+                                            </span>
+                                          </li>
+                                        );
+                                      })}
+                                      {dossier.friendRequests.map((req) => {
+                                        const outgoing = req.fromUid === u.uid;
+                                        const peerLabel = outgoing
+                                          ? req.toDisplayName || req.toUsername || req.toUid
+                                          : req.fromDisplayName || req.fromUsername || req.fromUid;
+                                        return (
+                                          <li key={`rq_${req.id}`} className="py-1.5 flex items-center justify-between gap-2">
+                                            <span className="text-slate-700 dark:text-slate-300 truncate">
+                                              {outgoing ? 'Sent request to' : 'Request from'} {peerLabel}
+                                            </span>
+                                            <span className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700 font-mono text-[10px] capitalize">
+                                              {req.status}
+                                            </span>
+                                          </li>
+                                        );
+                                      })}
+                                      {dossier.referrals.map((ref) => {
+                                        const isReferrer = ref.referrerUid === u.uid;
+                                        return (
+                                          <li key={`rf_${ref.id}`} className="py-1.5 flex items-center justify-between gap-2">
+                                            <span className="text-slate-700 dark:text-slate-300 truncate">
+                                              {isReferrer
+                                                ? `Referred ${ref.refereeName}`
+                                                : `Referred by ${ref.referrerName}`}{' '}
+                                              ({ref.referralCode})
+                                            </span>
+                                            <span className="font-mono text-[10px] text-amber-700 dark:text-amber-300">
+                                              ₹{isReferrer ? ref.referrerRewardInr : ref.refereeRewardInr}
+                                            </span>
+                                          </li>
+                                        );
+                                      })}
+                                      {dossier.focusRooms.map((room) => (
+                                        <li key={`rm_${room.id}`} className="py-1.5 flex items-center justify-between gap-2">
+                                          <span className="text-slate-700 dark:text-slate-300 truncate">
+                                            Study Room #{room.roomCode} ({room.hostSubject || 'Study'})
+                                          </span>
+                                          <span className="font-mono text-[10px] text-slate-500 capitalize">
+                                            {room.status}
+                                          </span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* 4. Pre-Deletion Impact & Signals Checklist */}
+                            {dossier && (
+                              <div className="rounded-lg border border-rose-200/80 dark:border-rose-900/60 bg-rose-50/40 dark:bg-rose-950/20 p-3.5 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <p className="font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1.5">
+                                    <ShieldAlert className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                                    Pre-Deletion Impact &amp; Signals Checklist
+                                  </p>
+                                  {!isBootstrapAdminEmail(u.email) && (
+                                    <button
+                                      type="button"
+                                      disabled={deletingInspectUid === u.uid}
+                                      onClick={() => void requestDeleteUser(u)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#DC2626] hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                      Delete User
+                                    </button>
+                                  )}
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  {dossier.riskSignals.map((sig) => (
+                                    <div
+                                      key={sig.id}
+                                      className={`px-2.5 py-2 rounded border text-[11px] flex items-start gap-2 ${
+                                        sig.triggered && sig.severity === 'high'
+                                          ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200'
+                                          : sig.triggered
+                                          ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      {sig.triggered ? (
+                                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                      ) : (
+                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                                      )}
+                                      <div className="min-w-0">
+                                        <p className="font-bold">{sig.label}</p>
+                                        <p className="opacity-85 leading-snug">{sig.detail}</p>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+
+                                {dossier.warnings.length > 0 && (
+                                  <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                                    Partial inspect notice: {dossier.warnings.join(' ')}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                       {(() => {
                         const lazyAttemptsState = attemptsCache[u.uid];
                         const lazyAttemptsList = Array.isArray(lazyAttemptsState)

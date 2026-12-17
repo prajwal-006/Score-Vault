@@ -1922,6 +1922,7 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       policyTermsNote: (settings.policyTermsNote || '').trim().slice(0, 2000),
       policyPrivacyNote: (settings.policyPrivacyNote || '').trim().slice(0, 2000),
       policyRefundNote: (settings.policyRefundNote || '').trim().slice(0, 2000),
+      razorpayEnabled: settings.razorpayEnabled !== false,
       manualQrModeEnabled: Boolean(settings.manualQrModeEnabled),
       manualQrImageDataUrl: (settings.manualQrImageDataUrl || '').trim().slice(0, 350000),
       manualQrPayeeName: (

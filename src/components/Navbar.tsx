@@ -164,11 +164,11 @@ export function Navbar({
         </div>
       )}
 
-      {/* Mathematically Centered 3-Zone Top Bar */}
+      {/* Mathematically Centered 3-Zone Top Bar — Uniform Alignment & Shapes Across All Devices */}
       <header className="bg-white/95 dark:bg-slate-950/95 backdrop-blur-sm border-b border-slate-200/80 dark:border-slate-800 transition-colors">
-        <div className="max-w-[1600px] mx-auto px-3 sm:px-6 h-14 lg:h-16 flex items-center justify-between lg:grid lg:grid-cols-[1fr_auto_1fr] gap-2 sm:gap-4 lg:gap-6">
+        <div className="max-w-[1600px] mx-auto px-3 sm:px-6 h-16 flex items-center justify-between lg:grid lg:grid-cols-[1fr_auto_1fr] gap-2 sm:gap-4 lg:gap-6">
           {/* Zone 1: Mobile/Tablet Menu + Back Button (on sub-pages) + Brand Wordmark */}
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0 justify-self-start">
+          <div className="flex items-center gap-2 min-w-0 shrink-0 justify-self-start">
             <button
               type="button"
               onClick={onOpenMobileMenu}
@@ -184,7 +184,7 @@ export function Navbar({
                 onClick={onBack}
                 aria-label="Go back"
                 title="Go back to previous page"
-                className="h-10 lg:h-9 px-2.5 sm:px-3 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-slate-800 hover:text-slate-950 dark:hover:text-[#FACC15] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-10 px-2.5 sm:px-3 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-slate-800 hover:text-slate-950 dark:hover:text-[#FACC15] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4 shrink-0" />
                 <span className="hidden sm:inline">Back</span>
@@ -194,20 +194,20 @@ export function Navbar({
             <button
               type="button"
               onClick={() => onNavigate({ view: 'home' })}
-              className="h-10 lg:h-9 inline-flex items-center gap-2 font-display text-base sm:text-lg lg:text-xl font-bold tracking-tight text-slate-950 dark:text-white hover:text-amber-700 dark:hover:text-[#FACC15] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-10 inline-flex items-center gap-2 font-display text-sm sm:text-lg lg:text-xl font-bold tracking-tight text-slate-950 dark:text-white hover:text-amber-700 dark:hover:text-[#FACC15] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span className="w-8 h-8 rounded-xl bg-[#FACC15] text-[#0F172A] font-display font-extrabold text-sm inline-flex items-center justify-center shadow-xs shrink-0">
                 SV
               </span>
-              <span className="truncate max-w-[135px] sm:max-w-none">{siteSettings.siteTitle || 'SCORE VAULT'}</span>
+              <span className="truncate max-w-[140px] sm:max-w-none">{siteSettings.siteTitle || 'SCORE VAULT'}</span>
             </button>
           </div>
 
-          {/* Zone 2: Dead-Center Desktop Navigation Pill — Shown ONLY for Admin & Owner (for switching to/from Admin Panel) */}
+          {/* Zone 2: Dead-Center Navigation Switcher — Uniform rounded-xl shape on Desktop & accessible on Tablet/Mobile */}
           {isAdmin ? (
             <nav
               aria-label="Admin & Owner quick navigation"
-              className="hidden lg:flex items-center justify-center justify-self-center gap-1.5 p-1 rounded-full bg-slate-100/90 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-sm font-medium"
+              className="hidden lg:flex items-center justify-center justify-self-center gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-sm font-medium"
             >
               {navItems.map((item) => {
                 const isActive =
@@ -221,7 +221,7 @@ export function Navbar({
                     whileHover={TACTILE_HOVER}
                     whileTap={TACTILE_TAP}
                     onClick={() => onNavigate(item.target)}
-                    className={`relative h-9 px-4 rounded-full inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`relative h-9 px-4 rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       isActive
                         ? 'text-[#0F172A] dark:text-[#0F172A] font-extrabold'
                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white font-semibold'
@@ -231,7 +231,7 @@ export function Navbar({
                       <motion.span
                         layoutId="navbar-active-tab"
                         transition={TAB_SPRING}
-                        className="absolute inset-0 rounded-full bg-[#FACC15] shadow-xs"
+                        className="absolute inset-0 rounded-xl bg-[#FACC15] shadow-xs"
                       />
                     )}
                     <span className="relative z-10">{item.label}</span>
@@ -251,6 +251,23 @@ export function Navbar({
           {/* Zone 3: Symmetrical Utility Buttons + Always-Visible Login / Account Menu */}
           <div className="flex items-center justify-end justify-self-end gap-2 shrink-0" ref={menuRef}>
             {void onOpenFuelVault}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigate(route.view === 'admin' ? { view: 'home' } : { view: 'admin' })
+                }
+                aria-label={route.view === 'admin' ? 'Switch to Exams' : 'Open Admin Panel'}
+                className={`lg:hidden h-10 px-2.5 inline-flex items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  route.view === 'admin'
+                    ? 'bg-[#FACC15] border-[#FACC15] text-[#0F172A]'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">{route.view === 'admin' ? 'Exams' : 'Admin'}</span>
+              </button>
+            )}
             {Boolean(user) && siteSettings.notificationsEnabled !== false && (
               <NotificationBellMenu
                 userId={user?.uid}
@@ -275,7 +292,7 @@ export function Navbar({
                 onClick={onToggleTheme}
                 aria-label={effectiveTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
                 title={effectiveTheme === 'dark' ? 'Light Mode' : 'Dark Mode'}
-                className="h-10 lg:h-9 w-10 lg:w-9 inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-[#FACC15] hover:bg-amber-50 dark:hover:bg-slate-800 transition-colors shrink-0 cursor-pointer"
+                className="h-10 w-10 inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-[#FACC15] hover:bg-amber-50 dark:hover:bg-slate-800 transition-colors shrink-0 cursor-pointer"
               >
                 {effectiveTheme === 'dark' ? (
                   <Sun className="w-4 h-4" />
@@ -290,7 +307,7 @@ export function Navbar({
                 onClick={onInstallApp}
                 title="Install App"
                 aria-label="Install App"
-                className="h-10 lg:h-9 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 text-xs font-bold text-[#0F172A] bg-[#FEF9C3] hover:bg-[#FEF08A] border border-amber-300 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-10 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 text-xs font-bold text-[#0F172A] bg-[#FEF9C3] hover:bg-[#FEF08A] dark:bg-[#FACC15] dark:hover:bg-[#EAB308] border border-amber-300 dark:border-[#CA8A04] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">Install App</span>
@@ -300,7 +317,7 @@ export function Navbar({
               <button
                 type="button"
                 onClick={onSignIn}
-                className="h-10 lg:h-9 px-4 inline-flex items-center justify-center gap-1.5 text-sm font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-10 px-3.5 sm:px-4 inline-flex items-center justify-center gap-1.5 text-xs sm:text-sm font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <span>{authLoading ? 'Sign In' : 'Login / Sign In'}</span>
               </button>
@@ -310,7 +327,7 @@ export function Navbar({
                   type="button"
                   onClick={() => setMenuOpen((prev) => !prev)}
                   aria-expanded={menuOpen}
-                  className={`h-10 lg:h-9 inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 text-xs sm:text-sm font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`h-10 inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 text-xs sm:text-sm font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     officialTheme
                       ? officialTheme.navChipClass
                       : 'text-slate-900 dark:text-slate-100 bg-[#FFFBEB] dark:bg-slate-900 hover:bg-[#FEF9C3] dark:hover:bg-slate-800 border border-amber-200 dark:border-slate-700'

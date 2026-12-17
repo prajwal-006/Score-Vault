@@ -194,6 +194,16 @@ export async function queryMicrophoneState(): Promise<PermissionRuntimeState> {
     return 'unsupported';
   }
   try {
+    const docPolicy = document as unknown as {
+      permissionsPolicy?: { allowsFeature?: (feature: string) => boolean };
+      featurePolicy?: { allowsFeature?: (feature: string) => boolean };
+    };
+    const allowsFeature =
+      docPolicy.permissionsPolicy?.allowsFeature?.bind(docPolicy.permissionsPolicy) ||
+      docPolicy.featurePolicy?.allowsFeature?.bind(docPolicy.featurePolicy);
+    if (typeof allowsFeature === 'function' && !allowsFeature('microphone')) {
+      return 'unsupported';
+    }
     if (navigator.permissions?.query) {
       const status = await navigator.permissions.query({
         name: 'microphone' as PermissionName,

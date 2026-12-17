@@ -31,15 +31,17 @@ import { useUserTierAndScope } from './hooks/useUserTierAndScope';
 import {
   buildUnionActivePasses,
   buildUpscTestAccessDescriptor,
+  categoryTagToLegacySlug,
   collectKnownTreeNodeIds,
   doesPricingPlanCoverTest,
+  findMatchingPlansForTest,
   hasTestAccess,
   normalizeCategoryTag,
   passPlanToPricingPlan,
   type TestAccessDescriptor,
 } from './lib/accessControl';
 import { auth } from './lib/firebase';
-import { subscribeToScheduledTests } from './lib/googleCalendarService';
+import { disconnectGoogleCalendar, subscribeToScheduledTests } from './lib/googleCalendarService';
 import { lazyWithRetry } from './lib/lazyWithRetry';
 import {
   subscribeToPricingPlans,
@@ -298,8 +300,8 @@ const LeftFaqDrawer = lazyWithRetry(() =>
 const QuickSubExamSearch = lazyWithRetry(() =>
   import('./components/QuickSubExamSearch').then((m) => ({ default: m.QuickSubExamSearch }))
 );
-const SiteFeedbackModal = lazyWithRetry(() =>
-  import('./components/SiteFeedbackModal').then((m) => ({ default: m.SiteFeedbackModal }))
+const FeedbackPage = lazyWithRetry(() =>
+  import('./components/FeedbackPage').then((m) => ({ default: m.FeedbackPage }))
 );
 
 const FALLBACK_DAILY_SPRINT_QUESTIONS: TestQuestion[] = [
@@ -410,7 +412,13 @@ const VALID_LEGAL_SECTIONS: LegalSectionId[] = [
   'disclaimer',
 ];
 
-function getInitialActiveRecallState(pathname: string): {
+function getHomeRootExplorerView(): ExplorerScreenView {
+  return 'portal';
+}
+
+function getInitialActiveRecallState(
+  pathname: string
+): {
   explorerView: ExplorerScreenView;
   mode: 'test_series' | 'active_recall';
   examId?: string;
@@ -423,7 +431,7 @@ function getInitialActiveRecallState(pathname: string): {
     const examId = decodeURIComponent(clean.slice('/active-recall/'.length));
     return { explorerView: 'active_recall', mode: 'active_recall', examId: examId || undefined };
   }
-  return { explorerView: 'portal', mode: 'test_series' };
+  return { explorerView: getHomeRootExplorerView(), mode: 'test_series' };
 }
 
 function parsePathToRoute(pathname: string): AppRoute {
@@ -453,6 +461,7 @@ function parsePathToRoute(pathname: string): AppRoute {
   if (clean === '/notifications') return { view: 'notifications' };
   if (clean === '/profile') return { view: 'profile' };
   if (clean === '/settings') return { view: 'settings' };
+  if (clean === '/feedback') return { view: 'feedback' };
   if (clean === '/about' || clean === '/about-us') {
     return { view: 'legal', section: 'about' };
   }
@@ -531,6 +540,8 @@ function routeToPath(route: AppRoute): string | null {
       return '/profile';
     case 'settings':
       return '/settings';
+    case 'feedback':
+      return '/feedback';
     case 'analysis':
       return route.attemptId ? `/results/${encodeURIComponent(route.attemptId)}` : null;
     case 'legal':
@@ -566,7 +577,6 @@ export default function App() {
   });
 
   const [fuelVaultModalOpen, setFuelVaultModalOpen] = useState(false);
-  const [siteFeedbackOpen, setSiteFeedbackOpen] = useState(false);
   const [lightSweepKey, setLightSweepKey] = useState(0);
 
   // Delegated cursor-tracking specular border highlight for `.sv-specular-card` (zero React re-renders)
@@ -774,6 +784,7 @@ export default function App() {
   const [justUnlockedAt, setJustUnlockedAt] = useState<number>(0);
 
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [checkoutGatewayPref, setCheckoutGatewayPref] = useState<'manual_qr' | 'razorpay'>('manual_qr');
   const [checkoutPlanId, setCheckoutPlanId] = useState<string | undefined>(undefined);
   const [checkoutRequiredCategory, setCheckoutRequiredCategory] = useState<ExamCategory | null>(null);
   const [lockedTestTitle, setLockedTestTitle] = useState<string | null>(null);
@@ -837,7 +848,7 @@ export default function App() {
 
     if (next.view === 'home' && !options?.preserveExplorer) {
       pendingDeepLinkPathRef.current = null;
-      setExplorerView('portal');
+      setExplorerView(getHomeRootExplorerView());
       setExplorerPathIds([]);
       setExplorerCategoryId(null);
       setHighlightedTestId(null);
@@ -879,6 +890,7 @@ export default function App() {
       else if (clean === '/planner') navigate({ view: 'planner' });
       else if (clean === '/notifications') navigate({ view: 'notifications' });
       else if (clean === '/faq') navigate({ view: 'faq' });
+      else if (clean === '/feedback') navigate({ view: 'feedback' });
       else if (clean === '/refer') navigate({ view: 'refer' });
       else if (clean === '/history') navigate({ view: 'history' });
       else if (clean === '/profile') navigate({ view: 'profile' });
@@ -937,7 +949,7 @@ export default function App() {
         setHighlightedTestId(null);
         setExplorerView('hub');
       } else {
-        setExplorerView('portal');
+        setExplorerView(getHomeRootExplorerView());
         setActiveHubButtonId(null);
         setExplorerPathIds([]);
         setExplorerCategoryId(null);
@@ -965,7 +977,7 @@ export default function App() {
       scrollMainToTop(true);
       return;
     }
-    setExplorerView('portal');
+    setExplorerView(getHomeRootExplorerView());
     setActiveHubButtonId(null);
     setExplorerPathIds([]);
     setRecallPathIds([]);
@@ -1015,7 +1027,7 @@ export default function App() {
       const next = parsePathToRoute(window.location.pathname);
       if (!auth.currentUser && signedInOnlyViews.has(next.view)) {
         routeHistoryRef.current = [];
-        setExplorerView('portal');
+        setExplorerView(getHomeRootExplorerView());
         setExplorerPathIds([]);
         setExplorerMode('test_series');
         setRecallExamId(undefined);
@@ -1048,7 +1060,7 @@ export default function App() {
           setRecallGameId(null);
           setExplorerCategoryId(null);
           setHighlightedTestId(null);
-          if (recallState.explorerView === 'portal') {
+          if (recallState.explorerView === 'portal' || recallState.explorerView === 'hub') {
             setExplorerPathIds([]);
           }
         }
@@ -1139,7 +1151,7 @@ export default function App() {
           wasSignedInRef.current = false;
           routeHistoryRef.current = [];
           setMobileSidebarOpen(false);
-          setExplorerView('portal');
+          setExplorerView(getHomeRootExplorerView());
           setExplorerPathIds([]);
           setExplorerMode('test_series');
           setRecallExamId(undefined);
@@ -1690,6 +1702,8 @@ export default function App() {
       const nextUser = cred.user;
 
       if (prevUid && prevUid !== nextUser.uid) {
+        disconnectGoogleCalendar();
+        setProfile(null);
         setUserAttempts([]);
         setUserPasses([]);
         setDirectActivePasses([]);
@@ -1701,6 +1715,7 @@ export default function App() {
         setOutgoingFriendRequests([]);
         setFriendships([]);
         setReferralSummary({ referredFriends: [], claimedByMe: null, totalEarnedInr: 0 });
+        setRoute((prev) => (prev.view === 'admin' ? { view: 'home' } : prev));
       }
 
       let nextProfile: UserProfile | null = null;
@@ -1728,17 +1743,22 @@ export default function App() {
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         return;
       }
-      if (code === 'auth/popup-blocked') {
-        setAuthPromptReason('Pop-up was blocked — tap Continue with Google to pick another account');
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        setAuthPromptReason('Choose another Google or Email account to sign in');
         openAuthModal('login', true);
         return;
       }
-      showNotice('Could not open account chooser. Please try again.', 'error');
+      setAuthPromptReason('Sign in with another Google or Email account');
+      openAuthModal('login', true);
     }
   }, [user?.uid, openAuthModal, showNotice]);
 
   const handleSignOut = useCallback(async () => {
     try {
+      disconnectGoogleCalendar();
       await signOut(auth);
       wasSignedInRef.current = false;
       pendingCheckoutPlanIdRef.current = null;
@@ -1747,7 +1767,7 @@ export default function App() {
       setMobileSidebarOpen(false);
       // Always return signed-out users to Page 1 with zero Back button option
       routeHistoryRef.current = [];
-      setExplorerView('portal');
+      setExplorerView(getHomeRootExplorerView());
       setExplorerPathIds([]);
       setExplorerMode('test_series');
       setRecallExamId(undefined);
@@ -1887,6 +1907,13 @@ export default function App() {
   // Razorpay Subscription AutoPay Checkout Launcher
   const handleStartSubscriptionCheckout = useCallback(
     async (plan: SubscriptionPlanConfig) => {
+      if (siteSettings.razorpayEnabled === false) {
+        showNotice(
+          'Razorpay AutoPay is currently paused by Admin. Please choose an Exam Pass via Manual QR.',
+          'error'
+        );
+        return;
+      }
       if (!user) {
         setAuthPromptReason(`Sign in to activate ${plan.name}`);
         openAuthModal('login');
@@ -1936,6 +1963,7 @@ export default function App() {
       }
     },
     [
+      siteSettings.razorpayEnabled,
       user,
       profile,
       openAuthModal,
@@ -2178,7 +2206,7 @@ export default function App() {
     showNotice,
   ]);
 
-  // Single Mock Test / PYQ Pack Unlock via Unified Razorpay Checkout Engine
+  // Single Mock Test / PYQ Pack Unlock via Unified Checkout Engine
   const handleUnlockSingleTest = useCallback(
     async (descriptor: TestAccessDescriptor) => {
       if (!descriptor.id || !descriptor.singlePriceINR || descriptor.singlePriceINR <= 0) {
@@ -2187,6 +2215,23 @@ export default function App() {
       if (!user) {
         setUnlockTarget(null);
         openAuthModal('login');
+        return;
+      }
+      if (siteSettings.razorpayEnabled === false) {
+        const matching = findMatchingPlansForTest(
+          effectivePricingPlans,
+          descriptor,
+          knownTreeNodeIds
+        );
+        const fallbackPlan = matching[0] || effectivePricingPlans.find((p) => p.isActive);
+        setUnlockTarget(null);
+        setCheckoutPlanId(fallbackPlan?.id);
+        setCheckoutRequiredCategory(
+          descriptor.category ? categoryTagToLegacySlug(descriptor.category) : null
+        );
+        setLockedTestTitle(descriptor.title || null);
+        setCheckoutOpen(true);
+        showNotice('Razorpay is paused — pay via UPI QR to unlock immediately.');
         return;
       }
       setSingleUnlockBusy(true);
@@ -2243,7 +2288,17 @@ export default function App() {
         );
       }
     },
-    [user, profile, upscNodes, tests, openAuthModal, showNotice]
+    [
+      user,
+      siteSettings.razorpayEnabled,
+      effectivePricingPlans,
+      knownTreeNodeIds,
+      profile,
+      upscNodes,
+      tests,
+      openAuthModal,
+      showNotice,
+    ]
   );
 
   // Begin Test after choosing Timed vs Practice Mode, Paper Hall Style & Official Exam Language
@@ -2909,7 +2964,7 @@ export default function App() {
         />
         <RouteProgressBar routeKey={`${route.view}:${serializeRoute(route)}`} />
         {gmpQuotaExceeded && (
-          <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900">
+          <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-amber-50 dark:bg-amber-500/15 border-b border-amber-200 dark:border-amber-500/30 px-4 py-2 text-xs text-amber-900 dark:text-amber-200">
             <span>Demo Maps quota reached — switch to your own Google Maps API key in Settings to continue.</span>
           </div>
         )}
@@ -2972,7 +3027,7 @@ export default function App() {
 
         {/* Admin-only subtle reminder when Maintenance Mode is enabled */}
         {siteSettings.maintenanceMode && isAdmin && route.view !== 'runner' && (
-          <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900 text-center">
+          <div className="bg-amber-50 dark:bg-amber-500/15 border-b border-amber-200 dark:border-amber-500/30 px-4 py-2 text-xs text-amber-900 dark:text-amber-200 text-center">
             Maintenance Mode is currently ON for learners. You are viewing the site as{' '}
             {adminAccess.roleTitle || 'Administrator'}.
           </div>
@@ -3007,11 +3062,7 @@ export default function App() {
               onOpenPermissions={() => setPermissionsModalOpen(true)}
               onOpenFuelVault={() => setFuelVaultModalOpen(true)}
               onOpenFaqDrawer={() => setFaqDrawerOpen(true)}
-              onOpenFeedback={() => {
-                if (siteSettings.showSidebarFeedbackButton !== false) {
-                  setSiteFeedbackOpen(true);
-                }
-              }}
+              onOpenFeedback={() => navigate({ view: 'feedback' })}
             />
           )}
 
@@ -3027,7 +3078,7 @@ export default function App() {
               route.view !== 'blitz' &&
               !(route.view === 'admin' && isAdmin) &&
               !isMaintenanceBlocked
-                ? 'pb-16 lg:pb-0'
+                ? 'pb-20 lg:pb-4'
                 : ''
             }`}
           >
@@ -3043,10 +3094,10 @@ export default function App() {
             <div className={route.view === 'admin' && isAdmin ? 'flex-1 min-h-0 overflow-hidden' : 'flex-1'}>
           {isMaintenanceBlocked ? (
             <div className="max-w-xl mx-auto px-4 py-20">
-              <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-4">
-                <AlertTriangle className="w-10 h-10 text-[#D97706] mx-auto" />
-                <h1 className="text-2xl font-bold text-slate-900">Scheduled Maintenance</h1>
-                <p className="text-sm text-slate-600 leading-relaxed">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-4">
+                <AlertTriangle className="w-10 h-10 text-[#D97706] dark:text-[#FACC15] mx-auto" />
+                <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Scheduled Maintenance</h1>
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                   {siteSettings.siteTitle} is currently updating mock test papers and scoring
                   benchmarks. Please check back in a few minutes.
                 </p>
@@ -3685,7 +3736,7 @@ export default function App() {
               {route.view === 'settings' && (
                 <Suspense
                   fallback={
-                    <div className="max-w-3xl mx-auto px-4 py-16 text-center text-sm font-semibold text-slate-500 flex items-center justify-center gap-2">
+                    <div className="max-w-3xl mx-auto px-4 py-16 text-center text-sm font-semibold text-slate-600 dark:text-slate-300 flex items-center justify-center gap-2">
                       <Loader2 className="w-4 h-4 animate-spin text-[#EAB308]" />
                       Loading Settings...
                     </div>
@@ -3707,6 +3758,24 @@ export default function App() {
                     onNotify={showNotice}
                   />
                 </Suspense>
+              )}
+
+              {route.view === 'feedback' && (
+                <FeedbackPage
+                  enabled={siteSettings.showSidebarFeedbackButton !== false}
+                  user={user}
+                  profile={profile}
+                  userTier={userTierScope.tier}
+                  hasCoursePurchase={hasEffectivePass}
+                  unlockedScopes={[
+                    ...userTierScope.unlockedScopes.activePasses.map((p) => p.planTitle),
+                    ...userTierScope.unlockedScopes.unlockedExamEntries.map((e) => e.label),
+                  ]}
+                  siteTitle={siteSettings.siteTitle || 'Score Vault'}
+                  onSignIn={() => void handleSignIn()}
+                  onNavigate={navigate}
+                  onNotify={(msg, tone) => showNotice(msg, tone)}
+                />
               )}
 
               {route.view === 'legal' && (
@@ -3903,6 +3972,7 @@ export default function App() {
               onAuthComplete={(authedUser, updatedProfile, msg) => {
                 const isSwitchingUid = Boolean(user && user.uid !== authedUser.uid);
                 if (isSwitchingUid) {
+                  disconnectGoogleCalendar();
                   setUserAttempts([]);
                   setUserPasses([]);
                   setDirectActivePasses([]);
@@ -3914,6 +3984,7 @@ export default function App() {
                   setOutgoingFriendRequests([]);
                   setFriendships([]);
                   setReferralSummary({ referredFriends: [], claimedByMe: null, totalEarnedInr: 0 });
+                  setRoute((prev) => (prev.view === 'admin' ? { view: 'home' } : prev));
                 }
                 setUser(authedUser);
                 setProfile(updatedProfile);
@@ -4020,6 +4091,10 @@ export default function App() {
               upscNodes={upscNodes}
               singleUnlockBusy={singleUnlockBusy}
               subscriptionBusyPlanId={subscriptionBusyPlanId}
+              manualQrModeEnabled={
+                Boolean(siteSettings.manualQrModeEnabled) || siteSettings.razorpayEnabled === false
+              }
+              razorpayEnabled={siteSettings.razorpayEnabled !== false}
               onUnlockSingleTest={(desc) => void handleUnlockSingleTest(desc)}
               onSelectSubscriptionPlan={(plan) => void handleStartSubscriptionCheckout(plan)}
               onClose={() => setUnlockTarget(null)}
@@ -4029,20 +4104,29 @@ export default function App() {
           </Suspense>
         )}
 
-        {/* Pass Checkout Modal: switches cleanly between Temporary Manual QR Verification Mode (ON) and Standard Razorpay Checkout (OFF) */}
-        {checkoutOpen && (
-          <Suspense fallback={null}>
-            {siteSettings.manualQrModeEnabled ? (
-              <ManualQrCheckoutModal
-                isOpen={checkoutOpen}
-                siteSettings={siteSettings}
-                plans={passPlans}
-                pricingPlans={effectivePricingPlans}
-                coupons={coupons}
-                walletBalanceInr={walletBalanceInr}
-                initialPlanId={checkoutPlanId}
-                profile={profile}
-                onClose={() => setCheckoutOpen(false)}
+        {/* Pass Checkout Modal: respects Admin's Razorpay & Manual QR switches seamlessly */}
+        {checkoutOpen && (() => {
+          const isRzpOn = siteSettings.razorpayEnabled !== false;
+          const isQrOn = Boolean(siteSettings.manualQrModeEnabled) || !isRzpOn;
+          const bothOn = isRzpOn && isQrOn;
+          const useManualQr =
+            !isRzpOn || (isQrOn && checkoutGatewayPref !== 'razorpay');
+
+          return (
+            <Suspense fallback={null}>
+              {useManualQr ? (
+                <ManualQrCheckoutModal
+                  isOpen={checkoutOpen}
+                  siteSettings={siteSettings}
+                  plans={passPlans}
+                  pricingPlans={effectivePricingPlans}
+                  coupons={coupons}
+                  walletBalanceInr={walletBalanceInr}
+                  initialPlanId={checkoutPlanId}
+                  profile={profile}
+                  canSwitchToRazorpay={bothOn}
+                  onSwitchToRazorpay={() => setCheckoutGatewayPref('razorpay')}
+                  onClose={() => setCheckoutOpen(false)}
                 onSignIn={() => {
                   setCheckoutOpen(false);
                   openAuthModal('login');
@@ -4121,6 +4205,8 @@ export default function App() {
                 profile={profile}
                 lockedTestTitle={lockedTestTitle}
                 onClose={() => setCheckoutOpen(false)}
+                canSwitchToManualQr={bothOn}
+                onSwitchToManualQr={() => setCheckoutGatewayPref('manual_qr')}
                 onOpenLegal={(section) => navigate({ view: 'legal', section })}
                 onSuccess={(receipt) => {
                   setCheckoutOpen(false);
@@ -4183,7 +4269,8 @@ export default function App() {
               />
             )}
           </Suspense>
-        )}
+          );
+        })()}
 
         {/* Segregated New-User Entry Ad Popup & Bottom-Left Floating Offer Card (only after login when banners exist) */}
         {Boolean(user) &&
@@ -4238,22 +4325,6 @@ export default function App() {
                 openAuthModal('login');
               }}
               onSuccessToast={(msg) => showNotice(msg)}
-            />
-          </Suspense>
-        )}
-
-        {/* Website Feedback & Comments Modal */}
-        {siteFeedbackOpen && siteSettings.showSidebarFeedbackButton !== false && (
-          <Suspense fallback={null}>
-            <SiteFeedbackModal
-              isOpen={true}
-              enabled={true}
-              user={user}
-              profile={profile}
-              siteTitle={siteSettings.siteTitle || 'Score Vault'}
-              onClose={() => setSiteFeedbackOpen(false)}
-              onSignIn={() => void handleSignIn()}
-              onNotify={(msg, tone) => showNotice(msg, tone)}
             />
           </Suspense>
         )}

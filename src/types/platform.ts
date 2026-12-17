@@ -429,7 +429,8 @@ export interface SiteSettings {
   policyTermsNote?: string;
   policyPrivacyNote?: string;
   policyRefundNote?: string;
-  // Temporary Manual QR + User Verification Mode (toggleable until Razorpay is live)
+  // Dual-Gateway Control: Admin can toggle Razorpay & Manual QR independently
+  razorpayEnabled?: boolean;
   manualQrModeEnabled?: boolean;
   manualQrImageDataUrl?: string;
   manualQrPayeeName?: string;
@@ -477,9 +478,10 @@ export type PublicFeedbackCategory = 'general' | 'mock_tests' | 'feature_idea' |
 
 export interface PublicFeedbackEntry {
   id: string;
-  authorUid: string; // '' for guest visitor, uid for signed-in user
+  authorUid: string; // uid for signed-in user
   authorName: string;
   category: PublicFeedbackCategory;
+  courseTitle?: string;
   rating: number; // 1..5
   message: string;
   isPublic: boolean;
@@ -1286,6 +1288,7 @@ export type AppRoute =
   | { view: 'notifications' }
   | { view: 'profile' }
   | { view: 'settings' }
+  | { view: 'feedback' }
   | { view: 'legal'; section?: LegalSectionId }
   | { view: 'admin' }
   | {

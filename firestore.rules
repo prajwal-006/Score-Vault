@@ -14,7 +14,11 @@ service cloud.firestore {
     }
 
     function isVerifiedEmail() {
-      return isSignedIn() && request.auth.token.email_verified == true && 'email' in request.auth.token;
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() > 0;
     }
 
     function isVerifiedPhone() {
@@ -35,7 +39,9 @@ service cloud.firestore {
     }
 
     function callerEmail() {
-      return request.auth.token.email.lower();
+      return (isSignedIn() && 'email' in request.auth.token && request.auth.token.email is string)
+        ? request.auth.token.email.lower()
+        : '';
     }
 
     function incoming() {
@@ -130,12 +136,15 @@ service cloud.firestore {
 
     function myHierarchyOwner(email) {
       let d = get(/databases/$(database)/documents/admin_hierarchy/$(email)).data;
-      return d.isActive == true && d.level == 0;
+      return d.isActive == true && 'level' in d && d.level == 0;
     }
 
     function myHierarchyPerm(email, perm) {
       let d = get(/databases/$(database)/documents/admin_hierarchy/$(email)).data;
-      return d.isActive == true && (d.level == 0 || perm in d.permissions);
+      return d.isActive == true && (
+        ('level' in d && d.level == 0) ||
+        ('permissions' in d && d.permissions is list && perm in d.permissions)
+      );
     }
 
     function isOwner() {
@@ -164,7 +173,10 @@ service cloud.firestore {
 
     function myHierarchyAnyPerm(email, perms) {
       let d = get(/databases/$(database)/documents/admin_hierarchy/$(email)).data;
-      return d.isActive == true && (d.level == 0 || d.permissions.hasAny(perms));
+      return d.isActive == true && (
+        ('level' in d && d.level == 0) ||
+        ('permissions' in d && d.permissions is list && d.permissions.hasAny(perms))
+      );
     }
 
     function hasAdminPerm(perm) {
@@ -198,6 +210,7 @@ service cloud.firestore {
     function isStrictlyAboveTargetEmail(targetEmailLower) {
       return isBootstrapAdmin() || (
         targetEmailLower != 'scorevault47@gmail.com' && isVerifiedEmail() && (
+          targetEmailLower == '' ||
           !exists(/databases/$(database)/documents/admin_hierarchy/$(targetEmailLower)) ||
           (
             exists(/databases/$(database)/documents/admin_hierarchy/$(callerEmail()))
@@ -345,7 +358,7 @@ service cloud.firestore {
           'monthlyFreeMockCloseAt', 'monthlyFreeMockResultsVisible',
           'businessBrandName', 'businessProprietor', 'businessUdyamNumber', 'businessAddress',
           'paymentGatewayStatus', 'policyTermsNote', 'policyPrivacyNote', 'policyRefundNote',
-          'manualQrModeEnabled', 'manualQrImageDataUrl', 'manualQrPayeeName', 'manualQrUpiId',
+          'razorpayEnabled', 'manualQrModeEnabled', 'manualQrImageDataUrl', 'manualQrPayeeName', 'manualQrUpiId',
           'showSidebarFeedbackButton',
           'mistakeVaultEnabled', 'friendsEnabled', 'activeRecallEnabled', 'dailySprintEnabled',
           'focusVaultEnabled', 'donationsEnabled', 'faqDrawerEnabled', 'queryWidgetEnabled',
@@ -359,6 +372,8 @@ service cloud.firestore {
         data.showAnnouncement is bool &&
         intRng(data.freeTrialLimit, 0, 50) &&
         data.maintenanceMode is bool &&
+        (!('razorpayEnabled' in data) || data.razorpayEnabled is bool) &&
+        (!('manualQrModeEnabled' in data) || data.manualQrModeEnabled is bool) &&
         (!('chatbotFaqs' in data) || (data.chatbotFaqs is list && data.chatbotFaqs.size() <= 40)) &&
         optInt(data, 'referralReferrerRewardInr', 0, 5000) &&
         optInt(data, 'referralFriendRewardInr', 0, 5000) &&
@@ -854,7 +869,7 @@ service cloud.firestore {
         optStr(data, 'sectionTag', 80) &&
         (!('testStage' in data) || data.testStage in ['prelims_mcq', 'mains_qcab']) &&
         optBool(data, 'isLiveWindow') &&
-        (!('liveWindow' in data) || isValidLiveWindow(data.liveWindow)) &&
+        (!('liveWindow' in data) || data.liveWindow == null || isValidLiveWindow(data.liveWindow)) &&
         (!('defaultMarking' in data) || (
           data.defaultMarking is map &&
           data.defaultMarking.keys().hasOnly(['positive', 'negative']) &&
@@ -1306,7 +1321,7 @@ service cloud.firestore {
         isBootstrapAdmin() ||
         (
           (hasAdminPerm('manage_users') || hasAdminPerm('view_overview')) &&
-          isStrictlyAboveTargetEmail(existing().email.lower())
+          isStrictlyAboveTargetEmail(('email' in existing() && existing().email is string) ? existing().email.lower() : '')
         )
       );
       allow list: if hasAdminPerm('manage_users') || hasAdminPerm('view_overview') || hasAdminPerm('manage_calendar') || hasAdminPerm('manage_push');
@@ -1342,15 +1357,16 @@ service cloud.firestore {
 
       allow update: if isVerifiedSignedIn() &&
         isValidId(userId) &&
-        incoming().uid == existing().uid &&
-        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+        (!('uid' in existing()) || incoming().uid == existing().uid) &&
+        (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt) &&
         incoming().updatedAt == request.time && (
           (
             hasAnyAdminPerm(['manage_users', 'manage_plans']) &&
             isStrictlyAboveTargetEmail(('email' in existing() && existing().email is string) ? existing().email.lower() : '') &&
             (
-              !('email' in existing()) || existing().email.lower() != 'scorevault47@gmail.com' ||
-              (isBootstrapAdmin() && incoming().email.lower() == 'scorevault47@gmail.com')
+              !('email' in existing()) || !(existing().email is string) ||
+              existing().email.lower() != 'scorevault47@gmail.com' ||
+              (isBootstrapAdmin() && 'email' in incoming() && incoming().email is string && incoming().email.lower() == 'scorevault47@gmail.com')
             ) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'activePassPlanId', 'activePassName', 'validUntil', 'lastPassId',
@@ -1526,10 +1542,11 @@ service cloud.firestore {
           // Strict downward-only supervision: lower or peer admins can never modify anyone above/at their tier; Ultimate Owner is permanently protected
           (
             hasAdminPerm('manage_users') &&
-            isStrictlyAboveTargetEmail(existing().email.lower()) &&
+            isStrictlyAboveTargetEmail(('email' in existing() && existing().email is string) ? existing().email.lower() : '') &&
             (
+              !('email' in existing()) || !(existing().email is string) ||
               existing().email.lower() != 'scorevault47@gmail.com' ||
-              (isBootstrapAdmin() && incoming().email.lower() == 'scorevault47@gmail.com')
+              (isBootstrapAdmin() && 'email' in incoming() && incoming().email is string && incoming().email.lower() == 'scorevault47@gmail.com')
             ) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'email', 'phone', 'authMethod',
@@ -1577,8 +1594,8 @@ service cloud.firestore {
       allow delete: if isVerifiedSignedIn() &&
         isValidId(userId) &&
         hasAdminPerm('manage_users') &&
-        existing().email.lower() != 'scorevault47@gmail.com' &&
-        isStrictlyAboveTargetEmail(existing().email.lower());
+        (!('email' in existing()) || !(existing().email is string) || existing().email.lower() != 'scorevault47@gmail.com') &&
+        isStrictlyAboveTargetEmail(('email' in existing() && existing().email is string) ? existing().email.lower() : '');
 
       // Subcollection: /users/{userId}/errorNotebook/{questionId} (Owner-Only Auto Error Notebook)
       match /errorNotebook/{questionId} {
@@ -1933,7 +1950,7 @@ service cloud.firestore {
         request.auth.uid == refereeUid ||
         existing().referrerUid == request.auth.uid ||
         existing().refereeUid == request.auth.uid ||
-        hasAnyAdminPerm(['manage_referrals', 'view_overview'])
+        hasAnyAdminPerm(['manage_referrals', 'manage_users', 'view_overview'])
       );
 
       allow create: if isVerifiedSignedIn() &&
@@ -2230,7 +2247,7 @@ service cloud.firestore {
             isValidUpscTreeNode(incoming(), nodeId) &&
             incoming().id == existing().id &&
             incoming().nodeType == existing().nodeType &&
-            (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+            (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt)
           )
         );
 
@@ -3343,7 +3360,8 @@ service cloud.firestore {
     match /friend_requests/{requestId} {
       allow get, list: if isSignedIn() && (
         existing().fromUid == request.auth.uid ||
-        existing().toUid == request.auth.uid
+        existing().toUid == request.auth.uid ||
+        hasAnyAdminPerm(['manage_users', 'view_overview'])
       );
       allow create: if isVerifiedSignedIn() &&
         isValidId(requestId) &&
@@ -3367,7 +3385,10 @@ service cloud.firestore {
     }
 
     match /friendships/{pairId} {
-      allow get, list: if isSignedIn() && request.auth.uid in existing().users;
+      allow get, list: if isSignedIn() && (
+        request.auth.uid in existing().users ||
+        hasAnyAdminPerm(['manage_users', 'view_overview'])
+      );
       allow create: if isVerifiedSignedIn() &&
         isValidId(pairId) &&
         isValidFriendship(incoming(), pairId) &&
@@ -3397,7 +3418,7 @@ service cloud.firestore {
 
     match /focus_rooms/{roomCode} {
       allow get: if isSignedIn() && isValidId(roomCode);
-      allow list: if false;
+      allow list: if isVerifiedSignedIn() && hasAnyAdminPerm(['manage_users', 'view_overview']);
       allow create: if isVerifiedSignedIn() &&
         isValidId(roomCode) &&
         isValidFocusRoom(incoming(), roomCode) &&
@@ -3567,14 +3588,15 @@ service cloud.firestore {
           'message', 'isPublic', 'adminReply', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'authorUid', 'authorName', 'category', 'rating',
+          'id', 'authorUid', 'authorName', 'category', 'courseTitle', 'rating',
           'message', 'isPublic', 'adminReply', 'adminRepliedAt',
           'createdAt', 'updatedAt'
         ]) &&
         data.id == feedbackId && isValidId(data.id) &&
-        data.authorUid is string && (data.authorUid == '' || isValidId(data.authorUid)) &&
+        isValidId(data.authorUid) &&
         strRng(data.authorName, 1, 80) &&
         data.category in ['general', 'mock_tests', 'feature_idea', 'bug_report'] &&
+        optStr(data, 'courseTitle', 140) &&
         intRng(data.rating, 1, 5) &&
         strRng(data.message, 3, 1200) &&
         data.isPublic is bool &&
@@ -3585,19 +3607,17 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // Collection: /site_feedback/{feedbackId} (Public Sidebar Feedback — Zero PII)
+    // Collection: /site_feedback/{feedbackId} (Tiered Signed-In Feedback — Owner & Admin Read Only)
     // =========================================================================
     match /site_feedback/{feedbackId} {
-      allow read: if existing().isPublic == true ||
-        (isVerifiedSignedIn() && (existing().authorUid == request.auth.uid || isAdmin()));
-      allow create: if isValidSiteFeedback(incoming(), feedbackId) &&
+      allow read: if isVerifiedSignedIn() && (existing().authorUid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedSignedIn() &&
+        isValidSiteFeedback(incoming(), feedbackId) &&
+        incoming().authorUid == request.auth.uid &&
         incoming().adminReply == '' &&
         !('adminRepliedAt' in incoming()) &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
-          (!isSignedIn() && incoming().authorUid == '') ||
-          (isSignedIn() && incoming().authorUid == request.auth.uid)
-        );
+        incoming().updatedAt == request.time;
       allow update: if isAdmin() &&
         incoming().diff(existing()).affectedKeys().hasOnly(['isPublic', 'adminReply', 'adminRepliedAt', 'updatedAt']) &&
         incoming().isPublic is bool &&
@@ -3612,7 +3632,8 @@ service cloud.firestore {
     // =========================================================================
     match /site_feedback_contacts/{feedbackId} {
       allow read, delete: if isAdmin();
-      allow create: if isValidId(feedbackId) &&
+      allow create: if isVerifiedSignedIn() &&
+        isValidId(feedbackId) &&
         incoming().keys().hasAll(['id', 'email', 'createdAt']) &&
         incoming().keys().hasOnly(['id', 'email', 'createdAt']) &&
         incoming().id == feedbackId &&

@@ -41,6 +41,7 @@ interface AdminManualQrTabProps {
   pricingPlans: PricingPlan[];
   coupons: CouponCode[];
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
+  embeddedMode?: boolean;
 }
 
 function formatDateTime(ts?: { toDate?: () => Date } | null): string {
@@ -65,6 +66,7 @@ export function AdminManualQrTab({
   pricingPlans,
   coupons,
   onNotify,
+  embeddedMode = false,
 }: AdminManualQrTabProps) {
   const [requests, setRequests] = useState<ManualQrVerificationRequest[]>([]);
   const [statusFilter, setStatusFilter] = useState<'pending' | 'all' | 'approved' | 'rejected'>(
@@ -350,66 +352,68 @@ function formatAdminError(err: unknown, fallback: string): string {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Master Mode Toggle Card */}
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-start gap-3.5">
-          <div
-            className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
-              qrEnabled
-                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+    <div className="space-y-5">
+      {/* Master Mode Toggle Card (hidden when embedded in unified Payments & QR page) */}
+      {!embeddedMode && (
+        <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div
+              className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                qrEnabled
+                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <QrCode className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  Manual QR &amp; User Verification Mode
+                </h2>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                    qrEnabled
+                      ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {qrEnabled ? 'ON · QR Verification Active' : 'OFF · Automated Razorpay Active'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                {qrEnabled
+                  ? 'Pass checkout shows your uploaded QR code and collects UTR verification requests.'
+                  : 'Manual QR flow is hidden; pass purchases route directly through Razorpay checkout.'}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={qrEnabled}
+            disabled={savingConfig}
+            onClick={() => void handleToggleMode(!qrEnabled)}
+            className={`relative inline-flex h-8 w-16 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+              qrEnabled ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
             }`}
           >
-            <QrCode className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
-                Manual QR &amp; User Verification Mode
-              </h2>
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                  qrEnabled
-                    ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {qrEnabled ? 'ON · QR Verification Active' : 'OFF · Automated Razorpay Active'}
-              </span>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              {qrEnabled
-                ? 'Pass checkout shows your uploaded QR code and collects UTR verification requests.'
-                : 'Manual QR flow is hidden; pass purchases route directly through Razorpay checkout.'}
-            </p>
-          </div>
+            <span
+              className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition-transform ${
+                qrEnabled ? 'translate-x-9' : 'translate-x-1'
+              }`}
+            />
+          </button>
         </div>
-
-        <button
-          type="button"
-          role="switch"
-          aria-checked={qrEnabled}
-          disabled={savingConfig}
-          onClick={() => void handleToggleMode(!qrEnabled)}
-          className={`relative inline-flex h-8 w-16 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-            qrEnabled ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
-          }`}
-        >
-          <span
-            className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition-transform ${
-              qrEnabled ? 'translate-x-9' : 'translate-x-1'
-            }`}
-          />
-        </button>
-      </div>
+      )}
 
       {/* QR Code Upload + Direct Grant Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Payment QR Code & Payee Settings */}
         <form
           onSubmit={(e) => void handleSavePaymentDetails(e)}
-          className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4"
+          className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4"
         >
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -521,7 +525,7 @@ function formatAdminError(err: unknown, fallback: string): string {
         {/* Direct Grant Access / Add User */}
         <form
           onSubmit={(e) => void handleDirectGrant(e)}
-          className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between gap-4"
+          className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col justify-between gap-4"
         >
           <div className="space-y-3.5">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white inline-flex items-center gap-2">
@@ -599,9 +603,9 @@ function formatAdminError(err: unknown, fallback: string): string {
       </div>
 
       {/* Verification Requests Inbox */}
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
+      <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
         <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs">
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs overflow-x-auto max-w-full">
             {(
               [
                 { id: 'pending', label: `Pending (${pendingCount})` },
@@ -614,7 +618,7 @@ function formatAdminError(err: unknown, fallback: string): string {
                 key={tab.id}
                 type="button"
                 onClick={() => setStatusFilter(tab.id)}
-                className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition-colors ${
+                className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   statusFilter === tab.id
                     ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
                     : 'text-slate-600 dark:text-slate-300'
@@ -632,7 +636,7 @@ function formatAdminError(err: unknown, fallback: string): string {
               value={searchReq}
               onChange={(e) => setSearchReq(e.target.value)}
               placeholder="Search UTR, email, pass..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+              className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
             />
           </div>
         </div>

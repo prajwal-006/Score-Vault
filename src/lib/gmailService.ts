@@ -1,18 +1,25 @@
+import { getApps, initializeApp } from 'firebase/app';
 import {
+  getAuth,
   GoogleAuthProvider,
+  inMemoryPersistence,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
+  signOut,
 } from 'firebase/auth';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { auth } from './firebase';
 import { SCORE_VAULT_BUSINESS } from '../data/scoreVaultCatalog';
 
 const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
 const GMAIL_SEND_ENDPOINT = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
+const GMAIL_OAUTH_APP_NAME = 'scorevault_gmail_oauth';
 
 // Strictly in-memory OAuth access token cache (never stored in localStorage or sessionStorage)
 let cachedGmailAccessToken: string | null = null;
 let cachedGmailEmail: string | null = null;
-let isConnectingGmail = false;
+let cachedGmailOwnerUid: string | null = null;
 
 type GmailAuthListener = (state: { connected: boolean; email: string | null }) => void;
 const gmailAuthListeners = new Set<GmailAuthListener>();
@@ -27,14 +34,24 @@ function notifyGmailAuthListeners() {
   }
 }
 
-// Clear in-memory Gmail token whenever Firebase Auth signs out
+async function getIsolatedGmailAuth() {
+  const existing = getApps().find((a) => a.name === GMAIL_OAUTH_APP_NAME);
+  const gmailApp = existing ?? initializeApp(firebaseConfig, GMAIL_OAUTH_APP_NAME);
+  const gmailAuth = getAuth(gmailApp);
+  gmailAuth.useDeviceLanguage();
+  await setPersistence(gmailAuth, inMemoryPersistence).catch(() => {});
+  return gmailAuth;
+}
+
+// Clear in-memory Gmail token whenever primary Firebase Auth signs out or switches user
 onAuthStateChanged(auth, (user) => {
-  if (!user && !isConnectingGmail) {
-    if (cachedGmailAccessToken || cachedGmailEmail) {
-      cachedGmailAccessToken = null;
-      cachedGmailEmail = null;
-      notifyGmailAuthListeners();
-    }
+  const nextUid = user?.uid || null;
+  const uidChanged = Boolean(cachedGmailOwnerUid) && nextUid !== cachedGmailOwnerUid;
+  if ((!user || uidChanged) && (cachedGmailAccessToken || cachedGmailEmail)) {
+    cachedGmailAccessToken = null;
+    cachedGmailEmail = null;
+    cachedGmailOwnerUid = null;
+    notifyGmailAuthListeners();
   }
 });
 
@@ -60,6 +77,7 @@ export function getGmailConnectedEmail(): string | null {
 export function disconnectGmail(): void {
   cachedGmailAccessToken = null;
   cachedGmailEmail = null;
+  cachedGmailOwnerUid = null;
   notifyGmailAuthListeners();
 }
 
@@ -86,9 +104,9 @@ export async function connectGmail(): Promise<{
     prompt: 'select_account',
   });
 
-  isConnectingGmail = true;
+  const gmailAuth = await getIsolatedGmailAuth();
   try {
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(gmailAuth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     const accessToken = credential?.accessToken || '';
     const email = result.user.email || '';
@@ -99,6 +117,7 @@ export async function connectGmail(): Promise<{
 
     cachedGmailAccessToken = accessToken;
     cachedGmailEmail = email || 'Connected Gmail Account';
+    cachedGmailOwnerUid = auth.currentUser?.uid || null;
     notifyGmailAuthListeners();
 
     return { accessToken, email: cachedGmailEmail };
@@ -119,7 +138,7 @@ export async function connectGmail(): Promise<{
     }
     throw err;
   } finally {
-    isConnectingGmail = false;
+    await signOut(gmailAuth).catch(() => {});
   }
 }
 
@@ -146,7 +165,8 @@ function encodeMimeHeaderUtf8(value: string): string {
 }
 
 export function isValidEmailAddress(email: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const trimmed = email.trim();
+  return !/[\s,;<>]/.test(trimmed) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
 }
 
 export interface SendGmailMessageInput {
@@ -163,12 +183,12 @@ export interface SendGmailMessageResult {
 export async function sendGmailMessage(
   input: SendGmailMessageInput
 ): Promise<SendGmailMessageResult> {
-  const to = input.to.trim();
+  const to = input.to.replace(/[\r\n]+/g, '').trim();
   const subject = input.subject.replace(/[\r\n]+/g, ' ').trim();
   const textBody = input.textBody.trim();
 
   if (!isValidEmailAddress(to)) {
-    throw new Error('Please enter a valid recipient email address.');
+    throw new Error('Please enter a single valid recipient email address.');
   }
   if (!subject) {
     throw new Error('Email subject cannot be empty.');
@@ -183,6 +203,7 @@ export async function sendGmailMessage(
     token = authRes.accessToken;
   }
 
+  // Strictly single-recipient To header (no Cc, Bcc, or other recipients' details)
   const headers = [
     `To: ${to}`,
     `Subject: ${encodeMimeHeaderUtf8(subject)}`,
@@ -238,17 +259,13 @@ export async function sendGmailMessage(
 }
 
 // ---------------------------------------------------------------------------
-// SCORE VAULT Compliant Receipt & Confirmation Email Templates
+// Minimal, Private Confirmation Emails (no extra clutter or third-party data)
 // ---------------------------------------------------------------------------
 
-function buildScoreVaultFooter(): string {
-  return [
-    '------------------------------------------------------------',
-    `${SCORE_VAULT_BUSINESS.brandName} — ${SCORE_VAULT_BUSINESS.legalEntityLine}`,
-    `Udyam Registration: ${SCORE_VAULT_BUSINESS.udyamNumber} (${SCORE_VAULT_BUSINESS.nicCode})`,
-    `Address: ${SCORE_VAULT_BUSINESS.address}`,
-    `Official Support Email: ${SCORE_VAULT_BUSINESS.supportEmail}`,
-  ].join('\n');
+function safeRecipientFirstName(rawName: string, fallback: string): string {
+  const cleaned = rawName.trim();
+  if (!cleaned || cleaned.includes('@')) return fallback;
+  return cleaned;
 }
 
 export function buildCourseEnrollmentReceiptEmail(params: {
@@ -260,37 +277,23 @@ export function buildCourseEnrollmentReceiptEmail(params: {
   validUntilLabel: string;
   scopeSummary?: string;
 }): SendGmailMessageInput {
-  const name = params.recipientName.trim() || 'Student';
+  const name = safeRecipientFirstName(params.recipientName, 'Student');
   const amountText = `₹${Math.max(0, Math.round(params.amountINR)).toLocaleString('en-IN')}`;
-  const issuedOn = new Date().toLocaleString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 
   const body = [
-    `Dear ${name},`,
+    `Hi ${name},`,
     '',
-    `Thank you for enrolling with ${SCORE_VAULT_BUSINESS.brandName}. Your course access confirmation and payment receipt details are below:`,
+    `Your ${params.courseTitle} access is active.`,
+    `Amount: ${amountText}`,
+    `Valid until: ${params.validUntilLabel}`,
+    `Receipt ID: ${params.paymentId}`,
     '',
-    `Course / Pass: ${params.courseTitle}`,
-    ...(params.scopeSummary ? [`Coverage: ${params.scopeSummary}`] : []),
-    `Amount Paid: ${amountText} (INR)`,
-    `Payment / Receipt ID: ${params.paymentId}`,
-    `Access Valid Until: ${params.validUntilLabel}`,
-    `Receipt Generated On: ${issuedOn}`,
-    '',
-    'For billing assistance, refund inquiries, or study support, contact us at ' +
-      `${SCORE_VAULT_BUSINESS.supportEmail}.`,
-    '',
-    buildScoreVaultFooter(),
+    `— ${SCORE_VAULT_BUSINESS.brandName}`,
   ].join('\n');
 
   return {
     to: params.recipientEmail.trim(),
-    subject: `${SCORE_VAULT_BUSINESS.brandName} Enrollment Receipt — ${params.courseTitle}`,
+    subject: `${params.courseTitle} Confirmation`,
     textBody: body,
   };
 }
@@ -302,34 +305,21 @@ export function buildVaultSupportReceiptEmail(params: {
   tierLabel: string;
   paymentId: string;
 }): SendGmailMessageInput {
-  const name = params.recipientName.trim() || 'Supporter';
+  const name = safeRecipientFirstName(params.recipientName, 'Supporter');
   const amountText = `₹${Math.max(0, Math.round(params.amountINR)).toLocaleString('en-IN')}`;
-  const issuedOn = new Date().toLocaleString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 
   const body = [
-    `Dear ${name},`,
+    `Hi ${name},`,
     '',
-    `Thank you for supporting ${SCORE_VAULT_BUSINESS.brandName}'s education initiative! Your contribution receipt details are below:`,
+    `Thank you for your contribution of ${amountText}.`,
+    `Receipt ID: ${params.paymentId}`,
     '',
-    `Contribution Amount: ${amountText} (INR)`,
-    `Supporter Tier: ${params.tierLabel}`,
-    `Payment / Receipt ID: ${params.paymentId}`,
-    `Date & Time: ${issuedOn}`,
-    '',
-    'Your voluntary support helps keep study materials and mock tests accessible and reliable for banking & competitive exam aspirants across India.',
-    '',
-    buildScoreVaultFooter(),
+    `— ${SCORE_VAULT_BUSINESS.brandName}`,
   ].join('\n');
 
   return {
     to: params.recipientEmail.trim(),
-    subject: `${SCORE_VAULT_BUSINESS.brandName} Contribution Confirmation (${amountText})`,
+    subject: `Contribution Confirmation (${amountText})`,
     textBody: body,
   };
 }
@@ -343,28 +333,24 @@ export function buildPaymentReceiptEmail(params: {
   statusLabel: string;
   dateLabel: string;
 }): SendGmailMessageInput {
-  const name = params.recipientName.trim() || 'Student';
+  const name = safeRecipientFirstName(params.recipientName, 'Student');
   const amountText = `₹${Math.max(0, Math.round(params.amountINR)).toLocaleString('en-IN')}`;
 
   const body = [
-    `Dear ${name},`,
-    '',
-    `Here is your official ${SCORE_VAULT_BUSINESS.brandName} transaction confirmation:`,
+    `Hi ${name},`,
     '',
     `Item: ${params.itemTitle}`,
-    `Amount: ${amountText} (INR)`,
+    `Amount: ${amountText}`,
     `Status: ${params.statusLabel}`,
-    `Transaction / Receipt ID: ${params.paymentId}`,
-    `Transaction Date: ${params.dateLabel}`,
+    `Date: ${params.dateLabel}`,
+    `Receipt ID: ${params.paymentId}`,
     '',
-    `If you have any questions regarding this transaction, please reach out to ${SCORE_VAULT_BUSINESS.supportEmail}.`,
-    '',
-    buildScoreVaultFooter(),
+    `— ${SCORE_VAULT_BUSINESS.brandName}`,
   ].join('\n');
 
   return {
     to: params.recipientEmail.trim(),
-    subject: `${SCORE_VAULT_BUSINESS.brandName} Payment Confirmation — ${params.itemTitle}`,
+    subject: `Payment Confirmation — ${params.itemTitle}`,
     textBody: body,
   };
 }

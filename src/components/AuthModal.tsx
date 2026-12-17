@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { signInWithPopup, type User } from 'firebase/auth';
+import { signInWithPopup, signOut, type User } from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
@@ -45,7 +45,7 @@ import {
   completeStudentRegistration,
   ensureUserProfile,
 } from '../lib/platformService';
-import type { SiteSettings, UserProfile } from '../types/platform';
+import { EXAM_CATEGORY_LABELS, type ExamCategory, type SiteSettings, type UserProfile } from '../types/platform';
 
 export { INDIAN_STATES };
 
@@ -71,7 +71,7 @@ interface AuthModalProps {
 }
 
 type AuthTab = 'login' | 'register';
-type Step = 'entry' | 'verify_email';
+type Step = 'entry' | 'verify_email' | 'complete_profile';
 
 const GoogleMark: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
   <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
@@ -100,6 +100,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   initialGlowGoogle = false,
   siteTitle,
   promptReason,
+  pendingProfileUser = null,
+  pendingProfile = null,
   onClose,
   onAuthComplete,
 }) => {
@@ -113,6 +115,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [enteredCountry, setEnteredCountry] = useState('India');
   const [enteredState, setEnteredState] = useState('Karnataka');
   const [enteredCity, setEnteredCity] = useState('');
+  const [targetExam, setTargetExam] = useState<ExamCategory>('banking');
+  const [qualification, setQualification] = useState(QUALIFICATIONS[0]);
 
   const [signedInUser, setSignedInUser] = useState<User | null>(null);
   const [pendingName, setPendingName] = useState('');
@@ -162,7 +166,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
     setTab(initialMode === 'register' ? 'register' : 'login');
-    setStep('entry');
+    if (initialMode === 'complete_profile' && pendingProfileUser) {
+      setStep('complete_profile');
+      setFullName(
+        sanitizeNameInput(
+          pendingProfile?.displayName || pendingProfileUser.displayName || ''
+        ).trim()
+      );
+      const existingState = (pendingProfile?.state || '').trim();
+      if (!existingState || INDIAN_STATES.includes(existingState)) {
+        setEnteredCountry('India');
+        setEnteredState(existingState || 'Karnataka');
+      } else {
+        setEnteredCountry('India');
+        setEnteredState(existingState);
+      }
+      setEnteredCity((pendingProfile?.city || '').trim());
+      setTargetExam(pendingProfile?.targetExam || 'banking');
+      setQualification(pendingProfile?.qualification || QUALIFICATIONS[0]);
+    } else {
+      setStep('entry');
+    }
     setError(null);
     setInfoBanner(null);
     setProviderHint(null);
@@ -172,7 +196,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setGoogleBusy(false);
     setBusy(false);
     setGoogleReadyGlow(initialGlowGoogle);
-  }, [open, initialMode, initialGlowGoogle, clearPopupReturnWatchers]);
+  }, [
+    open,
+    initialMode,
+    initialGlowGoogle,
+    pendingProfileUser,
+    pendingProfile,
+    clearPopupReturnWatchers,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -243,14 +274,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       if (popupReturnTimerRef.current !== null) {
         window.clearTimeout(popupReturnTimerRef.current);
       }
-      // Give signInWithPopup a brief window to finish token exchange after Chrome closes the popup
+      // Allow ample time for Firebase OAuth token exchange on slower networks before unlocking retry
       popupReturnTimerRef.current = window.setTimeout(() => {
         popupReturnTimerRef.current = null;
         if (attemptId !== googleAttemptIdRef.current) return;
         clearPopupReturnWatchers();
         setGoogleBusy(false);
         setGoogleReadyGlow(true);
-      }, 1400);
+      }, 5500);
     };
 
     const onVisibilityChange = () => {
@@ -677,6 +708,61 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
+  const handleCompleteProfileSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetUser = pendingProfileUser || auth.currentUser;
+    if (!targetUser) {
+      setStep('entry');
+      return;
+    }
+    const cleanName = sanitizeNameInput(fullName).trim();
+    if (!isValidPersonName(cleanName)) {
+      setError('Full Name must contain letters only (no numbers).');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const loc = resolveEnteredLocationFields();
+      const baseProfile = pendingProfile || (await ensureUserProfile(targetUser));
+      await completeStudentRegistration(targetUser.uid, {
+        displayName: cleanName,
+        authMethod:
+          baseProfile.authMethod ||
+          (targetUser.providerData[0]?.providerId === 'google.com' ? 'google' : 'email'),
+        state: loc.storedState,
+        city: loc.storedCity,
+        targetExam,
+        qualification,
+      });
+      void syncEnteredLocationToUserRecord({
+        uid: targetUser.uid,
+        email: targetUser.email || baseProfile.email || '',
+        displayName: cleanName,
+        username: baseProfile.usernameLower || baseProfile.username || '',
+        city: loc.storedCity,
+        state: loc.storedState,
+      });
+      onAuthComplete(
+        targetUser,
+        {
+          ...baseProfile,
+          displayName: cleanName,
+          state: loc.storedState,
+          city: loc.storedCity,
+          targetExam,
+          qualification,
+          registrationCompleted: true,
+        },
+        'Profile completed!'
+      );
+    } catch (err) {
+      setError(formatCleanAuthError(err, 'Could not save your profile details. Please try again.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <AnimatePresence>
       <motion.div
@@ -702,6 +788,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <h2 className="text-base font-extrabold tracking-tight truncate">
                   {step === 'verify_email'
                     ? 'Verify Your Email'
+                    : step === 'complete_profile'
+                    ? 'Complete Your Profile'
                     : tab === 'register'
                     ? `Join ${siteTitle}`
                     : `Sign In to ${siteTitle}`}
@@ -709,6 +797,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <p className="text-[11px] text-slate-300 truncate">
                   {step === 'verify_email'
                     ? signedInUser?.email || emailInput.trim()
+                    : step === 'complete_profile'
+                    ? pendingProfileUser?.email || 'Personalize your exam dashboard'
                     : promptReason || 'Sync progress graphs, saved revision notes & passes'}
                 </p>
               </div>
@@ -831,11 +921,32 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       )}
                     </span>
                     <span>
-                      {tab === 'register' ? 'Sign up with Google' : 'Continue with Google'}
+                      {googleBusy
+                        ? 'Waiting for Google sign-in...'
+                        : tab === 'register'
+                        ? 'Sign up with Google'
+                        : 'Continue with Google'}
                     </span>
                   </span>
                   <ArrowRight className="relative z-10 w-4 h-4" />
                 </button>
+                {googleBusy && (
+                  <div className="flex items-center justify-between px-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span>Finish signing in inside the Google window.</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        googleAttemptIdRef.current += 1;
+                        clearPopupReturnWatchers();
+                        setGoogleBusy(false);
+                        setGoogleReadyGlow(true);
+                      }}
+                      className="font-bold text-[#1D4ED8] dark:text-[#FACC15] hover:underline cursor-pointer"
+                    >
+                      Cancel / Retry
+                    </button>
+                  </div>
+                )}
 
                 <div className="relative flex items-center justify-center">
                   <div className="w-full border-t border-slate-200 dark:border-slate-700" />
@@ -1021,6 +1132,155 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </button>
                 </form>
               </div>
+            ) : step === 'complete_profile' ? (
+              <form onSubmit={(e) => void handleCompleteProfileSubmit(e)} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-[#0F172A] dark:text-slate-200 mb-1">
+                    Full Name
+                  </label>
+                  <div className="relative">
+                    <UserIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      required
+                      pattern="[^\d]{2,80}"
+                      title={NAME_RULE_HINT}
+                      value={fullName}
+                      onKeyDown={blockDigitsKeyDown}
+                      onChange={(e) => setFullName(sanitizeNameInput(e.target.value))}
+                      placeholder="Your full name"
+                      className="w-full min-h-[44px] pl-9 pr-3 py-2.5 text-sm bg-white dark:bg-slate-950 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Target Exam
+                    </label>
+                    <select
+                      value={targetExam}
+                      onChange={(e) => setTargetExam(e.target.value as ExamCategory)}
+                      className="w-full min-h-[40px] px-2.5 py-2 text-xs bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
+                    >
+                      {(Object.keys(EXAM_CATEGORY_LABELS) as ExamCategory[]).map((cat) => (
+                        <option key={cat} value={cat}>
+                          {EXAM_CATEGORY_LABELS[cat]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Qualification
+                    </label>
+                    <select
+                      value={qualification}
+                      onChange={(e) => setQualification(e.target.value)}
+                      className="w-full min-h-[40px] px-2.5 py-2 text-xs bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
+                    >
+                      {QUALIFICATIONS.map((q) => (
+                        <option key={q} value={q}>
+                          {q}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-950/60 p-3 space-y-2.5">
+                  <p className="text-[11px] font-bold text-[#0F172A] dark:text-slate-200 flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-[#CA8A04]" />
+                    Your Location
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                        Country
+                      </label>
+                      <select
+                        value={enteredCountry}
+                        onChange={(e) => {
+                          const nextCountry = e.target.value;
+                          setEnteredCountry(nextCountry);
+                          setEnteredState(nextCountry === 'India' ? 'Karnataka' : '');
+                        }}
+                        className="w-full min-h-[40px] px-2.5 py-2 text-xs bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-lg"
+                      >
+                        {WORLD_COUNTRIES.map((c) => (
+                          <option key={c.code} value={c.country}>
+                            {c.country}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                        {enteredCountry === 'India' ? 'State / UT' : 'State / Province'}
+                      </label>
+                      {enteredCountry === 'India' ? (
+                        <select
+                          value={enteredState}
+                          onChange={(e) => setEnteredState(e.target.value)}
+                          className="w-full min-h-[40px] px-2.5 py-2 text-xs bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-lg"
+                        >
+                          {INDIAN_STATES.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          value={enteredState}
+                          onChange={(e) => setEnteredState(e.target.value)}
+                          placeholder="e.g. California, Ontario"
+                          className="w-full min-h-[40px] px-2.5 py-2 text-xs bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-lg"
+                        />
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      City / Town
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={enteredCity}
+                      onChange={(e) => setEnteredCity(e.target.value)}
+                      placeholder="e.g. Bengaluru, Pune, Delhi"
+                      className="w-full min-h-[40px] px-3 py-2 text-xs bg-white dark:bg-slate-900 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-lg"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={onClose}
+                    className="px-4 py-3 text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-2xl border border-slate-200 dark:border-slate-700 cursor-pointer"
+                  >
+                    Skip for now
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="flex-1 min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-2xl transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {busy ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4" />
+                    )}
+                    Save &amp; Continue
+                  </button>
+                </div>
+              </form>
             ) : (
               <div className="space-y-4 text-center py-2">
                 <div className="mx-auto w-12 h-12 rounded-2xl bg-[#FEF9C3] border border-[#FACC15] flex items-center justify-center text-[#0F172A]">
@@ -1060,6 +1320,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     type="button"
                     disabled={busy}
                     onClick={() => {
+                      void signOut(auth).catch(() => undefined);
+                      setSignedInUser(null);
                       setStep('entry');
                       setError(null);
                       setInfoBanner(null);

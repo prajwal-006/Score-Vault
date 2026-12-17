@@ -487,6 +487,11 @@ export async function adminGrantPricingPlanToUser(params: {
   plan: PricingPlan;
   customDays?: number;
 }): Promise<void> {
+  const targetUid = (params.targetUser?.uid || '').trim();
+  const planId = (params.plan?.id || '').trim();
+  if (!targetUid || !planId) {
+    throw new Error('Select a valid registered student and pass before granting access.');
+  }
   const nowMs = Date.now();
   const durationDays = Math.max(
     1,

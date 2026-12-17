@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import compression from 'compression';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAppCheck } from 'firebase-admin/app-check';
 import { getAuth } from 'firebase-admin/auth';
@@ -2963,67 +2963,50 @@ async function startServer() {
       hour12: true,
     });
 
-    const safeName = escapeHtmlServer(params.donorName);
+    const displayRecipientName =
+      params.donorName.trim() && !params.donorName.includes('@')
+        ? params.donorName.trim()
+        : 'Supporter';
+    const safeName = escapeHtmlServer(displayRecipientName);
     const safeReceipt = escapeHtmlServer(params.receiptId);
-    const safeOrder = escapeHtmlServer(params.orderId);
     const safeMessage = escapeHtmlServer(params.message);
     const formattedAmount = `₹${params.amountInr.toLocaleString('en-IN')}`;
-    const subject = `Thank you for your ${formattedAmount} donation — Receipt ${params.receiptId}`;
+    const subject = `Contribution Confirmation (${formattedAmount})`;
 
     const textBody = [
-      `Dear ${params.donorName},`,
+      `Hi ${displayRecipientName},`,
       '',
-      `Thank you for contributing ${formattedAmount} towards the Score Vault Education Revolution.`,
+      `Thank you for your contribution of ${formattedAmount}.`,
       '',
       `Receipt ID: ${params.receiptId}`,
-      `Order ID: ${params.orderId}`,
-      ...(params.paymentId ? [`Payment ID: ${params.paymentId}`] : []),
-      `Amount: ${formattedAmount}`,
-      `Date & Time (IST): ${formattedTimestamp}`,
-      `Mode: ${params.provider === 'razorpay' ? 'Razorpay' : 'Demo Mode'}`,
-      ...(params.message ? [`Your Note: ${params.message}`] : []),
+      `Date (IST): ${formattedTimestamp}`,
+      ...(params.message ? [`Note: ${params.message}`] : []),
       '',
-      'Your generosity directly supports free mock tests and scholarship passes for deserving aspirants.',
-      '',
-      'Warm regards,',
-      'Score Vault Team',
+      '— Score Vault',
     ].join('\n');
 
     const htmlBody = `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #0F172A; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 16px;">
-        <div style="background: #0F172A; color: #FFFFFF; padding: 20px 24px; border-radius: 12px; margin-bottom: 20px;">
-          <p style="margin: 0; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: #FACC15; font-weight: 700;">Score Vault · Donation Confirmation</p>
-          <h1 style="margin: 8px 0 0; font-size: 22px; line-height: 1.3;">Thank you, ${safeName}!</h1>
-        </div>
-        <p style="font-size: 14px; line-height: 1.6; color: #334155;">
-          We have received your generous contribution of <strong>${formattedAmount}</strong> for the <strong>Education Revolution</strong>. Your support helps provide free competitive exam mock tests and scholarships to aspirants across India.
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; padding: 20px; color: #0F172A; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 12px;">
+        <p style="margin: 0 0 12px; font-size: 14px;">Hi ${safeName},</p>
+        <p style="margin: 0 0 16px; font-size: 14px; color: #334155;">
+          Thank you for your contribution of <strong>${formattedAmount}</strong>.
         </p>
-        <table style="width: 100%; border-collapse: collapse; margin: 20px 0; font-size: 13px; background: #F8FAFC; border-radius: 10px; overflow: hidden;">
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px; background: #F8FAFC; border-radius: 8px; overflow: hidden;">
           <tr>
-            <td style="padding: 10px 14px; color: #64748B; border-bottom: 1px solid #E2E8F0;">Receipt ID</td>
-            <td style="padding: 10px 14px; font-weight: 700; text-align: right; border-bottom: 1px solid #E2E8F0; font-family: monospace;">${safeReceipt}</td>
+            <td style="padding: 8px 12px; color: #64748B; border-bottom: 1px solid #E2E8F0;">Receipt ID</td>
+            <td style="padding: 8px 12px; font-weight: 700; text-align: right; border-bottom: 1px solid #E2E8F0; font-family: monospace;">${safeReceipt}</td>
           </tr>
           <tr>
-            <td style="padding: 10px 14px; color: #64748B; border-bottom: 1px solid #E2E8F0;">Amount Paid</td>
-            <td style="padding: 10px 14px; font-weight: 800; color: #059669; text-align: right; border-bottom: 1px solid #E2E8F0;">${formattedAmount}</td>
-          </tr>
-          <tr>
-            <td style="padding: 10px 14px; color: #64748B; border-bottom: 1px solid #E2E8F0;">Date &amp; Time (IST)</td>
-            <td style="padding: 10px 14px; font-weight: 600; text-align: right; border-bottom: 1px solid #E2E8F0;">${escapeHtmlServer(formattedTimestamp)}</td>
-          </tr>
-          <tr>
-            <td style="padding: 10px 14px; color: #64748B; border-bottom: 1px solid #E2E8F0;">Order Reference</td>
-            <td style="padding: 10px 14px; text-align: right; border-bottom: 1px solid #E2E8F0; font-family: monospace;">${safeOrder}</td>
+            <td style="padding: 8px 12px; color: #64748B;${params.message ? ' border-bottom: 1px solid #E2E8F0;' : ''}">Date (IST)</td>
+            <td style="padding: 8px 12px; font-weight: 600; text-align: right;${params.message ? ' border-bottom: 1px solid #E2E8F0;' : ''}">${escapeHtmlServer(formattedTimestamp)}</td>
           </tr>
           ${
             params.message
-              ? `<tr><td style="padding: 10px 14px; color: #64748B;">Your Note</td><td style="padding: 10px 14px; text-align: right;">${safeMessage}</td></tr>`
+              ? `<tr><td style="padding: 8px 12px; color: #64748B;">Note</td><td style="padding: 8px 12px; text-align: right;">${safeMessage}</td></tr>`
               : ''
           }
         </table>
-        <p style="font-size: 12px; color: #64748B; margin-top: 20px;">
-          Please keep this email as your official donation confirmation receipt.
-        </p>
+        <p style="margin: 16px 0 0; font-size: 12px; color: #64748B;">— Score Vault</p>
       </div>
     `;
 
@@ -4637,8 +4620,8 @@ async function startServer() {
   });
 
   // ---------------------------------------------------------------------------
-  // 4e-2b. Authenticated Network Geolocation Fallback (ONLY called after user clicks Yes
-  //        and browser GPS is blocked by iframe Permissions-Policy or OS location settings)
+  // 4e-2b. Authenticated Network Geolocation Proxy & Fallback (ONLY called after
+  //        user clicks Allow and browser GPS/Wi-Fi is unavailable or blocked)
   // POST /api/location/geolocate
   // ---------------------------------------------------------------------------
   app.post('/api/location/geolocate', async (req: Request, res: Response) => {
@@ -4646,6 +4629,65 @@ async function startServer() {
     if (!caller) {
       res.status(401).json({ error: 'Authenticated sign-in is required.' });
       return;
+    }
+
+    const mapsApiKey = (
+      process.env.GOOGLE_MAPS_API_KEY ||
+      process.env.VITE_GOOGLE_MAPS_API_KEY ||
+      ''
+    ).trim();
+
+    let googleQuotaExceeded = false;
+
+    if (mapsApiKey) {
+      try {
+        const gController = new AbortController();
+        const gTimer = setTimeout(() => gController.abort(), 3500);
+        try {
+          const gResp = await fetch(
+            `https://www.googleapis.com/geolocation/v1/geolocate?key=${encodeURIComponent(mapsApiKey)}`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
+              },
+              body: JSON.stringify({ considerIp: true }),
+              signal: gController.signal,
+            }
+          );
+          if (gResp.status === 429) {
+            googleQuotaExceeded = true;
+          } else if (gResp.ok) {
+            const gData = (await gResp.json().catch(() => ({}))) as {
+              location?: { lat?: number; lng?: number };
+              accuracy?: number;
+            };
+            const gLat = Number(gData.location?.lat);
+            const gLng = Number(gData.location?.lng);
+            if (
+              Number.isFinite(gLat) &&
+              Number.isFinite(gLng) &&
+              (gLat !== 0 || gLng !== 0)
+            ) {
+              res.json({
+                lat: Number(gLat.toFixed(6)),
+                lng: Number(gLng.toFixed(6)),
+                accuracyMeters: Math.max(
+                  1,
+                  Math.min(100000, Math.round(Number(gData.accuracy) || 1500))
+                ),
+                source: 'google_geolocation',
+              });
+              return;
+            }
+          }
+        } finally {
+          clearTimeout(gTimer);
+        }
+      } catch {
+        // Fall through to IP geolocation providers
+      }
     }
 
     const xff = req.headers['x-forwarded-for'];
@@ -4723,6 +4765,7 @@ async function startServer() {
             lng: Number(data.longitude.toFixed(6)),
             accuracyMeters: 5000,
             source: 'network',
+            ...(googleQuotaExceeded ? { quotaExceeded: true } : {}),
             geoHint: {
               formattedAddress: formattedAddress.slice(0, 260),
               locality,
@@ -4773,6 +4816,7 @@ async function startServer() {
             lng: Number(data2.longitude.toFixed(6)),
             accuracyMeters: 5000,
             source: 'network',
+            ...(googleQuotaExceeded ? { quotaExceeded: true } : {}),
             geoHint: {
               formattedAddress: formattedAddress.slice(0, 260),
               locality,
@@ -4785,7 +4829,15 @@ async function startServer() {
         }
       }
     } catch {
-      // Fall through to 503
+      // Fall through to error status
+    }
+
+    if (googleQuotaExceeded) {
+      res.status(429).json({
+        quotaExceeded: true,
+        error: { status: 'RESOURCE_EXHAUSTED' },
+      });
+      return;
     }
 
     res.status(503).json({ error: 'Unable to determine network location.' });
@@ -4911,32 +4963,45 @@ CRITICAL LOCALIZATION RULES:
         await Promise.all(
           aiBatches.map(async (batchIndices) => {
             const batchPayload = batchIndices.map((idx) => texts[idx]);
-            try {
-              const response = await ai.models.generateContent({
-                model: 'gemini-4-hydrogen',
-                contents: JSON.stringify(batchPayload),
-                config: {
-                  systemInstruction: localizationInstruction,
-                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                  responseMimeType: 'application/json',
-                  responseSchema: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
+            const modelSequence = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
+
+            for (const modelName of modelSequence) {
+              try {
+                const interaction = await ai.interactions.create({
+                  model: modelName,
+                  input: JSON.stringify(batchPayload),
+                  system_instruction: localizationInstruction,
+                  ...(modelName === 'gemini-4-hydrogen'
+                    ? { generation_config: { thinking_level: 'low' as const } }
+                    : {}),
+                  response_format: {
+                    type: 'text',
+                    mime_type: 'application/json',
+                    schema: {
+                      type: 'array',
+                      items: { type: 'string' },
+                    },
                   },
-                },
-              });
-              const parsed = JSON.parse((response.text ?? '[]').trim()) as unknown;
-              if (Array.isArray(parsed) && parsed.length === batchIndices.length) {
-                batchIndices.forEach((idx, pos) => {
-                  const rawTr = typeof parsed[pos] === 'string' ? parsed[pos].trim() : '';
-                  const tr = rawTr || texts[idx];
-                  translations[idx] = tr;
-                  saveCache(texts[idx], tr);
+                  store: false,
                 });
-                return;
+                const parsed = JSON.parse((interaction.output_text ?? '[]').trim()) as unknown;
+                if (Array.isArray(parsed) && parsed.length === batchIndices.length) {
+                  batchIndices.forEach((idx, pos) => {
+                    const rawTr = typeof parsed[pos] === 'string' ? parsed[pos].trim() : '';
+                    const tr = rawTr || texts[idx];
+                    translations[idx] = tr;
+                    saveCache(texts[idx], tr);
+                  });
+                  return;
+                }
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                const isTransient = /502|503|429|UNAVAILABLE|high demand|overloaded|timeout/i.test(
+                  msg
+                );
+                if (!isTransient) break;
+                await new Promise((resolve) => setTimeout(resolve, 250));
               }
-            } catch {
-              // Fall through to resilient fallback below for this batch only
             }
             remainingIndices.push(...batchIndices);
           })
@@ -5320,6 +5385,15 @@ CRITICAL LOCALIZATION RULES:
     scheduledPushTicker.unref();
   }
 
+  function parsePushExpiryMs(val: unknown): number {
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+    if (typeof val === 'string') {
+      const parsed = Date.parse(val);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+    return 0;
+  }
+
   app.post('/api/admin/push/schedule', async (req: Request, res: Response) => {
     const admin = await verifyAdminBearer(req, ['manage_push', 'manage_banners', 'manage_calendar']);
     if (!admin) {
@@ -5339,6 +5413,7 @@ CRITICAL LOCALIZATION RULES:
       audience?: string;
       priority?: string;
       sendAtIso?: string;
+      sendNowCopy?: boolean;
     };
 
     const scheduleId = String(body.scheduleId || `sched_${Date.now()}`).trim().slice(0, 128);
@@ -5373,9 +5448,12 @@ CRITICAL LOCALIZATION RULES:
     const rawUrl = typeof body.actionUrl === 'string' ? body.actionUrl.trim() : '/planner';
     const actionUrl =
       rawUrl.startsWith('/') && !rawUrl.startsWith('//') ? rawUrl.slice(0, 200) : '/planner';
+    const actionLabel =
+      typeof body.actionLabel === 'string' ? body.actionLabel.trim().slice(0, 40) : '';
     const priority: 'normal' | 'urgent' = body.priority === 'urgent' ? 'urgent' : 'normal';
     const audience: 'all' | 'signed_in' | 'mobile_only' =
       body.audience === 'signed_in' || body.audience === 'mobile_only' ? body.audience : 'signed_in';
+    const sendNowCopy = body.sendNowCopy === true;
 
     const allSubs = await listCollectionDocsAsCaller('push_subscriptions', admin.rawToken, 1500);
     let paidEligibleUserIds: Set<string> | null = null;
@@ -5390,7 +5468,7 @@ CRITICAL LOCALIZATION RULES:
         if (p.status !== 'active') continue;
         const uid = typeof p.userId === 'string' ? p.userId : '';
         if (!uid) continue;
-        const validUntilMs = typeof p.validUntil === 'string' ? new Date(p.validUntil).getTime() : 0;
+        const validUntilMs = parsePushExpiryMs(p.validUntil);
         if (!Number.isFinite(validUntilMs) || validUntilMs <= nowMs) continue;
         const cats = Array.isArray(p.allowedCategories)
           ? p.allowedCategories.filter((c): c is string => typeof c === 'string')
@@ -5402,7 +5480,7 @@ CRITICAL LOCALIZATION RULES:
       for (const u of allUsers) {
         const uid = typeof u.uid === 'string' ? u.uid : u.__docId;
         if (!uid) continue;
-        const validUntilMs = typeof u.validUntil === 'string' ? new Date(u.validUntil).getTime() : 0;
+        const validUntilMs = parsePushExpiryMs(u.validUntil);
         if (!Number.isFinite(validUntilMs) || validUntilMs <= nowMs) continue;
         const cats = Array.isArray(u.enrolledCategories)
           ? u.enrolledCategories.filter((c): c is string => typeof c === 'string')
@@ -5454,9 +5532,50 @@ CRITICAL LOCALIZATION RULES:
       targets,
     };
 
+    const persistNotificationInboxEntry = async (
+      notifId: string,
+      deliveredCount: number
+    ): Promise<void> => {
+      const notifFields: Record<string, FirestoreRestValue> = {
+        id: encodeFirestoreValue(notifId),
+        title: encodeFirestoreValue(title),
+        body: encodeFirestoreValue(messageBody),
+        actionUrl: encodeFirestoreValue(actionUrl),
+        audience: encodeFirestoreValue(audience),
+        priority: encodeFirestoreValue(priority),
+        ttlSeconds: encodeFirestoreValue(86400),
+        sentByUid: encodeFirestoreValue(admin.uid),
+        sentByEmail: encodeFirestoreValue(admin.email),
+        totalTargets: encodeFirestoreValue(targets.length),
+        deliveredCount: encodeFirestoreValue(deliveredCount),
+        failedCount: encodeFirestoreValue(Math.max(0, targets.length - deliveredCount)),
+        isActive: encodeFirestoreValue(true),
+      };
+      if (actionLabel) {
+        notifFields.actionLabel = encodeFirestoreValue(actionLabel);
+      }
+      if (examCategory) {
+        notifFields.examCategory = encodeFirestoreValue(examCategory);
+      }
+      await commitFirestoreWritesAsCaller(
+        [
+          {
+            update: {
+              name: getFirestoreDocResourceName(`push_notifications/${notifId}`),
+              fields: notifFields,
+            },
+            updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+          },
+        ],
+        admin.rawToken
+      ).catch(() => undefined);
+    };
+
     const nowMs = Date.now();
     if (sendAtMs <= nowMs + 5_000) {
       const delivered = await dispatchPushToTargets(job);
+      const immediateNotifId = `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      await persistNotificationInboxEntry(immediateNotifId, delivered);
       res.json({
         ok: true,
         scheduledJobId: jobId,
@@ -5464,8 +5583,19 @@ CRITICAL LOCALIZATION RULES:
         targetCount: targets.length,
         sentImmediately: true,
         deliveredCount: delivered,
+        sendNowCopyDelivered: delivered,
       });
       return;
+    }
+
+    let sendNowCopyDelivered = 0;
+    if (sendNowCopy) {
+      sendNowCopyDelivered = await dispatchPushToTargets({
+        ...job,
+        id: `${jobId}_now`,
+      });
+      const copyNotifId = `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      await persistNotificationInboxEntry(copyNotifId, sendNowCopyDelivered);
     }
 
     scheduledPushJobs.set(jobId, job);
@@ -5476,6 +5606,7 @@ CRITICAL LOCALIZATION RULES:
       targetCount: targets.length,
       sentImmediately: false,
       deliveredCount: 0,
+      sendNowCopyDelivered,
     });
   });
 

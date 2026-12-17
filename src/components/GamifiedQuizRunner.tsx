@@ -16,6 +16,13 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useTestContentGuard } from '../hooks/useTestContentGuard';
+import {
+  isQuizAudioMuted,
+  playCorrectFeedback,
+  playIncorrectFeedback,
+  playQuizCompleteFeedback,
+  setQuizAudioMuted,
+} from '../lib/quizAudio';
 import type { MockTest, TestQuestion } from '../types/platform';
 import { TestShieldOverlay } from './TestShieldOverlay';
 
@@ -37,54 +44,6 @@ interface GamifiedQuizRunnerProps {
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const;
 
-function playTone(type: 'correct' | 'wrong' | 'finish', muted: boolean) {
-  if (muted || typeof window === 'undefined') return;
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    const now = ctx.currentTime;
-    if (type === 'correct') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(523.25, now);
-      osc.frequency.exponentialRampToValueAtTime(783.99, now + 0.12);
-      gain.gain.setValueAtTime(0.08, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-      osc.start(now);
-      osc.stop(now + 0.23);
-    } else if (type === 'wrong') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(220, now);
-      osc.frequency.exponentialRampToValueAtTime(150, now + 0.14);
-      gain.gain.setValueAtTime(0.07, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-      osc.start(now);
-      osc.stop(now + 0.21);
-    } else {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(523.25, now);
-      osc.frequency.setValueAtTime(659.25, now + 0.09);
-      osc.frequency.setValueAtTime(783.99, now + 0.18);
-      gain.gain.setValueAtTime(0.09, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
-      osc.start(now);
-      osc.stop(now + 0.43);
-    }
-    window.setTimeout(() => {
-      void ctx.close().catch(() => {});
-    }, 600);
-  } catch {
-    // Ignore blocked audio contexts
-  }
-}
-
 export function GamifiedQuizRunner({
   title,
   subtitle,
@@ -100,7 +59,7 @@ export function GamifiedQuizRunner({
   const [xpEarned, setXpEarned] = useState(0);
   const [correctCount, setCorrectCount] = useState(0);
   const [finished, setFinished] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState<boolean>(() => isQuizAudioMuted());
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [shareCopied, setShareCopied] = useState(false);
   const completedReportedRef = useRef(false);
@@ -149,11 +108,11 @@ export function GamifiedQuizRunner({
         setCorrectCount((c) => c + 1);
         const mult = nextCombo >= 5 ? 3 : nextCombo >= 3 ? 2 : nextCombo >= 2 ? 1.5 : 1;
         setXpEarned((xp) => xp + Math.round(20 * mult));
-        playTone('correct', muted);
+        playCorrectFeedback(muted);
       } else {
         setCombo(0);
         setXpEarned((xp) => xp + 5);
-        playTone('wrong', muted);
+        playIncorrectFeedback(muted);
       }
     },
     [currentQuestion, selectedIdx, combo, muted]
@@ -162,7 +121,7 @@ export function GamifiedQuizRunner({
   const handleNext = useCallback(() => {
     if (currentIdx + 1 >= questions.length) {
       setFinished(true);
-      playTone('finish', muted);
+      playQuizCompleteFeedback(muted);
       if (!completedReportedRef.current) {
         completedReportedRef.current = true;
         onCompleteSummary?.({
@@ -409,9 +368,16 @@ export function GamifiedQuizRunner({
           </span>
           <button
             type="button"
-            onClick={() => setMuted((m) => !m)}
+            onClick={() =>
+              setMuted((m) => {
+                const next = !m;
+                setQuizAudioMuted(next);
+                return next;
+              })
+            }
             className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
-            title={muted ? 'Unmute sounds' : 'Mute sounds'}
+            title={muted ? 'Unmute audio feedback' : 'Mute audio feedback'}
+            aria-label={muted ? 'Unmute audio feedback' : 'Mute audio feedback'}
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>

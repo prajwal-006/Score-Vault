@@ -290,7 +290,7 @@ export function AdminCommentsTab({
           <div>
             <div className="flex items-center gap-2.5">
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                Public Community Feed Visibility
+                Feedback Page Visibility
               </h3>
               <span
                 className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
@@ -299,11 +299,11 @@ export function AdminCommentsTab({
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                 }`}
               >
-                {showSidebarFeedback ? 'ON · Public to Everyone' : 'OFF · Hidden for Everyone'}
+                {showSidebarFeedback ? 'ON · Tiered Learner Access' : 'OFF · Hidden for Everyone'}
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Switch off to completely hide and disable the Public Feed across the sidebar and site.
+              Switch off to completely hide and disable the Feedback page across the sidebar and site.
             </p>
           </div>
         </div>
@@ -343,7 +343,7 @@ export function AdminCommentsTab({
               : 'text-slate-600 dark:text-slate-300'
           }`}
         >
-          Public Feed ({siteFeedbackList.length})
+          Feedback ({siteFeedbackList.length})
         </button>
         <button
           type="button"
@@ -428,6 +428,11 @@ export function AdminCommentsTab({
                           <span className="font-semibold text-emerald-700 dark:text-emerald-400">
                             {PUBLIC_FEEDBACK_LABELS[entry.category]}
                           </span>
+                          {entry.courseTitle && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-[#FACC15] border border-amber-200 dark:border-amber-500/30">
+                              {entry.courseTitle}
+                            </span>
+                          )}
                           <span className="inline-flex items-center gap-0.5 font-mono font-bold text-amber-600 dark:text-[#FACC15] tabular-nums">
                             <Star className="w-3 h-3 fill-current" />
                             {entry.rating}/5

@@ -49,6 +49,7 @@ import {
 import {
   isQuizAudioMuted,
   playCorrectFeedback,
+  playCountdownPulseFeedback,
   playIncorrectFeedback,
   setQuizAudioMuted,
 } from '../lib/quizAudio';
@@ -307,6 +308,8 @@ export function ExamRunner({
 
   const autoSubmittedRef = useRef(false);
   const draftLoadedRef = useRef(false);
+  const lastTimerAlertSecRef = useRef<number | null>(null);
+  const lastSectionAlertKeyRef = useRef<string | null>(null);
 
   const testGuardActive =
     !submitting &&
@@ -684,6 +687,15 @@ export function ExamRunner({
           triggerSubmit();
           return;
         }
+        if (lastTimerAlertSecRef.current !== wallRem) {
+          if (wallRem === 300 || wallRem === 120 || wallRem === 60 || wallRem === 30) {
+            lastTimerAlertSecRef.current = wallRem;
+            playCountdownPulseFeedback('warning', audioMuted);
+          } else if (wallRem === 10 || (wallRem <= 5 && wallRem >= 1)) {
+            lastTimerAlertSecRef.current = wallRem;
+            playCountdownPulseFeedback('urgent', audioMuted);
+          }
+        }
       } else {
         setElapsedSeconds((prev) => prev + 1);
       }
@@ -696,13 +708,24 @@ export function ExamRunner({
       if (matchedTimerKey) {
         setSectionSecondsLeft((prev) => {
           const cur = prev[matchedTimerKey] ?? 0;
+          const nextRem = cur - 1;
           if (cur <= 1) {
             if (strictSectionLock) {
               window.setTimeout(() => advanceToNextLockedSection(), 0);
             }
             return { ...prev, [matchedTimerKey]: 0 };
           }
-          return { ...prev, [matchedTimerKey]: cur - 1 };
+          const alertToken = `${matchedTimerKey}:${nextRem}`;
+          if (lastSectionAlertKeyRef.current !== alertToken) {
+            if (nextRem === 60) {
+              lastSectionAlertKeyRef.current = alertToken;
+              playCountdownPulseFeedback('warning', audioMuted);
+            } else if (nextRem === 10 || (nextRem <= 3 && nextRem >= 1)) {
+              lastSectionAlertKeyRef.current = alertToken;
+              playCountdownPulseFeedback('urgent', audioMuted);
+            }
+          }
+          return { ...prev, [matchedTimerKey]: nextRem };
         });
       }
     }, 1000);
@@ -722,6 +745,7 @@ export function ExamRunner({
     strictSectionLock,
     activeLockedSection?.name,
     advanceToNextLockedSection,
+    audioMuted,
   ]);
 
   const getQuestionStatus = useCallback(
@@ -1679,33 +1703,41 @@ export function ExamRunner({
               </span>
             </div>
 
-            {/* Pause/Resume & Subtle Answer Audio Feedback Toggle in Practice Mode */}
+            {/* Subtle Answer & Timer Audio Feedback Toggle (all modes) */}
+            <button
+              type="button"
+              onClick={() => {
+                setAudioMuted((prev) => {
+                  const next = !prev;
+                  setQuizAudioMuted(next);
+                  return next;
+                });
+              }}
+              title={
+                audioMuted
+                  ? 'Unmute audio feedback (chimes & timer alerts)'
+                  : 'Mute audio feedback (chimes & timer alerts)'
+              }
+              aria-label={
+                audioMuted
+                  ? 'Unmute audio feedback (chimes & timer alerts)'
+                  : 'Mute audio feedback (chimes & timer alerts)'
+              }
+              className={`p-2 rounded-lg border transition-colors cursor-pointer ${toolBtnCls}`}
+            >
+              {audioMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+
+            {/* Pause/Resume in Practice Mode */}
             {mode === 'practice' && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAudioMuted((prev) => {
-                      const next = !prev;
-                      setQuizAudioMuted(next);
-                      return next;
-                    });
-                  }}
-                  title={audioMuted ? 'Unmute answer audio feedback' : 'Mute answer audio feedback'}
-                  aria-label={audioMuted ? 'Unmute answer audio feedback' : 'Mute answer audio feedback'}
-                  className={`p-2 rounded-lg border transition-colors cursor-pointer ${toolBtnCls}`}
-                >
-                  {audioMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPaused((p) => !p)}
-                  title={paused ? 'Resume Practice Timer' : 'Pause Practice Timer'}
-                  className={`p-2 rounded-lg border transition-colors cursor-pointer ${toolBtnCls}`}
-                >
-                  {paused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => setPaused((p) => !p)}
+                title={paused ? 'Resume Practice Timer' : 'Pause Practice Timer'}
+                className={`p-2 rounded-lg border transition-colors cursor-pointer ${toolBtnCls}`}
+              >
+                {paused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+              </button>
             )}
 
             {/* Calculator Toggle */}

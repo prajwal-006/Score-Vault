@@ -641,7 +641,7 @@ export function UpscExplorerFlow({
   const renderTestRows = (tests: UpscTreeNode[], emptyLabel: string) => {
     if (tests.length === 0) {
       return (
-        <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-10 text-center">
+        <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-8 sm:p-10 text-center">
           <p className="text-sm font-medium text-slate-600 dark:text-slate-400">{emptyLabel}</p>
         </div>
       );
@@ -810,12 +810,12 @@ export function UpscExplorerFlow({
   return (
     <section
       className={`max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 ${
-        view === 'portal' ? 'py-10 sm:py-14' : 'py-8 sm:py-10'
+        view === 'portal' ? 'py-6 sm:py-10' : 'py-6 sm:py-8'
       }`}
     >
       {/* Loading State (never block the Page 1 entry hero) */}
       {loading && view !== 'portal' ? (
-        <div className="max-w-xl mx-auto w-full rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center space-y-3">
+        <div className="max-w-xl mx-auto w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 sm:p-12 text-center space-y-3">
           <Loader2 className="w-6 h-6 animate-spin text-[#EAB308] mx-auto" />
           <p className="text-sm font-medium text-slate-600 dark:text-slate-300">Loading...</p>
         </div>
@@ -859,14 +859,14 @@ export function UpscExplorerFlow({
                 transition={{ duration: 0.35 }}
                 className="text-center max-w-xl mx-auto space-y-3"
               >
-                <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-white text-balance">
+                <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-white text-balance">
                   Choose Your Track
                 </h2>
                 {isAdmin && onEditHubButtons && (
                   <button
                     type="button"
                     onClick={onEditHubButtons}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Sliders className="w-3.5 h-3.5 text-[#CA8A04] dark:text-[#FACC15]" />
                     Manage Buttons
@@ -875,7 +875,7 @@ export function UpscExplorerFlow({
               </motion.div>
 
               <div
-                className={`grid grid-cols-1 gap-5 max-w-4xl mx-auto w-full ${
+                className={`grid grid-cols-1 gap-4 sm:gap-5 max-w-4xl mx-auto w-full ${
                   visibleHubButtons.length === 1
                     ? 'sm:grid-cols-1 max-w-md'
                     : visibleHubButtons.length === 2
@@ -893,7 +893,7 @@ export function UpscExplorerFlow({
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.34, delay: idx * 0.06, ease: [0.22, 1, 0.36, 1] }}
                       onClick={() => handleOpenHubButton(btn)}
-                      className="group relative overflow-hidden text-left rounded-[2rem] border border-slate-200/80 dark:border-slate-800/90 hover:border-[#FACC15] dark:hover:border-[#FACC15]/80 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-7 sm:p-8 transition-all duration-200 hover:-translate-y-1.5 active:scale-[0.99] hover:shadow-[0_24px_52px_-22px_rgba(234,179,8,0.34)] dark:hover:shadow-[0_24px_52px_-20px_rgba(250,204,21,0.22)] flex items-center justify-between gap-5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+                      className="group relative overflow-hidden text-left rounded-2xl border border-slate-200/80 dark:border-slate-800/90 hover:border-[#FACC15] dark:hover:border-[#FACC15]/80 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-5 sm:p-7 transition-all duration-200 hover:-translate-y-1 active:scale-[0.99] hover:shadow-[0_24px_52px_-22px_rgba(234,179,8,0.34)] dark:hover:shadow-[0_24px_52px_-20px_rgba(250,204,21,0.22)] flex items-center justify-between gap-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
                     >
                       <div
                         aria-hidden="true"
@@ -904,11 +904,11 @@ export function UpscExplorerFlow({
                         className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-[#FACC15]/0 group-hover:via-[#FACC15]/85 to-transparent transition-all duration-300"
                       />
 
-                      <div className="relative flex items-center gap-4 min-w-0">
-                        <div className="w-13 h-13 rounded-2xl bg-gradient-to-br from-[#0F172A] to-slate-800 dark:from-[#FACC15] dark:to-amber-400 text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0 shadow-sm transition-transform duration-200 group-hover:scale-105">
-                          <Icon className="w-6 h-6" />
+                      <div className="relative flex items-center gap-3.5 sm:gap-4 min-w-0">
+                        <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#0F172A] to-slate-800 dark:from-[#FACC15] dark:to-amber-400 text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0 shadow-xs transition-transform duration-200 group-hover:scale-105">
+                          <Icon className="w-5 h-5" />
                         </div>
-                        <h3 className="font-display text-2xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
+                        <h3 className="font-display text-lg sm:text-xl lg:text-2xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
                           {btn.title}
                         </h3>
                       </div>
@@ -954,7 +954,7 @@ export function UpscExplorerFlow({
                 />
               </div>
             ) : (
-              <div className="max-w-lg mx-auto rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-4">
+              <div className="max-w-lg mx-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-4">
                 <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
                   Active Recall Temporarily Paused
                 </h3>
@@ -976,18 +976,18 @@ export function UpscExplorerFlow({
           {/* PAGE 3 — EXAMS GRID (HEADING-ONLY SCULPTED LUMINOUS CARDS)     */}
           {/* ============================================================== */}
           {(view === 'exams' || (view === 'branch' && !currentNode)) && (
-            <div key={`screen-exams-${activeRootBoardId}`} className="space-y-8">
+            <div key={`screen-exams-${activeRootBoardId}`} className="space-y-6 sm:space-y-8">
               <motion.h2
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.3 }}
-                className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-white"
+                className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-white"
               >
                 {activeHubButton?.title || 'Exams'}
               </motion.h2>
 
               {topExamNodes.length === 0 ? (
-                <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-10 text-center space-y-4">
+                <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-8 sm:p-10 text-center space-y-4">
                   <div className="w-12 h-12 rounded-2xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center mx-auto">
                     <Landmark className="w-6 h-6" />
                   </div>
@@ -1011,7 +1011,7 @@ export function UpscExplorerFlow({
                   )}
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
                   {topExamNodes.map((exam, idx) => {
                     const branchUnlocked = hasPassOrItemForBranch(exam);
                     return (
@@ -1022,7 +1022,7 @@ export function UpscExplorerFlow({
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.32, delay: Math.min(idx * 0.045, 0.3), ease: [0.22, 1, 0.36, 1] }}
                         onClick={() => enterNode(exam.id)}
-                        className="group relative overflow-hidden text-left rounded-3xl border border-slate-200/80 dark:border-slate-800/90 hover:border-[#FACC15] dark:hover:border-[#FACC15]/80 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-6 sm:p-7 transition-all duration-200 hover:-translate-y-1.5 active:scale-[0.99] hover:shadow-[0_22px_48px_-22px_rgba(234,179,8,0.34)] dark:hover:shadow-[0_22px_48px_-20px_rgba(250,204,21,0.22)] flex items-center justify-between gap-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+                        className="group relative overflow-hidden text-left rounded-2xl border border-slate-200/80 dark:border-slate-800/90 hover:border-[#FACC15] dark:hover:border-[#FACC15]/80 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-5 sm:p-6 transition-all duration-200 hover:-translate-y-1 active:scale-[0.99] hover:shadow-[0_22px_48px_-22px_rgba(234,179,8,0.34)] dark:hover:shadow-[0_22px_48px_-20px_rgba(250,204,21,0.22)] flex items-center justify-between gap-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
                       >
                         <div
                           aria-hidden="true"
@@ -1033,12 +1033,12 @@ export function UpscExplorerFlow({
                           className="pointer-events-none absolute inset-x-7 top-0 h-px bg-gradient-to-r from-transparent via-[#FACC15]/0 group-hover:via-[#FACC15]/85 to-transparent transition-all duration-300"
                         />
 
-                        <div className="relative flex items-center gap-4 min-w-0">
-                          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#0F172A] to-slate-800 dark:from-[#FACC15] dark:to-amber-400 text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0 shadow-xs transition-transform duration-200 group-hover:scale-105">
+                        <div className="relative flex items-center gap-3.5 sm:gap-4 min-w-0">
+                          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-br from-[#0F172A] to-slate-800 dark:from-[#FACC15] dark:to-amber-400 text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0 shadow-xs transition-transform duration-200 group-hover:scale-105">
                             <Landmark className="w-5 h-5" />
                           </div>
                           <div className="min-w-0">
-                            <h3 className="font-display text-xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
+                            <h3 className="font-display text-lg sm:text-xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
                               {exam.title}
                             </h3>
                             {branchUnlocked && (
@@ -1065,12 +1065,12 @@ export function UpscExplorerFlow({
           {/* PAGE 4+ — DYNAMIC RECURSIVE BRANCH VIEW (Sub-Exams & Tests)    */}
           {/* ============================================================== */}
           {view === 'branch' && currentNode && (
-            <div key={`screen-branch-${currentNode.id}`} className="space-y-8">
+            <div key={`screen-branch-${currentNode.id}`} className="space-y-6 sm:space-y-8">
               <motion.h2
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.3 }}
-                className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-white"
+                className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-white"
               >
                 {currentNode.title}
               </motion.h2>
@@ -1088,7 +1088,7 @@ export function UpscExplorerFlow({
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.3, delay: Math.min(idx * 0.045, 0.25), ease: [0.22, 1, 0.36, 1] }}
                         onClick={() => enterNode(sub.id)}
-                        className="group relative overflow-hidden text-left rounded-3xl border border-slate-200/80 dark:border-slate-800/90 hover:border-[#FACC15] dark:hover:border-[#FACC15]/80 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-6 transition-all duration-200 hover:-translate-y-1.5 active:scale-[0.99] hover:shadow-[0_22px_48px_-22px_rgba(234,179,8,0.32)] dark:hover:shadow-[0_22px_48px_-20px_rgba(250,204,21,0.2)] flex items-center justify-between gap-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+                        className="group relative overflow-hidden text-left rounded-2xl border border-slate-200/80 dark:border-slate-800/90 hover:border-[#FACC15] dark:hover:border-[#FACC15]/80 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-5 sm:p-6 transition-all duration-200 hover:-translate-y-1 active:scale-[0.99] hover:shadow-[0_22px_48px_-22px_rgba(234,179,8,0.32)] dark:hover:shadow-[0_22px_48px_-20px_rgba(250,204,21,0.2)] flex items-center justify-between gap-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
                       >
                         <div
                           aria-hidden="true"
@@ -1132,7 +1132,7 @@ export function UpscExplorerFlow({
                     <div
                       role="tablist"
                       aria-label="Exam sections"
-                      className="flex items-center gap-2.5 overflow-x-auto pb-3.5 -mb-px scrollbar-thin"
+                      className="flex items-center gap-2 overflow-x-auto pb-3.5 -mb-px scrollbar-thin"
                     >
                       {directCategories.map((cat) => {
                         const Icon = categoryIcon(cat.categoryType);
@@ -1148,7 +1148,7 @@ export function UpscExplorerFlow({
                               setActiveCategoryId(cat.id);
                               setActiveSubjectTag('all');
                             }}
-                            className={`inline-flex items-center gap-2 px-4.5 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 border ${
+                            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 border ${
                               isActive
                                 ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] border-[#0F172A] dark:border-[#FACC15] shadow-[0_10px_24px_-10px_rgba(15,23,42,0.45)] dark:shadow-[0_10px_24px_-10px_rgba(250,204,21,0.5)]'
                                 : 'bg-white/85 dark:bg-slate-900/75 backdrop-blur-md text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-800 hover:border-[#FACC15] dark:hover:border-[#FACC15]/70 hover:text-[#0F172A] dark:hover:text-white'
@@ -1169,7 +1169,7 @@ export function UpscExplorerFlow({
                             setActiveCategoryId('__all__');
                             setActiveSubjectTag('all');
                           }}
-                          className={`inline-flex items-center gap-2 px-4.5 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 border ${
+                          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 border ${
                             resolvedCategoryId === '__all__'
                               ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] border-[#0F172A] dark:border-[#FACC15] shadow-[0_10px_24px_-10px_rgba(15,23,42,0.45)] dark:shadow-[0_10px_24px_-10px_rgba(250,204,21,0.5)]'
                               : 'bg-white/85 dark:bg-slate-900/75 backdrop-blur-md text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-800 hover:border-[#FACC15] dark:hover:border-[#FACC15]/70 hover:text-[#0F172A] dark:hover:text-white'
@@ -1239,7 +1239,7 @@ export function UpscExplorerFlow({
                 directSubExams.length === 0 &&
                 directCategories.length === 0 &&
                 directTests.length === 0 && (
-                  <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-10 text-center">
+                  <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-8 sm:p-10 text-center">
                     <p className="text-sm font-medium text-slate-600 dark:text-slate-400">
                       No tests published under {currentNode.title} yet.
                     </p>

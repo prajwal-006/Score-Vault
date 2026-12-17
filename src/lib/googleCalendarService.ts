@@ -1,7 +1,12 @@
+import { getApps, initializeApp } from 'firebase/app';
 import {
+  getAuth,
   GoogleAuthProvider,
+  inMemoryPersistence,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
+  signOut,
 } from 'firebase/auth';
 import {
   collection,
@@ -16,16 +21,18 @@ import {
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import type { ExamCategory, ScheduledTestAudience, ScheduledTestEvent } from '../types/platform';
 
 const CALENDAR_EVENTS_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
+const CALENDAR_OAUTH_APP_NAME = 'scorevault_calendar_oauth';
 
 // Strictly in-memory OAuth access token cache (never stored in localStorage or sessionStorage)
 let cachedCalendarAccessToken: string | null = null;
 let cachedCalendarEmail: string | null = null;
-let isConnectingCalendar = false;
+let cachedCalendarOwnerUid: string | null = null;
 
 type CalendarAuthListener = (state: { connected: boolean; email: string | null }) => void;
 const authListeners = new Set<CalendarAuthListener>();
@@ -40,14 +47,25 @@ function notifyCalendarAuthListeners() {
   }
 }
 
-// Clear in-memory Google Calendar token whenever Firebase Auth signs out
+async function getIsolatedCalendarAuth() {
+  const existing = getApps().find((a) => a.name === CALENDAR_OAUTH_APP_NAME);
+  const calApp = existing ?? initializeApp(firebaseConfig, CALENDAR_OAUTH_APP_NAME);
+  const calAuth = getAuth(calApp);
+  calAuth.useDeviceLanguage();
+  await setPersistence(calAuth, inMemoryPersistence).catch(() => {});
+  return calAuth;
+}
+
+// Clear in-memory Google Calendar token whenever primary Firebase Auth signs out or switches user
 onAuthStateChanged(auth, (user) => {
-  if (!user && !isConnectingCalendar) {
-    if (cachedCalendarAccessToken || cachedCalendarEmail) {
-      cachedCalendarAccessToken = null;
-      cachedCalendarEmail = null;
-      notifyCalendarAuthListeners();
-    }
+  const nextUid = user?.uid || null;
+  const uidChanged =
+    Boolean(cachedCalendarOwnerUid) && nextUid !== cachedCalendarOwnerUid;
+  if ((!user || uidChanged) && (cachedCalendarAccessToken || cachedCalendarEmail)) {
+    cachedCalendarAccessToken = null;
+    cachedCalendarEmail = null;
+    cachedCalendarOwnerUid = null;
+    notifyCalendarAuthListeners();
   }
 });
 
@@ -73,6 +91,7 @@ export function getCalendarConnectedEmail(): string | null {
 export function disconnectGoogleCalendar(): void {
   cachedCalendarAccessToken = null;
   cachedCalendarEmail = null;
+  cachedCalendarOwnerUid = null;
   notifyCalendarAuthListeners();
 }
 
@@ -87,9 +106,9 @@ export async function connectGoogleCalendar(): Promise<{
     prompt: 'select_account',
   });
 
-  isConnectingCalendar = true;
+  const calAuth = await getIsolatedCalendarAuth();
   try {
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(calAuth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     const accessToken = credential?.accessToken || '';
     const email = result.user.email || '';
@@ -100,6 +119,7 @@ export async function connectGoogleCalendar(): Promise<{
 
     cachedCalendarAccessToken = accessToken;
     cachedCalendarEmail = email || 'Connected Google Account';
+    cachedCalendarOwnerUid = auth.currentUser?.uid || null;
     notifyCalendarAuthListeners();
 
     return { accessToken, email: cachedCalendarEmail };
@@ -120,7 +140,7 @@ export async function connectGoogleCalendar(): Promise<{
     }
     throw err;
   } finally {
-    isConnectingCalendar = false;
+    await signOut(calAuth).catch(() => {});
   }
 }
 
@@ -251,13 +271,7 @@ export async function createTestCalendarEvent(
           { method: 'popup', minutes: 10 },
         ];
 
-  const appOrigin =
-    typeof window !== 'undefined' && window.location.origin ? window.location.origin : '';
-  const descriptionParts = [
-    input.description?.trim() || 'Scheduled UPSC Mock Test session.',
-    `Duration: ${durationMins} minutes`,
-    appOrigin ? `Open Platform: ${appOrigin}` : '',
-  ].filter(Boolean);
+  const cleanDescription = input.description?.trim() || '';
 
   const uniqueAttendees = Array.from(
     new Set(
@@ -269,9 +283,13 @@ export async function createTestCalendarEvent(
 
   const body: Record<string, unknown> = {
     summary: input.title.trim().slice(0, 160),
-    description: descriptionParts.join('\n\n'),
+    ...(cleanDescription ? { description: cleanDescription } : {}),
     start: { dateTime: startIso, timeZone },
     end: { dateTime: endIso, timeZone },
+    visibility: 'private',
+    guestsCanSeeOtherGuests: false,
+    guestsCanInviteOthers: false,
+    guestsCanModify: false,
     reminders: {
       useDefault: false,
       overrides: reminderOverrides,
@@ -319,6 +337,10 @@ export async function updateTestCalendarEvent(
   const body: Record<string, unknown> = {
     start: { dateTime: startIso, timeZone },
     end: { dateTime: endIso, timeZone },
+    visibility: 'private',
+    guestsCanSeeOtherGuests: false,
+    guestsCanInviteOthers: false,
+    guestsCanModify: false,
   };
   if (updates.title?.trim()) {
     body.summary = updates.title.trim().slice(0, 160);

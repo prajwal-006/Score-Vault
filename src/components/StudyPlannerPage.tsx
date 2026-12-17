@@ -24,6 +24,7 @@ import {
   type UserProfile,
 } from '../types/platform';
 import { CircuitButton, CircuitFlowRail } from './CircuitPrimitives';
+import { GoogleCalendarHubSection } from './GoogleCalendarHubSection';
 
 function toTimestampMs(value: unknown): number {
   if (!value) return 0;
@@ -99,13 +100,22 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
  * Displays upcoming exam schedules, admin calendar dates/events, and live platform updates/notifications.
  */
 export function StudyPlannerPage({
+  user,
+  profile,
+  userPasses = [],
   isAdmin = false,
   scheduledTests = [],
   notifications = [],
   banners = [],
+  testNodes = [],
+  legacyTests = [],
+  legacyExams = [],
   onEditCalendar,
   onEditNotifications,
   onStartTestById,
+  onNavigatePasses,
+  onSignIn,
+  onNotify,
 }: StudyPlannerPageProps) {
   const today = useMemo(() => new Date(), []);
   const todayKey = toDayKey(today);
@@ -485,6 +495,24 @@ export function StudyPlannerPage({
           )}
         </section>
       </div>
+
+      {/* Personal Google Calendar Sync & Push Alert Hub */}
+      <GoogleCalendarHubSection
+        scheduledTests={scheduledTests}
+        userId={user?.uid}
+        userEmail={user?.email}
+        profile={profile}
+        userPasses={userPasses}
+        isAdmin={isAdmin}
+        upscNodes={testNodes}
+        legacyTests={legacyTests}
+        legacyExams={legacyExams}
+        onStartTestById={onStartTestById}
+        onEditCalendar={onEditCalendar}
+        onNavigatePasses={onNavigatePasses}
+        onSignIn={onSignIn}
+        onNotify={(msg) => onNotify?.(msg, 'success')}
+      />
 
       {/* Latest Updates & Notifications Feed */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">

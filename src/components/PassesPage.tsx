@@ -122,6 +122,7 @@ function categoryLabelFor(cat: PassFilterCategory): string {
  * Once a pass is unlocked or user taps Back, returns directly to the exact exam tree page.
  */
 export function PassesPage({
+  siteSettings,
   pricingPlans = [],
   subscriptionPlans = [],
   userSubscriptions = [],
@@ -143,6 +144,8 @@ export function PassesPage({
   onStartFreeSample,
   onStartMonthlyMock,
 }: PassesPageProps) {
+  const isRazorpayActive = siteSettings.razorpayEnabled !== false;
+  const isManualQrActive = Boolean(siteSettings.manualQrModeEnabled) || !isRazorpayActive;
   const [selectedCategory, setSelectedCategory] = useState<PassCategoryTab>('all');
   const nowMs = Date.now();
   const knownTreeNodeIds = useMemo(() => collectKnownTreeNodeIds(upscNodes), [upscNodes]);
@@ -233,7 +236,7 @@ export function PassesPage({
             <button
               type="button"
               onClick={onReturnToTree}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-[#FACC15] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-[#FACC15] cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Back to {returnLabel || 'Exam Tree'}
@@ -255,7 +258,7 @@ export function PassesPage({
 
           <div className="flex flex-wrap items-center gap-2">
             {walletBalanceInr > 0 && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+              <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300">
                 <Wallet className="w-3.5 h-3.5" />
                 Wallet: ₹{walletBalanceInr.toLocaleString('en-IN')}
               </span>
@@ -264,7 +267,7 @@ export function PassesPage({
               <button
                 type="button"
                 onClick={onOpenRefer}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] hover:border-amber-400 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] hover:border-amber-400 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
               >
                 <Gift className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
                 Refer &amp; Earn
@@ -276,7 +279,7 @@ export function PassesPage({
         {/* Crisp Segmented Filter Tabs */}
         <nav
           aria-label="Filter exam passes"
-          className="flex flex-wrap items-center gap-1.5 p-1 rounded-2xl bg-slate-100/90 dark:bg-[#0F1624] border border-slate-200/80 dark:border-slate-800 w-full sm:w-fit"
+          className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-slate-100/90 dark:bg-[#0F1624] border border-slate-200/80 dark:border-slate-800 w-full sm:w-fit"
         >
           {CATEGORY_TABS.map((tab) => {
             const Icon = tab.icon;
@@ -429,8 +432,8 @@ export function PassesPage({
         )}
       </section>
 
-      {/* Recurring AutoPay Memberships */}
-      {subscriptionPlans.length > 0 && onSelectSubscriptionPlan && (
+      {/* Recurring AutoPay Memberships (only shown when Razorpay gateway is ON) */}
+      {isRazorpayActive && subscriptionPlans.length > 0 && onSelectSubscriptionPlan && (
         <section
           aria-label="AutoPay subscriptions"
           className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] p-5 sm:p-6 space-y-4"
@@ -496,7 +499,7 @@ export function PassesPage({
                     type="button"
                     disabled={isBusy}
                     onClick={() => onSelectSubscriptionPlan(plan)}
-                    className="w-full py-2 px-3 rounded-lg bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-white dark:text-[#0F172A] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                    className="w-full py-2.5 px-3 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-white dark:text-[#0F172A] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer"
                   >
                     {isBusy ? (
                       <>
@@ -518,13 +521,13 @@ export function PassesPage({
 
       {/* Free Trials & Legal Trust Footer */}
       {(onStartFreeSample || onStartMonthlyMock || onOpenLegal) && (
-        <footer className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/80 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+        <footer className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200/80 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
           <div className="flex flex-wrap items-center gap-2">
             {onStartFreeSample && (
               <button
                 type="button"
                 onClick={onStartFreeSample}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] hover:border-slate-400 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] hover:border-slate-400 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
               >
                 Try a Free Sample Test
               </button>
@@ -533,7 +536,7 @@ export function PassesPage({
               <button
                 type="button"
                 onClick={onStartMonthlyMock}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] hover:border-slate-400 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] hover:border-slate-400 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
               >
                 Attempt Monthly Live Mock
               </button>
@@ -544,7 +547,11 @@ export function PassesPage({
             <div className="flex items-center gap-3">
               <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                Secured by Razorpay
+                {isRazorpayActive && isManualQrActive
+                  ? 'Razorpay & Verified UPI QR'
+                  : isManualQrActive
+                  ? 'Verified UPI QR Checkout'
+                  : 'Secured by Razorpay'}
               </span>
               <button
                 type="button"

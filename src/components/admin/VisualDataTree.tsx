@@ -598,19 +598,19 @@ export function VisualDataTree<T = unknown>({
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
       {/* Interactive Data Tree Toolbar */}
       <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/90 flex flex-wrap items-center justify-between gap-3">
         {/* Search + Live Node Count */}
-        <div className="flex flex-wrap items-center gap-3 min-w-0">
-          <div className="relative">
+        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto min-w-0">
+          <div className="relative w-full sm:w-64">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={searchPlaceholder}
-              className="pl-8 pr-3 py-1.5 w-52 sm:w-64 text-xs bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
+              className="pl-8 pr-3 py-1.5 w-full text-xs bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
             />
           </div>
 
@@ -632,23 +632,11 @@ export function VisualDataTree<T = unknown>({
         {/* Layout, Expand/Collapse & Zoom Controls */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Segmented Layout Control */}
-          <div className="inline-flex items-center p-0.5 bg-slate-200/70 dark:bg-slate-800 rounded-lg">
-            <button
-              type="button"
-              onClick={() => setLayout('diagram')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                layout === 'diagram'
-                  ? 'bg-[#0F172A] text-[#FACC15]'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
-              }`}
-            >
-              <GitBranch className="w-3.5 h-3.5" />
-              Tree Diagram
-            </button>
+          <div className="inline-flex items-center p-0.5 bg-slate-200/70 dark:bg-slate-800 rounded-xl">
             <button
               type="button"
               onClick={() => setLayout('outline')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                 layout === 'outline'
                   ? 'bg-[#0F172A] text-[#FACC15]'
                   : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
@@ -656,6 +644,18 @@ export function VisualDataTree<T = unknown>({
             >
               <ListTree className="w-3.5 h-3.5" />
               Outline View
+            </button>
+            <button
+              type="button"
+              onClick={() => setLayout('diagram')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                layout === 'diagram'
+                  ? 'bg-[#0F172A] text-[#FACC15]'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
+              }`}
+            >
+              <GitBranch className="w-3.5 h-3.5" />
+              Tree Diagram
             </button>
           </div>
 
@@ -665,7 +665,7 @@ export function VisualDataTree<T = unknown>({
               type="button"
               onClick={handleExpandAll}
               title="Expand all branches"
-              className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-xl cursor-pointer whitespace-nowrap"
             >
               <ChevronsUpDown className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Expand</span>
@@ -674,7 +674,7 @@ export function VisualDataTree<T = unknown>({
               type="button"
               onClick={handleCollapseAll}
               title="Collapse sub-branches"
-              className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-xl cursor-pointer whitespace-nowrap"
             >
               <ChevronsDownUp className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Fold</span>
@@ -683,7 +683,7 @@ export function VisualDataTree<T = unknown>({
 
           {/* Zoom Controls (Diagram Mode) */}
           {layout === 'diagram' && (
-            <div className="inline-flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-1 py-0.5">
+            <div className="inline-flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-1.5 py-0.5">
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.max(60, z - 10))}

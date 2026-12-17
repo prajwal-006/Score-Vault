@@ -211,60 +211,15 @@ function getCurrentPositionOnce(options: PositionOptions): Promise<{
 }
 
 /**
- * Tier 3 fallback: Google Maps Platform Geolocation API directly from the user's browser
- * (only invoked AFTER explicit user consent when browser GPS is unavailable or blocked by iframe policy).
- */
-async function requestGoogleBrowserGeolocation(): Promise<CapturedPosition | null> {
-  const apiKey = (
-    (import.meta.env?.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || ''
-  ).trim();
-  if (!apiKey) return null;
-
-  const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 3000);
-  try {
-    const resp = await fetch(
-      `https://www.googleapis.com/geolocation/v1/geolocate?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ considerIp: true }),
-        signal: controller.signal,
-      }
-    );
-    if (!resp.ok) return null;
-    const data = (await resp.json().catch(() => ({}))) as {
-      location?: { lat?: number; lng?: number };
-      accuracy?: number;
-    };
-    const lat = Number(data.location?.lat);
-    const lng = Number(data.location?.lng);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
-      return null;
-    }
-    return {
-      lat: Number(lat.toFixed(6)),
-      lng: Number(lng.toFixed(6)),
-      accuracyMeters: Math.max(1, Math.min(100000, Math.round(Number(data.accuracy) || 1500))),
-      source: 'google_geolocation',
-    };
-  } catch {
-    return null;
-  } finally {
-    window.clearTimeout(timeoutId);
-  }
-}
-
-/**
- * Tier 4 fallback: Authenticated server-side client-IP geolocation proxy
- * (only invoked AFTER explicit user consent when GPS & Google Geolocation API cannot resolve).
+ * Tier 3 fallback: Authenticated server-side proxy calling Google Maps Platform Geolocation API
+ * with IP-geolocation fallback (only invoked AFTER explicit user consent).
  */
 async function requestServerNetworkGeolocation(): Promise<CapturedPosition | null> {
   const token = await auth.currentUser?.getIdToken().catch(() => null);
   if (!token) return null;
 
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 3500);
+  const timeoutId = window.setTimeout(() => controller.abort(), 5000);
   try {
     const resp = await fetch('/api/location/geolocate', {
       method: 'POST',
@@ -274,13 +229,23 @@ async function requestServerNetworkGeolocation(): Promise<CapturedPosition | nul
       },
       signal: controller.signal,
     });
-    if (!resp.ok) return null;
+    if (resp.status === 429) {
+      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+      return null;
+    }
     const data = (await resp.json().catch(() => ({}))) as {
       lat?: number;
       lng?: number;
       accuracyMeters?: number;
+      source?: 'google_geolocation' | 'network';
+      quotaExceeded?: boolean;
+      error?: { status?: string };
       geoHint?: ReverseGeocodeResult;
     };
+    if (data.quotaExceeded || data.error?.status === 'RESOURCE_EXHAUSTED') {
+      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+    }
+    if (!resp.ok) return null;
     const lat = Number(data.lat);
     const lng = Number(data.lng);
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
@@ -290,7 +255,7 @@ async function requestServerNetworkGeolocation(): Promise<CapturedPosition | nul
       lat: Number(lat.toFixed(6)),
       lng: Number(lng.toFixed(6)),
       accuracyMeters: Math.max(1, Math.min(100000, Math.round(Number(data.accuracyMeters) || 5000))),
-      source: 'network',
+      source: data.source === 'google_geolocation' ? 'google_geolocation' : 'network',
       geoHint: data.geoHint,
     };
   } catch {
@@ -301,11 +266,10 @@ async function requestServerNetworkGeolocation(): Promise<CapturedPosition | nul
 }
 
 /**
- * 4-tier resilient location capture (invoked strictly AFTER the user clicks Yes):
+ * 3-tier resilient location capture (invoked strictly AFTER the user clicks Allow):
  * 1) High-accuracy browser GPS
  * 2) Standard-accuracy browser Wi-Fi/cell geolocation
- * 3) Google Maps Platform Geolocation API from user's browser
- * 4) Authenticated server-side client-IP geolocation fallback
+ * 3) Authenticated server-side proxy (Google Maps Geolocation API + IP geolocation fallback)
  */
 export async function requestBrowserHighAccuracyPosition(): Promise<CapturedPosition> {
   let lastBrowserErr: unknown = null;
@@ -342,13 +306,7 @@ export async function requestBrowserHighAccuracyPosition(): Promise<CapturedPosi
     }
   }
 
-  // Tier 3: Google Maps Platform Geolocation API directly from user's browser
-  const googleGeo = await requestGoogleBrowserGeolocation();
-  if (googleGeo) {
-    return googleGeo;
-  }
-
-  // Tier 4: Authenticated server-side client-IP geolocation fallback
+  // Tier 3: Authenticated server-side geolocation proxy
   const serverGeo = await requestServerNetworkGeolocation();
   if (serverGeo) {
     return serverGeo;

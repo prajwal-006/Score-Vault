@@ -53,6 +53,8 @@ interface ManualQrCheckoutModalProps {
   onSuccess?: (receipt: PassPurchase) => void;
   onApproved?: (planId: string, planTitle: string) => void;
   onNotify?: (msg: string, tone?: 'success' | 'error') => void;
+  canSwitchToRazorpay?: boolean;
+  onSwitchToRazorpay?: () => void;
 }
 
 export function ManualQrCheckoutModal({
@@ -69,6 +71,8 @@ export function ManualQrCheckoutModal({
   onSuccess,
   onApproved,
   onNotify,
+  canSwitchToRazorpay = false,
+  onSwitchToRazorpay,
 }: ManualQrCheckoutModalProps) {
   const activePricingPlans = useMemo<PricingPlan[]>(() => {
     const merged = new Map<string, PricingPlan>();
@@ -363,6 +367,22 @@ export function ManualQrCheckoutModal({
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4">
+          {canSwitchToRazorpay && onSwitchToRazorpay && (
+            <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 gap-1">
+              <div className="h-8 px-3 rounded-lg bg-white dark:bg-slate-900 text-slate-950 dark:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs">
+                <QrCode className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>UPI QR &amp; UTR</span>
+              </div>
+              <button
+                type="button"
+                onClick={onSwitchToRazorpay}
+                className="h-8 px-3 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
+                <span>Razorpay (Cards &amp; UPI)</span>
+              </button>
+            </div>
+          )}
           {showPlanPicker && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {activePricingPlans.map((plan) => {

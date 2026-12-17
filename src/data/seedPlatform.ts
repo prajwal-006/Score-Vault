@@ -127,6 +127,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   maxMonthlyCashoutInr: 1000,
   requireMicPrePrompt: true,
   voiceInputEnabled: true,
+  razorpayEnabled: true,
   manualQrModeEnabled: true,
   manualQrImageDataUrl: '',
   manualQrPayeeName: 'SCORE VAULT · Varijakshi K',

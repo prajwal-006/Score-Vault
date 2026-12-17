@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, Layers, Loader2, ShieldCheck, Tag, Wallet, X } from 'lucide-react';
+import { AlertTriangle, Check, Layers, Loader2, QrCode, ShieldCheck, Tag, Wallet, X } from 'lucide-react';
 import {
   buildSelectableExamOptions,
   describeAccessScope,
@@ -46,6 +46,8 @@ interface RazorpayCheckoutModalProps {
   onClose: () => void;
   onSuccess: (receipt: PassPurchase) => void;
   onOpenLegal?: (section: LegalSectionId) => void;
+  canSwitchToManualQr?: boolean;
+  onSwitchToManualQr?: () => void;
 }
 
 import { Timestamp } from 'firebase/firestore';
@@ -63,6 +65,8 @@ export function RazorpayCheckoutModal({
   profile,
   onClose,
   onSuccess,
+  canSwitchToManualQr = false,
+  onSwitchToManualQr,
 }: RazorpayCheckoutModalProps) {
   const examOptions = useMemo(
     () => buildSelectableExamOptions(exams, upscNodes),
@@ -329,6 +333,22 @@ export function RazorpayCheckoutModal({
         </div>
 
         <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+          {canSwitchToManualQr && onSwitchToManualQr && (
+            <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 gap-1">
+              <button
+                type="button"
+                onClick={onSwitchToManualQr}
+                className="h-8 px-3 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <QrCode className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>UPI QR &amp; UTR</span>
+              </button>
+              <div className="h-8 px-3 rounded-lg bg-white dark:bg-slate-900 text-slate-950 dark:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs">
+                <ShieldCheck className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
+                <span>Razorpay (Cards &amp; UPI)</span>
+              </div>
+            </div>
+          )}
           {requiredCategory && !doesPlanCoverCategory(selectedPlan, requiredCategory) && (
             <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />

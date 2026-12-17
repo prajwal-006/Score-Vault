@@ -728,7 +728,7 @@ export const AdminPaymentsTab: React.FC<AdminPaymentsTabProps> = ({
                                     : 'Paid / Captured';
                                 setGmailDraft(
                                   buildPaymentReceiptEmail({
-                                    recipientName: pay.username || pay.userEmail || 'Student',
+                                    recipientName: pay.username || 'Student',
                                     recipientEmail: pay.userEmail || '',
                                     itemTitle: pay.title || 'SCORE VAULT Course Pass',
                                     amountINR: pay.amountINR,

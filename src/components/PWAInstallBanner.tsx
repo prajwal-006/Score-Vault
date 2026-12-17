@@ -62,33 +62,33 @@ export function PWAInstallBanner({
       {/* iOS Safari Add-to-Home-Screen Guide Modal */}
       {iosGuideOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-xl">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-xl">
             <div className="flex items-center justify-between gap-3">
-              <h3 className="text-base font-bold text-slate-900">Install ScoreVault on iPhone</h3>
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">Install ScoreVault on iPhone</h3>
               <button
                 type="button"
                 onClick={onCloseIosGuide}
-                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                 aria-label="Close"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <ol className="space-y-2.5 text-xs text-slate-600 list-decimal pl-4">
+            <ol className="space-y-2.5 text-xs text-slate-600 dark:text-slate-300 list-decimal pl-4">
               <li>
                 Tap the{' '}
-                <span className="inline-flex items-center gap-1 font-semibold text-slate-900">
-                  <Share className="w-3.5 h-3.5 text-[#1D4ED8]" /> Share
+                <span className="inline-flex items-center gap-1 font-semibold text-slate-900 dark:text-white">
+                  <Share className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-[#FACC15]" /> Share
                 </span>{' '}
                 button in Safari&apos;s toolbar.
               </li>
               <li>
                 Scroll down and tap{' '}
-                <strong className="text-slate-900">&ldquo;Add to Home Screen&rdquo;</strong>.
+                <strong className="text-slate-900 dark:text-white">&ldquo;Add to Home Screen&rdquo;</strong>.
               </li>
               <li>
-                Tap <strong className="text-slate-900">Add</strong> to launch ScoreVault like a
+                Tap <strong className="text-slate-900 dark:text-white">Add</strong> to launch ScoreVault like a
                 native app.
               </li>
             </ol>
