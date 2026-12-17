@@ -26,6 +26,33 @@ import {
 } from './accessControl';
 import type { CouponCode, ExamCategory, PassPurchase, UserProfile } from '../types/platform';
 
+const VALID_LEGACY_CATEGORIES = new Set<ExamCategory>([
+  'upsc_psc',
+  'banking',
+  'ssc',
+  'capf_ac',
+  'state_psc',
+  'railways_insurance',
+  'defence',
+  'other',
+]);
+
+function sanitizeLegacyCategories(raw: unknown): ExamCategory[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ExamCategory[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim() as ExamCategory;
+    if (VALID_LEGACY_CATEGORIES.has(trimmed)) {
+      out.push(trimmed);
+    } else {
+      const mapped = categoryTagToLegacySlug(trimmed);
+      if (VALID_LEGACY_CATEGORIES.has(mapped)) out.push(mapped);
+    }
+  }
+  return Array.from(new Set(out)).slice(0, 8);
+}
+
 function sanitizeAccessScope(scope: AccessScope): AccessScope {
   if (scope.isAllAccess) {
     return { isAllAccess: true, allowedCategories: [], allowedExams: [] };
@@ -292,16 +319,18 @@ export async function activatePurchasedPassIdempotent(params: {
     existingExpiryMs > expiresAt.toMillis() ? params.profile.validUntil! : expiresAt;
   const existingCats =
     isExistingActive && Array.isArray(params.profile.enrolledCategories)
-      ? params.profile.enrolledCategories
+      ? sanitizeLegacyCategories(params.profile.enrolledCategories)
       : [];
   const nextHasAllAccess =
     cleanScope.isAllAccess || Boolean(isExistingActive && params.profile.hasAllAccessPass === true);
-  const nextEnrolledCategories = Array.from(new Set([...existingCats, ...legacyPlanCats]));
+  const nextEnrolledCategories = sanitizeLegacyCategories([...existingCats, ...legacyPlanCats]);
+  const safePlanTitle =
+    params.plan.title.trim().length >= 2 ? params.plan.title.trim().slice(0, 100) : 'Exam Pass';
 
   const activePassDoc = {
     id: safePaymentId,
     planId: params.plan.id,
-    planTitle: params.plan.title.slice(0, 100),
+    planTitle: safePlanTitle,
     accessScope: cleanScope,
     paymentId: safePaymentId,
     orderId: params.orderId.slice(0, 128),
@@ -481,19 +510,21 @@ export async function adminGrantPricingPlanToUser(params: {
     existingExpiryMs > expiresAt.toMillis() ? params.targetUser.validUntil! : expiresAt;
   const existingCats =
     isExistingActive && Array.isArray(params.targetUser.enrolledCategories)
-      ? params.targetUser.enrolledCategories
+      ? sanitizeLegacyCategories(params.targetUser.enrolledCategories)
       : [];
   const nextHasAllAccess =
     cleanScope.isAllAccess ||
     Boolean(isExistingActive && params.targetUser.hasAllAccessPass === true);
-  const nextEnrolledCategories = Array.from(new Set([...existingCats, ...legacyPlanCats]));
+  const nextEnrolledCategories = sanitizeLegacyCategories([...existingCats, ...legacyPlanCats]);
+  const safePlanTitle =
+    params.plan.title.trim().length >= 2 ? params.plan.title.trim().slice(0, 100) : 'Exam Pass';
 
   try {
     const batch = writeBatch(db);
     batch.set(doc(db, 'users', params.targetUser.uid, 'active_passes', grantId), {
       id: grantId,
       planId: params.plan.id,
-      planTitle: params.plan.title.slice(0, 100),
+      planTitle: safePlanTitle,
       accessScope: cleanScope,
       paymentId: grantId,
       orderId: 'admin_grant',
@@ -505,7 +536,7 @@ export async function adminGrantPricingPlanToUser(params: {
 
     batch.update(doc(db, 'users', params.targetUser.uid), {
       activePassPlanId: params.plan.id,
-      activePassName: params.plan.title.slice(0, 100),
+      activePassName: safePlanTitle,
       validUntil: maxValidUntil,
       lastPassId: grantId,
       enrolledCategories: nextEnrolledCategories,

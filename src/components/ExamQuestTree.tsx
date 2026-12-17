@@ -53,6 +53,7 @@ import {
   type TestAccessDescriptor,
 } from '../lib/accessControl';
 import { AnimatedPadlock, UnlockSheenOverlay } from './MotionPrimitives';
+import { CircuitButton } from './CircuitPrimitives';
 import {
   EXAM_CATEGORY_LABELS,
   hasPassAccessForCategory,
@@ -1634,30 +1635,39 @@ export function ExamQuestTree({
                               </div>
 
                               {/* Right: Start Now / Unlock + Blitz Buttons */}
-                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
                                 {onStartBlitz && isUnlocked && test.questionCount >= 3 && (
-                                  <button
-                                    type="button"
+                                  <CircuitButton
+                                    variant="secondary"
+                                    size="md"
+                                    circuitFrom="exam_dashboard"
+                                    circuitTo="blitz"
                                     onClick={() => onStartBlitz(test)}
-                                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-extrabold text-[#0F172A] bg-[#FEF9C3] hover:bg-[#FDE68A] border border-[#FACC15] transition-colors cursor-pointer"
+                                    className="!bg-[#FEF9C3] hover:!bg-[#FDE68A] !border-[#FACC15] !text-[#0F172A] sm:w-[130px]"
                                   >
                                     <Zap className="w-3.5 h-3.5 text-[#CA8A04]" />
-                                    Speed Blitz
-                                  </button>
+                                    <span>Speed Blitz</span>
+                                  </CircuitButton>
                                 )}
 
                                 {isUnlocked ? (
-                                  <button
-                                    type="button"
+                                  <CircuitButton
+                                    variant="primary"
+                                    size="md"
+                                    circuitFrom="exam_dashboard"
+                                    circuitTo="pretest_modal"
                                     onClick={() => onStartTest(test)}
-                                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] shadow-xs transition-colors cursor-pointer"
+                                    className="w-full sm:w-[136px]"
                                   >
                                     <Play className="w-3.5 h-3.5 fill-current" />
-                                    {completed ? 'Reattempt' : 'Start Now'}
-                                  </button>
+                                    <span>{completed ? 'Reattempt' : 'Start Now'}</span>
+                                  </CircuitButton>
                                 ) : (
-                                  <button
-                                    type="button"
+                                  <CircuitButton
+                                    variant="dark"
+                                    size="md"
+                                    circuitFrom="exam_dashboard"
+                                    circuitTo="unlock_modal"
                                     onClick={() => {
                                       setRattlingTestId(test.id);
                                       window.setTimeout(() => {
@@ -1671,15 +1681,15 @@ export function ExamQuestTree({
                                         }
                                       }, 260);
                                     }}
-                                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold text-[#FACC15] bg-[#0F172A] hover:bg-slate-800 shadow-xs transition-colors cursor-pointer"
+                                    className="w-full sm:w-[136px]"
                                   >
                                     <AnimatedPadlock
                                       state={rattlingTestId === test.id ? 'rattle' : 'locked'}
                                       size={15}
                                       className="text-[#FACC15]"
                                     />
-                                    Unlock Pass
-                                  </button>
+                                    <span>Unlock Pass</span>
+                                  </CircuitButton>
                                 )}
                               </div>
                             </div>

@@ -713,11 +713,121 @@
   user-select: text;
 }
 
+/* ============================================================================
+ * ScoreVault Circuit-Connected Architecture — Terminal Pins, PCB Traces & Pulses
+ * ============================================================================ */
+@keyframes sv-signal-pulse {
+  0% {
+    stroke-dashoffset: 36;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes sv-pin-spark {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(250, 204, 21, 0);
+  }
+}
+
+.sv-pcb-trace-base {
+  stroke: rgba(15, 23, 42, 0.16);
+  stroke-width: 1.5;
+  fill: none;
+  stroke-linecap: square;
+  stroke-linejoin: round;
+  transition: stroke 180ms ease, opacity 180ms ease;
+}
+
+.dark .sv-pcb-trace-base {
+  stroke: rgba(148, 163, 184, 0.24);
+}
+
+.sv-pcb-trace-active {
+  stroke: #eab308;
+  stroke-width: 1.75;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 8 6;
+  animation: sv-signal-pulse 0.85s linear infinite;
+}
+
+.dark .sv-pcb-trace-active {
+  stroke: #facc15;
+}
+
+.sv-pcb-trace-emerald {
+  stroke: #059669;
+  stroke-width: 1.75;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 8 6;
+  animation: sv-signal-pulse 0.85s linear infinite;
+}
+
+.dark .sv-pcb-trace-emerald {
+  stroke: #10b981;
+}
+
+.sv-solder-pad {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  border: 1.5px solid currentColor;
+  background-color: #ffffff;
+  transition: transform 160ms ease, background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  pointer-events: none;
+}
+
+.dark .sv-solder-pad {
+  background-color: #090c14;
+}
+
+.sv-circuit-node-btn:hover .sv-solder-pad,
+.sv-circuit-node-btn:focus-visible .sv-solder-pad,
+.sv-solder-pad-energized {
+  background-color: #facc15 !important;
+  border-color: #0f172a !important;
+  transform: scale(1.22);
+  box-shadow: 0 0 8px rgba(250, 204, 21, 0.72);
+}
+
+.dark .sv-circuit-node-btn:hover .sv-solder-pad,
+.dark .sv-circuit-node-btn:focus-visible .sv-solder-pad,
+.dark .sv-solder-pad-energized {
+  background-color: #facc15 !important;
+  border-color: #fef08a !important;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.85);
+}
+
+.sv-circuit-node-btn-emerald:hover .sv-solder-pad,
+.sv-circuit-node-btn-emerald:focus-visible .sv-solder-pad,
+.sv-solder-pad-emerald {
+  background-color: #10b981 !important;
+  border-color: #064e3b !important;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.72);
+}
+
+.sv-circuit-signal-flash {
+  animation: sv-pin-spark 520ms ease-out 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  .sv-pcb-trace-active,
+  .sv-pcb-trace-emerald {
+    animation: none !important;
+    stroke-dasharray: none !important;
   }
 }
 

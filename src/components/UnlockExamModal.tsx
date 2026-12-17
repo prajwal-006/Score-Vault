@@ -21,7 +21,7 @@ import {
   type TestAccessDescriptor,
 } from '../lib/accessControl';
 import { SUBSCRIPTION_PLANS } from '../data/subscriptionPlans';
-import { TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
+import { CircuitButton } from './CircuitPrimitives';
 import type {
   Exam,
   PricingPlan,
@@ -38,6 +38,7 @@ interface UnlockExamModalProps {
   upscNodes: UpscTreeNode[];
   singleUnlockBusy?: boolean;
   subscriptionBusyPlanId?: string | null;
+  manualQrModeEnabled?: boolean;
   onUnlockSingleTest?: (test: TestAccessDescriptor) => void;
   onSelectSubscriptionPlan?: (plan: SubscriptionPlanConfig) => void;
   onClose: () => void;
@@ -54,6 +55,7 @@ export function UnlockExamModal({
   upscNodes,
   singleUnlockBusy = false,
   subscriptionBusyPlanId = null,
+  manualQrModeEnabled = false,
   onUnlockSingleTest,
   onSelectSubscriptionPlan,
   onClose,
@@ -165,6 +167,18 @@ export function UnlockExamModal({
               <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/90 gap-1">
                 <button
                   type="button"
+                  onClick={() => setBillingTab('one_time')}
+                  className={`h-9 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    billingTab === 'one_time'
+                      ? 'bg-white dark:bg-slate-900 text-slate-950 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <ShoppingBag className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
+                  <span>Exam Passes &amp; Combos</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setBillingTab('autopay')}
                   className={`h-9 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                     billingTab === 'autopay'
@@ -174,18 +188,6 @@ export function UnlockExamModal({
                 >
                   <Repeat className="w-3.5 h-3.5 text-[#4A7C59] dark:text-emerald-400" />
                   <span>AutoPay · Cancel Anytime</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBillingTab('one_time')}
-                  className={`h-9 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                    billingTab === 'one_time'
-                      ? 'bg-white dark:bg-slate-900 text-slate-950 dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  <ShoppingBag className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
-                  <span>One-Time Exam Pack</span>
                 </button>
               </div>
             </div>
@@ -244,17 +246,14 @@ export function UnlockExamModal({
                           ))}
                         </ul>
 
-                        <motion.button
-                          type="button"
+                        <CircuitButton
+                          variant={isPopular ? 'emerald' : 'dark'}
+                          size="md"
+                          fullWidth
+                          circuitFrom="unlock_modal"
+                          circuitTo="checkout_modal"
                           disabled={Boolean(subscriptionBusyPlanId)}
-                          whileHover={subscriptionBusyPlanId ? undefined : TACTILE_HOVER}
-                          whileTap={subscriptionBusyPlanId ? undefined : TACTILE_TAP}
                           onClick={() => onSelectSubscriptionPlan?.(plan)}
-                          className={`w-full h-10 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
-                            isPopular
-                              ? 'bg-[#4A7C59] hover:bg-[#3d674a] text-white'
-                              : 'bg-[#0F172A] dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white'
-                          }`}
                         >
                           {isBusy ? (
                             <>
@@ -270,7 +269,7 @@ export function UnlockExamModal({
                               <ArrowRight className="w-3.5 h-3.5" />
                             </>
                           )}
-                        </motion.button>
+                        </CircuitButton>
                       </div>
                     );
                   })}
@@ -298,13 +297,14 @@ export function UnlockExamModal({
                           <p className="text-[11px] text-slate-500 dark:text-slate-400">One-time</p>
                         </div>
                       </div>
-                      <motion.button
-                        type="button"
+                      <CircuitButton
+                        variant="emerald"
+                        size="md"
+                        fullWidth
+                        circuitFrom="unlock_modal"
+                        circuitTo="checkout_modal"
                         disabled={singleUnlockBusy}
-                        whileHover={singleUnlockBusy ? undefined : TACTILE_HOVER}
-                        whileTap={singleUnlockBusy ? undefined : TACTILE_TAP}
                         onClick={() => onUnlockSingleTest(testDescriptor)}
-                        className="w-full h-10 rounded-xl bg-[#4A7C59] hover:bg-[#3d674a] disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <span>
                           {singleUnlockBusy
@@ -312,7 +312,7 @@ export function UnlockExamModal({
                             : `Activate Just This Test (₹${singlePriceINR})`}
                         </span>
                         <ArrowRight className="w-3.5 h-3.5" />
-                      </motion.button>
+                      </CircuitButton>
                     </div>
                   )}
 
@@ -369,20 +369,17 @@ export function UnlockExamModal({
                             </div>
                           </div>
 
-                          <motion.button
-                            type="button"
-                            whileHover={TACTILE_HOVER}
-                            whileTap={TACTILE_TAP}
+                          <CircuitButton
+                            variant={isRecommended ? 'primary' : 'dark'}
+                            size="md"
+                            fullWidth
+                            circuitFrom="unlock_modal"
+                            circuitTo="checkout_modal"
                             onClick={() => onSelectPlan(plan.id)}
-                            className={`w-full h-10 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                              isRecommended
-                                ? 'bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A]'
-                                : 'bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white'
-                            }`}
                           >
                             <span>Purchase &amp; Activate · ₹{plan.priceINR}</span>
                             <ArrowRight className="w-3.5 h-3.5" />
-                          </motion.button>
+                          </CircuitButton>
                         </div>
                       );
                     })
@@ -395,19 +392,24 @@ export function UnlockExamModal({
             <div className="px-6 py-3.5 bg-slate-50 dark:bg-slate-950/80 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
               <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                 <ShieldCheck className="w-3.5 h-3.5 text-[#4A7C59] dark:text-emerald-400 shrink-0" />
-                Instant test unlock via Razorpay UPI AutoPay &amp; Cards.
+                {manualQrModeEnabled
+                  ? 'Pay via UPI QR & verify instantly back into your exam.'
+                  : 'Instant unlock via Razorpay & UPI — returns you to this exam.'}
               </span>
-              <button
-                type="button"
+              <CircuitButton
+                variant="secondary"
+                size="sm"
+                circuitFrom="unlock_modal"
+                circuitTo="passes"
                 onClick={() => {
                   onClose();
                   onBrowseStore();
                 }}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-[#FACC15] hover:underline cursor-pointer shrink-0"
+                className="shrink-0"
               >
                 <span>All Store Plans</span>
                 <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              </CircuitButton>
             </div>
           </motion.div>
         </motion.div>

@@ -27,6 +27,7 @@ import {
   type SiteSettings,
   type UserProfile,
 } from '../types/platform';
+import { CircuitButton, CircuitFlowRail } from './CircuitPrimitives';
 
 interface ReferAndEarnPageProps {
   user: User | null;
@@ -246,16 +247,29 @@ export function ReferAndEarnPage({
           </h1>
         </div>
         {user && (
-          <button
-            type="button"
+          <CircuitButton
+            variant="dark"
+            size="sm"
+            circuitFrom="refer"
+            circuitTo="passes"
             onClick={onOpenPasses}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] hover:opacity-90 transition-opacity cursor-pointer"
           >
             <Ticket className="w-3.5 h-3.5" />
             <span>Use Wallet on Passes</span>
-          </button>
+          </CircuitButton>
         )}
       </div>
+
+      <CircuitFlowRail
+        title="Rewards Circuit"
+        activeStepId="refer"
+        steps={[
+          { nodeId: 'portal', label: 'Explore' },
+          { nodeId: 'refer', label: 'Refer & Earn', clickable: false },
+          { nodeId: 'passes', label: 'Redeem on Passes' },
+          { nodeId: 'purchased_courses', label: 'My Unlocked Exams' },
+        ]}
+      />
 
       {!referralEnabled && (
         <div className="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 text-xs font-medium text-amber-900 dark:text-amber-200">
@@ -276,13 +290,15 @@ export function ReferAndEarnPage({
               Referral Code Detected: {initialPendingCode}
             </p>
           )}
-          <button
-            type="button"
+          <CircuitButton
+            variant="primary"
+            size="lg"
+            circuitFrom="refer"
+            circuitTo="auth_modal"
             onClick={onSignIn}
-            className="px-6 py-2.5 text-sm font-extrabold rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] transition-colors cursor-pointer"
           >
             Login / Sign In
-          </button>
+          </CircuitButton>
         </div>
       ) : (
         <>
@@ -440,24 +456,26 @@ export function ReferAndEarnPage({
                     {loadingCode && !myCode ? 'Generating...' : myCode || '—'}
                   </p>
                 </div>
-                <button
-                  type="button"
+                <CircuitButton
+                  variant="dark"
+                  size="sm"
+                  circuitFrom="refer"
                   disabled={!myCode}
                   onClick={() => void handleCopy(myCode, 'code')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] hover:opacity-90 disabled:opacity-50 transition-opacity cursor-pointer shrink-0"
+                  className="shrink-0"
                 >
                   {copiedType === 'code' ? (
                     <>
                       <Check className="w-3.5 h-3.5" />
-                      Copied
+                      <span>Copied</span>
                     </>
                   ) : (
                     <>
                       <Copy className="w-3.5 h-3.5" />
-                      Copy Code
+                      <span>Copy Code</span>
                     </>
                   )}
-                </button>
+                </CircuitButton>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -543,14 +561,17 @@ export function ReferAndEarnPage({
                     disabled={!referralEnabled || claiming}
                     className="flex-1 px-3.5 py-2.5 text-sm font-mono uppercase bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#EAB308]"
                   />
-                  <button
+                  <CircuitButton
                     type="submit"
+                    variant="primary"
+                    size="md"
+                    circuitFrom="refer"
                     disabled={!referralEnabled || claiming || !friendCodeInput.trim()}
-                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                    className="shrink-0"
                   >
                     {claiming && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    {claiming ? 'Applying...' : 'Apply Code'}
-                  </button>
+                    <span>{claiming ? 'Applying...' : 'Apply Code'}</span>
+                  </CircuitButton>
                 </form>
               )}
             </section>

@@ -143,9 +143,9 @@ export const FIXED_BANKING_COURSES: FixedBankingCourseSpec[] = [
     badgeText: 'Combo',
     validityDays: 365,
     validityLabel: '12 Months Validity',
-    summary: 'All SBI & IBPS Clerk and PO mock tests and study modules',
+    summary: 'All SBI, IBPS & RBI mock tests, sectional drills, and study modules',
     inclusions: [
-      'SBI Clerk, IBPS Clerk, SBI PO & IBPS PO access',
+      'SBI Clerk, IBPS Clerk, SBI PO, IBPS PO, SBI CBO & RBI access',
       'All Prelims, Mains & sectional mock tests',
       'Study notes & banking awareness PDFs',
       '12 months validity · Mistake Vault',
@@ -154,7 +154,7 @@ export const FIXED_BANKING_COURSES: FixedBankingCourseSpec[] = [
     accessScope: {
       isAllAccess: false,
       allowedCategories: ['Banking'],
-      allowedExams: ['sbi-clerk', 'ibps-clerk', 'sbi-po', 'ibps-po'],
+      allowedExams: ['sbi-clerk', 'ibps-clerk', 'sbi-po', 'ibps-po', 'sbi-cbo', 'rbi-grade-b'],
     },
     isPopular: true,
     sortOrder: 4,

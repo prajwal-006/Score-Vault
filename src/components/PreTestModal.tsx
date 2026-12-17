@@ -11,6 +11,8 @@ import {
   X,
 } from 'lucide-react';
 import { getAllowedExamLanguages } from '../lib/examLanguages';
+import { CircuitButton, CircuitSolderPad } from './CircuitPrimitives';
+import { useCircuitSignal } from '../lib/circuitGraph';
 import type { ExamCategory, ExamHallStyle, ExamMode, MockTest } from '../types/platform';
 
 interface PreTestModalProps {
@@ -36,6 +38,7 @@ export function PreTestModal({
   onBegin,
 }: PreTestModalProps) {
   const [hallStyle, setHallStyle] = useState<ExamHallStyle>(defaultHallStyle);
+  const { energizeHover, triggerPulse } = useCircuitSignal();
 
   const languagePolicy = useMemo(
     () =>
@@ -245,21 +248,31 @@ export function PreTestModal({
 
           {/* Mode Launch Actions */}
           {hallStyle === 'paper_mains' ? (
-            <button
-              type="button"
+            <CircuitButton
+              variant="primary"
+              size="lg"
+              fullWidth
+              circuitFrom="pretest_modal"
+              circuitTo="runner"
               onClick={() => onBegin(test, 'timed', 'paper_mains', examLanguage)}
-              className="w-full inline-flex items-center justify-center gap-2 py-3 px-5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-sm font-extrabold transition-colors cursor-pointer"
             >
               <NotebookPen className="w-4 h-4" />
-              Start Mains Booklet (QCAB)
-            </button>
+              <span>Start Mains Booklet (QCAB)</span>
+            </CircuitButton>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <button
                 type="button"
-                onClick={() => onBegin(test, 'timed', hallStyle, examLanguage)}
-                className="text-left p-4 rounded-xl border-2 border-[#0F172A] dark:border-[#FACC15] bg-[#0F172A] text-white hover:bg-slate-800 transition-colors cursor-pointer space-y-2"
+                onMouseEnter={() => energizeHover('runner', 'pretest_modal')}
+                onMouseLeave={() => energizeHover(null)}
+                onClick={() => {
+                  triggerPulse('runner', 'pretest_modal');
+                  onBegin(test, 'timed', hallStyle, examLanguage);
+                }}
+                className="sv-circuit-node-btn relative text-left p-4 rounded-xl border-2 border-[#0F172A] dark:border-[#FACC15] bg-[#0F172A] text-white hover:bg-slate-800 transition-colors cursor-pointer space-y-2"
               >
+                <CircuitSolderPad side="left" tone="gold" />
+                <CircuitSolderPad side="right" tone="gold" />
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#FACC15]">
                     <Clock className="w-4 h-4" />
@@ -274,9 +287,16 @@ export function PreTestModal({
 
               <button
                 type="button"
-                onClick={() => onBegin(test, 'practice', hallStyle, examLanguage)}
-                className="text-left p-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] bg-white dark:bg-slate-950 transition-colors cursor-pointer space-y-2"
+                onMouseEnter={() => energizeHover('runner', 'pretest_modal')}
+                onMouseLeave={() => energizeHover(null)}
+                onClick={() => {
+                  triggerPulse('runner', 'pretest_modal');
+                  onBegin(test, 'practice', hallStyle, examLanguage);
+                }}
+                className="sv-circuit-node-btn relative text-left p-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] bg-white dark:bg-slate-950 transition-colors cursor-pointer space-y-2"
               >
+                <CircuitSolderPad side="left" tone="slate" />
+                <CircuitSolderPad side="right" tone="slate" />
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#0F172A] dark:text-white">
                     <BookOpen className="w-4 h-4 text-amber-600 dark:text-[#FACC15]" />

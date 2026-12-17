@@ -16,6 +16,7 @@ import {
 } from '../lib/userPreferences';
 import type { UnlockedScopes, UserTier } from '../hooks/useUserTierAndScope';
 import { LanguageSelector } from './LanguageSelector';
+import { CircuitButton, CircuitSolderPad } from './CircuitPrimitives';
 import type {
   ActiveUserPass,
   AppRoute,
@@ -71,14 +72,15 @@ export function SettingsPage({
         <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white">
           Settings
         </h1>
-        <button
-          type="button"
+        <CircuitButton
+          variant="secondary"
+          size="sm"
+          circuitFrom="settings"
           onClick={handleResetDefaults}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          Reset Defaults
-        </button>
+          <span>Reset Defaults</span>
+        </CircuitButton>
       </div>
 
       {/* Theme */}
@@ -96,12 +98,13 @@ export function SettingsPage({
                 key={opt.id}
                 type="button"
                 onClick={() => onUpdatePrefs({ ...prefs, theme: opt.id })}
-                className={`flex items-center justify-center gap-2 px-3 py-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                className={`sv-circuit-node-btn relative flex items-center justify-center gap-2 px-3 py-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
                   active
                     ? 'border-[#0F172A] dark:border-[#FACC15] bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
                     : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:border-amber-400/70'
                 }`}
               >
+                <CircuitSolderPad side="inline" energized={active} tone={active ? 'gold' : 'slate'} />
                 <Icon className="w-4 h-4 shrink-0" />
                 <span>{opt.label}</span>
               </button>
@@ -124,13 +127,14 @@ export function SettingsPage({
                 key={opt.id}
                 type="button"
                 onClick={() => onUpdatePrefs({ ...prefs, fontScale: opt.id })}
-                className={`px-3 py-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                className={`sv-circuit-node-btn relative inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
                   active
                     ? 'border-[#0F172A] dark:border-[#FACC15] bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
                     : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:border-amber-400/70'
                 }`}
               >
-                {opt.label}
+                <CircuitSolderPad side="inline" energized={active} tone={active ? 'gold' : 'slate'} />
+                <span>{opt.label}</span>
               </button>
             );
           })}
@@ -153,13 +157,14 @@ export function SettingsPage({
             <Shield className="w-4 h-4 text-amber-500" />
             <span>Browser Permissions</span>
           </div>
-          <button
-            type="button"
+          <CircuitButton
+            variant="secondary"
+            size="sm"
+            circuitFrom="settings"
             onClick={onOpenPermissions}
-            className="px-3.5 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
-            Manage
-          </button>
+            <span>Manage</span>
+          </CircuitButton>
         </div>
       </section>
     </div>

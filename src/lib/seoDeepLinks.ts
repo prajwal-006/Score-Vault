@@ -71,10 +71,9 @@ export function buildExplorerSeoPath(
   nodesById: Map<string, UpscTreeNode>,
   highlightedTestId?: string | null
 ): string {
-  if (explorerView === 'portal') return '/';
+  if (explorerView === 'portal' || explorerView === 'exams') return '/';
   if (explorerView === 'hub') return '/explore';
   if (explorerView === 'active_recall') return '/active-recall';
-  if (explorerView === 'exams') return '/exams';
 
   if (explorerView === 'branch') {
     if (highlightedTestId) {
@@ -728,24 +727,31 @@ export function buildSeoMetaForState(params: {
 
     if (explorerView === 'exams') {
       return {
-        title: 'All Competitive Exams — Mock Tests & PYQs',
+        title: 'SCORE VAULT — Explore Banking & UPSC Mock Tests, PYQs & Passes',
+        rawTitle: true,
         description:
-          'Browse SBI Clerk, IBPS Clerk, SBI PO, IBPS PO, UPSC CSE & competitive exam mock tests, sectional drills, and PYQs on SCORE VAULT.',
-        canonicalPath: '/exams',
+          'Browse Banking (SBI Clerk, SBI CBO, SBI PO, IBPS Clerk, IBPS PO, RBI Grade B) and UPSC mock tests, sectional drills, and PYQs on SCORE VAULT.',
+        canonicalPath: '/',
         keywords:
           'SBI Clerk mock test, IBPS PO mock test, UPSC CSE PYQ, competitive exam test series, SCORE VAULT',
         structuredData: {
           '@context': 'https://schema.org',
           '@graph': [
+            {
+              '@type': 'WebSite',
+              name: 'SCORE VAULT',
+              url: `${cleanOrigin}/`,
+              potentialAction: {
+                '@type': 'SearchAction',
+                target: `${cleanOrigin}/exams/{search_term_string}`,
+                'query-input': 'required name=search_term_string',
+              },
+            },
             orgSchema,
-            buildBreadcrumbList(cleanOrigin, [
-              { name: 'Home', path: '/' },
-              { name: 'All Competitive Exams', path: '/exams' },
-            ]),
             {
               '@type': 'CollectionPage',
-              name: 'SCORE VAULT Exams & PYQ Directory',
-              url: `${cleanOrigin}/exams`,
+              name: 'SCORE VAULT Explore Exams Directory',
+              url: `${cleanOrigin}/`,
               publisher: orgSchema,
             },
           ],

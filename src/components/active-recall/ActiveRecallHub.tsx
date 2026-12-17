@@ -377,6 +377,12 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     [scopedGames, playHistory]
   );
 
+  const avgRecallScore = useMemo(() => {
+    if (playHistory.length === 0) return null;
+    const sum = playHistory.reduce((acc, item) => acc + (item.scorePct || 0), 0);
+    return Math.round(sum / playHistory.length);
+  }, [playHistory]);
+
   const handleCompleteGame = (
     game: ActiveRecallGame,
     stats: { scorePct: number; correctCount: number; totalCount: number; durationSeconds: number }
@@ -645,11 +651,6 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
   const rootDescendantGames = collectDescendantGames(currentParentId);
   const rootDescendantCount = rootDescendantGames.length;
   const totalSessions = playHistory.length;
-  const avgRecallScore = useMemo(() => {
-    if (playHistory.length === 0) return null;
-    const sum = playHistory.reduce((acc, item) => acc + (item.scorePct || 0), 0);
-    return Math.round(sum / playHistory.length);
-  }, [playHistory]);
 
   const handleLaunchSurpriseDrill = () => {
     const pool = rootDescendantGames.filter((g) => {

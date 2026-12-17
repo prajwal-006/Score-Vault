@@ -11,6 +11,7 @@ import {
 import { DEFAULT_CHATBOT_FAQS } from '../data/seedPlatform';
 import { SCORE_VAULT_BUSINESS } from '../data/scoreVaultCatalog';
 import type { SiteSettings } from '../types/platform';
+import { CircuitButton, CircuitSolderPad } from './CircuitPrimitives';
 
 interface LeftFaqDrawerProps {
   isOpen: boolean;
@@ -175,13 +176,14 @@ export function LeftFaqDrawer({
                       key={tab.id}
                       type="button"
                       onClick={() => setTopic(tab.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
                         active
                           ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
                           : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
                       }`}
                     >
-                      {tab.label}
+                      <CircuitSolderPad side="inline" energized={active} tone={active ? 'gold' : 'slate'} />
+                      <span>{tab.label}</span>
                     </button>
                   );
                 })}
@@ -239,17 +241,20 @@ export function LeftFaqDrawer({
             {/* Footer Action Bar (Direct Query Form + Official Email — No Phone Number, No Duplicate Donate) */}
             <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 space-y-2.5 shrink-0">
               {onOpenQueryBox && (
-                <button
-                  type="button"
+                <CircuitButton
+                  variant="dark"
+                  size="md"
+                  fullWidth
+                  circuitFrom="faq"
+                  circuitTo="feedback_modal"
                   onClick={() => {
                     onClose();
                     onOpenQueryBox();
                   }}
-                  className="w-full h-10 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <MessageSquarePlus className="w-4 h-4" />
                   <span>Send a Query</span>
-                </button>
+                </CircuitButton>
               )}
               <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                 <Mail className="w-3.5 h-3.5 shrink-0" />

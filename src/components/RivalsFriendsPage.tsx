@@ -42,6 +42,7 @@ import type {
   UserProfile,
   UserStudyStats,
 } from '../types/platform';
+import { CircuitButton, CircuitFlowRail, CircuitSolderPad } from './CircuitPrimitives';
 
 interface RivalsFriendsPageProps {
   user: User | null;
@@ -413,20 +414,24 @@ export function RivalsFriendsPage({
             Search aspirants by @username, view public mock progress, and connect as study friends.
           </p>
           <div className="mt-6 flex items-center justify-center gap-3">
-            <button
-              type="button"
+            <CircuitButton
+              variant="emerald"
+              size="lg"
+              circuitFrom="rivals"
+              circuitTo="auth_modal"
               onClick={onOpenAuth}
-              className="rounded-full bg-[#4A7C59] hover:bg-[#3D684A] text-white px-6 py-3 text-sm font-semibold transition-colors cursor-pointer"
             >
               Sign In to Connect
-            </button>
-            <button
-              type="button"
+            </CircuitButton>
+            <CircuitButton
+              variant="secondary"
+              size="lg"
+              circuitFrom="rivals"
+              circuitTo="portal"
               onClick={onBack}
-              className="rounded-full bg-[#F3F1EC] dark:bg-[#1E2022] text-[#2A2D34] dark:text-[#E8E6E1] border border-[#E6E2D8] dark:border-[#35393D] px-6 py-3 text-sm font-medium cursor-pointer"
             >
               Back
-            </button>
+            </CircuitButton>
           </div>
         </div>
       </div>
@@ -439,29 +444,48 @@ export function RivalsFriendsPage({
       {dynamicRivalSeo}
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
       {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-        <button
-          type="button"
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <CircuitButton
+          variant="secondary"
+          size="sm"
+          circuitFrom="rivals"
+          circuitTo="portal"
           onClick={onBack}
-          className="inline-flex items-center gap-2 rounded-full bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] px-4 py-2 text-xs font-medium text-[#646A73] dark:text-[#B8B4AC] hover:text-[#2A2D34] dark:hover:text-[#E8E6E1] transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          Back
-        </button>
+          <span>Back</span>
+        </CircuitButton>
 
         <div className="flex items-center gap-2.5">
           {incomingRequests.length > 0 && (
-            <button
-              type="button"
+            <CircuitButton
+              variant="primary"
+              size="sm"
+              circuitFrom="rivals"
+              circuitTo="notifications"
               onClick={onOpenRequestsTab}
-              className="inline-flex items-center gap-2 rounded-full bg-[#FDF2EE] dark:bg-[#332925] border border-[#D98A6C]/35 text-[#B86A4D] dark:text-[#E5A38A] px-4 py-2 text-xs font-semibold transition-all cursor-pointer"
             >
               <Bell className="w-3.5 h-3.5" />
-              {incomingRequests.length} Pending Request{incomingRequests.length === 1 ? '' : 's'}
-            </button>
+              <span>
+                {incomingRequests.length} Pending Request{incomingRequests.length === 1 ? '' : 's'}
+              </span>
+            </CircuitButton>
           )}
         </div>
       </div>
+
+      <CircuitFlowRail
+        title="Circle Circuit"
+        activeStepId="rivals"
+        tone="emerald"
+        className="mb-6"
+        steps={[
+          { nodeId: 'portal', label: 'Explore' },
+          { nodeId: 'rivals', label: 'Find Friends', clickable: false },
+          { nodeId: 'notifications', label: 'Requests' },
+          { nodeId: 'focus', label: 'Focus Vault' },
+        ]}
+      />
 
       {/* Header & Tabs */}
       <div className="rounded-3xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-6 sm:p-7 mb-6">
@@ -546,13 +570,15 @@ export function RivalsFriendsPage({
                 placeholder="Target Exam (e.g., UPSC CSE)"
                 className="sm:w-52 rounded-full bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] px-4 py-2.5 text-sm text-[#2A2D34] dark:text-[#E8E6E1] focus:outline-none focus:ring-2 focus:ring-[#4A7C59]/35"
               />
-              <button
+              <CircuitButton
                 type="submit"
+                variant="emerald"
+                size="md"
+                circuitFrom="rivals"
                 disabled={claimingHandle}
-                className="rounded-full bg-[#4A7C59] hover:bg-[#3D684A] text-white px-6 py-2.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
               >
                 {claimingHandle ? 'Claiming…' : 'Claim @username'}
-              </button>
+              </CircuitButton>
             </div>
             {handleError && (
               <p className="mt-2 text-xs text-[#C85A5A]">{handleError}</p>
@@ -663,15 +689,17 @@ export function RivalsFriendsPage({
                             Friends
                           </span>
                         ) : pendingIn ? (
-                          <button
-                            type="button"
+                          <CircuitButton
+                            variant="emerald"
+                            size="sm"
+                            circuitFrom="rivals"
                             disabled={busyUid === rival.uid}
                             onClick={() => void handleQuickAccept(pendingIn)}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-[#4A7C59] hover:bg-[#3D684A] text-white px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer shrink-0 disabled:opacity-60"
+                            className="shrink-0"
                           >
                             <Check className="w-3.5 h-3.5" />
-                            Accept
-                          </button>
+                            <span>Accept</span>
+                          </CircuitButton>
                         ) : pendingOut ? (
                           <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F3F1EC] dark:bg-[#1E2022] border border-[#E6E2D8] dark:border-[#35393D] text-[#646A73] dark:text-[#A5A198] px-3.5 py-1.5 text-xs font-semibold shrink-0">
                             <Clock className="w-3.5 h-3.5" />
@@ -679,15 +707,16 @@ export function RivalsFriendsPage({
                           </span>
                         ) : (
                           <div className="flex flex-col items-end gap-1.5 shrink-0">
-                            <button
-                              type="button"
+                            <CircuitButton
+                              variant="emerald"
+                              size="sm"
+                              circuitFrom="rivals"
                               disabled={busyUid === rival.uid}
                               onClick={() => void handleConnect(rival, false)}
-                              className="inline-flex items-center gap-1.5 rounded-full bg-[#4A7C59] hover:bg-[#3D684A] text-white px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
                             >
                               <UserPlus className="w-3.5 h-3.5" />
-                              Connect
-                            </button>
+                              <span>Connect</span>
+                            </CircuitButton>
                             <button
                               type="button"
                               disabled={busyUid === rival.uid}
@@ -695,6 +724,7 @@ export function RivalsFriendsPage({
                               title="Purely cosmetic Golden Challenge Frame in their Requests inbox — zero gameplay or ranking advantage"
                               className="inline-flex items-center gap-1 rounded-full border border-amber-400/80 bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 text-amber-900 dark:text-amber-200 px-3 py-1 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-60"
                             >
+                              <CircuitSolderPad side="inline" energized tone="gold" />
                               <Crown className="w-3 h-3 text-amber-500 shrink-0" />
                               <span>
                                 {goldenFramesOwned > 0
@@ -809,13 +839,15 @@ export function RivalsFriendsPage({
                 Search an aspirant’s @username in Find Friends and send a Connect request. Once accepted,
                 you can stay connected and share exam prep progress here.
               </p>
-              <button
-                type="button"
+              <CircuitButton
+                variant="emerald"
+                size="md"
+                circuitFrom="rivals"
                 onClick={() => setActiveTab('search')}
-                className="mt-5 rounded-full bg-[#4A7C59] hover:bg-[#3D684A] text-white px-6 py-2.5 text-xs font-semibold transition-colors cursor-pointer"
+                className="mt-5"
               >
                 Find Study Friends
-              </button>
+              </CircuitButton>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -886,13 +918,15 @@ export function RivalsFriendsPage({
                       <Trophy className="w-3.5 h-3.5 text-[#4A7C59]" />
                       {friend.stats?.totalFocusXp || 0} Focus XP earned
                     </span>
-                    <button
-                      type="button"
+                    <CircuitButton
+                      variant="emerald"
+                      size="sm"
+                      circuitFrom="rivals"
+                      circuitTo="focus"
                       onClick={onOpenFocusVault}
-                      className="rounded-full bg-[#EBF3ED] dark:bg-[#2B3A30] text-[#4A7C59] dark:text-[#87B596] px-4 py-1.5 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
                     >
                       Study Together
-                    </button>
+                    </CircuitButton>
                   </div>
                 </div>
               ))}

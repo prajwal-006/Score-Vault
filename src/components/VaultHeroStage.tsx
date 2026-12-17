@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { motion } from 'motion/react';
 import { ArrowRight, Pencil } from 'lucide-react';
+import { CircuitSolderPad } from './CircuitPrimitives';
+import { useCircuitSignal } from '../lib/circuitGraph';
 
 interface VaultHeroStageProps {
   brandName: string;
@@ -14,10 +16,7 @@ interface VaultHeroStageProps {
  * Displays ONLY:
  * - Brand Heading ("SCORE VAULT")
  * - One catchy, magnetic tagline (zero exam names, zero filler text)
- * - One primary "Explore Exams" action button
- *
- * Uses pure CSS radial/conic volumetric lighting + GPU-composited animations
- * + rAF-throttled CSS-variable cursor spotlight (zero blur-filter lag).
+ * - One primary "Explore Exams" circuit-node action button
  */
 export function VaultHeroStage({
   brandName,
@@ -28,6 +27,8 @@ export function VaultHeroStage({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const pendingCoordsRef = useRef<{ x: number; y: number } | null>(null);
+  const [ctaEnergized, setCtaEnergized] = useState(false);
+  const { energizeHover, triggerPulse } = useCircuitSignal();
 
   const flushCoords = useCallback(() => {
     rafRef.current = null;
@@ -169,15 +170,22 @@ export function VaultHeroStage({
         {onEditHomeSettings && (
           <button
             type="button"
-            onClick={onEditHomeSettings}
-            className="absolute top-5 right-5 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/85 dark:bg-slate-900/80 hover:bg-white dark:hover:bg-slate-800 border border-slate-200/80 dark:border-white/10 text-[11px] font-semibold text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+            onMouseEnter={() => energizeHover('admin', 'portal')}
+            onMouseLeave={() => energizeHover(null)}
+            onClick={() => {
+              triggerPulse('admin', 'portal');
+              onEditHomeSettings();
+            }}
+            className="sv-circuit-node-btn absolute top-5 right-5 z-20 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white/85 dark:bg-slate-900/80 hover:bg-white dark:hover:bg-slate-800 border border-slate-200/80 dark:border-white/10 text-[11px] font-semibold text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
           >
+            <CircuitSolderPad side="left" tone="gold" />
             <Pencil className="w-3 h-3 text-amber-600 dark:text-[#FACC15]" />
-            Edit
+            <span>Edit</span>
+            <CircuitSolderPad side="right" tone="gold" />
           </button>
         )}
 
-        {/* Center Stage: Brand Name + Catchy Tagline + Magnetic Explore Exams CTA */}
+        {/* Center Stage: Brand Name + Catchy Tagline + Magnetic Circuit Explore Exams CTA */}
         <div className="relative z-10 px-6 sm:px-16 py-28 sm:py-36 lg:py-40 text-center flex flex-col items-center">
           {/* Monumental Brand Wordmark */}
           <motion.h1
@@ -208,43 +216,91 @@ export function VaultHeroStage({
             {tagline}
           </motion.p>
 
-          {/* Magnetic Animated-Border Primary CTA */}
+          {/* Magnetic Circuit-Node Primary CTA + Outgoing Orthogonal PCB Trace Lead */}
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="mt-10"
+            className="mt-10 relative flex flex-col items-center"
           >
-            <motion.button
-              type="button"
-              whileHover={{ y: -3, scale: 1.03 }}
-              whileTap={{ scale: 0.97 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-              onClick={onExploreExams}
-              className="group relative inline-flex items-center justify-center rounded-2xl p-[2px] overflow-hidden shadow-[0_22px_50px_-14px_rgba(15,23,42,0.45)] dark:shadow-[0_22px_55px_-14px_rgba(250,204,21,0.44)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] focus-visible:ring-offset-2"
-            >
-              {/* Pure-CSS GPU-Composited Rotating Luminous Border Beam */}
-              <span
+            <div className="relative inline-flex items-center">
+              {/* Left Incoming PCB Trace */}
+              <svg
                 aria-hidden="true"
-                className="sv-cta-beam pointer-events-none absolute -inset-[120%] bg-[conic-gradient(from_0deg,transparent_0deg,transparent_245deg,#FACC15_298deg,#34D399_335deg,transparent_360deg)] opacity-95"
-              />
+                viewBox="0 0 42 16"
+                className="hidden sm:block w-10 h-4 -mr-1 pointer-events-none overflow-visible"
+              >
+                <path d="M 0 8 L 22 8 L 28 8 L 42 8" className="sv-pcb-trace-base" />
+                {ctaEnergized && (
+                  <path d="M 0 8 L 22 8 L 28 8 L 42 8" className="sv-pcb-trace-active" />
+                )}
+              </svg>
 
-              {/* Inner Sculpted Button Surface */}
-              <span className="relative min-w-[244px] inline-flex items-center justify-center gap-3 px-10 py-4 rounded-[14px] bg-[#0B1120] group-hover:bg-[#111B33] dark:bg-[#FACC15] dark:group-hover:bg-[#FDE047] text-white dark:text-[#0B1120] font-display font-extrabold text-base sm:text-[17px] tracking-tight transition-colors duration-200 whitespace-nowrap overflow-hidden">
-                {/* Glossy Top Specular Sheen */}
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-white/50 dark:via-white/85 to-transparent"
-                />
-                {/* Sweeping Light Glint on Hover */}
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 skew-x-[-22deg] bg-gradient-to-r from-transparent via-white/25 dark:via-white/50 to-transparent transition-transform duration-700 ease-out group-hover:translate-x-[360%]"
-                />
-                <span className="relative z-10">Explore Exams</span>
-                <ArrowRight className="relative z-10 w-4 h-4 shrink-0 transition-transform duration-200 group-hover:translate-x-1.5" />
-              </span>
-            </motion.button>
+              <motion.button
+                type="button"
+                whileHover={{ y: -3, scale: 1.03 }}
+                whileTap={{ scale: 0.97 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+                onMouseEnter={() => {
+                  setCtaEnergized(true);
+                  energizeHover('hub', 'portal');
+                }}
+                onMouseLeave={() => {
+                  setCtaEnergized(false);
+                  energizeHover(null);
+                }}
+                onFocus={() => {
+                  setCtaEnergized(true);
+                  energizeHover('hub', 'portal');
+                }}
+                onBlur={() => {
+                  setCtaEnergized(false);
+                  energizeHover(null);
+                }}
+                onClick={() => {
+                  triggerPulse('hub', 'portal');
+                  onExploreExams();
+                }}
+                className="sv-circuit-node-btn group relative inline-flex items-center justify-center rounded-2xl p-[2px] overflow-visible shadow-[0_22px_50px_-14px_rgba(15,23,42,0.45)] dark:shadow-[0_22px_55px_-14px_rgba(250,204,21,0.44)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] focus-visible:ring-offset-2"
+              >
+                <CircuitSolderPad side="left" energized={ctaEnergized} tone="gold" className="z-20" />
+                <CircuitSolderPad side="right" energized={ctaEnergized} tone="gold" className="z-20" />
+
+                <span className="relative inline-flex items-center justify-center rounded-2xl p-[2px] overflow-hidden">
+                  {/* Pure-CSS GPU-Composited Rotating Luminous Border Beam */}
+                  <span
+                    aria-hidden="true"
+                    className="sv-cta-beam pointer-events-none absolute -inset-[120%] bg-[conic-gradient(from_0deg,transparent_0deg,transparent_245deg,#FACC15_298deg,#34D399_335deg,transparent_360deg)] opacity-95"
+                  />
+
+                  {/* Inner Sculpted Button Surface */}
+                  <span className="relative min-w-[244px] inline-flex items-center justify-center gap-3 px-10 py-4 rounded-[14px] bg-[#0B1120] group-hover:bg-[#111B33] dark:bg-[#FACC15] dark:group-hover:bg-[#FDE047] text-white dark:text-[#0B1120] font-display font-extrabold text-base sm:text-[17px] tracking-tight transition-colors duration-200 whitespace-nowrap overflow-hidden">
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-white/50 dark:via-white/85 to-transparent"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 skew-x-[-22deg] bg-gradient-to-r from-transparent via-white/25 dark:via-white/50 to-transparent transition-transform duration-700 ease-out group-hover:translate-x-[360%]"
+                    />
+                    <span className="relative z-10">Explore Exams</span>
+                    <ArrowRight className="relative z-10 w-4 h-4 shrink-0 transition-transform duration-200 group-hover:translate-x-1.5" />
+                  </span>
+                </span>
+              </motion.button>
+
+              {/* Right Outgoing PCB Trace */}
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 42 16"
+                className="hidden sm:block w-10 h-4 -ml-1 pointer-events-none overflow-visible"
+              >
+                <path d="M 0 8 L 14 8 L 20 4 L 42 4" className="sv-pcb-trace-base" />
+                {ctaEnergized && (
+                  <path d="M 0 8 L 14 8 L 20 4 L 42 4" className="sv-pcb-trace-active" />
+                )}
+              </svg>
+            </div>
           </motion.div>
         </div>
       </motion.div>

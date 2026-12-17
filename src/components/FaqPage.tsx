@@ -7,6 +7,7 @@ import {
   Search,
 } from 'lucide-react';
 import type { PassPlan, SiteSettings } from '../types/platform';
+import { CircuitSolderPad } from './CircuitPrimitives';
 
 interface FaqPageProps {
   siteSettings: SiteSettings;
@@ -188,13 +189,14 @@ export function FaqPage({ siteSettings, plans }: FaqPageProps) {
                 key={tab.id}
                 type="button"
                 onClick={() => setCategory(tab.id)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                   active
                     ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                {tab.label}
+                <CircuitSolderPad side="inline" energized={active} tone={active ? 'gold' : 'slate'} />
+                <span>{tab.label}</span>
               </button>
             );
           })}
@@ -225,8 +227,9 @@ export function FaqPage({ siteSettings, plans }: FaqPageProps) {
                   className="w-full px-5 sm:px-6 py-4 text-left flex items-start justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
                 >
                   <div className="space-y-1 min-w-0">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {item.categoryLabel}
+                    <p className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                      <CircuitSolderPad side="inline" energized={isOpen} tone={isOpen ? 'gold' : 'slate'} />
+                      <span>{item.categoryLabel}</span>
                     </p>
                     <h2 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white leading-snug">
                       {item.question}

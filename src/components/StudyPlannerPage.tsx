@@ -23,6 +23,7 @@ import {
   type UpscTreeNode,
   type UserProfile,
 } from '../types/platform';
+import { CircuitButton, CircuitFlowRail } from './CircuitPrimitives';
 
 function toTimestampMs(value: unknown): number {
   if (!value) return 0;
@@ -247,28 +248,43 @@ export function StudyPlannerPage({
         {isAdmin && (onEditCalendar || onEditNotifications) && (
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {onEditCalendar && (
-              <button
-                type="button"
+              <CircuitButton
+                variant="dark"
+                size="sm"
+                circuitFrom="planner"
+                circuitTo="admin"
                 onClick={onEditCalendar}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold hover:opacity-90 transition-opacity cursor-pointer"
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
-                Manage Calendar
-              </button>
+                <span>Manage Calendar</span>
+              </CircuitButton>
             )}
             {onEditNotifications && (
-              <button
-                type="button"
+              <CircuitButton
+                variant="secondary"
+                size="sm"
+                circuitFrom="planner"
+                circuitTo="admin"
                 onClick={onEditNotifications}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] transition-colors cursor-pointer"
               >
                 <Bell className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
-                Push Update
-              </button>
+                <span>Push Update</span>
+              </CircuitButton>
             )}
           </div>
         )}
       </div>
+
+      <CircuitFlowRail
+        title="Schedule Circuit"
+        activeStepId="planner"
+        steps={[
+          { nodeId: 'portal', label: 'Explore' },
+          { nodeId: 'planner', label: 'Test Calendar', clickable: false },
+          { nodeId: 'notifications', label: 'Alerts Inbox' },
+          { nodeId: 'pretest_modal', label: 'Start Scheduled Test', clickable: false },
+        ]}
+      />
 
       {/* Main 2-Column Layout: Monthly Calendar Grid + Scheduled Events */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -450,14 +466,16 @@ export function StudyPlannerPage({
                         Save Date
                       </a>
                       {item.testId && onStartTestById && (
-                        <button
-                          type="button"
+                        <CircuitButton
+                          variant="dark"
+                          size="sm"
+                          circuitFrom="planner"
+                          circuitTo="pretest_modal"
                           onClick={() => onStartTestById(item.testId)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-xs font-bold hover:opacity-90 cursor-pointer whitespace-nowrap"
                         >
                           <Play className="w-3 h-3 fill-current" />
-                          Open
-                        </button>
+                          <span>Open</span>
+                        </CircuitButton>
                       )}
                     </div>
                   </div>
