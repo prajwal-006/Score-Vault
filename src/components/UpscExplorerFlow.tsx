@@ -8,6 +8,8 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronRight,
+  Clock,
   Compass,
   FileText,
   Flame,
@@ -78,6 +80,8 @@ interface UpscExplorerFlowProps {
   justUnlockedAt?: number;
   profile: UserProfile | null;
   isAdmin: boolean;
+  userTier?: 'guest' | 'free' | 'paid';
+  isAllAccess?: boolean;
   seeding: boolean;
   todaySprintCompleted?: boolean;
   controlledView?: ExplorerScreenView;
@@ -142,6 +146,8 @@ export function UpscExplorerFlow({
   justUnlockedAt = 0,
   profile,
   isAdmin,
+  userTier,
+  isAllAccess = false,
   seeding,
   todaySprintCompleted = false,
   controlledView,
@@ -363,25 +369,33 @@ export function UpscExplorerFlow({
       (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title)
     );
 
-  // Top-level Exam cards displayed on Page 3 (strictly scoped to activeRootBoardId)
+  // Top-level Exam cards displayed on Page 3 (strictly scoped to activeRootBoardId + paid pass scope)
   const topExamNodes = useMemo(() => {
-    if (activeRootBoardId === UPSC_BOARD_ID) {
-      return sortNodes(
-        nodes.filter(
-          (n) =>
-            (n.nodeType === 'exam' || n.nodeType === 'sub_exam') &&
-            (n.parentId === UPSC_BOARD_ID ||
-              !n.parentId ||
-              (!n.parentId.startsWith('custom_root_') && !nodesById.has(n.parentId)))
-        )
-      );
+    const rawList =
+      activeRootBoardId === UPSC_BOARD_ID
+        ? sortNodes(
+            nodes.filter(
+              (n) =>
+                (n.nodeType === 'exam' || n.nodeType === 'sub_exam') &&
+                (n.parentId === UPSC_BOARD_ID ||
+                  !n.parentId ||
+                  (!n.parentId.startsWith('custom_root_') && !nodesById.has(n.parentId)))
+            )
+          )
+        : sortNodes(
+            nodes.filter(
+              (n) => (n.nodeType === 'exam' || n.nodeType === 'sub_exam') && n.parentId === activeRootBoardId
+            )
+          );
+
+    if (userTier === 'paid' && !isAdmin && !isAllAccess) {
+      const scoped = rawList.filter((exam) => hasPassOrItemForBranch(exam));
+      if (scoped.length > 0) {
+        return scoped;
+      }
     }
-    return sortNodes(
-      nodes.filter(
-        (n) => (n.nodeType === 'exam' || n.nodeType === 'sub_exam') && n.parentId === activeRootBoardId
-      )
-    );
-  }, [nodes, nodesById, activeRootBoardId]);
+    return rawList;
+  }, [nodes, nodesById, activeRootBoardId, userTier, isAdmin, isAllAccess, activeUserPasses, unlockedItemIds, knownTreeNodeIds]);
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string, UpscTreeNode[]>();
@@ -717,7 +731,7 @@ export function UpscExplorerFlow({
                   {isMainsTest ? <BookOpen className="w-4.5 h-4.5" /> : <FileText className="w-4.5 h-4.5" />}
                 </div>
 
-                <div className="min-w-0">
+                <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-base sm:text-[17px] font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
                       {testNode.title}
@@ -737,6 +751,45 @@ export function UpscExplorerFlow({
                       <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
                         <CheckCircle2 className="w-3 h-3" />
                         Unlocked
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400 font-medium tabular-nums">
+                    {qCount > 0 && (
+                      <span>{qCount} {isMainsTest ? 'Prompts' : 'Qs'}</span>
+                    )}
+                    {typeof testNode.durationMinutes === 'number' && testNode.durationMinutes > 0 && (
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        {testNode.durationMinutes} min
+                      </span>
+                    )}
+                    {!isMainsTest &&
+                      (() => {
+                        const perCorrect =
+                          testNode.marksPerCorrect ?? testNode.defaultMarking?.positive;
+                        const computedMarks =
+                          typeof testNode.totalMarks === 'number' && testNode.totalMarks > 0
+                            ? testNode.totalMarks
+                            : qCount > 0 && typeof perCorrect === 'number' && perCorrect > 0
+                            ? Number((qCount * perCorrect).toFixed(1))
+                            : null;
+                        return computedMarks !== null ? <span>{computedMarks} Marks</span> : null;
+                      })()}
+                    {testNode.sectionTag && (
+                      <span className="text-slate-400 dark:text-slate-500">
+                        · {testNode.sectionTag}
+                      </span>
+                    )}
+                    {best && (
+                      <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+                        · Best {Number(best.score.toFixed(1))}
+                      </span>
+                    )}
+                    {!best && activeDraft && (
+                      <span className="text-amber-700 dark:text-[#FACC15] font-bold">
+                        · In Progress
                       </span>
                     )}
                   </div>
@@ -809,8 +862,8 @@ export function UpscExplorerFlow({
 
   return (
     <section
-      className={`max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 ${
-        view === 'portal' ? 'py-6 sm:py-10' : 'py-6 sm:py-8'
+      className={`max-w-5xl mx-auto px-3 sm:px-6 lg:px-8 ${
+        view === 'portal' ? 'py-4 sm:py-8' : 'py-4 sm:py-8'
       }`}
     >
       {/* Loading State (never block the Page 1 entry hero) */}
@@ -857,11 +910,14 @@ export function UpscExplorerFlow({
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.35 }}
-                className="text-center max-w-xl mx-auto space-y-3"
+                className="text-center max-w-xl mx-auto space-y-2.5"
               >
-                <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-white text-balance">
-                  Choose Your Track
-                </h2>
+                <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-white text-balance">
+                  Explore Exams
+                </h1>
+                <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400">
+                  Choose between full mock Test Series and interactive Active Recall.
+                </p>
                 {isAdmin && onEditHubButtons && (
                   <button
                     type="button"
@@ -908,9 +964,16 @@ export function UpscExplorerFlow({
                         <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#0F172A] to-slate-800 dark:from-[#FACC15] dark:to-amber-400 text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0 shadow-xs transition-transform duration-200 group-hover:scale-105">
                           <Icon className="w-5 h-5" />
                         </div>
-                        <h3 className="font-display text-lg sm:text-xl lg:text-2xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
-                          {btn.title}
-                        </h3>
+                        <div className="min-w-0 space-y-0.5">
+                          <h3 className="font-display text-lg sm:text-xl lg:text-2xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
+                            {btn.title}
+                          </h3>
+                          {btn.subtitle && (
+                            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 truncate">
+                              {btn.subtitle}
+                            </p>
+                          )}
+                        </div>
                       </div>
 
                       <span className="relative w-10 h-10 rounded-xl bg-[#FEF9C3] dark:bg-amber-500/15 group-hover:bg-[#FACC15] text-[#0F172A] dark:text-[#FACC15] dark:group-hover:text-[#0F172A] flex items-center justify-center shrink-0 transition-all duration-200">
@@ -977,14 +1040,29 @@ export function UpscExplorerFlow({
           {/* ============================================================== */}
           {(view === 'exams' || (view === 'branch' && !currentNode)) && (
             <div key={`screen-exams-${activeRootBoardId}`} className="space-y-6 sm:space-y-8">
-              <motion.h2
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.3 }}
-                className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-white"
-              >
-                {activeHubButton?.title || 'Exams'}
-              </motion.h2>
+              <div className="space-y-2">
+                <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <button
+                    type="button"
+                    onClick={goToHub}
+                    className="hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer"
+                  >
+                    Explore Exams
+                  </button>
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  <span className="text-[#0F172A] dark:text-white font-bold">
+                    {activeHubButton?.title || 'Test Series'}
+                  </span>
+                </nav>
+                <motion.h2
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.3 }}
+                  className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-white"
+                >
+                  {activeHubButton?.title || 'Exams'}
+                </motion.h2>
+              </div>
 
               {topExamNodes.length === 0 ? (
                 <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-8 sm:p-10 text-center space-y-4">
@@ -1041,12 +1119,23 @@ export function UpscExplorerFlow({
                             <h3 className="font-display text-lg sm:text-xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
                               {exam.title}
                             </h3>
-                            {branchUnlocked && (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">
-                                <CheckCircle2 className="w-3 h-3" />
-                                Unlocked
-                              </span>
-                            )}
+                            <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5 flex items-center gap-1.5 flex-wrap">
+                              {countDirectTracks(exam.id) > 0 && (
+                                <span>{countDirectTracks(exam.id)} {countDirectTracks(exam.id) === 1 ? 'Branch' : 'Branches'}</span>
+                              )}
+                              {countDirectTracks(exam.id) > 0 && countDescendantTests(exam.id) > 0 && (
+                                <span aria-hidden="true">·</span>
+                              )}
+                              {countDescendantTests(exam.id) > 0 && (
+                                <span>{countDescendantTests(exam.id)} {countDescendantTests(exam.id) === 1 ? 'Test' : 'Tests'}</span>
+                              )}
+                              {branchUnlocked && (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Unlocked
+                                </span>
+                              )}
+                            </p>
                           </div>
                         </div>
 
@@ -1066,14 +1155,54 @@ export function UpscExplorerFlow({
           {/* ============================================================== */}
           {view === 'branch' && currentNode && (
             <div key={`screen-branch-${currentNode.id}`} className="space-y-6 sm:space-y-8">
-              <motion.h2
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.3 }}
-                className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-white"
-              >
-                {currentNode.title}
-              </motion.h2>
+              <div className="space-y-2">
+                <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <button
+                    type="button"
+                    onClick={goToHub}
+                    className="hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer"
+                  >
+                    Explore Exams
+                  </button>
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  <button
+                    type="button"
+                    onClick={goToExams}
+                    className="hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer"
+                  >
+                    {activeHubButton?.title || 'Test Series'}
+                  </button>
+                  {pathNodes.map((pn, idx) => {
+                    const isLast = idx === pathNodes.length - 1;
+                    return (
+                      <span key={pn.id} className="inline-flex items-center gap-1.5">
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                        {isLast ? (
+                          <span className="text-[#0F172A] dark:text-white font-bold">
+                            {pn.title}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => jumpToPathIndex(idx)}
+                            className="hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer"
+                          >
+                            {pn.title}
+                          </button>
+                        )}
+                      </span>
+                    );
+                  })}
+                </nav>
+                <motion.h2
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.3 }}
+                  className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-white"
+                >
+                  {currentNode.title}
+                </motion.h2>
+              </div>
 
               {/* 1. Nested Sub-Exams (Heading-Only Luminous Cards) */}
               {directSubExams.length > 0 && (
@@ -1107,12 +1236,23 @@ export function UpscExplorerFlow({
                             <h3 className="font-display text-lg font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
                               {sub.title}
                             </h3>
-                            {branchUnlocked && (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">
-                                <CheckCircle2 className="w-3 h-3" />
-                                Unlocked
-                              </span>
-                            )}
+                            <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5 flex items-center gap-1.5 flex-wrap">
+                              {countDirectTracks(sub.id) > 0 && (
+                                <span>{countDirectTracks(sub.id)} {countDirectTracks(sub.id) === 1 ? 'Section' : 'Sections'}</span>
+                              )}
+                              {countDirectTracks(sub.id) > 0 && countDescendantTests(sub.id) > 0 && (
+                                <span aria-hidden="true">·</span>
+                              )}
+                              {countDescendantTests(sub.id) > 0 && (
+                                <span>{countDescendantTests(sub.id)} {countDescendantTests(sub.id) === 1 ? 'Test' : 'Tests'}</span>
+                              )}
+                              {branchUnlocked && (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Unlocked
+                                </span>
+                              )}
+                            </p>
                           </div>
                         </div>
 
@@ -1156,6 +1296,9 @@ export function UpscExplorerFlow({
                           >
                             <Icon className="w-4 h-4 shrink-0" />
                             <span>{cat.title}</span>
+                            <span className={`font-mono text-[11px] tabular-nums ${isActive ? 'opacity-80' : 'text-slate-400'}`}>
+                              {countDescendantTests(cat.id)}
+                            </span>
                           </button>
                         );
                       })}
@@ -1176,6 +1319,9 @@ export function UpscExplorerFlow({
                           }`}
                         >
                           <span>All Tests</span>
+                          <span className={`font-mono text-[11px] tabular-nums ${resolvedCategoryId === '__all__' ? 'opacity-80' : 'text-slate-400'}`}>
+                            {totalDirectCategoryTests}
+                          </span>
                         </button>
                       )}
                     </div>

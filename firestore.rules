@@ -1316,10 +1316,11 @@ service cloud.firestore {
     // Collection: /users/{userId} (PII Isolated + Atomic Wallet Ledger)
     // =========================================================================
     match /users/{userId} {
-      allow get: if isVerifiedSignedIn() && isValidId(userId) && (
-        request.auth.uid == userId ||
+      allow get: if isValidId(userId) && (
+        (isSignedIn() && request.auth.uid == userId) ||
         isBootstrapAdmin() ||
         (
+          isVerifiedSignedIn() &&
           (hasAdminPerm('manage_users') || hasAdminPerm('view_overview')) &&
           isStrictlyAboveTargetEmail(('email' in existing() && existing().email is string) ? existing().email.lower() : '')
         )
@@ -1362,7 +1363,10 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           (
             hasAnyAdminPerm(['manage_users', 'manage_plans']) &&
-            isStrictlyAboveTargetEmail(('email' in existing() && existing().email is string) ? existing().email.lower() : '') &&
+            (
+              (request.auth.uid == userId && isBootstrapCoOwner()) ||
+              isStrictlyAboveTargetEmail(('email' in existing() && existing().email is string) ? existing().email.lower() : '')
+            ) &&
             (
               !('email' in existing()) || !(existing().email is string) ||
               existing().email.lower() != 'scorevault47@gmail.com' ||
@@ -1385,8 +1389,9 @@ service cloud.firestore {
           (
             request.auth.uid == userId &&
             (
-              incoming().email.lower() == existing().email.lower() ||
-              (isVerifiedPhone() && existing().email == '')
+              ('email' in existing() && existing().email is string && incoming().email.lower() == existing().email.lower()) ||
+              (!('email' in existing()) && isVerifiedEmail() && incoming().email.lower() == callerEmail()) ||
+              (isVerifiedPhone() && (!('email' in existing()) || existing().email == ''))
             ) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'username', 'usernameLower', 'photoUrl', 'phone', 'email', 'authMethod',
@@ -1542,7 +1547,10 @@ service cloud.firestore {
           // Strict downward-only supervision: lower or peer admins can never modify anyone above/at their tier; Ultimate Owner is permanently protected
           (
             hasAdminPerm('manage_users') &&
-            isStrictlyAboveTargetEmail(('email' in existing() && existing().email is string) ? existing().email.lower() : '') &&
+            (
+              (request.auth.uid == userId && isBootstrapCoOwner()) ||
+              isStrictlyAboveTargetEmail(('email' in existing() && existing().email is string) ? existing().email.lower() : '')
+            ) &&
             (
               !('email' in existing()) || !(existing().email is string) ||
               existing().email.lower() != 'scorevault47@gmail.com' ||
@@ -1795,11 +1803,13 @@ service cloud.firestore {
     // Collection: /passes/{passId} (Immutable Pass Receipts — Math-Verified)
     // =========================================================================
     match /passes/{passId} {
-      allow get: if isVerifiedSignedIn() && isValidId(passId) && (
-        existing().userId == request.auth.uid || hasAnyAdminPerm(['manage_users', 'view_overview'])
+      allow get: if isValidId(passId) && (
+        (isSignedIn() && resource.data.userId == request.auth.uid) ||
+        (isVerifiedSignedIn() && hasAnyAdminPerm(['manage_users', 'view_overview']))
       );
-      allow list: if isVerifiedSignedIn() && (
-        existing().userId == request.auth.uid || hasAnyAdminPerm(['manage_users', 'view_overview', 'manage_calendar', 'manage_push'])
+      allow list: if (
+        (isSignedIn() && resource.data.userId == request.auth.uid) ||
+        (isVerifiedSignedIn() && hasAnyAdminPerm(['manage_users', 'view_overview', 'manage_calendar', 'manage_push']))
       );
 
       allow create: if isVerifiedSignedIn() &&

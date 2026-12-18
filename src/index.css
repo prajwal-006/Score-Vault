@@ -10,10 +10,10 @@
 @layer base {
   :root {
     color-scheme: light;
-    --sv-canvas: #F7F9FC;
+    --sv-canvas: #F8F9FB;
     --sv-surface: #FFFFFF;
-    --sv-surface-soft: #EEF3F9;
-    --sv-border: #E2E8F0;
+    --sv-surface-soft: #F1F4F8;
+    --sv-border: #E2E6EC;
     --sv-ink: #0F172A;
     --sv-ink-muted: #475569;
     --sv-primary: #059669;
@@ -36,16 +36,16 @@
 
   .dark {
     color-scheme: dark;
-    --sv-canvas: #090C14;
-    --sv-surface: #0F1624;
-    --sv-surface-soft: #161F32;
-    --sv-border: #1E293B;
+    --sv-canvas: #07080B;
+    --sv-surface: #0D1017;
+    --sv-surface-soft: #131823;
+    --sv-border: #1E2430;
     --sv-ink: #F1F5F9;
     --sv-ink-muted: #94A3B8;
     --sv-primary: #10B981;
     --sv-primary-hover: #059669;
     --sv-primary-tint: #06281F;
-    --sv-secondary: #22D3EE;
+    --sv-secondary: #38BDF8;
     --sv-secondary-tint: #0B2533;
     --sv-peach: #E29B7F;
     --sv-peach-tint: #2B1F1B;
@@ -64,7 +64,7 @@
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: thin;
-    scrollbar-color: rgba(100, 116, 139, 0.35) transparent;
+    scrollbar-color: rgba(100, 116, 139, 0.30) transparent;
   }
 
   .sv-scroll-pane::-webkit-scrollbar {
@@ -77,30 +77,32 @@
   }
 
   .sv-scroll-pane::-webkit-scrollbar-thumb {
-    background-color: rgba(100, 116, 139, 0.32);
+    background-color: rgba(100, 116, 139, 0.28);
     border-radius: 999px;
   }
 
   .sv-scroll-pane::-webkit-scrollbar-thumb:hover {
-    background-color: rgba(100, 116, 139, 0.52);
+    background-color: rgba(100, 116, 139, 0.48);
   }
 
   body {
     font-family: var(--font-sans);
     background-color: var(--sv-canvas);
     color: var(--sv-ink);
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     background-image:
-      radial-gradient(820px circle at 10% -8%, rgba(56, 189, 248, 0.08), transparent 62%),
-      radial-gradient(680px circle at 92% 4%, rgba(16, 185, 129, 0.07), transparent 58%);
+      radial-gradient(900px circle at 50% -10%, rgba(250, 204, 21, 0.055), transparent 64%),
+      radial-gradient(760px circle at 92% 96%, rgba(15, 23, 42, 0.03), transparent 60%);
     background-attachment: fixed;
     transition: background-color 220ms cubic-bezier(0.16, 1, 0.3, 1), color 220ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .dark body {
     background-image:
-      radial-gradient(820px circle at 10% -8%, rgba(16, 185, 129, 0.09), transparent 60%),
-      radial-gradient(680px circle at 90% 8%, rgba(34, 211, 238, 0.08), transparent 58%),
-      radial-gradient(620px circle at 50% 100%, rgba(99, 102, 241, 0.07), transparent 62%);
+      radial-gradient(920px circle at 50% -12%, rgba(250, 204, 21, 0.065), transparent 62%),
+      radial-gradient(780px circle at 88% 92%, rgba(148, 163, 184, 0.04), transparent 60%);
   }
 
   h1, h2, h3, h4 {
@@ -201,170 +203,105 @@
 }
 
 /* =========================================================================
-   Silky 60fps Dynamic Ambient Lighting & Floating Animations
+   Calm Studio Focus Lighting — Zero Eye Strain, High Retention
    ========================================================================= */
 .sv-ambient-stage {
   background-image:
-    radial-gradient(64% 48% at 50% -6%, rgba(250, 204, 21, 0.28) 0%, rgba(251, 191, 36, 0.11) 42%, transparent 74%),
-    radial-gradient(48% 44% at 92% 16%, rgba(245, 158, 11, 0.16) 0%, rgba(253, 224, 71, 0.06) 48%, transparent 76%),
-    radial-gradient(50% 48% at 6% 84%, rgba(16, 185, 129, 0.14) 0%, transparent 72%),
-    radial-gradient(46% 46% at 88% 88%, rgba(56, 189, 248, 0.13) 0%, transparent 70%);
+    radial-gradient(68% 50% at 50% -8%, rgba(250, 204, 21, 0.12) 0%, rgba(250, 204, 21, 0.04) 44%, transparent 74%),
+    radial-gradient(50% 44% at 88% 92%, rgba(15, 23, 42, 0.04) 0%, transparent 70%);
 }
 
 .dark .sv-ambient-stage {
   background-image:
-    radial-gradient(62% 46% at 50% -8%, rgba(250, 204, 21, 0.22) 0%, rgba(234, 179, 8, 0.08) 42%, transparent 74%),
-    radial-gradient(50% 46% at 94% 18%, rgba(56, 189, 248, 0.18) 0%, rgba(99, 102, 241, 0.07) 46%, transparent 75%),
-    radial-gradient(50% 48% at 6% 84%, rgba(16, 185, 129, 0.15) 0%, transparent 72%),
-    radial-gradient(48% 46% at 82% 92%, rgba(250, 204, 21, 0.11) 0%, transparent 70%);
+    radial-gradient(66% 48% at 50% -8%, rgba(250, 204, 21, 0.10) 0%, rgba(234, 179, 8, 0.035) 42%, transparent 74%),
+    radial-gradient(48% 44% at 14% 92%, rgba(148, 163, 184, 0.05) 0%, transparent 72%);
 }
 
 .sv-ambient-drift {
   background-image:
-    radial-gradient(42% 36% at 24% 20%, rgba(250, 204, 21, 0.18) 0%, transparent 70%),
-    radial-gradient(38% 34% at 76% 64%, rgba(56, 189, 248, 0.12) 0%, transparent 68%);
+    radial-gradient(46% 38% at 32% 24%, rgba(250, 204, 21, 0.065) 0%, transparent 70%);
   will-change: transform, opacity;
-  animation: sv-aura-drift 16s ease-in-out infinite;
+  animation: sv-aura-drift 28s ease-in-out infinite;
 }
 
 .dark .sv-ambient-drift {
   background-image:
-    radial-gradient(44% 38% at 24% 18%, rgba(250, 204, 21, 0.15) 0%, transparent 70%),
-    radial-gradient(40% 36% at 76% 64%, rgba(56, 189, 248, 0.16) 0%, transparent 68%);
+    radial-gradient(48% 40% at 32% 22%, rgba(250, 204, 21, 0.055) 0%, transparent 70%);
 }
 
 .sv-ambient-drift-2 {
   background-image:
-    radial-gradient(38% 34% at 78% 22%, rgba(251, 191, 36, 0.14) 0%, transparent 70%),
-    radial-gradient(40% 36% at 22% 76%, rgba(16, 185, 129, 0.13) 0%, transparent 70%);
+    radial-gradient(42% 36% at 72% 72%, rgba(15, 23, 42, 0.035) 0%, transparent 70%);
   will-change: transform, opacity;
-  animation: sv-aura-drift-reverse 22s ease-in-out infinite;
+  animation: sv-aura-drift-reverse 34s ease-in-out infinite;
 }
 
 .dark .sv-ambient-drift-2 {
   background-image:
-    radial-gradient(40% 36% at 78% 20%, rgba(99, 102, 241, 0.15) 0%, transparent 70%),
-    radial-gradient(42% 38% at 20% 78%, rgba(16, 185, 129, 0.14) 0%, transparent 70%);
+    radial-gradient(44% 38% at 72% 72%, rgba(148, 163, 184, 0.05) 0%, transparent 70%);
 }
 
 .sv-ambient-rays {
-  background-image:
-    linear-gradient(
-      118deg,
-      transparent 16%,
-      rgba(250, 204, 21, 0.09) 28%,
-      transparent 38%,
-      rgba(56, 189, 248, 0.06) 52%,
-      transparent 62%,
-      rgba(250, 204, 21, 0.08) 74%,
-      transparent 86%
-    );
-  will-change: transform, opacity;
-  animation: sv-ray-sway 15s ease-in-out infinite;
+  background-image: none;
 }
 
 .dark .sv-ambient-rays {
-  background-image:
-    linear-gradient(
-      118deg,
-      transparent 16%,
-      rgba(250, 204, 21, 0.08) 28%,
-      transparent 38%,
-      rgba(56, 189, 248, 0.08) 52%,
-      transparent 62%,
-      rgba(16, 185, 129, 0.07) 74%,
-      transparent 86%
-    );
+  background-image: none;
 }
 
 .sv-hero-stage-light {
   background-image:
-    radial-gradient(76% 60% at 50% -10%, rgba(250, 204, 21, 0.38) 0%, rgba(253, 224, 71, 0.16) 38%, transparent 74%),
-    radial-gradient(48% 50% at 10% 96%, rgba(16, 185, 129, 0.21) 0%, transparent 72%),
-    radial-gradient(48% 50% at 90% 94%, rgba(56, 189, 248, 0.2) 0%, transparent 72%);
+    radial-gradient(72% 56% at 50% -10%, rgba(250, 204, 21, 0.16) 0%, rgba(253, 224, 71, 0.06) 40%, transparent 72%),
+    radial-gradient(50% 48% at 50% 108%, rgba(15, 23, 42, 0.04) 0%, transparent 70%);
 }
 
 .dark .sv-hero-stage-light {
   background-image:
-    radial-gradient(76% 60% at 50% -10%, rgba(250, 204, 21, 0.28) 0%, rgba(234, 179, 8, 0.1) 38%, transparent 74%),
-    radial-gradient(50% 52% at 10% 96%, rgba(16, 185, 129, 0.2) 0%, transparent 72%),
-    radial-gradient(50% 52% at 90% 94%, rgba(56, 189, 248, 0.22) 0%, transparent 72%);
+    radial-gradient(72% 56% at 50% -10%, rgba(250, 204, 21, 0.13) 0%, rgba(234, 179, 8, 0.045) 40%, transparent 72%),
+    radial-gradient(52% 48% at 50% 108%, rgba(148, 163, 184, 0.06) 0%, transparent 72%);
 }
 
 .sv-hero-beam {
   background-image:
-    conic-gradient(
-      from 180deg at 50% 0%,
-      transparent 136deg,
-      rgba(250, 204, 21, 0.2) 166deg,
-      rgba(255, 251, 235, 0.36) 180deg,
-      rgba(250, 204, 21, 0.2) 194deg,
-      transparent 224deg
-    );
+    radial-gradient(56% 42% at 50% 0%, rgba(250, 204, 21, 0.14) 0%, transparent 72%);
   will-change: opacity, transform;
-  animation: sv-hero-breathe 8s ease-in-out infinite;
+  animation: sv-hero-breathe 14s ease-in-out infinite;
 }
 
 .dark .sv-hero-beam {
   background-image:
-    conic-gradient(
-      from 180deg at 50% 0%,
-      transparent 134deg,
-      rgba(250, 204, 21, 0.17) 166deg,
-      rgba(254, 249, 195, 0.28) 180deg,
-      rgba(56, 189, 248, 0.16) 196deg,
-      transparent 226deg
-    );
+    radial-gradient(56% 42% at 50% 0%, rgba(250, 204, 21, 0.12) 0%, transparent 72%);
 }
 
 .sv-hero-beam-secondary {
-  background-image:
-    conic-gradient(
-      from 0deg at 50% 100%,
-      transparent 315deg,
-      rgba(16, 185, 129, 0.11) 344deg,
-      rgba(56, 189, 248, 0.13) 16deg,
-      transparent 45deg
-    );
-  will-change: opacity, transform;
-  animation: sv-hero-breathe-alt 11s ease-in-out infinite;
+  background-image: none;
 }
 
 .dark .sv-hero-beam-secondary {
-  background-image:
-    conic-gradient(
-      from 0deg at 50% 100%,
-      transparent 315deg,
-      rgba(16, 185, 129, 0.14) 344deg,
-      rgba(56, 189, 248, 0.16) 16deg,
-      transparent 45deg
-    );
+  background-image: none;
 }
 
 .sv-hero-cursor-glow {
   background-image: radial-gradient(
-    480px circle at var(--mx, 50%) var(--my, 40%),
-    rgba(250, 204, 21, 0.24),
-    rgba(16, 185, 129, 0.09) 42%,
-    transparent 74%
+    420px circle at var(--mx, 50%) var(--my, 38%),
+    rgba(250, 204, 21, 0.11),
+    transparent 70%
   );
 }
 
 .dark .sv-hero-cursor-glow {
   background-image: radial-gradient(
-    520px circle at var(--mx, 50%) var(--my, 40%),
-    rgba(250, 204, 21, 0.22),
-    rgba(56, 189, 248, 0.11) 44%,
-    transparent 75%
+    440px circle at var(--mx, 50%) var(--my, 38%),
+    rgba(250, 204, 21, 0.095),
+    transparent 72%
   );
 }
 
 .sv-stage-specular-rim {
   background: radial-gradient(
-    560px circle at var(--mx, 50%) var(--my, 38%),
-    rgba(234, 179, 8, 0.65),
-    rgba(16, 185, 129, 0.25) 45%,
-    transparent 75%
+    480px circle at var(--mx, 50%) var(--my, 38%),
+    rgba(234, 179, 8, 0.42),
+    transparent 72%
   );
   -webkit-mask:
     linear-gradient(#fff 0 0) content-box,
@@ -375,10 +312,9 @@
 
 .dark .sv-stage-specular-rim {
   background: radial-gradient(
-    600px circle at var(--mx, 50%) var(--my, 38%),
-    rgba(250, 204, 21, 0.72),
-    rgba(56, 189, 248, 0.34) 45%,
-    transparent 75%
+    520px circle at var(--mx, 50%) var(--my, 38%),
+    rgba(250, 204, 21, 0.42),
+    transparent 72%
   );
 }
 
@@ -532,17 +468,17 @@
 
 .sv-float-a {
   will-change: transform;
-  animation: sv-float-a 11s ease-in-out infinite;
+  animation: sv-float-a 18s ease-in-out infinite;
 }
 
 .sv-float-b {
   will-change: transform;
-  animation: sv-float-b 14s ease-in-out infinite;
+  animation: sv-float-b 22s ease-in-out infinite;
 }
 
 .sv-float-c {
   will-change: transform, opacity;
-  animation: sv-float-c 16s ease-in-out infinite;
+  animation: sv-float-c 26s ease-in-out infinite;
 }
 
 .sv-mote-rise {

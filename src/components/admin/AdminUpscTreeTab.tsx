@@ -44,7 +44,8 @@ import {
   reorderUpscTreeSiblings,
   saveUpscCategoryNode,
   saveUpscExamNode,
-  saveUpscTestNode,
+  saveUpscTestNodeChunked,
+  splitQuestionsIntoSafeChunks,
   toggleUpscTestFree,
 } from '../../lib/upscTreeService';
 import type {
@@ -520,7 +521,7 @@ export function AdminUpscTreeTab({
     try {
       const siblings = sortNodes(testNodes.filter((t) => t.parentId === importSectionId));
       const desiredPosition = siblings.length + 1;
-      const savedId = await saveUpscTestNode({
+      const chunked = await saveUpscTestNodeChunked({
         parentId: importSectionId,
         title: importTitle.trim(),
         description: `Imported ${importResult.questions.length} verified questions.`,
@@ -534,12 +535,16 @@ export function AdminUpscTreeTab({
         questions: importResult.questions,
       });
 
-      const siblingIds = siblings.map((s) => s.id);
-      if (!siblingIds.includes(savedId)) siblingIds.push(savedId);
-      await moveUpscTreeNodeToPosition(savedId, siblingIds, desiredPosition);
+      if (chunked.totalParts === 1 && chunked.savedIds[0]) {
+        const siblingIds = siblings.map((s) => s.id);
+        if (!siblingIds.includes(chunked.savedIds[0])) siblingIds.push(chunked.savedIds[0]);
+        await moveUpscTreeNodeToPosition(chunked.savedIds[0], siblingIds, desiredPosition);
+      }
 
       onNotify(
-        `${importPublished ? 'Published' : 'Saved'} "${importTitle.trim()}" (${importResult.questions.length} Qs · ${importIsFree ? 'Free' : 'Paid'}).`
+        chunked.totalParts > 1
+          ? `${importPublished ? 'Published' : 'Saved'} "${importTitle.trim()}" across ${chunked.totalParts} fast-loading parts (${chunked.totalQuestions} Qs total · ${importIsFree ? 'Free' : 'Paid'}).`
+          : `${importPublished ? 'Published' : 'Saved'} "${importTitle.trim()}" (${chunked.totalQuestions} Qs · ${importIsFree ? 'Free' : 'Paid'}).`
       );
       setModal(null);
     } catch (err) {
@@ -797,7 +802,7 @@ export function AdminUpscTreeTab({
         };
       }
 
-      const savedId = await saveUpscTestNode({
+      const chunked = await saveUpscTestNodeChunked({
         id: editing?.id,
         parentId: testParentCatId,
         title: testTitle,
@@ -819,14 +824,19 @@ export function AdminUpscTreeTab({
         existingCreatedAt: editing?.createdAt,
       });
 
+      const primaryId = chunked.savedIds[0];
       const siblingIds = siblings.map((s) => s.id);
-      if (!siblingIds.includes(savedId)) siblingIds.push(savedId);
-      await moveUpscTreeNodeToPosition(savedId, siblingIds, desiredPosition);
+      if (chunked.totalParts === 1 && primaryId) {
+        if (!siblingIds.includes(primaryId)) siblingIds.push(primaryId);
+        await moveUpscTreeNodeToPosition(primaryId, siblingIds, desiredPosition);
+      }
 
       onNotify(
-        editing
-          ? `Saved "${testTitle}" as Test #${String(Math.min(desiredPosition, siblingIds.length)).padStart(2, '0')} (${testQuestions.length} Qs).`
-          : `Published "${testTitle}" as Test #${String(Math.min(desiredPosition, siblingIds.length)).padStart(2, '0')} (${testQuestions.length} Qs).`
+        chunked.totalParts > 1
+          ? `${editing ? 'Saved' : 'Published'} "${testTitle}" across ${chunked.totalParts} safe parts (${chunked.totalQuestions} Qs total).`
+          : editing
+          ? `Saved "${testTitle}" as Test #${String(Math.min(desiredPosition, siblingIds.length)).padStart(2, '0')} (${chunked.totalQuestions} Qs).`
+          : `Published "${testTitle}" as Test #${String(Math.min(desiredPosition, siblingIds.length)).padStart(2, '0')} (${chunked.totalQuestions} Qs).`
       );
       setModal(null);
     } catch (err) {
@@ -2048,10 +2058,32 @@ export function AdminUpscTreeTab({
                   {/* QUESTION BUILDER MODES: CSV | JSON | TEXT | SHEETS | MANUAL */}
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-extrabold text-[#0F172A] dark:text-white inline-flex items-center gap-1.5">
-                        <BookOpen className="w-4 h-4 text-[#CA8A04]" />
-                        Add Questions ({testQuestions.length} in test)
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-extrabold text-[#0F172A] dark:text-white inline-flex items-center gap-1.5">
+                          <BookOpen className="w-4 h-4 text-[#CA8A04]" />
+                          Add Questions ({testQuestions.length} in test)
+                        </span>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handleDownloadSampleCsv}
+                            title="Download Sample CSV Template"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-[11px] font-bold text-[#0F172A] dark:text-white cursor-pointer whitespace-nowrap"
+                          >
+                            <Download className="w-3 h-3 text-[#CA8A04]" />
+                            Sample CSV
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleDownloadSampleJson}
+                            title="Download Sample JSON Template"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-[11px] font-bold text-[#0F172A] dark:text-white cursor-pointer whitespace-nowrap"
+                          >
+                            <Download className="w-3 h-3 text-[#CA8A04]" />
+                            Sample JSON
+                          </button>
+                        </div>
+                      </div>
 
                       <div
                         className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
@@ -2171,7 +2203,7 @@ export function AdminUpscTreeTab({
                           <p className="text-xs font-extrabold text-[#0F172A] dark:text-white">
                             Import Structured JSON Questions
                           </p>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <input
                               ref={jsonFileInputRef}
                               type="file"
@@ -2188,15 +2220,23 @@ export function AdminUpscTreeTab({
                             />
                             <button
                               type="button"
+                              onClick={handleDownloadSampleJson}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-[11px] font-bold text-[#0F172A] dark:text-white cursor-pointer whitespace-nowrap"
+                            >
+                              <Download className="w-3 h-3 text-[#CA8A04]" />
+                              Download Sample JSON
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => setJsonPasteText(SAMPLE_QUESTIONS_JSON)}
-                              className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-bold text-[#0F172A] dark:text-white cursor-pointer"
+                              className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-bold text-[#0F172A] dark:text-white cursor-pointer whitespace-nowrap"
                             >
                               Load Sample
                             </button>
                             <button
                               type="button"
                               onClick={() => jsonFileInputRef.current?.click()}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-700 text-white text-[11px] font-bold cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-700 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
                             >
                               <Upload className="w-3 h-3" />
                               Upload .json
@@ -2817,10 +2857,14 @@ export function AdminUpscTreeTab({
                       </button>
 
                       {importResult && (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                          <CheckCircle2 className="w-4 h-4" />
+                        <span className="inline-flex flex-wrap items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
                           {importResult.validCount} valid row{importResult.validCount === 1 ? '' : 's'}
                           {importResult.skippedCount > 0 ? ` · ${importResult.skippedCount} skipped` : ''}
+                          {(() => {
+                            const parts = splitQuestionsIntoSafeChunks(importResult.questions).length;
+                            return parts > 1 ? ` · auto-splits into ${parts} fast parts` : '';
+                          })()}
                         </span>
                       )}
                     </div>

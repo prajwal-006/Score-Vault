@@ -745,7 +745,11 @@ export function AdminControlPanel({
                 )}
 
                 {activeTab === 'hub_buttons' && (
-                  <AdminHubButtonsTab hubButtons={hubButtons} onNotify={notify} />
+                  <AdminHubButtonsTab
+                    hubButtons={hubButtons}
+                    onOpenTree={(target) => selectTab(target)}
+                    onNotify={notify}
+                  />
                 )}
 
                 {activeTab === 'upsc_tree' && (

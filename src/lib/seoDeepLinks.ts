@@ -71,8 +71,9 @@ export function buildExplorerSeoPath(
   nodesById: Map<string, UpscTreeNode>,
   highlightedTestId?: string | null
 ): string {
-  if (explorerView === 'portal' || explorerView === 'exams') return '/';
+  if (explorerView === 'portal') return '/';
   if (explorerView === 'hub') return '/explore';
+  if (explorerView === 'exams') return '/exams';
   if (explorerView === 'active_recall') return '/active-recall';
 
   if (explorerView === 'branch') {

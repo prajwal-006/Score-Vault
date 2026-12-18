@@ -34,6 +34,7 @@ interface FeedbackPageProps {
   siteTitle: string;
   onSignIn: () => void;
   onNavigate: (route: AppRoute) => void;
+  onExploreExams?: () => void;
   onNotify?: (msg: string, tone?: 'success' | 'error') => void;
 }
 
@@ -58,6 +59,7 @@ export function FeedbackPage({
   siteTitle,
   onSignIn,
   onNavigate,
+  onExploreExams,
   onNotify,
 }: FeedbackPageProps) {
   const [entries, setEntries] = useState<PublicFeedbackEntry[]>([]);
@@ -192,7 +194,7 @@ export function FeedbackPage({
               size="lg"
               circuitFrom="feedback"
               circuitTo="hub"
-              onClick={() => onNavigate({ view: 'home' })}
+              onClick={() => (onExploreExams ? onExploreExams() : onNavigate({ view: 'home' }))}
             >
               Explore Exams
             </CircuitButton>

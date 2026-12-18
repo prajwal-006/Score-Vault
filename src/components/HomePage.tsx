@@ -39,6 +39,8 @@ interface HomePageProps {
   user: User | null;
   profile: UserProfile | null;
   isAdmin: boolean;
+  userTier?: 'guest' | 'free' | 'paid';
+  isAllAccess?: boolean;
   seeding: boolean;
   todaySprintCompleted?: boolean;
   explorerView?: ExplorerScreenView;
@@ -92,6 +94,8 @@ export function HomePage({
   user,
   profile,
   isAdmin,
+  userTier,
+  isAllAccess,
   seeding,
   todaySprintCompleted = false,
   explorerView,
@@ -144,6 +148,8 @@ export function HomePage({
         justUnlockedAt={justUnlockedAt}
         profile={profile}
         isAdmin={isAdmin}
+        userTier={userTier}
+        isAllAccess={isAllAccess}
         seeding={seeding}
         todaySprintCompleted={todaySprintCompleted}
         controlledView={explorerView}

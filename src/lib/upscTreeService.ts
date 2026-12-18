@@ -311,6 +311,121 @@ export async function saveUpscTestNode(input: {
   return id;
 }
 
+export const SAFE_MAX_QUESTIONS_PER_DOC = 150;
+export const SAFE_MAX_DOC_BYTES = 700 * 1024; // 700 KB safe cushion under Firestore 1 MiB limit
+
+export function estimateQuestionsPayloadBytes(questions: UpscTreeQuestion[]): number {
+  try {
+    const str = JSON.stringify(questions);
+    return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(str).byteLength : str.length;
+  } catch {
+    return questions.length * 1024;
+  }
+}
+
+export function splitQuestionsIntoSafeChunks(
+  questions: UpscTreeQuestion[],
+  maxPerChunk = SAFE_MAX_QUESTIONS_PER_DOC,
+  maxBytes = SAFE_MAX_DOC_BYTES
+): UpscTreeQuestion[][] {
+  if (questions.length === 0) return [[]];
+  const chunks: UpscTreeQuestion[][] = [];
+  let current: UpscTreeQuestion[] = [];
+  let currentBytes = 0;
+
+  for (const q of questions) {
+    const qBytes = estimateQuestionsPayloadBytes([q]);
+    const wouldExceedCount = current.length >= maxPerChunk;
+    const wouldExceedBytes = current.length > 0 && currentBytes + qBytes > maxBytes;
+    if (wouldExceedCount || wouldExceedBytes) {
+      chunks.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(q);
+    currentBytes += qBytes;
+  }
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+  return chunks;
+}
+
+/**
+ * Safely persists tests of ANY size (even 300, 500, or 1,000+ questions uploaded via CSV/JSON).
+ * - If questions fit inside 1 document (<=150 Qs AND <700 KB), saves cleanly as 1 test doc.
+ * - Otherwise auto-splits into numbered fast-loading parts with retry backoff so uploads never
+ *   fail Firestore's 1 MiB document cap or silently truncate questions.
+ */
+export async function saveUpscTestNodeChunked(
+  input: Parameters<typeof saveUpscTestNode>[0],
+  onProgress?: (info: { partIndex: number; totalParts: number; questionCount: number }) => void
+): Promise<{ savedIds: string[]; totalParts: number; totalQuestions: number }> {
+  const chunks = splitQuestionsIntoSafeChunks(input.questions);
+  if (chunks.length === 1) {
+    onProgress?.({ partIndex: 1, totalParts: 1, questionCount: chunks[0].length });
+    const id = await saveUpscTestNode({ ...input, questions: chunks[0] });
+    return { savedIds: [id], totalParts: 1, totalQuestions: chunks[0].length };
+  }
+
+  const savedIds: string[] = [];
+  const baseTitle = input.title.trim().slice(0, 108);
+  const totalQs = input.questions.length;
+  const perQuestionMinutes =
+    totalQs > 0 && input.durationMinutes > 0
+      ? Math.max(0.25, input.durationMinutes / totalQs)
+      : 1;
+  let runningStart = 1;
+
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i];
+    const startNum = runningStart;
+    const endNum = runningStart + chunk.length - 1;
+    runningStart = endNum + 1;
+
+    const partTitle = `${baseTitle} — Part ${i + 1} (Q${startNum}–${endNum})`;
+    const partDuration = Math.max(
+      5,
+      Math.min(360, Math.round(chunk.length * perQuestionMinutes))
+    );
+    const partSortOrder = (input.sortOrder ?? 1) + i;
+
+    let lastErr: unknown;
+    let savedId: string | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        savedId = await saveUpscTestNode({
+          ...input,
+          id: i === 0 ? input.id : undefined,
+          title: partTitle,
+          description: `${(input.description || 'Practice test').trim().slice(0, 320)} (Part ${i + 1} of ${chunks.length})`,
+          durationMinutes: partDuration,
+          sortOrder: partSortOrder,
+          questions: chunk,
+          existingCreatedAt: i === 0 ? input.existingCreatedAt : undefined,
+        });
+        break;
+      } catch (err) {
+        lastErr = err;
+        await new Promise((res) => setTimeout(res, 350 * (attempt + 1)));
+      }
+    }
+    if (!savedId) {
+      throw lastErr instanceof Error
+        ? lastErr
+        : new Error(`Failed saving Part ${i + 1} of ${chunks.length}.`);
+    }
+    savedIds.push(savedId);
+    onProgress?.({ partIndex: i + 1, totalParts: chunks.length, questionCount: chunk.length });
+  }
+
+  return {
+    savedIds,
+    totalParts: chunks.length,
+    totalQuestions: totalQs,
+  };
+}
+
 /**
  * Deletes a node AND all of its descendant nodes atomically from `upscTree`.
  */

@@ -1134,7 +1134,7 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-xs font-bold text-[#0F172A] dark:text-white cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5 text-[#CA8A04]" />
-                      Sample Active Recall CSV
+                      Sample CSV
                     </button>
                     <button
                       type="button"

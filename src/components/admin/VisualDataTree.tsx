@@ -1,9 +1,14 @@
 import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
+  type Touch as ReactTouch,
+  type TouchEvent as ReactTouchEvent,
 } from 'react';
 import {
   ArrowDown,
@@ -16,11 +21,31 @@ import {
   ChevronsUpDown,
   GitBranch,
   ListTree,
+  Maximize2,
+  Minimize2,
   Minus,
   Plus,
   RotateCcw,
+  Scan,
   Search,
 } from 'lucide-react';
+
+const MIN_ZOOM = 10;
+const MAX_ZOOM = 200;
+
+function clampZoom(value: number): number {
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(value)));
+}
+
+function stepZoomDown(current: number): number {
+  const step = current <= 50 ? 5 : 10;
+  return clampZoom(current - step);
+}
+
+function stepZoomUp(current: number): number {
+  const step = current < 50 ? 5 : 10;
+  return clampZoom(current + step);
+}
 
 export interface VisualTreeAction {
   id: string;
@@ -198,11 +223,15 @@ export function VisualDataTree<T = unknown>({
 }: VisualDataTreeProps<T>) {
   const [layout, setLayout] = useState<'diagram' | 'outline'>(defaultLayout);
   const [zoom, setZoom] = useState<number>(100);
+  const [fitActive, setFitActive] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [naturalSize, setNaturalSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [search, setSearch] = useState('');
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
 
-  // Smooth drag-to-pan on empty canvas space in Diagram mode
+  // Smooth drag-to-pan, wheel zoom & touch pinch-to-zoom on hierarchy canvas
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const dragState = useRef<{
     active: boolean;
     startX: number;
@@ -210,6 +239,11 @@ export function VisualDataTree<T = unknown>({
     scrollLeft: number;
     scrollTop: number;
   }>({ active: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
+  const pinchState = useRef<{
+    active: boolean;
+    startDist: number;
+    startZoom: number;
+  }>({ active: false, startDist: 0, startZoom: 100 });
   const [isDragging, setIsDragging] = useState(false);
 
   const stats = useMemo(() => collectStats(roots), [roots]);
@@ -239,6 +273,125 @@ export function VisualDataTree<T = unknown>({
     });
     setCollapsedMap(next);
   };
+
+  const computeAndApplyFit = useCallback(() => {
+    const scrollEl = scrollRef.current;
+    const contentEl = contentRef.current;
+    if (!scrollEl || !contentEl) return;
+
+    const natW = contentEl.offsetWidth || contentEl.scrollWidth;
+    const natH = contentEl.offsetHeight || contentEl.scrollHeight;
+    if (natW <= 0 || natH <= 0) return;
+
+    setNaturalSize((prev) => (prev.w === natW && prev.h === natH ? prev : { w: natW, h: natH }));
+
+    const pad = isFullscreen ? 40 : 32;
+    const availW = Math.max(120, scrollEl.clientWidth - pad);
+    const availH = Math.max(120, scrollEl.clientHeight - pad);
+    const rawScale = Math.min(availW / natW, availH / natH, 1);
+    const nextZoom = clampZoom(Math.floor(rawScale * 100));
+
+    setZoom(nextZoom);
+    scrollEl.scrollLeft = 0;
+    scrollEl.scrollTop = 0;
+  }, [isFullscreen]);
+
+  const handleFitAll = useCallback(() => {
+    setFitActive(true);
+    computeAndApplyFit();
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => computeAndApplyFit());
+    }
+  }, [computeAndApplyFit]);
+
+  const handleZoomOut = useCallback(() => {
+    setFitActive(false);
+    setZoom((z) => stepZoomDown(z));
+  }, []);
+
+  const handleZoomIn = useCallback(() => {
+    setFitActive(false);
+    setZoom((z) => stepZoomUp(z));
+  }, []);
+
+  const handleResetZoom = useCallback(() => {
+    setFitActive(false);
+    setZoom(100);
+    if (scrollRef.current) {
+      scrollRef.current.scrollLeft = 0;
+      scrollRef.current.scrollTop = 0;
+    }
+  }, []);
+
+  // Measure unscaled natural tree bounds so sizer wrapper matches visual scale with zero clipping
+  useLayoutEffect(() => {
+    const contentEl = contentRef.current;
+    if (!contentEl) return;
+    const measure = () => {
+      const w = contentEl.offsetWidth || contentEl.scrollWidth;
+      const h = contentEl.offsetHeight || contentEl.scrollHeight;
+      if (w > 0 && h > 0) {
+        setNaturalSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      }
+      if (fitActive) {
+        computeAndApplyFit();
+      }
+    };
+    measure();
+  }, [roots, layout, collapsedMap, search, isFullscreen, fitActive, computeAndApplyFit]);
+
+  // Keep natural dimensions and active Fit All synced across viewport & tree resizes
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return;
+    const scrollEl = scrollRef.current;
+    const contentEl = contentRef.current;
+    if (!scrollEl && !contentEl) return;
+
+    const ro = new ResizeObserver(() => {
+      if (contentEl) {
+        const w = contentEl.offsetWidth || contentEl.scrollWidth;
+        const h = contentEl.offsetHeight || contentEl.scrollHeight;
+        if (w > 0 && h > 0) {
+          setNaturalSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+        }
+      }
+      if (fitActive) {
+        computeAndApplyFit();
+      }
+    });
+
+    if (scrollEl) ro.observe(scrollEl);
+    if (contentEl) ro.observe(contentEl);
+    return () => ro.disconnect();
+  }, [fitActive, layout, computeAndApplyFit]);
+
+  // Close fullscreen cleanly with Escape key
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFullscreen]);
+
+  // Ctrl/Cmd + Scroll Wheel (and trackpad pinch) zoom on hierarchy canvas
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      setFitActive(false);
+      setZoom((prev) => {
+        const delta = e.deltaY < 0 ? 1 : -1;
+        const step = prev < 50 || (delta < 0 && prev <= 50) ? 5 : 10;
+        return clampZoom(prev + delta * step);
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [layout, roots.length]);
 
   const handleCanvasMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
@@ -271,6 +424,58 @@ export function VisualDataTree<T = unknown>({
       setIsDragging(false);
     }
   };
+
+  const handleCanvasDoubleClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, select, textarea, a, [data-tree-card="true"]')) {
+      return;
+    }
+    if (fitActive) {
+      handleResetZoom();
+    } else {
+      handleFitAll();
+    }
+  };
+
+  const getTouchDist = (t1: ReactTouch, t2: ReactTouch) => {
+    const dx = t1.clientX - t2.clientX;
+    const dy = t1.clientY - t2.clientY;
+    return Math.hypot(dx, dy);
+  };
+
+  const handleCanvasTouchStart = (e: ReactTouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2) {
+      pinchState.current = {
+        active: true,
+        startDist: Math.max(10, getTouchDist(e.touches[0], e.touches[1])),
+        startZoom: zoom,
+      };
+    }
+  };
+
+  const handleCanvasTouchMove = (e: ReactTouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && pinchState.current.active) {
+      const dist = getTouchDist(e.touches[0], e.touches[1]);
+      const ratio = dist / pinchState.current.startDist;
+      setFitActive(false);
+      setZoom(clampZoom(pinchState.current.startZoom * ratio));
+    }
+  };
+
+  const handleCanvasTouchEnd = () => {
+    if (pinchState.current.active) {
+      pinchState.current.active = false;
+    }
+  };
+
+  const scale = zoom / 100;
+  const sizerStyle =
+    naturalSize.w > 0 && naturalSize.h > 0
+      ? {
+          width: `${Math.ceil(naturalSize.w * scale)}px`,
+          height: `${Math.ceil(naturalSize.h * scale)}px`,
+        }
+      : undefined;
 
   const renderNodeCard = (node: VisualTreeNode<T>, compact = false) => {
     const isRootCard = node.accent === 'root';
@@ -598,7 +803,13 @@ export function VisualDataTree<T = unknown>({
   };
 
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+    <div
+      className={
+        isFullscreen
+          ? 'fixed inset-0 z-[120] flex flex-col bg-white dark:bg-slate-900 overflow-hidden'
+          : 'rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden'
+      }
+    >
       {/* Interactive Data Tree Toolbar */}
       <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/90 flex flex-wrap items-center justify-between gap-3">
         {/* Search + Live Node Count */}
@@ -681,40 +892,76 @@ export function VisualDataTree<T = unknown>({
             </button>
           </div>
 
-          {/* Zoom Controls (Diagram Mode) */}
-          {layout === 'diagram' && (
-            <div className="inline-flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-1.5 py-0.5">
+          {/* Universal Zoom, Fit All & Fullscreen Controls (Diagram & Outline) */}
+          <div className="inline-flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-1.5 py-0.5">
+            <button
+              type="button"
+              onClick={handleZoomOut}
+              disabled={zoom <= MIN_ZOOM}
+              aria-label="Zoom out"
+              title="Zoom out (Ctrl + Scroll)"
+              className="p-1 text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleResetZoom}
+              title="Reset zoom to 100%"
+              className="text-[11px] font-mono tabular-nums font-bold text-slate-700 dark:text-slate-200 hover:text-[#0F172A] dark:hover:text-[#FACC15] w-10 text-center cursor-pointer"
+            >
+              {zoom}%
+            </button>
+            <button
+              type="button"
+              onClick={handleZoomIn}
+              disabled={zoom >= MAX_ZOOM}
+              aria-label="Zoom in"
+              title="Zoom in (Ctrl + Scroll)"
+              className="p-1 text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+            <span aria-hidden="true" className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
+            <button
+              type="button"
+              onClick={handleFitAll}
+              title="Fit all boxes in one screen (double-click canvas)"
+              className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                fitActive
+                  ? 'bg-[#0F172A] text-[#FACC15] dark:bg-[#FACC15] dark:text-[#0F172A]'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Scan className="w-3 h-3" />
+              <span>Fit All</span>
+            </button>
+            {(zoom !== 100 || fitActive) && (
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.max(60, z - 10))}
-                aria-label="Zoom out"
-                className="p-1 text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white cursor-pointer"
+                onClick={handleResetZoom}
+                title="Reset zoom to 100%"
+                aria-label="Reset zoom"
+                className="p-1 text-slate-400 hover:text-[#0F172A] dark:hover:text-white cursor-pointer"
               >
-                <Minus className="w-3 h-3" />
+                <RotateCcw className="w-3 h-3" />
               </button>
-              <span className="text-[11px] font-mono tabular-nums font-bold text-slate-700 dark:text-slate-200 w-9 text-center">
-                {zoom}%
-              </span>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.min(125, z + 10))}
-                aria-label="Zoom in"
-                className="p-1 text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white cursor-pointer"
-              >
-                <Plus className="w-3 h-3" />
-              </button>
-              {zoom !== 100 && (
-                <button
-                  type="button"
-                  onClick={() => setZoom(100)}
-                  title="Reset zoom"
-                  className="p-1 text-slate-400 hover:text-[#0F172A] dark:hover:text-white cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                </button>
+            )}
+            <span aria-hidden="true" className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
+            <button
+              type="button"
+              onClick={() => setIsFullscreen((v) => !v)}
+              title={isFullscreen ? 'Exit full screen (Esc)' : 'Open full screen view'}
+              aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
+              className="p-1 text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white cursor-pointer"
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
               )}
-            </div>
-          )}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -735,12 +982,11 @@ export function VisualDataTree<T = unknown>({
             </span>
           ) : layout === 'diagram' ? (
             <span className="hidden md:inline text-[11px] text-slate-500 dark:text-slate-400">
-              Use the ← → arrows on any box to change its order on the live website · Drag empty
-              space to move around
+              Drag empty space to pan · Ctrl+Scroll or pinch to zoom · Click Fit All to show every box
             </span>
           ) : (
             <span className="hidden md:inline text-[11px] text-slate-500 dark:text-slate-400">
-              Use the ↑ ↓ arrows on any row to change its order on the live website
+              Ctrl+Scroll or pinch to zoom · Click Fit All to show every box in one screen
             </span>
           )}
         </div>
@@ -762,28 +1008,61 @@ export function VisualDataTree<T = unknown>({
           onMouseMove={handleCanvasMouseMove}
           onMouseUp={endCanvasDrag}
           onMouseLeave={endCanvasDrag}
-          className={`overflow-auto min-h-[420px] max-h-[72vh] p-6 sm:p-10 select-none bg-[#FFFDF7] dark:bg-slate-950 ${
-            isDragging ? 'cursor-grabbing' : 'cursor-grab'
-          }`}
+          onDoubleClick={handleCanvasDoubleClick}
+          onTouchStart={handleCanvasTouchStart}
+          onTouchMove={handleCanvasTouchMove}
+          onTouchEnd={handleCanvasTouchEnd}
+          className={`overflow-auto p-4 sm:p-6 select-none bg-[#FFFDF7] dark:bg-slate-950 ${
+            isFullscreen ? 'flex-1 min-h-0' : 'min-h-[420px] max-h-[72vh]'
+          } ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
           style={{
             backgroundImage:
               'radial-gradient(rgba(148, 163, 184, 0.28) 1px, transparent 1px)',
             backgroundSize: '20px 20px',
           }}
         >
-          <div
-            className="inline-flex items-start justify-center gap-10 min-w-full origin-top transition-transform duration-150"
-            style={{
-              transform: `scale(${zoom / 100})`,
-              transformOrigin: 'top center',
-            }}
-          >
-            {roots.map((root) => renderDiagramSubtree(root, 0))}
+          <div className="min-w-full min-h-full flex items-start justify-center">
+            <div className="relative shrink-0" style={sizerStyle}>
+              <div
+                ref={contentRef}
+                className="inline-flex items-start justify-center gap-10 w-max transition-transform duration-150 absolute top-0 left-0"
+                style={{
+                  transform: `scale(${scale})`,
+                  transformOrigin: 'top left',
+                }}
+              >
+                {roots.map((root) => renderDiagramSubtree(root, 0))}
+              </div>
+            </div>
           </div>
         </div>
       ) : (
-        <div className="p-4 sm:p-6 bg-[#FFFDF7] dark:bg-slate-950 max-h-[72vh] overflow-y-auto space-y-4">
-          {roots.map((root, idx) => renderOutlineSubtree(root, 0, idx === roots.length - 1))}
+        <div
+          ref={scrollRef}
+          onDoubleClick={handleCanvasDoubleClick}
+          onTouchStart={handleCanvasTouchStart}
+          onTouchMove={handleCanvasTouchMove}
+          onTouchEnd={handleCanvasTouchEnd}
+          className={`overflow-auto p-4 sm:p-6 bg-[#FFFDF7] dark:bg-slate-950 ${
+            isFullscreen ? 'flex-1 min-h-0' : 'max-h-[72vh]'
+          }`}
+        >
+          <div className="min-w-full min-h-full flex items-start justify-start">
+            <div className="relative shrink-0 w-full" style={scale !== 1 ? sizerStyle : undefined}>
+              <div
+                ref={contentRef}
+                className={`space-y-4 transition-transform duration-150 ${
+                  scale < 1 ? 'w-max min-w-[640px]' : scale > 1 ? 'w-[760px] max-w-none' : 'w-full'
+                }`}
+                style={{
+                  transform: `scale(${scale})`,
+                  transformOrigin: 'top left',
+                }}
+              >
+                {roots.map((root, idx) => renderOutlineSubtree(root, 0, idx === roots.length - 1))}
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

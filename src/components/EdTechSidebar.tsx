@@ -45,6 +45,7 @@ interface EdTechSidebarProps {
   userTier?: 'guest' | 'free' | 'paid';
   hasDailyQuiz: boolean;
   onToggleCollapse: () => void;
+  onOpenMobile?: () => void;
   onCloseMobile: () => void;
   onNavigate: (route: AppRoute) => void;
   onSignIn?: () => void;
@@ -68,12 +69,14 @@ interface SidebarActionItem {
 }
 
 /**
- * Clean, Well-Organized Left Slide-Bar (Desktop) + Slide-Over Drawer (Mobile/Tablet).
- * Groups:
- * - Explore & Prep: Courses & Pricing, Mistake Vault, Calendar, Find Friends
- * - Rewards & Community: Refer & Earn, Public Feed (admin toggleable)
- * - Support: FAQs, Back the Vault
- * - Account: Admin Panel (mobile drawer), Profile, Settings (no Sign-In in sidebar)
+ * Constant Left Navigation Rail rendered identically across Phone, Tablet, Laptop & Desktop.
+ * On narrow screens (< md), it sits as a sleek compact icon rail (52px) that expands into an overlay
+ * drawer on tap, preserving the exact same shell silhouette without switching to bottom tabs.
+ *
+ * Strict 3-tier item visibility:
+ * - guest : Courses & Pricing, FAQs, Settings
+ * - free  : Courses & Pricing, Calendar, Feedback, FAQs, Profile, Settings
+ * - paid  : Full set (plus Admin Panel for admins inside expanded drawer)
  */
 export function EdTechSidebar({
   siteSettings,
@@ -85,13 +88,20 @@ export function EdTechSidebar({
   collapsed,
   mobileOpen,
   hideDesktopSidebar = false,
+  userTier,
   onToggleCollapse,
+  onOpenMobile,
   onCloseMobile,
   onNavigate,
   onOpenFuelVault,
   onOpenFaqDrawer,
   onOpenFeedback,
 }: EdTechSidebarProps) {
+  const effectiveTier: 'guest' | 'free' | 'paid' =
+    isAdmin ? 'paid' : userTier || (user ? 'free' : 'guest');
+  const isGuest = effectiveTier === 'guest';
+  const isPaidOrAdmin = effectiveTier === 'paid' || isAdmin;
+
   const calendarEnabled = siteSettings.calendarEnabled !== false;
   const passesEnabled = siteSettings.passesEnabled !== false;
   const mistakeVaultEnabled = siteSettings.mistakeVaultEnabled !== false;
@@ -116,7 +126,7 @@ export function EdTechSidebar({
       onClick: () => go({ view: 'passes' }),
     });
   }
-  if (user && mistakeVaultEnabled) {
+  if (isPaidOrAdmin && user && mistakeVaultEnabled) {
     studyItems.push({
       id: 'revision',
       label: 'Mistake Vault',
@@ -125,7 +135,7 @@ export function EdTechSidebar({
       onClick: () => go({ view: 'revision' }),
     });
   }
-  if (calendarEnabled) {
+  if (!isGuest && calendarEnabled) {
     studyItems.push({
       id: 'calendar',
       label: 'Calendar',
@@ -136,7 +146,7 @@ export function EdTechSidebar({
       onClick: () => go({ view: 'planner' }),
     });
   }
-  if (user && friendsEnabled) {
+  if (isPaidOrAdmin && user && friendsEnabled) {
     studyItems.push({
       id: 'friends',
       label: 'Find Friends',
@@ -147,7 +157,7 @@ export function EdTechSidebar({
   }
 
   const communityItems: SidebarActionItem[] = [];
-  if (referralEnabled) {
+  if (isPaidOrAdmin && referralEnabled) {
     communityItems.push({
       id: 'refer',
       label: 'Refer & Earn',
@@ -158,7 +168,7 @@ export function EdTechSidebar({
       onClick: () => go({ view: 'refer' }),
     });
   }
-  if (publicFeedEnabled) {
+  if (!isGuest && publicFeedEnabled) {
     communityItems.push({
       id: 'sidebar_feedback',
       label: 'Feedback',
@@ -174,14 +184,14 @@ export function EdTechSidebar({
       id: 'faqs_drawer',
       label: 'FAQs',
       icon: HelpCircle,
-      active: false,
+      active: route.view === 'faq',
       onClick: () => {
         onCloseMobile();
         onOpenFaqDrawer();
       },
     });
   }
-  if (onOpenFuelVault && donationsEnabled) {
+  if (isPaidOrAdmin && onOpenFuelVault && donationsEnabled) {
     supportItems.push({
       id: 'donate',
       label: 'Back the Vault',
@@ -194,9 +204,9 @@ export function EdTechSidebar({
     });
   }
 
-  const buildAccountItems = (isMobileDrawer: boolean): SidebarActionItem[] => {
+  const buildAccountItems = (isOverlayDrawer: boolean): SidebarActionItem[] => {
     const list: SidebarActionItem[] = [];
-    if (isMobileDrawer && isAdmin) {
+    if (isOverlayDrawer && isAdmin) {
       list.push({
         id: 'admin',
         label: 'Admin Panel',
@@ -205,7 +215,7 @@ export function EdTechSidebar({
         onClick: () => go({ view: 'admin' }),
       });
     }
-    if (user) {
+    if (!isGuest && user) {
       list.push({
         id: 'profile',
         label: 'Profile',
@@ -228,9 +238,21 @@ export function EdTechSidebar({
   const renderActionButton = (
     item: SidebarActionItem,
     compact: boolean,
-    isMobileDrawer: boolean
+    isOverlayDrawer: boolean,
+    compactBelowMd = false
   ) => {
     const Icon = item.icon;
+    const hideLabelClass = compact
+      ? 'hidden'
+      : compactBelowMd
+      ? 'hidden md:inline'
+      : 'inline';
+    const buttonSizingClass = compact
+      ? 'w-9 sm:w-10 mx-auto justify-center px-0'
+      : compactBelowMd
+      ? 'w-9 mx-auto justify-center px-0 md:w-full md:mx-0 md:justify-between md:px-3'
+      : 'w-full justify-between px-3';
+
     return (
       <motion.button
         key={item.id}
@@ -238,12 +260,11 @@ export function EdTechSidebar({
         whileHover={TACTILE_HOVER}
         whileTap={TACTILE_TAP}
         onClick={item.onClick}
-        title={compact ? item.label : undefined}
+        title={compact || compactBelowMd ? item.label : undefined}
+        aria-label={item.label}
         className={`relative ${
-          isMobileDrawer ? 'h-10' : 'h-9'
-        } flex items-center rounded-xl text-[13px] font-semibold transition-colors cursor-pointer group ${
-          compact ? 'w-10 mx-auto justify-center px-0' : 'w-full justify-between px-3'
-        } ${
+          isOverlayDrawer ? 'h-10' : 'h-9'
+        } flex items-center rounded-xl text-[13px] font-semibold transition-colors cursor-pointer group ${buttonSizingClass} ${
           item.active
             ? 'text-[#0F172A] font-bold'
             : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-950 dark:hover:text-white'
@@ -251,7 +272,7 @@ export function EdTechSidebar({
       >
         {item.active && (
           <motion.span
-            layoutId={isMobileDrawer ? 'mobile-sidebar-active' : 'desktop-sidebar-active'}
+            layoutId={isOverlayDrawer ? 'overlay-sidebar-active' : 'rail-sidebar-active'}
             transition={TAB_SPRING}
             className="absolute inset-0 rounded-xl bg-[#FACC15] shadow-xs"
           />
@@ -265,19 +286,21 @@ export function EdTechSidebar({
                 : 'text-slate-500 dark:text-slate-400 group-hover:text-slate-900 dark:group-hover:text-[#FACC15]'
             }`}
           />
-          {!compact && (
-            <span
-              className={`truncate whitespace-nowrap ${item.englishOnly ? 'notranslate' : ''}`}
-              translate={item.englishOnly ? 'no' : undefined}
-            >
-              {item.label}
-            </span>
-          )}
+          <span
+            className={`${hideLabelClass} truncate whitespace-nowrap ${
+              item.englishOnly ? 'notranslate' : ''
+            }`}
+            translate={item.englishOnly ? 'no' : undefined}
+          >
+            {item.label}
+          </span>
         </span>
 
         {!compact && item.metaText && (
           <span
-            className={`relative z-10 font-mono text-[11px] font-bold tabular-nums shrink-0 ${
+            className={`${
+              compactBelowMd ? 'hidden md:inline' : 'inline'
+            } relative z-10 font-mono text-[11px] font-bold tabular-nums shrink-0 ${
               item.active
                 ? 'text-[#0F172A]'
                 : item.metaTone === 'emerald'
@@ -296,8 +319,9 @@ export function EdTechSidebar({
     title: string,
     items: SidebarActionItem[],
     compact: boolean,
-    isMobileDrawer: boolean,
-    withTopDivider: boolean
+    isOverlayDrawer: boolean,
+    withTopDivider: boolean,
+    compactBelowMd = false
   ) => {
     if (items.length === 0) return null;
     return (
@@ -307,73 +331,115 @@ export function EdTechSidebar({
         }`}
       >
         {!compact && (
-          <p className="px-3 pb-1 text-[11px] font-semibold tracking-wide text-slate-400 dark:text-slate-500">
+          <p
+            className={`${
+              compactBelowMd ? 'hidden md:block' : 'block'
+            } px-3 pb-1 text-[11px] font-semibold tracking-wide text-slate-400 dark:text-slate-500 truncate`}
+          >
             {title}
           </p>
         )}
-        {items.map((item) => renderActionButton(item, compact, isMobileDrawer))}
+        {items.map((item) =>
+          renderActionButton(item, compact, isOverlayDrawer, compactBelowMd)
+        )}
       </div>
     );
   };
 
-  const renderSidebarBody = (compact: boolean, isMobileDrawer: boolean) => {
-    const accountItems = buildAccountItems(isMobileDrawer);
+  const renderSidebarBody = (
+    compact: boolean,
+    isOverlayDrawer: boolean,
+    compactBelowMd = false
+  ) => {
+    const accountItems = buildAccountItems(isOverlayDrawer);
 
     return (
       <div
-        className={`sv-scroll-pane flex-1 min-h-0 flex flex-col justify-between overflow-y-auto overscroll-contain px-2.5 py-3.5 gap-4 ${
-          isMobileDrawer ? 'pb-safe' : ''
-        }`}
+        className={`sv-scroll-pane flex-1 min-h-0 flex flex-col justify-between overflow-y-auto overscroll-contain ${
+          compactBelowMd ? 'px-1.5 md:px-2.5' : 'px-2.5'
+        } py-3.5 gap-4 ${isOverlayDrawer ? 'pb-safe' : ''}`}
       >
         <div className="space-y-3.5">
-          {renderSection('Explore & Prep', studyItems, compact, isMobileDrawer, false)}
+          {renderSection(
+            'Explore & Prep',
+            studyItems,
+            compact,
+            isOverlayDrawer,
+            false,
+            compactBelowMd
+          )}
           {renderSection(
             'Rewards & Community',
             communityItems,
             compact,
-            isMobileDrawer,
-            studyItems.length > 0
+            isOverlayDrawer,
+            studyItems.length > 0,
+            compactBelowMd
           )}
           {renderSection(
             'Support',
             supportItems,
             compact,
-            isMobileDrawer,
-            studyItems.length > 0 || communityItems.length > 0
+            isOverlayDrawer,
+            studyItems.length > 0 || communityItems.length > 0,
+            compactBelowMd
           )}
         </div>
 
-        {renderSection('Account', accountItems, compact, isMobileDrawer, true)}
+        {renderSection(
+          'Account',
+          accountItems,
+          compact,
+          isOverlayDrawer,
+          true,
+          compactBelowMd
+        )}
       </div>
     );
+  };
+
+  const handleFooterExpandAction = () => {
+    if (
+      typeof window !== 'undefined' &&
+      window.innerWidth < 768 &&
+      onOpenMobile
+    ) {
+      onOpenMobile();
+      return;
+    }
+    onToggleCollapse();
   };
 
   return (
     <>
       {!hideDesktopSidebar && (
         <aside
-          className={`hidden lg:flex flex-col shrink-0 h-full min-h-0 overflow-hidden bg-white/95 dark:bg-[#090C14]/95 backdrop-blur-sm border-r border-slate-200/80 dark:border-slate-800/80 transition-[width] duration-200 z-20 ${
-            collapsed ? 'w-[70px]' : 'w-60'
+          className={`flex flex-col shrink-0 h-full min-h-0 overflow-hidden bg-white/95 dark:bg-[#05070B]/95 backdrop-blur-sm border-r border-slate-200/80 dark:border-slate-800/80 transition-[width] duration-200 z-20 ${
+            collapsed
+              ? 'w-[52px] md:w-[68px]'
+              : 'w-[52px] md:w-[208px] lg:w-60'
           }`}
           aria-label="Account navigation"
         >
-          {renderSidebarBody(collapsed, false)}
+          {renderSidebarBody(collapsed, false, !collapsed)}
 
-          <div className="px-3 py-2.5 border-t border-slate-100 dark:border-slate-800/80 shrink-0">
+          <div className="px-1.5 md:px-3 py-2.5 border-t border-slate-100 dark:border-slate-800/80 shrink-0">
             <button
               type="button"
-              onClick={onToggleCollapse}
-              className={`h-9 flex items-center justify-center gap-2 rounded-xl text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer ${
-                collapsed ? 'w-10 mx-auto px-0' : 'w-full px-3'
+              onClick={handleFooterExpandAction}
+              className={`h-9 flex items-center justify-center gap-2 rounded-xl text-xs font-medium text-slate-500 dark:text-[#FACC15] hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer ${
+                collapsed ? 'w-9 md:w-10 mx-auto px-0' : 'w-9 mx-auto md:w-full md:px-3'
               }`}
               title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             >
               {collapsed ? (
-                <ChevronRight className="w-4 h-4" />
+                <ChevronRight className="w-4 h-4 shrink-0" />
               ) : (
                 <>
-                  <ChevronLeft className="w-4 h-4" />
-                  <span className="whitespace-nowrap">Collapse</span>
+                  <ChevronRight className="w-4 h-4 shrink-0 md:hidden" />
+                  <ChevronLeft className="w-4 h-4 shrink-0 hidden md:inline" />
+                  <span className="hidden md:inline whitespace-nowrap">Collapse</span>
                 </>
               )}
             </button>
@@ -382,26 +448,26 @@ export function EdTechSidebar({
       )}
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div className="fixed inset-0 z-50 md:hidden flex">
           <div
             onClick={onCloseMobile}
-            className="fixed inset-0 bg-slate-950/55 backdrop-blur-[2px] transition-opacity duration-150"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px] transition-opacity duration-150"
           />
-          <aside className="relative w-72 max-w-[84vw] bg-white dark:bg-[#090C14] h-[100dvh] overflow-hidden shadow-2xl flex flex-col z-10 transition-transform duration-150">
+          <aside className="relative w-64 max-w-[82vw] bg-white dark:bg-[#05070B] border-r border-slate-200 dark:border-slate-800 h-[100dvh] overflow-hidden shadow-2xl flex flex-col z-10 transition-transform duration-150">
             <div className="px-4 h-14 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
-              <span className="font-display text-base font-bold text-slate-950 dark:text-white">
-                {siteSettings.siteTitle || 'SCORE VAULT'}
+              <span className="font-display text-sm font-bold text-slate-950 dark:text-[#FACC15] truncate">
+                {siteSettings.siteTitle || 'Score Vault'}
               </span>
               <button
                 type="button"
                 onClick={onCloseMobile}
                 aria-label="Close menu"
-                className="h-10 w-10 inline-flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
+                className="h-9 w-9 inline-flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
-            {renderSidebarBody(false, true)}
+            {renderSidebarBody(false, true, false)}
           </aside>
         </div>
       )}

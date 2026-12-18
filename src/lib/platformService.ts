@@ -429,22 +429,32 @@ async function ensureUserProfileInternal(user: User): Promise<UserProfile> {
   try {
     snap = await getDoc(userRef);
   } catch (firstErr) {
-    // Brief single retry for transient mobile reconnect/offline hiccups right after OAuth popup
+    // Brief single retry for transient mobile reconnect/offline hiccups OR stale auth token right after OAuth login/account switch
     const msg = firstErr instanceof Error ? firstErr.message.toLowerCase() : '';
-    if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
-      await new Promise((r) => setTimeout(r, 650));
+    const isPermissionRace =
+      msg.includes('permission') || msg.includes('missing or insufficient');
+    const isTransientNet =
+      msg.includes('offline') || msg.includes('unavailable') || msg.includes('network');
+    if (isTransientNet || isPermissionRace) {
+      if (isPermissionRace) {
+        await user.getIdToken(true).catch(() => undefined);
+      }
+      await new Promise((r) => setTimeout(r, isPermissionRace ? 450 : 650));
       try {
         snap = await getDoc(userRef);
-      } catch {
-        // Do not block the signed-in session if Firestore is momentarily unreachable on mobile
-        return normalizeUserProfileDoc(
-          user,
-          {},
-          safeName,
-          safePhoto,
-          safePhone,
-          detectedAuthMethod
-        );
+      } catch (retryErr) {
+        if (isTransientNet) {
+          // Do not block the signed-in session if Firestore is momentarily unreachable on mobile
+          return normalizeUserProfileDoc(
+            user,
+            {},
+            safeName,
+            safePhoto,
+            safePhone,
+            detectedAuthMethod
+          );
+        }
+        handleFirestoreError(retryErr, OperationType.GET, userPath);
       }
     } else {
       handleFirestoreError(firstErr, OperationType.GET, userPath);
@@ -576,6 +586,24 @@ async function ensureUserProfileInternal(user: User): Promise<UserProfile> {
   }
 }
 
+const VALID_TARGET_EXAM_CATEGORIES = new Set<ExamCategory>([
+  'upsc_psc',
+  'banking',
+  'ssc',
+  'capf_ac',
+  'state_psc',
+  'railways_insurance',
+  'defence',
+  'other',
+]);
+
+function normalizeValidTargetExam(cat: ExamCategory | string | undefined): ExamCategory {
+  if (cat && VALID_TARGET_EXAM_CATEGORIES.has(cat as ExamCategory)) {
+    return cat as ExamCategory;
+  }
+  return 'banking';
+}
+
 export async function completeStudentRegistration(
   uid: string,
   payload: {
@@ -591,11 +619,11 @@ export async function completeStudentRegistration(
 ): Promise<void> {
   const userPath = `users/${uid}`;
   const updates: Record<string, unknown> = {
-    displayName: payload.displayName.trim().slice(0, 100),
+    displayName: (payload.displayName.trim().slice(0, 100) || 'Learner'),
     authMethod: payload.authMethod,
     state: payload.state.trim().slice(0, 80),
     city: payload.city.trim().slice(0, 80),
-    targetExam: payload.targetExam,
+    targetExam: normalizeValidTargetExam(payload.targetExam),
     qualification: payload.qualification.trim().slice(0, 80),
     registrationCompleted: true,
     updatedAt: serverTimestamp(),
@@ -628,11 +656,11 @@ export async function updateStudentProfile(
   const userPath = `users/${uid}`;
   try {
     await updateDoc(doc(db, 'users', uid), {
-      displayName: payload.displayName.trim().slice(0, 100),
+      displayName: (payload.displayName.trim().slice(0, 100) || 'Learner'),
       phone: payload.phone.trim().slice(0, 30),
       state: payload.state.trim().slice(0, 80),
       city: payload.city.trim().slice(0, 80),
-      targetExam: payload.targetExam,
+      targetExam: normalizeValidTargetExam(payload.targetExam),
       qualification: payload.qualification.trim().slice(0, 80),
       registrationCompleted: true,
       updatedAt: serverTimestamp(),
@@ -1028,66 +1056,104 @@ export function subscribeToUserProfile(
   onData: (profile: UserProfile | null) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
-  return onSnapshot(
-    doc(db, 'users', uid),
-    (snap) => {
-      if (!snap.exists()) {
-        onData(null);
-        return;
+  let activeUnsub: Unsubscribe | null = null;
+  let stopped = false;
+  let retried = false;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const attach = () => {
+    if (stopped) return;
+    activeUnsub = onSnapshot(
+      doc(db, 'users', uid),
+      (snap) => {
+        if (stopped) return;
+        if (!snap.exists()) {
+          onData(null);
+          return;
+        }
+        const data = snap.data() as Partial<UserProfile>;
+        onData({
+          uid,
+          email: data.email ?? '',
+          displayName: data.displayName ?? 'Learner',
+          username: data.username ?? '',
+          usernameLower:
+            data.usernameLower ?? (data.username ? data.username.trim().toLowerCase() : ''),
+          photoUrl: data.photoUrl ?? '',
+          phone: data.phone ?? '',
+          authMethod: data.authMethod,
+          state: data.state ?? '',
+          city: data.city ?? '',
+          targetExam: data.targetExam,
+          qualification: data.qualification ?? '',
+          registrationCompleted: Boolean(data.registrationCompleted),
+          notes: data.notes ?? '',
+          activePassPlanId: data.activePassPlanId ?? '',
+          activePassName: data.activePassName ?? '',
+          validUntil:
+            data.validUntil ??
+            ((data as Record<string, unknown>).passExpiresAt as Timestamp | null) ??
+            null,
+          lastPassId: data.lastPassId ?? '',
+          enrolledCategories: Array.isArray(data.enrolledCategories) ? data.enrolledCategories : [],
+          hasAllAccessPass:
+            typeof data.hasAllAccessPass === 'boolean' ? data.hasAllAccessPass : undefined,
+          referralCode: data.referralCode ?? '',
+          walletEarnedInr: Math.max(0, Math.floor(Number(data.walletEarnedInr) || 0)),
+          walletSpentInr: Math.max(0, Math.floor(Number(data.walletSpentInr) || 0)),
+          pointsRedeemed: Math.max(0, Math.floor(Number(data.pointsRedeemed) || 0)),
+          pointsCashEarnedInr: Math.max(0, Math.floor(Number(data.pointsCashEarnedInr) || 0)),
+          xp: typeof data.xp === 'number' ? data.xp : undefined,
+          level: typeof data.level === 'number' ? data.level : undefined,
+          currentStreakDays: typeof data.currentStreakDays === 'number' ? data.currentStreakDays : undefined,
+          longestStreakDays: typeof data.longestStreakDays === 'number' ? data.longestStreakDays : undefined,
+          lastActiveDate: data.lastActiveDate,
+          streakShields: typeof data.streakShields === 'number' ? data.streakShields : undefined,
+          badges: Array.isArray(data.badges) ? data.badges : undefined,
+          dailyQuestProgress: data.dailyQuestProgress,
+          lastSessionState: data.lastSessionState,
+          createdAt: data.createdAt,
+          updatedAt: data.updatedAt,
+        });
+      },
+      (error) => {
+        if (stopped || auth.currentUser?.uid !== uid) return;
+        const msg = error instanceof Error ? error.message.toLowerCase() : '';
+        const isPermError =
+          msg.includes('permission') || msg.includes('missing or insufficient');
+        if (!retried && isPermError && auth.currentUser) {
+          retried = true;
+          const curUser = auth.currentUser;
+          void curUser
+            .getIdToken(true)
+            .catch(() => undefined)
+            .finally(() => {
+              if (stopped || auth.currentUser?.uid !== uid) return;
+              retryTimer = setTimeout(() => {
+                if (!stopped && auth.currentUser?.uid === uid) {
+                  activeUnsub?.();
+                  attach();
+                }
+              }, 500);
+            });
+          return;
+        }
+        try {
+          handleFirestoreError(error, OperationType.GET, `users/${uid}`);
+        } catch (wrapped) {
+          onError?.(wrapped as Error);
+        }
       }
-      const data = snap.data() as Partial<UserProfile>;
-      onData({
-        uid,
-        email: data.email ?? '',
-        displayName: data.displayName ?? 'Learner',
-        username: data.username ?? '',
-        usernameLower:
-          data.usernameLower ?? (data.username ? data.username.trim().toLowerCase() : ''),
-        photoUrl: data.photoUrl ?? '',
-        phone: data.phone ?? '',
-        authMethod: data.authMethod,
-        state: data.state ?? '',
-        city: data.city ?? '',
-        targetExam: data.targetExam,
-        qualification: data.qualification ?? '',
-        registrationCompleted: Boolean(data.registrationCompleted),
-        notes: data.notes ?? '',
-        activePassPlanId: data.activePassPlanId ?? '',
-        activePassName: data.activePassName ?? '',
-        validUntil:
-          data.validUntil ??
-          ((data as Record<string, unknown>).passExpiresAt as Timestamp | null) ??
-          null,
-        lastPassId: data.lastPassId ?? '',
-        enrolledCategories: Array.isArray(data.enrolledCategories) ? data.enrolledCategories : [],
-        hasAllAccessPass:
-          typeof data.hasAllAccessPass === 'boolean' ? data.hasAllAccessPass : undefined,
-        referralCode: data.referralCode ?? '',
-        walletEarnedInr: Math.max(0, Math.floor(Number(data.walletEarnedInr) || 0)),
-        walletSpentInr: Math.max(0, Math.floor(Number(data.walletSpentInr) || 0)),
-        pointsRedeemed: Math.max(0, Math.floor(Number(data.pointsRedeemed) || 0)),
-        pointsCashEarnedInr: Math.max(0, Math.floor(Number(data.pointsCashEarnedInr) || 0)),
-        xp: typeof data.xp === 'number' ? data.xp : undefined,
-        level: typeof data.level === 'number' ? data.level : undefined,
-        currentStreakDays: typeof data.currentStreakDays === 'number' ? data.currentStreakDays : undefined,
-        longestStreakDays: typeof data.longestStreakDays === 'number' ? data.longestStreakDays : undefined,
-        lastActiveDate: data.lastActiveDate,
-        streakShields: typeof data.streakShields === 'number' ? data.streakShields : undefined,
-        badges: Array.isArray(data.badges) ? data.badges : undefined,
-        dailyQuestProgress: data.dailyQuestProgress,
-        lastSessionState: data.lastSessionState,
-        createdAt: data.createdAt,
-        updatedAt: data.updatedAt,
-      });
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.GET, `users/${uid}`);
-      } catch (wrapped) {
-        onError?.(wrapped as Error);
-      }
-    }
-  );
+    );
+  };
+
+  attach();
+
+  return () => {
+    stopped = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    activeUnsub?.();
+  };
 }
 
 export function subscribeToUserAttempts(
@@ -1120,22 +1186,60 @@ export function subscribeToUserPasses(
   onError?: (err: Error) => void
 ): Unsubscribe {
   const q = query(collection(db, 'passes'), where('userId', '==', uid), limit(50));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs
-        .map((d) => d.data() as PassPurchase)
-        .sort((a, b) => (b.purchasedAt?.toMillis?.() ?? 0) - (a.purchasedAt?.toMillis?.() ?? 0));
-      onData(list);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, 'passes');
-      } catch (wrapped) {
-        onError?.(wrapped as Error);
+  let activeUnsub: Unsubscribe | null = null;
+  let stopped = false;
+  let retried = false;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const attach = () => {
+    if (stopped) return;
+    activeUnsub = onSnapshot(
+      q,
+      (snap) => {
+        if (stopped) return;
+        const list = snap.docs
+          .map((d) => d.data() as PassPurchase)
+          .sort((a, b) => (b.purchasedAt?.toMillis?.() ?? 0) - (a.purchasedAt?.toMillis?.() ?? 0));
+        onData(list);
+      },
+      (error) => {
+        if (stopped || auth.currentUser?.uid !== uid) return;
+        const msg = error instanceof Error ? error.message.toLowerCase() : '';
+        const isPermError =
+          msg.includes('permission') || msg.includes('missing or insufficient');
+        if (!retried && isPermError && auth.currentUser) {
+          retried = true;
+          const curUser = auth.currentUser;
+          void curUser
+            .getIdToken(true)
+            .catch(() => undefined)
+            .finally(() => {
+              if (stopped || auth.currentUser?.uid !== uid) return;
+              retryTimer = setTimeout(() => {
+                if (!stopped && auth.currentUser?.uid === uid) {
+                  activeUnsub?.();
+                  attach();
+                }
+              }, 500);
+            });
+          return;
+        }
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'passes');
+        } catch (wrapped) {
+          onError?.(wrapped as Error);
+        }
       }
-    }
-  );
+    );
+  };
+
+  attach();
+
+  return () => {
+    stopped = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    activeUnsub?.();
+  };
 }
 
 // ============================================================================

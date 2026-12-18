@@ -1,6 +1,6 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { AlertTriangle, CheckCircle2, HelpCircle, Loader2, MessageSquare, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Loader2, MessageSquare, XCircle } from 'lucide-react';
 import type { AdminTabId } from './components/AdminControlPanel';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { ContentProtection } from './components/ContentProtection';
@@ -9,7 +9,6 @@ import { EdTechSidebar } from './components/EdTechSidebar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import type { ExamSubmissionPayload } from './components/ExamRunner';
 import { HomePage } from './components/HomePage';
-import { MobileBottomNav } from './components/MobileBottomNav';
 import { BreathingVaultLoader, RouteProgressBar } from './components/MotionPrimitives';
 import { Navbar } from './components/Navbar';
 import { SEOHead } from './components/SEOHead';
@@ -294,9 +293,6 @@ const RivalsFriendsPage = lazyWithRetry(() =>
 const DonateModal = lazyWithRetry(() =>
   import('./components/DonateModal').then((m) => ({ default: m.DonateModal }))
 );
-const LeftFaqDrawer = lazyWithRetry(() =>
-  import('./components/LeftFaqDrawer').then((m) => ({ default: m.LeftFaqDrawer }))
-);
 const QuickSubExamSearch = lazyWithRetry(() =>
   import('./components/QuickSubExamSearch').then((m) => ({ default: m.QuickSubExamSearch }))
 );
@@ -424,6 +420,12 @@ function getInitialActiveRecallState(
   examId?: string;
 } {
   const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/explore') {
+    return { explorerView: 'hub', mode: 'test_series' };
+  }
+  if (clean === '/exams') {
+    return { explorerView: 'exams', mode: 'test_series' };
+  }
   if (clean === '/active-recall') {
     return { explorerView: 'active_recall', mode: 'active_recall' };
   }
@@ -788,8 +790,9 @@ export default function App() {
   const [checkoutPlanId, setCheckoutPlanId] = useState<string | undefined>(undefined);
   const [checkoutRequiredCategory, setCheckoutRequiredCategory] = useState<ExamCategory | null>(null);
   const [lockedTestTitle, setLockedTestTitle] = useState<string | null>(null);
-  const [faqDrawerOpen, setFaqDrawerOpen] = useState(false);
   const [cornerQueryOpen, setCornerQueryOpen] = useState(false);
+  const explorerNavFromPopStateRef = useRef(false);
+  const prevExplorerPathRef = useRef<string | null>(null);
 
   // Unified Email & Password + Google Auth & Profile Modal
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(() => {
@@ -839,8 +842,11 @@ export default function App() {
         }
         return targetHome;
       });
-      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
-        window.history.pushState({}, '', '/');
+      const recallPath = next.examId
+        ? `/active-recall/${encodeURIComponent(next.examId)}`
+        : '/active-recall';
+      if (typeof window !== 'undefined' && window.location.pathname !== recallPath) {
+        window.history.pushState({}, '', recallPath);
       }
       scrollMainToTop(true);
       return;
@@ -1024,6 +1030,7 @@ export default function App() {
       'analysis',
     ]);
     const onPopState = () => {
+      explorerNavFromPopStateRef.current = true;
       const next = parsePathToRoute(window.location.pathname);
       if (!auth.currentUser && signedInOnlyViews.has(next.view)) {
         routeHistoryRef.current = [];
@@ -1178,17 +1185,21 @@ export default function App() {
         }
       }
 
-      await nextUser.getIdToken().catch(() => {});
+      await nextUser.getIdToken(false).catch(() => {});
       wasSignedInRef.current = true;
-      setUser(nextUser);
 
       try {
         const ensured = await ensureUserProfile(nextUser);
+        if (auth.currentUser?.uid !== nextUser.uid) return;
         setProfile(ensured);
       } catch (err) {
+        if (auth.currentUser?.uid !== nextUser.uid) return;
         console.error('Auth profile init failed:', err);
       } finally {
-        setAuthLoading(false);
+        if (auth.currentUser?.uid === nextUser.uid) {
+          setUser(nextUser);
+          setAuthLoading(false);
+        }
       }
     });
     return () => unsub();
@@ -2906,9 +2917,15 @@ export default function App() {
     }
   }, [upscLoaded, upscNodes, route.view]);
 
-  // Keep browser URL synced with clean, search-indexable paths for every Exam, Sub-Exam, PYQ & Test
+  // Keep browser URL & history synced with dedicated pages for Explore Exams (/explore), Test Series (/exams), Active Recall (/active-recall), and deep links
   useEffect(() => {
-    if (typeof window === 'undefined' || route.view !== 'home') return;
+    if (typeof window === 'undefined') return;
+    const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
+    if (route.view !== 'home') {
+      prevExplorerPathRef.current = currentPath;
+      explorerNavFromPopStateRef.current = false;
+      return;
+    }
     if (pendingDeepLinkPathRef.current) return;
     const targetPath = buildExplorerSeoPath(
       explorerView,
@@ -2917,10 +2934,15 @@ export default function App() {
       upscNodesById,
       highlightedTestId
     );
-    const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
     if (currentPath !== targetPath) {
-      window.history.replaceState({}, '', targetPath);
+      if (explorerNavFromPopStateRef.current || prevExplorerPathRef.current === null) {
+        window.history.replaceState({}, '', targetPath);
+      } else {
+        window.history.pushState({}, '', targetPath);
+      }
     }
+    explorerNavFromPopStateRef.current = false;
+    prevExplorerPathRef.current = targetPath;
   }, [route.view, explorerView, explorerPathIds, explorerCategoryId, highlightedTestId, upscNodesById]);
 
   const seoMeta = useMemo(
@@ -3053,15 +3075,17 @@ export default function App() {
               collapsed={sidebarCollapsed}
               mobileOpen={mobileSidebarOpen}
               hideDesktopSidebar={route.view === 'admin' && isAdmin}
+              userTier={userTierScope.tier}
               hasDailyQuiz={false}
               onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+              onOpenMobile={() => setMobileSidebarOpen(true)}
               onCloseMobile={() => setMobileSidebarOpen(false)}
               onNavigate={navigate}
               onSignIn={() => void handleSignIn()}
               onLaunchDailyQuiz={handleStartFreeSample}
               onOpenPermissions={() => setPermissionsModalOpen(true)}
               onOpenFuelVault={() => setFuelVaultModalOpen(true)}
-              onOpenFaqDrawer={() => setFaqDrawerOpen(true)}
+              onOpenFaqDrawer={() => navigate({ view: 'faq' })}
               onOpenFeedback={() => navigate({ view: 'feedback' })}
             />
           )}
@@ -3078,7 +3102,7 @@ export default function App() {
               route.view !== 'blitz' &&
               !(route.view === 'admin' && isAdmin) &&
               !isMaintenanceBlocked
-                ? 'pb-20 lg:pb-4'
+                ? 'pb-4'
                 : ''
             }`}
           >
@@ -3131,6 +3155,8 @@ export default function App() {
                   user={user}
                   profile={profile}
                   isAdmin={isAdmin}
+                  userTier={userTierScope.tier}
+                  isAllAccess={userTierScope.unlockedScopes.isAllAccess}
                   seeding={seeding}
                   todaySprintCompleted={todaySprintCompleted}
                   explorerView={explorerView}
@@ -3490,13 +3516,16 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      setExplorerView('exams');
+                      setExplorerView('hub');
                       setExplorerPathIds([]);
+                      setActiveHubButtonId(null);
+                      setExplorerCategoryId(null);
+                      setHighlightedTestId(null);
                       navigate({ view: 'home' }, { preserveExplorer: true });
                     }}
                     className="px-5 py-2.5 text-sm font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
                   >
-                    Open Exams Tree
+                    Explore Exams
                   </button>
                 </div>
               )}
@@ -3774,6 +3803,18 @@ export default function App() {
                   siteTitle={siteSettings.siteTitle || 'Score Vault'}
                   onSignIn={() => void handleSignIn()}
                   onNavigate={navigate}
+                  onExploreExams={() => {
+                    pendingDeepLinkPathRef.current = null;
+                    setExplorerView('hub');
+                    setExplorerPathIds([]);
+                    setActiveHubButtonId(null);
+                    setExplorerCategoryId(null);
+                    setHighlightedTestId(null);
+                    setExplorerMode('test_series');
+                    setRecallExamId(undefined);
+                    setRecallGameId(null);
+                    navigate({ view: 'home' }, { preserveExplorer: true });
+                  }}
                   onNotify={(msg, tone) => showNotice(msg, tone)}
                 />
               )}
@@ -3881,24 +3922,6 @@ export default function App() {
           )}
           </main>
         </div>
-
-        {/* Thumb-zone Bottom Navigation for Phone & Tablet (< lg) */}
-        {route.view !== 'runner' &&
-          route.view !== 'blitz' &&
-          !isMaintenanceBlocked && (
-            <MobileBottomNav
-              siteSettings={siteSettings}
-              route={route}
-              user={user}
-              profile={profile}
-              userPasses={userPasses}
-              activeUserPasses={unionActivePasses}
-              isAdmin={isAdmin}
-              unreadNotificationsCount={unreadNotificationsCount}
-              onNavigate={navigate}
-              onOpenDrawer={() => setMobileSidebarOpen(true)}
-            />
-          )}
 
         {/* Rapid Quant & Reasoning Formula Reference Sheet — lazy mounted only when open */}
         {formulaSheetOpen && (
@@ -4329,56 +4352,20 @@ export default function App() {
           </Suspense>
         )}
 
-        {/* Left Slide-Bar FAQ Drawer & Mobile Quick-Access Tab + Bottom-Right Query/Report Widget */}
+        {/* Bottom-Right Query/Report Widget (FAQs open on dedicated /faq page) */}
         {route.view !== 'runner' &&
           route.view !== 'blitz' &&
           !(route.view === 'admin' && isAdmin) &&
           !isMaintenanceBlocked && (
             <>
-              {siteSettings.faqDrawerEnabled !== false && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setFaqDrawerOpen(true)}
-                    aria-label="Open FAQs Drawer"
-                    className="lg:hidden fixed left-0 top-1/2 -translate-y-1/2 z-30 inline-flex items-center gap-1 px-2 py-2.5 rounded-r-xl bg-[#0F172A] text-[#FACC15] border border-l-0 border-slate-700 shadow-lg text-[11px] font-bold cursor-pointer print:hidden"
-                  >
-                    <HelpCircle className="w-3.5 h-3.5" />
-                    <span>FAQs</span>
-                  </button>
-
-                  {faqDrawerOpen && (
-                    <Suspense fallback={null}>
-                      <LeftFaqDrawer
-                        isOpen={true}
-                        siteSettings={siteSettings}
-                        onClose={() => setFaqDrawerOpen(false)}
-                        onOpenDonate={() => {
-                          setFaqDrawerOpen(false);
-                          if (siteSettings.donationsEnabled !== false) {
-                            setFuelVaultModalOpen(true);
-                          }
-                        }}
-                        onOpenQueryBox={() => {
-                          setFaqDrawerOpen(false);
-                          if (siteSettings.queryWidgetEnabled !== false) {
-                            setCornerQueryOpen(true);
-                          }
-                        }}
-                      />
-                    </Suspense>
-                  )}
-                </>
-              )}
-
-              {siteSettings.queryWidgetEnabled !== false && (
+              {Boolean(user) && siteSettings.queryWidgetEnabled !== false && (
                 <CornerQueryWidget
                   isOpen={cornerQueryOpen}
                   onToggle={setCornerQueryOpen}
                   onOpenFaqDrawer={() => {
                     setCornerQueryOpen(false);
                     if (siteSettings.faqDrawerEnabled !== false) {
-                      setFaqDrawerOpen(true);
+                      navigate({ view: 'faq' });
                     }
                   }}
                   profile={profile}
@@ -4390,7 +4377,7 @@ export default function App() {
 
         {/* Global Toast Notification */}
         {notice && (
-          <div className="fixed bottom-20 right-5 z-50 max-w-sm print:hidden">
+          <div className="fixed bottom-16 sm:bottom-20 right-4 sm:right-5 z-50 max-w-sm print:hidden">
             <div
               className={`flex items-center gap-2.5 px-4 py-3 rounded-xl border shadow-lg text-xs font-semibold ${
                 notice.tone === 'error'

@@ -68,41 +68,73 @@ export interface ActiveRecallSheetImportResult {
 }
 
 export const SAMPLE_QUESTIONS_CSV = [
-  'topic,prompt,optionA,optionB,optionC,optionD,correctIndex,explanation,shortcutTip',
-  '"Banking Awareness","Which committee recommended the establishment of NABARD in India?","Narasimham Committee","B. Sivaraman Committee","Rangarajan Committee","Urjit Patel Committee","B","NABARD was established in 1982 on the recommendations of the B. Sivaraman Committee (CRAFICARD).","Sivaraman = Agriculture & Rural (NABARD 1982)."',
-  '"Quantitative Aptitude","A sum of Rs. 8,000 invested at 10% p.a. compounded annually amounts to how much after 2 years?","Rs. 9,600","Rs. 9,680","Rs. 9,720","Rs. 9,800","B","Effective 2-year CI rate at 10% is 10 + 10 + (10*10)/100 = 21%. Amount = 8000 x 1.21 = Rs. 9,680.","Use successive % formula: a + b + ab/100."',
-  '"Indian Polity","Which Article of the Constitution of India deals with the Right to Constitutional Remedies?","Article 14","Article 19","Article 21","Article 32","D","Article 32 empowers citizens to move the Supreme Court directly for enforcement of Fundamental Rights.","Ambedkar called Article 32 the heart and soul of the Constitution."',
+  'topic,questionType,statements,prompt,optionA,optionB,optionC,optionD,correctIndex,explanation,shortcutTip,pyqTag,difficulty,conceptTitle,sourceReference',
+  '"Banking Awareness","single_mcq","","Which committee recommended the establishment of NABARD in India?","Narasimham Committee","B. Sivaraman Committee","Rangarajan Committee","Urjit Patel Committee","B","NABARD was established on 12 July 1982 on the recommendations of the B. Sivaraman Committee (CRAFICARD).","Sivaraman = Agriculture & Rural (NABARD 1982).","IBPS PO 2023","easy","NABARD Origin","NABARD Act 1981"',
+  '"Indian Polity","multi_statement","1. Article 32 empowers the Supreme Court to issue writs for Fundamental Rights. || 2. High Courts can issue writs only for Fundamental Rights under Article 226. || 3. Dr. B.R. Ambedkar called Article 32 the heart and soul of the Constitution.","Which of the statements given above is/are correct?","1 and 2 only","1 and 3 only","2 and 3 only","1, 2 and 3","B","Statements 1 and 3 are correct. High Courts under Article 226 have wider writ jurisdiction covering both Fundamental and legal rights.","Article 226 (High Court) is wider than Article 32 (Supreme Court).","UPSC Prelims 2022","medium","Writ Jurisdiction","Constitution of India Arts 32 & 226"',
+  '"Quantitative Aptitude","single_mcq","","A sum of Rs. 8,000 invested at 10% p.a. compounded annually amounts to how much after 2 years?","Rs. 9,600","Rs. 9,680","Rs. 9,720","Rs. 9,800","B","Effective 2-year CI rate at 10% is 10 + 10 + (10*10)/100 = 21%. Amount = 8000 x 1.21 = Rs. 9,680.","Use successive % formula: a + b + (ab/100).","SBI Clerk 2024","easy","Compound Interest Rate","Quantitative Aptitude"',
+  '"Monetary Policy","assertion_reason","Assertion (A): Higher Repo Rate helps control demand-pull inflation. || Reason (R): It raises borrowing costs for banks and slows credit growth.","Select the correct answer using the codes below:","Both A and R are true, and R is the correct explanation of A","Both A and R are true, but R is not the correct explanation of A","A is true, but R is false","A is false, but R is true","A","When RBI raises the Repo Rate, liquidity gets costlier for banks, raising lending rates and cooling excess demand.","Higher Repo = Costlier Loans = Lower Demand Inflation.","RBI Grade B 2023","medium","Repo Rate Transmission","RBI Monetary Policy Report"',
+  '"Reasoning Ability","single_mcq","","In a certain code language, VAULT is written as WBVUM. How is SCORE written in the same code?","TDPSF","TDPSE","TDQSF","SCPSF","A","Each letter is shifted forward by +1: S->T, C->D, O->P, R->S, E->F gives TDPSF.","Check first and last letter shift (+1) first to eliminate quickly.","SSC CGL 2024","easy","Letter Shifting Cipher","General Intelligence"',
 ].join('\n');
 
 export const SAMPLE_QUESTIONS_JSON = JSON.stringify(
-  [
-    {
-      topic: 'Banking & RBI',
-      prompt:
-        'What is the minimum paid-up equity capital required to set up a Small Finance Bank (SFB) in India as per RBI guidelines?',
-      optionA: 'Rs. 100 crore',
-      optionB: 'Rs. 200 crore',
-      optionC: 'Rs. 300 crore',
-      optionD: 'Rs. 500 crore',
-      correctIndex: 'B',
-      explanation:
-        'Under RBI on-tap licensing guidelines for Small Finance Banks, the minimum paid-up voting equity capital is Rs. 200 crore.',
-      shortcutTip: 'SFB = Rs. 200 Cr; Universal Bank = Rs. 500 Cr.',
+  {
+    metadata: {
+      schemaVersion: '2.0',
+      description: 'Comprehensive ScoreVault template. Supports 500+ questions safely via automatic chunked storage.',
+      supportedQuestionTypes: ['single_mcq', 'multi_statement', 'assertion_reason', 'match_the_following'],
     },
-    {
-      topic: 'Reasoning Ability',
-      prompt:
-        'In a certain code language, VAULT is written as WBVUM. How is SCORE written in the same code?',
-      optionA: 'TDPSF',
-      optionB: 'TDPSE',
-      optionC: 'TDQSF',
-      optionD: 'SCPSF',
-      correctIndex: 'A',
-      explanation:
-        'Each letter is shifted forward by +1 position in the alphabet: S->T, C->D, O->P, R->S, E->F gives TDPSF.',
-      shortcutTip: 'Check first and last letters first (+1 shift) to eliminate quickly.',
-    },
-  ],
+    questions: [
+      {
+        topic: 'Banking & RBI',
+        questionType: 'single_mcq',
+        prompt:
+          'What is the minimum paid-up equity capital required to set up a Small Finance Bank (SFB) in India as per RBI guidelines?',
+        options: ['Rs. 100 crore', 'Rs. 200 crore', 'Rs. 300 crore', 'Rs. 500 crore'],
+        correctIndex: 'B',
+        explanation:
+          'Under RBI on-tap licensing guidelines for Small Finance Banks, the minimum paid-up voting equity capital is Rs. 200 crore.',
+        shortcutTip: 'SFB = Rs. 200 Cr; Universal Bank = Rs. 500 Cr.',
+        pyqTag: 'IBPS PO 2023',
+        difficulty: 'easy',
+        conceptTitle: 'Small Finance Bank Licensing',
+        sourceReference: 'RBI On-Tap Licensing Guidelines',
+      },
+      {
+        topic: 'Indian Polity',
+        questionType: 'multi_statement',
+        statements: [
+          '1. Article 32 empowers the Supreme Court to issue writs for Fundamental Rights.',
+          '2. High Courts can issue writs only for Fundamental Rights under Article 226.',
+          '3. Dr. B.R. Ambedkar called Article 32 the heart and soul of the Constitution.',
+        ],
+        prompt: 'Which of the statements given above is/are correct?',
+        options: ['1 and 2 only', '1 and 3 only', '2 and 3 only', '1, 2 and 3'],
+        correctIndex: 'B',
+        explanation:
+          'Statements 1 and 3 are correct. High Courts under Article 226 can issue writs for both Fundamental Rights and ordinary legal rights.',
+        shortcutTip: 'Article 226 (High Court) is wider than Article 32 (Supreme Court).',
+        pyqTag: 'UPSC Prelims 2022',
+        difficulty: 'medium',
+        conceptTitle: 'Writ Jurisdiction',
+        sourceReference: 'Constitution of India Arts 32 & 226',
+      },
+      {
+        topic: 'Reasoning Ability',
+        questionType: 'single_mcq',
+        prompt:
+          'In a certain code language, VAULT is written as WBVUM. How is SCORE written in the same code?',
+        options: ['TDPSF', 'TDPSE', 'TDQSF', 'SCPSF'],
+        correctIndex: 'A',
+        explanation:
+          'Each letter is shifted forward by +1 position in the alphabet: S->T, C->D, O->P, R->S, E->F gives TDPSF.',
+        shortcutTip: 'Check first and last letters first (+1 shift) to eliminate quickly.',
+        pyqTag: 'SSC CGL 2024',
+        difficulty: 'easy',
+        conceptTitle: 'Letter Shifting Cipher',
+        sourceReference: 'Logical Reasoning Practice',
+      },
+    ],
+  },
   null,
   2
 );
@@ -177,11 +209,10 @@ export function parseCorrectOptionIndex(raw: unknown): number {
     .trim()
     .toUpperCase()
     .replace(/^[(\s]+|[)\s.]+$/g, '');
-  if (v === 'A' || v === '0' || v === 'OPTION A' || v === '1') return 0;
-  if (v === 'B' || v === '1' || v === 'OPTION B' || v === '2') return 1;
-  if (v === 'C' || v === '2' || v === 'OPTION C' || v === '3') return 2;
+  if (v === 'A' || v === '0' || v === 'OPTION A') return 0;
+  if (v === 'B' || v === '1' || v === 'OPTION B') return 1;
+  if (v === 'C' || v === '2' || v === 'OPTION C') return 2;
   if (v === 'D' || v === '3' || v === 'OPTION D' || v === '4') return 3;
-  // Re-check 0-3 first explicitly before 1-4 ambiguity
   return 0;
 }
 
@@ -380,6 +411,9 @@ export async function parseDelimitedQuestionsAsync(
   const idxTip = col(['shortcuttip', 'shortcut_tip', 'tip', 'shortcut', 'hint', 'trick'], 8 + offset);
   const idxDiff = col(['difficulty', 'level', 'hardness'], 9 + offset);
   const idxPyq = col(['pyqtag', 'pyq_tag', 'pyq', 'year', 'examyear', 'exam_year'], -1);
+  const idxType = col(['questiontype', 'question_type', 'type', 'qtype'], -1);
+  const idxConcept = col(['concepttitle', 'concept_title', 'concept'], -1);
+  const idxSource = col(['sourcereference', 'source_reference', 'source', 'reference'], -1);
 
   const detectedColumns = rows[0].map((h) => h.trim()).filter(Boolean);
   onProgress?.(
@@ -440,9 +474,16 @@ export async function parseDelimitedQuestionsAsync(
             .slice(0, 8)
         : [];
 
+      const resolvedType =
+        idxType >= 0 && cells[idxType]?.trim()
+          ? normalizeQuestionType(cells[idxType])
+          : statements.length > 0
+          ? 'multi_statement'
+          : 'single_mcq';
+
       const q: UpscTreeQuestion = {
         id: `${sourceLabel.toLowerCase().replace(/[^a-z]/g, '')}_${stamp}_${r}`,
-        questionType: statements.length > 0 ? 'multi_statement' : 'single_mcq',
+        questionType: resolvedType,
         ...(statements.length > 0 ? { statements } : {}),
         topic: (cells[idxTopic] || defaultTopic).trim().slice(0, 80) || defaultTopic,
         prompt: prompt.slice(0, 1950),
@@ -459,6 +500,12 @@ export async function parseDelimitedQuestionsAsync(
         ...(cells[idxTip]?.trim() ? { shortcutTip: cells[idxTip].trim().slice(0, 500) } : {}),
         ...(idxPyq >= 0 && cells[idxPyq]?.trim()
           ? { pyqTag: cells[idxPyq].trim().slice(0, 60) }
+          : {}),
+        ...(idxConcept >= 0 && cells[idxConcept]?.trim()
+          ? { conceptTitle: cells[idxConcept].trim().slice(0, 120) }
+          : {}),
+        ...(idxSource >= 0 && cells[idxSource]?.trim()
+          ? { sourceReference: cells[idxSource].trim().slice(0, 180) }
           : {}),
         difficulty: normalizeDifficulty(cells[idxDiff]),
       };
@@ -621,6 +668,8 @@ export async function parseJsonQuestionsAsync(
           .slice(0, 1950) || 'Verified solution.',
       ...(item.shortcutTip ? { shortcutTip: String(item.shortcutTip).trim().slice(0, 500) } : {}),
       ...(item.pyqTag ? { pyqTag: String(item.pyqTag).trim().slice(0, 60) } : {}),
+      ...(item.conceptTitle ? { conceptTitle: String(item.conceptTitle).trim().slice(0, 120) } : {}),
+      ...(item.sourceReference ? { sourceReference: String(item.sourceReference).trim().slice(0, 180) } : {}),
       difficulty: normalizeDifficulty(item.difficulty),
     });
 
@@ -629,6 +678,12 @@ export async function parseJsonQuestionsAsync(
       status: 'valid',
       preview: prompt.slice(0, 75),
     });
+
+    if (i > 0 && i % 100 === 0) {
+      const pct = Math.min(86, 60 + Math.round((i / rawList.length) * 26));
+      onProgress?.(pct, `Validated ${i} of ${rawList.length} items`, `${questions.length} valid · ${skippedCount} skipped`);
+      await yieldFrame();
+    }
   }
 
   onProgress?.(

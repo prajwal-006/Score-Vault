@@ -1,0 +1,210 @@
+{
+  "metadata": {
+    "schemaVersion": "2.0",
+    "description": "Comprehensive ScoreVault question bank template. Supports 500+ questions safely via automatic chunked storage.",
+    "supportedQuestionTypes": [
+      "single_mcq",
+      "multi_statement",
+      "assertion_reason",
+      "match_the_following"
+    ],
+    "notes": "correctIndex accepts A, B, C, D or numeric 0, 1, 2, 3. You may upload a plain JSON array [...] or an object { \"questions\": [...] }."
+  },
+  "questions": [
+    {
+      "topic": "Banking & RBI",
+      "questionType": "single_mcq",
+      "prompt": "What is the minimum paid-up equity capital required to set up a Small Finance Bank (SFB) in India as per RBI guidelines?",
+      "options": [
+        "Rs. 100 crore",
+        "Rs. 200 crore",
+        "Rs. 300 crore",
+        "Rs. 500 crore"
+      ],
+      "correctIndex": "B",
+      "explanation": "Under RBI on-tap licensing guidelines for Small Finance Banks, the minimum paid-up voting equity capital is Rs. 200 crore.",
+      "shortcutTip": "SFB = Rs. 200 Cr; Universal Bank = Rs. 500 Cr.",
+      "pyqTag": "IBPS PO 2023",
+      "difficulty": "easy",
+      "conceptTitle": "Small Finance Bank Licensing",
+      "sourceReference": "RBI On-Tap Licensing Guidelines"
+    },
+    {
+      "topic": "Indian Polity",
+      "questionType": "multi_statement",
+      "statements": [
+        "1. Article 32 empowers the Supreme Court to issue writs for enforcement of Fundamental Rights.",
+        "2. High Courts can issue writs only for Fundamental Rights under Article 226.",
+        "3. Dr. B.R. Ambedkar called Article 32 the heart and soul of the Constitution."
+      ],
+      "prompt": "Which of the statements given above is/are correct?",
+      "options": [
+        "1 and 2 only",
+        "1 and 3 only",
+        "2 and 3 only",
+        "1, 2 and 3"
+      ],
+      "correctIndex": "B",
+      "explanation": "Statements 1 and 3 are correct. Statement 2 is incorrect because High Courts under Article 226 can issue writs for both Fundamental Rights and other ordinary legal rights.",
+      "shortcutTip": "Article 226 (High Court) has wider jurisdiction than Article 32 (Supreme Court).",
+      "pyqTag": "UPSC Prelims 2022",
+      "difficulty": "medium",
+      "conceptTitle": "Writ Jurisdiction",
+      "sourceReference": "Constitution of India Articles 32 & 226"
+    },
+    {
+      "topic": "Quantitative Aptitude",
+      "questionType": "single_mcq",
+      "prompt": "A sum of Rs. 8,000 invested at 10% p.a. compounded annually amounts to how much after 2 years?",
+      "options": [
+        "Rs. 9,600",
+        "Rs. 9,680",
+        "Rs. 9,720",
+        "Rs. 9,800"
+      ],
+      "correctIndex": "B",
+      "explanation": "Effective 2-year CI rate at 10% is 10 + 10 + (10*10)/100 = 21%. Amount = 8000 x 1.21 = Rs. 9,680.",
+      "shortcutTip": "Use successive % formula: a + b + (ab/100).",
+      "pyqTag": "SBI Clerk 2024",
+      "difficulty": "easy",
+      "conceptTitle": "Compound Interest Successive Rate",
+      "sourceReference": "Quantitative Aptitude Reference"
+    },
+    {
+      "topic": "Monetary Policy",
+      "questionType": "assertion_reason",
+      "statements": [
+        "Assertion (A): An increase in the Repo Rate generally helps control demand-pull inflation.",
+        "Reason (R): Higher Repo Rate raises borrowing costs for commercial banks and moderates credit expansion."
+      ],
+      "prompt": "Select the correct answer using the codes below:",
+      "options": [
+        "Both A and R are true, and R is the correct explanation of A",
+        "Both A and R are true, but R is not the correct explanation of A",
+        "A is true, but R is false",
+        "A is false, but R is true"
+      ],
+      "correctIndex": "A",
+      "explanation": "When the RBI raises the Repo Rate, short-term liquidity becomes costlier for banks, raising lending rates and moderating aggregate demand to ease inflation.",
+      "shortcutTip": "Higher Repo = Costlier Loans = Lower Demand Inflation.",
+      "pyqTag": "RBI Grade B 2023",
+      "difficulty": "medium",
+      "conceptTitle": "Repo Rate Transmission",
+      "sourceReference": "RBI Monetary Policy Report"
+    },
+    {
+      "topic": "Reasoning Ability",
+      "questionType": "single_mcq",
+      "prompt": "In a certain code language, VAULT is written as WBVUM. How is SCORE written in the same code?",
+      "options": [
+        "TDPSF",
+        "TDPSE",
+        "TDQSF",
+        "SCPSF"
+      ],
+      "correctIndex": "A",
+      "explanation": "Each letter is shifted forward by +1 position in the alphabet: S->T, C->D, O->P, R->S, E->F gives TDPSF.",
+      "shortcutTip": "Check first and last letters (+1 shift) first to eliminate quickly.",
+      "pyqTag": "SSC CGL 2024",
+      "difficulty": "easy",
+      "conceptTitle": "Letter Shifting Cipher",
+      "sourceReference": "Logical Reasoning Practice"
+    },
+    {
+      "topic": "Indian Economy",
+      "questionType": "match_the_following",
+      "statements": [
+        "SEBI — Mumbai",
+        "NABARD — Mumbai",
+        "SIDBI — Lucknow",
+        "IRDAI — Hyderabad"
+      ],
+      "prompt": "Which of the following regulator–headquarters pairs is correctly matched?",
+      "options": [
+        "SIDBI — Mumbai",
+        "IRDAI — New Delhi",
+        "SIDBI — Lucknow",
+        "SEBI — Kolkata"
+      ],
+      "correctIndex": "C",
+      "explanation": "SIDBI is headquartered in Lucknow, Uttar Pradesh. SEBI and NABARD are in Mumbai, and IRDAI is headquartered in Hyderabad.",
+      "shortcutTip": "SIDBI = Lucknow; IRDAI = Hyderabad; SEBI/RBI/NABARD = Mumbai.",
+      "pyqTag": "IBPS Clerk 2023",
+      "difficulty": "easy",
+      "conceptTitle": "Financial Regulators HQ",
+      "sourceReference": "Ministry of Finance Directory"
+    },
+    {
+      "topic": "Geography",
+      "questionType": "single_mcq",
+      "prompt": "Which river is popularly known as Dakshin Ganga (Ganga of the South) in India?",
+      "options": [
+        "Krishna",
+        "Kaveri",
+        "Godavari",
+        "Mahanadi"
+      ],
+      "correctIndex": "C",
+      "explanation": "The Godavari is the largest peninsular river in India by length and drainage basin, earning it the title Dakshin Ganga.",
+      "shortcutTip": "Godavari originates at Trimbakeshwar, Maharashtra.",
+      "pyqTag": "UPSC CAPF 2022",
+      "difficulty": "easy",
+      "conceptTitle": "Peninsular Drainage System",
+      "sourceReference": "NCERT Class XI Geography"
+    },
+    {
+      "topic": "Science & Tech",
+      "questionType": "single_mcq",
+      "prompt": "Which Indian space mission successfully soft-landed near the lunar south pole in August 2023?",
+      "options": [
+        "Chandrayaan-1",
+        "Chandrayaan-2",
+        "Chandrayaan-3",
+        "Aditya-L1"
+      ],
+      "correctIndex": "C",
+      "explanation": "ISRO's Chandrayaan-3 Vikram lander achieved a historic soft landing near the Moon's south pole on 23 August 2023.",
+      "shortcutTip": "23 August is celebrated as National Space Day in India.",
+      "pyqTag": "RRB NTPC 2024",
+      "difficulty": "easy",
+      "conceptTitle": "India Lunar Mission",
+      "sourceReference": "ISRO Mission Archives 2023"
+    },
+    {
+      "topic": "English Language",
+      "questionType": "single_mcq",
+      "prompt": "Choose the synonym closest in meaning to the word 'PRAGMATIC'.",
+      "options": [
+        "Idealistic",
+        "Practical",
+        "Reckless",
+        "Ambiguous"
+      ],
+      "correctIndex": "B",
+      "explanation": "Pragmatic means dealing with things sensibly and realistically in a practical manner rather than purely theoretically.",
+      "shortcutTip": "Link 'pragmatic' with 'practical' (both start with PR-).",
+      "pyqTag": "SBI PO 2023",
+      "difficulty": "easy",
+      "conceptTitle": "Vocabulary Synonyms",
+      "sourceReference": "Standard English Usage"
+    },
+    {
+      "topic": "Current Affairs",
+      "questionType": "single_mcq",
+      "prompt": "Which institution publishes the biannual Financial Stability Report (FSR) in India?",
+      "options": [
+        "SEBI",
+        "NITI Aayog",
+        "Reserve Bank of India",
+        "Ministry of Finance"
+      ],
+      "correctIndex": "C",
+      "explanation": "The Reserve Bank of India (RBI) releases the biannual Financial Stability Report reflecting the collective assessment of the FSDC.",
+      "shortcutTip": "FSR = RBI (June & December every year).",
+      "pyqTag": "UPSC Prelims 2024",
+      "difficulty": "medium",
+      "conceptTitle": "Financial Stability Assessment",
+      "sourceReference": "RBI Official Publications"
+    }
+  ]
+}

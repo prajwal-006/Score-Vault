@@ -187,6 +187,7 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     initialGameId || null
   );
   const [typeFilter, setTypeFilter] = useState<ActiveRecallGameType | 'all'>('all');
+  const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
   const [notesOpen, setNotesOpen] = useState<boolean>(true);
   const [playHistory, setPlayHistory] = useState(() => loadActiveRecallHistory(userId));
 
@@ -224,10 +225,11 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     }
   }, [initialExamId, effectiveNodes, rootNodeId]);
 
-  // Reset selected game when root or path changes externally
+  // Reset selected game and section tab when root or path changes externally
   const pathKey = pathIds.join('/');
   useEffect(() => {
     setTypeFilter('all');
+    setActiveSectionId(null);
     setSelectedGameId(null);
   }, [rootNodeId, pathKey]);
 
@@ -291,9 +293,57 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
   const currentNode = pathNodes.length > 0 ? pathNodes[pathNodes.length - 1] : null;
   const currentParentId = currentNode ? currentNode.id : rootNodeId;
   const childNodes = childrenByParent.get(currentParentId) || [];
+  const subExamChildNodes = useMemo(
+    () => childNodes.filter((n) => n.nodeType === 'exam' || n.nodeType === 'sub_exam'),
+    [childNodes]
+  );
+  const sectionChildNodes = useMemo(
+    () => childNodes.filter((n) => n.nodeType !== 'exam' && n.nodeType !== 'sub_exam'),
+    [childNodes]
+  );
   const directGames = currentNode
     ? gamesByNodeId.get(currentNode.id) || []
     : gamesByNodeId.get(rootNodeId) || [];
+
+  const resolvedSectionId = useMemo(() => {
+    if (sectionChildNodes.length === 0) return null;
+    if (activeSectionId === '__all__' && sectionChildNodes.length > 1) return '__all__';
+    if (activeSectionId && sectionChildNodes.some((n) => n.id === activeSectionId)) {
+      return activeSectionId;
+    }
+    return sectionChildNodes[0].id;
+  }, [sectionChildNodes, activeSectionId]);
+
+  const activeSectionGames = useMemo(() => {
+    if (!resolvedSectionId) return [];
+    if (resolvedSectionId === '__all__') {
+      const seen = new Set<string>();
+      const out: ActiveRecallGame[] = [];
+      sectionChildNodes.forEach((sec) => {
+        collectDescendantGames(sec.id).forEach((g) => {
+          if (!seen.has(g.id)) {
+            seen.add(g.id);
+            out.push(g);
+          }
+        });
+      });
+      return out;
+    }
+    return collectDescendantGames(resolvedSectionId);
+  }, [resolvedSectionId, sectionChildNodes, gamesByNodeId, childrenByParent]);
+
+  const totalSectionGames = useMemo(() => {
+    const seen = new Set<string>();
+    sectionChildNodes.forEach((sec) => {
+      collectDescendantGames(sec.id).forEach((g) => seen.add(g.id));
+    });
+    return seen.size;
+  }, [sectionChildNodes, gamesByNodeId, childrenByParent]);
+
+  const filteredSectionGames = useMemo(() => {
+    if (typeFilter === 'all') return activeSectionGames;
+    return activeSectionGames.filter((g) => g.gameType === typeFilter);
+  }, [activeSectionGames, typeFilter]);
 
   const filteredDirectGames = useMemo(() => {
     if (typeFilter === 'all') return directGames;
@@ -667,10 +717,8 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
 
   const levelLabel = !currentNode
     ? 'Select Exam'
-    : currentNode.nodeType === 'exam'
-    ? 'Select Sub-Exam'
-    : childNodes.length > 0 && directGames.length === 0
-    ? 'Select Section'
+    : currentNode.nodeType === 'exam' && subExamChildNodes.length > 0
+    ? currentNode.title
     : currentNode.title;
 
   const nodeIcon = (nodeType: ActiveRecallTreeNode['nodeType']) => {
@@ -679,32 +727,209 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     return FolderTree;
   };
 
+  const renderFormatFilterBar = (items: ActiveRecallGame[]) => {
+    const distinctTypes = (Object.keys(GAME_TYPE_META) as ActiveRecallGameType[]).filter((t) =>
+      items.some((g) => g.gameType === t)
+    );
+    if (distinctTypes.length <= 1) return null;
+
+    return (
+      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <button
+          type="button"
+          onClick={() => setTypeFilter('all')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+            typeFilter === 'all'
+              ? 'bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A]'
+              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15]'
+          }`}
+        >
+          All ({items.length})
+        </button>
+        {distinctTypes.map((type) => {
+          const count = items.filter((g) => g.gameType === type).length;
+          const meta = GAME_TYPE_META[type];
+          const Icon = meta.icon;
+          const active = typeFilter === type;
+          return (
+            <button
+              key={type}
+              type="button"
+              onClick={() => setTypeFilter(type)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                active
+                  ? 'bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A]'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-[#EAB308]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{meta.label}</span>
+              <span className="font-mono opacity-75">{count}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const renderGameCards = (items: ActiveRecallGame[]) => (
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      {items.map((game) => {
+        const meta = GAME_TYPE_META[game.gameType];
+        const Icon = meta.icon;
+        const bestScore = bestScoreByGameId.get(game.id);
+        const reviewInfo = reviewQueue.statusByGameId.get(game.id);
+        const hasNotes = Array.isArray(game.notesSummary) && game.notesSummary.length > 0;
+        const { unlocked } = getExamAccess(
+          `${game.examId} ${pathNodes[0]?.title || game.examTitle}`,
+          game
+        );
+        const isFreeSheet = game.isFree !== false;
+
+        return (
+          <button
+            key={game.id}
+            type="button"
+            onClick={() => setSelectedGameId(game.id)}
+            className="group text-left rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15] bg-white dark:bg-slate-900 p-5 transition-all hover:-translate-y-0.5 hover:shadow-md flex flex-col justify-between gap-4 cursor-pointer"
+          >
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className={`inline-flex items-center gap-1.5 font-bold ${meta.accent}`}>
+                  <Icon className="w-3.5 h-3.5" />
+                  {meta.short}
+                </span>
+                {reviewInfo?.status === 'due' ? (
+                  <span className="inline-flex items-center gap-1 font-mono font-bold text-amber-700 dark:text-[#FACC15]">
+                    <RotateCcw className="w-3 h-3" />
+                    Due · {reviewInfo.lastScorePct}%
+                  </span>
+                ) : bestScore !== undefined ? (
+                  <span className="inline-flex items-center gap-1 font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {bestScore}%
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-[11px] font-semibold text-slate-400">
+                  {game.subject}
+                  {hasNotes ? ` · ${game.notesSummary!.length} Notes` : ''}
+                  {reviewInfo?.status === 'mastered'
+                    ? ` · Review in ${reviewInfo.daysUntilDue}d`
+                    : ''}
+                </p>
+                <h3 className="font-display text-lg font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors">
+                  {game.title}
+                </h3>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
+              <span className="inline-flex items-center gap-1.5 font-mono capitalize">
+                <Clock className="w-3.5 h-3.5" />
+                {game.estimatedMinutes}m · {isFreeSheet ? 'Free' : 'Paid'}
+              </span>
+              <span className="inline-flex items-center gap-1 font-bold text-[#0F172A] dark:text-[#FACC15]">
+                {unlocked ? (
+                  <>
+                    Open <ArrowRight className="w-3.5 h-3.5" />
+                  </>
+                ) : (
+                  <>
+                    Unlock <Lock className="w-3.5 h-3.5" />
+                  </>
+                )}
+              </span>
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+
   return (
-    <div className={`${embedded ? '' : 'max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8'} space-y-7`}>
+    <div className={`${embedded ? '' : 'max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8'} space-y-6`}>
+      {/* Clickable Breadcrumb Trail */}
+      {(currentNode || onBack) && (
+        <nav
+          aria-label="Breadcrumb"
+          className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400"
+        >
+          {onBack && (
+            <>
+              <button
+                type="button"
+                onClick={onBack}
+                className="hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Explore Exams
+              </button>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => jumpToPathIndex(-1)}
+            className={`transition-colors cursor-pointer whitespace-nowrap ${
+              !currentNode
+                ? 'text-[#0F172A] dark:text-white font-bold'
+                : 'hover:text-[#0F172A] dark:hover:text-[#FACC15]'
+            }`}
+          >
+            {hubTitle}
+          </button>
+          {pathNodes.map((node, idx) => {
+            const isLast = idx === pathNodes.length - 1;
+            return (
+              <React.Fragment key={node.id}>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <button
+                  type="button"
+                  onClick={() => jumpToPathIndex(idx)}
+                  className={`transition-colors cursor-pointer whitespace-nowrap ${
+                    isLast
+                      ? 'text-[#0F172A] dark:text-white font-bold'
+                      : 'hover:text-[#0F172A] dark:hover:text-[#FACC15]'
+                  }`}
+                >
+                  {node.title}
+                </button>
+              </React.Fragment>
+            );
+          })}
+        </nav>
+      )}
+
       {/* Header + Quick Drill Action */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1">
-          {currentNode && (
-            <p className="text-xs font-semibold text-amber-700 dark:text-[#FACC15]">
-              {pathNodes.map((n) => n.title).join(' · ')}
-            </p>
-          )}
           <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#0F172A] dark:text-white text-balance">
             {currentNode ? levelLabel : hubTitle}
           </h2>
+          {subExamChildNodes.length > 0 && currentNode && (
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+              Select a specific exam to browse sections and practice drills.
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
           <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
-            {childNodes.length > 0
-              ? `${childNodes.length} ${
+            {subExamChildNodes.length > 0
+              ? `${subExamChildNodes.length} ${
                   !currentNode
-                    ? childNodes.length === 1
+                    ? subExamChildNodes.length === 1
                       ? 'Exam'
                       : 'Exams'
-                    : childNodes.length === 1
-                    ? 'Folder'
-                    : 'Folders'
+                    : subExamChildNodes.length === 1
+                    ? 'Sub-Exam'
+                    : 'Sub-Exams'
+                } · `
+              : sectionChildNodes.length > 0
+              ? `${sectionChildNodes.length} ${
+                  sectionChildNodes.length === 1 ? 'Section' : 'Sections'
                 } · `
               : ''}
             {rootDescendantCount} {rootDescendantCount === 1 ? 'Game' : 'Games'}
@@ -755,10 +980,10 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
         </div>
       )}
 
-      {/* 1. Child Level Cards (Exams -> Sub-Exams -> Sections -> Nested Topics) */}
-      {childNodes.length > 0 && (
+      {/* 1. Exam & Sub-Exam Cards (Banking -> SBI / IBPS) */}
+      {subExamChildNodes.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {childNodes.map((node, idx) => {
+          {subExamChildNodes.map((node, idx) => {
             const kids = childrenByParent.get(node.id) || [];
             const nestedGames = collectDescendantGames(node.id);
             const Icon = nodeIcon(node.nodeType);
@@ -772,6 +997,9 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
               .slice(0, 3)
               .map((t) => GAME_TYPE_META[t].short)
               .join(' · ');
+            const dueCount = nestedGames.filter(
+              (g) => reviewQueue.statusByGameId.get(g.id)?.status === 'due'
+            ).length;
 
             return (
               <button
@@ -821,17 +1049,11 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
                     <span>
                       {nestedGames.length} {nestedGames.length === 1 ? 'Game' : 'Games'}
                     </span>
-                    {nestedGames.filter((g) => reviewQueue.statusByGameId.get(g.id)?.status === 'due')
-                      .length > 0 && (
+                    {dueCount > 0 && (
                       <>
                         <span aria-hidden="true">·</span>
                         <span className="text-amber-700 dark:text-[#FACC15] font-bold">
-                          {
-                            nestedGames.filter(
-                              (g) => reviewQueue.statusByGameId.get(g.id)?.status === 'due'
-                            ).length
-                          }{' '}
-                          Due
+                          {dueCount} Due
                         </span>
                       </>
                     )}
@@ -853,139 +1075,109 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
         </div>
       )}
 
-      {/* 2. Playable Active Recall Notes / Games attached at this Level */}
+      {/* 2. Horizontal Section Tabs Above -> Only Selected Section's Recall Drills Below */}
+      {sectionChildNodes.length > 0 && (
+        <div className="space-y-5">
+          <div className="border-b border-slate-200 dark:border-slate-800 -mx-1 px-1 overflow-x-auto">
+            <div className="flex items-center gap-1 sm:gap-2 min-w-max" role="tablist" aria-label="Sections">
+              {sectionChildNodes.length > 1 && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={resolvedSectionId === '__all__'}
+                  onClick={() => {
+                    setActiveSectionId('__all__');
+                    setTypeFilter('all');
+                    setSelectedGameId(null);
+                  }}
+                  className={`relative px-4 py-3 text-sm font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                    resolvedSectionId === '__all__'
+                      ? 'text-[#0F172A] dark:text-[#FACC15]'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
+                  }`}
+                >
+                  <span>All Sections</span>
+                  <span className="ml-1.5 font-mono text-xs opacity-70 tabular-nums">
+                    {totalSectionGames}
+                  </span>
+                  {resolvedSectionId === '__all__' && (
+                    <span className="absolute inset-x-2 bottom-0 h-[3px] rounded-t-full bg-[#0F172A] dark:bg-[#FACC15]" />
+                  )}
+                </button>
+              )}
+              {sectionChildNodes.map((sec) => {
+                const count = collectDescendantGames(sec.id).length;
+                const active = resolvedSectionId === sec.id;
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      setActiveSectionId(sec.id);
+                      setTypeFilter('all');
+                      setSelectedGameId(null);
+                    }}
+                    className={`relative px-4 py-3 text-sm font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                      active
+                        ? 'text-[#0F172A] dark:text-[#FACC15]'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
+                    }`}
+                  >
+                    <span>{sec.title}</span>
+                    <span className="ml-1.5 font-mono text-xs opacity-70 tabular-nums">
+                      {count}
+                    </span>
+                    {active && (
+                      <span className="absolute inset-x-2 bottom-0 h-[3px] rounded-t-full bg-[#0F172A] dark:bg-[#FACC15]" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {renderFormatFilterBar(activeSectionGames)}
+
+          {filteredSectionGames.length > 0 ? (
+            renderGameCards(filteredSectionGames)
+          ) : (
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
+              <Brain className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
+              <p className="text-sm font-bold text-[#0F172A] dark:text-white">
+                No recall drills added to this section yet
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 3. Playable Active Recall Notes / Games attached directly at this Level */}
       {directGames.length > 0 && (
         <div className="space-y-4">
-          {childNodes.length > 0 && (
+          {(subExamChildNodes.length > 0 || sectionChildNodes.length > 0) && (
             <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 pt-2">
               Recall Games in {currentNode?.title || hubTitle}
             </h3>
           )}
 
-          {/* Clean Game Format Filter Bar */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            <button
-              type="button"
-              onClick={() => setTypeFilter('all')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                typeFilter === 'all'
-                  ? 'bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A]'
-                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15]'
-              }`}
-            >
-              All ({directGames.length})
-            </button>
-            {(Object.keys(GAME_TYPE_META) as ActiveRecallGameType[]).map((type) => {
-              const count = directGames.filter((g) => g.gameType === type).length;
-              if (count === 0) return null;
-              const meta = GAME_TYPE_META[type];
-              const Icon = meta.icon;
-              const active = typeFilter === type;
-              return (
-                <button
-                  key={type}
-                  type="button"
-                  onClick={() => setTypeFilter(type)}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A]'
-                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-[#EAB308]'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{meta.label}</span>
-                  <span className="font-mono opacity-75">{count}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredDirectGames.map((game) => {
-              const meta = GAME_TYPE_META[game.gameType];
-              const Icon = meta.icon;
-              const bestScore = bestScoreByGameId.get(game.id);
-              const reviewInfo = reviewQueue.statusByGameId.get(game.id);
-              const hasNotes = Array.isArray(game.notesSummary) && game.notesSummary.length > 0;
-              const { unlocked } = getExamAccess(
-                `${game.examId} ${pathNodes[0]?.title || game.examTitle}`,
-                game
-              );
-              const isFreeSheet = game.isFree !== false;
-
-              return (
-                <button
-                  key={game.id}
-                  type="button"
-                  onClick={() => setSelectedGameId(game.id)}
-                  className="group text-left rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15] bg-white dark:bg-slate-900 p-5 transition-all hover:-translate-y-0.5 hover:shadow-md flex flex-col justify-between gap-4 cursor-pointer"
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className={`inline-flex items-center gap-1.5 font-bold ${meta.accent}`}>
-                        <Icon className="w-3.5 h-3.5" />
-                        {meta.short}
-                      </span>
-                      {reviewInfo?.status === 'due' ? (
-                        <span className="inline-flex items-center gap-1 font-mono font-bold text-amber-700 dark:text-[#FACC15]">
-                          <RotateCcw className="w-3 h-3" />
-                          Due · {reviewInfo.lastScorePct}%
-                        </span>
-                      ) : bestScore !== undefined ? (
-                        <span className="inline-flex items-center gap-1 font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          {bestScore}%
-                        </span>
-                      ) : null}
-                    </div>
-
-                    <div className="space-y-1">
-                      <p className="text-[11px] font-semibold text-slate-400">
-                        {game.subject}
-                        {hasNotes ? ` · ${game.notesSummary!.length} Notes` : ''}
-                        {reviewInfo?.status === 'mastered'
-                          ? ` · Review in ${reviewInfo.daysUntilDue}d`
-                          : ''}
-                      </p>
-                      <h3 className="font-display text-lg font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors">
-                        {game.title}
-                      </h3>
-                    </div>
-                  </div>
-
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
-                    <span className="inline-flex items-center gap-1.5 font-mono capitalize">
-                      <Clock className="w-3.5 h-3.5" />
-                      {game.estimatedMinutes}m · {isFreeSheet ? 'Free' : 'Paid'}
-                    </span>
-                    <span className="inline-flex items-center gap-1 font-bold text-[#0F172A] dark:text-[#FACC15]">
-                      {unlocked ? (
-                        <>
-                          Open <ArrowRight className="w-3.5 h-3.5" />
-                        </>
-                      ) : (
-                        <>
-                          Unlock <Lock className="w-3.5 h-3.5" />
-                        </>
-                      )}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+          {renderFormatFilterBar(directGames)}
+          {renderGameCards(filteredDirectGames)}
         </div>
       )}
 
       {/* Empty State */}
-      {childNodes.length === 0 && directGames.length === 0 && (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
-          <Brain className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
-          <p className="text-sm font-bold text-[#0F172A] dark:text-white">
-            No recall sheets added yet
-          </p>
-        </div>
-      )}
+      {subExamChildNodes.length === 0 &&
+        sectionChildNodes.length === 0 &&
+        directGames.length === 0 && (
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
+            <Brain className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
+            <p className="text-sm font-bold text-[#0F172A] dark:text-white">
+              No recall sheets added yet
+            </p>
+          </div>
+        )}
     </div>
   );
 };

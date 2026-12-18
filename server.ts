@@ -6121,6 +6121,30 @@ CRITICAL LOCALIZATION RULES:
     console.log(`ScoreVault full-stack server running on http://0.0.0.0:${PORT}`);
   });
 
+  // Tune HTTP keep-alive & timeouts above Cloud Run's 60s load-balancer idle timeout
+  // to prevent 502 connection reset storms under 500+ concurrent users.
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.requestTimeout = process.env.NODE_ENV === 'production' ? 30_000 : 120_000;
+  server.maxHeadersCount = 100;
+
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    console.error('ScoreVault HTTP server error:', err);
+    if (err.code === 'EADDRINUSE') {
+      process.exit(1);
+    }
+  });
+
+  process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled promise rejection (guarded):', reason);
+  });
+  process.on('uncaughtException', (err: NodeJS.ErrnoException) => {
+    console.error('Uncaught server exception (guarded):', err);
+    if (err?.code === 'EADDRINUSE' || err?.code === 'EACCES') {
+      process.exit(1);
+    }
+  });
+
   const shutdown = (signal: string) => {
     console.log(`Received ${signal}, closing ScoreVault server cleanly...`);
     server.close(() => {

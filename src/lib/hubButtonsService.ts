@@ -26,18 +26,6 @@ export const HUB_BUTTONS_SECTION_TAG = 'HUB_BUTTON';
 
 export const DEFAULT_HUB_BUTTONS: HubButtonConfig[] = [
   {
-    id: 'hub_btn_active_recall',
-    title: 'Active Recall',
-    subtitle: 'Crosswords, puzzles & game notes',
-    badgeText: 'Games',
-    iconKey: 'brain',
-    targetType: 'active_recall',
-    treeMode: 'active_recall',
-    rootNodeId: 'active_recall_root',
-    isPublished: true,
-    sortOrder: 1,
-  },
-  {
     id: 'hub_btn_test_series',
     title: 'Test Series',
     subtitle: 'Real CBT & OMR exam mocks',
@@ -46,6 +34,18 @@ export const DEFAULT_HUB_BUTTONS: HubButtonConfig[] = [
     targetType: 'test_series',
     treeMode: 'test_series',
     rootNodeId: 'upsc_board',
+    isPublished: true,
+    sortOrder: 1,
+  },
+  {
+    id: 'hub_btn_active_recall',
+    title: 'Active Recall',
+    subtitle: 'Crosswords, puzzles & game notes',
+    badgeText: 'Games',
+    iconKey: 'brain',
+    targetType: 'active_recall',
+    treeMode: 'active_recall',
+    rootNodeId: 'active_recall_root',
     isPublished: true,
     sortOrder: 2,
   },

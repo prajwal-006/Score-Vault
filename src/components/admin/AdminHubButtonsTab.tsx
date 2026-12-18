@@ -36,6 +36,7 @@ import type {
 
 interface AdminHubButtonsTabProps {
   hubButtons: HubButtonConfig[];
+  onOpenTree?: (target: 'upsc_tree' | 'active_recall') => void;
   onNotify: (message: string, tone?: 'success' | 'error') => void;
 }
 
@@ -65,6 +66,7 @@ const ROUTE_OPTIONS: Array<{
 
 export const AdminHubButtonsTab: React.FC<AdminHubButtonsTabProps> = ({
   hubButtons,
+  onOpenTree,
   onNotify,
 }) => {
   const effectiveButtons = useMemo(() => {
@@ -287,6 +289,37 @@ export const AdminHubButtonsTab: React.FC<AdminHubButtonsTabProps> = ({
           </button>
         </div>
       </section>
+
+      {/* Simple Visual Tree Flow Map */}
+      {onOpenTree && (
+        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <span className="text-slate-900 dark:text-white font-bold">Page 1:</span> Explore Exams
+            <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+            <span className="text-amber-700 dark:text-[#FACC15] font-bold">Page 2:</span> Buttons (Below)
+            <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+            <span className="text-slate-900 dark:text-white font-bold">Page 3+:</span> Exam → Sub-Exam → Horizontal Sections → Tests
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenTree('upsc_tree')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] cursor-pointer"
+            >
+              <Target className="w-3.5 h-3.5 text-[#CA8A04] dark:text-[#FACC15]" />
+              Test Series Tree
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenTree('active_recall')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] cursor-pointer"
+            >
+              <Brain className="w-3.5 h-3.5 text-[#CA8A04] dark:text-[#FACC15]" />
+              Active Recall Tree
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Add / Edit Button Form */}
       {formOpen && (
@@ -524,7 +557,25 @@ export const AdminHubButtonsTab: React.FC<AdminHubButtonsTabProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {onOpenTree && btn.targetType !== 'route' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        onOpenTree(
+                          btn.targetType === 'active_recall' ||
+                            (btn.targetType === 'custom_tree' && btn.treeMode === 'active_recall')
+                            ? 'active_recall'
+                            : 'upsc_tree'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#FEF9C3] dark:bg-amber-500/15 hover:bg-[#FACC15] text-[#0F172A] dark:text-[#FACC15] dark:hover:text-[#0F172A] text-xs font-bold cursor-pointer transition-colors"
+                    >
+                      <span>Manage Tree</span>
+                      <ArrowRight className="w-3 h-3" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={busy || idx === 0}
