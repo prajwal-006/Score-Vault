@@ -1,16 +1,11 @@
 import { useState } from 'react';
-import { CheckCircle2, HeartHandshake, Loader2, Mail } from 'lucide-react';
+import { CheckCircle2, HeartHandshake, Loader2 } from 'lucide-react';
 import type { UserProfile } from '../types/platform';
 import {
   launchScoreVaultCheckout,
   resolvePatronTierForAmount,
   type ScoreVaultCheckoutSuccessResult,
 } from '../utils/razorpayEngine';
-import {
-  buildVaultSupportReceiptEmail,
-  type SendGmailMessageInput,
-} from '../lib/gmailService';
-import { GmailConfirmModal } from './GmailConfirmModal';
 
 interface DonateEducationBoxProps {
   profile: UserProfile | null;
@@ -32,7 +27,6 @@ export function DonateEducationBox({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<ScoreVaultCheckoutSuccessResult | null>(null);
-  const [gmailDraft, setGmailDraft] = useState<SendGmailMessageInput | null>(null);
 
   const handleSelectPreset = (amt: number) => {
     setCustomAmt('');
@@ -132,24 +126,6 @@ export function DonateEducationBox({
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() =>
-                setGmailDraft(
-                  buildVaultSupportReceiptEmail({
-                    recipientName: profile?.displayName || 'Supporter',
-                    recipientEmail: profile?.email || '',
-                    amountINR: receipt.amountINR,
-                    tierLabel: receipt.patronTier?.badgeLabel || 'Vault Backer',
-                    paymentId: receipt.paymentId,
-                  })
-                )
-              }
-              className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-white inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Mail className="w-3.5 h-3.5 text-[#4A7C59]" />
-              <span>Email Receipt</span>
-            </button>
-            <button
-              type="button"
               onClick={() => setReceipt(null)}
               className="px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer"
             >
@@ -212,13 +188,6 @@ export function DonateEducationBox({
         </div>
       )}
 
-      <GmailConfirmModal
-        isOpen={Boolean(gmailDraft)}
-        draft={gmailDraft}
-        heading="Send Support Receipt via Gmail"
-        onClose={() => setGmailDraft(null)}
-        onSent={({ to }) => onSuccessToast?.(`Receipt emailed to ${to} via Gmail.`)}
-      />
     </div>
   );
 }

@@ -103,7 +103,6 @@ const CTA_LABELS: Partial<Record<BannerCtaAction, string>> = {
   passes: 'Open Pass Checkout / Plans',
   exams: 'Go to Mock Tests',
   refer: 'Open Refer & Earn',
-  planner: 'Open Study Planner',
   none: 'No Action Button',
 };
 

@@ -287,6 +287,28 @@ export async function deleteHubButton(buttonId: string): Promise<void> {
   }
 }
 
+export async function deleteCustomHubButtonWithBoard(
+  button: HubButtonConfig
+): Promise<void> {
+  const cleanId = button.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  if (!cleanId) return;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, HUB_BUTTONS_COLLECTION, cleanId));
+    if (
+      button.targetType === 'custom_tree' &&
+      button.treeMode !== 'active_recall' &&
+      button.rootNodeId &&
+      button.rootNodeId.startsWith('custom_root_')
+    ) {
+      batch.delete(doc(db, HUB_BUTTONS_COLLECTION, button.rootNodeId));
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${HUB_BUTTONS_COLLECTION}/${cleanId}`);
+  }
+}
+
 export async function reorderHubButtons(orderedIds: string[]): Promise<void> {
   const uniqueIds = Array.from(new Set(orderedIds.filter(Boolean)));
   if (uniqueIds.length === 0) return;

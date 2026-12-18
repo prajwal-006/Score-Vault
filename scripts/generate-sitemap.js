@@ -28,7 +28,6 @@ const STATIC_PUBLIC_ROUTES = [
   { path: '/passes', changefreq: 'weekly', priority: '0.95' },
   { path: '/active-recall', changefreq: 'weekly', priority: '0.82' },
   { path: '/rivals', changefreq: 'daily', priority: '0.85' },
-  { path: '/planner', changefreq: 'weekly', priority: '0.75' },
   { path: '/refer', changefreq: 'monthly', priority: '0.65' },
   { path: '/about', changefreq: 'monthly', priority: '0.7' },
   { path: '/privacy', changefreq: 'yearly', priority: '0.45' },

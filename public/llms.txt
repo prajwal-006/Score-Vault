@@ -35,7 +35,6 @@
 - [UPSC CSE Tests & PYQs](https://scorevault.web.app/exams/upsc-cse): UPSC CSE mock tests and previous year papers
 - [Courses & Passes](https://scorevault.web.app/passes): Fixed INR exam passes and inclusions
 - [Rivals & Aspirant Profiles](https://scorevault.web.app/rivals): Public aspirant profiles and accuracy comparisons
-- [Exam Calendar](https://scorevault.web.app/planner): Upcoming exam schedules and notifications
 - [About Us](https://scorevault.web.app/legal/about): Platform overview and proprietor information
 - [Contact Us](https://scorevault.web.app/legal/contact): Support email and Shivamogga registered office address
 - [Terms & Conditions](https://scorevault.web.app/legal/terms): Platform usage terms

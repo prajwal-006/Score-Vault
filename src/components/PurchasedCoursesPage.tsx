@@ -1,11 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import {
   ArrowRight,
   BookOpen,
   Calendar,
   CheckCircle2,
   GraduationCap,
-  Mail,
   Receipt,
   ShoppingBag,
   Sparkles,
@@ -26,11 +25,6 @@ import {
   TACTILE_TAP,
   UnlockSheenOverlay,
 } from './MotionPrimitives';
-import {
-  buildCourseEnrollmentReceiptEmail,
-  type SendGmailMessageInput,
-} from '../lib/gmailService';
-import { GmailConfirmModal } from './GmailConfirmModal';
 import type {
   ActiveUserPass,
   Exam,
@@ -64,7 +58,6 @@ export function PurchasedCoursesPage({
   onOpenUpscExam,
   onOpenStore,
 }: PurchasedCoursesPageProps) {
-  const [gmailDraft, setGmailDraft] = useState<SendGmailMessageInput | null>(null);
   const nowMs = Date.now();
   const toMs = (v: ActiveUserPass['expiresAt']): number =>
     !v ? 0 : typeof v === 'number' ? v : v.toMillis();
@@ -343,26 +336,6 @@ export function PurchasedCoursesPage({
                               <Receipt className="w-3.5 h-3.5" />
                               ₹{pass.amountINR ?? 0} · {pass.paymentId.slice(-8)}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setGmailDraft(
-                                  buildCourseEnrollmentReceiptEmail({
-                                    recipientName: profile?.displayName || 'Student',
-                                    recipientEmail: profile?.email || '',
-                                    courseTitle: pass.planTitle,
-                                    amountINR: pass.amountINR ?? 0,
-                                    paymentId: pass.paymentId,
-                                    validUntilLabel: expiryDate,
-                                    scopeSummary: scopeText,
-                                  })
-                                )
-                              }
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors cursor-pointer"
-                            >
-                              <Mail className="w-3 h-3" />
-                              <span>Email Receipt</span>
-                            </button>
                           </div>
                         </div>
                       </div>
@@ -479,12 +452,6 @@ export function PurchasedCoursesPage({
         </>
       )}
 
-      <GmailConfirmModal
-        isOpen={Boolean(gmailDraft)}
-        draft={gmailDraft}
-        heading="Email Course Enrollment Receipt via Gmail"
-        onClose={() => setGmailDraft(null)}
-      />
     </div>
   );
 }

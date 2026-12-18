@@ -977,19 +977,10 @@ export function buildSeoMetaForState(params: {
       };
     case 'planner':
       return {
-        title: 'Exam Calendar & Updates',
-        description: 'Track upcoming exam dates, mock schedules, and notifications on SCORE VAULT.',
-        canonicalPath: '/planner',
-        structuredData: {
-          '@context': 'https://schema.org',
-          '@graph': [
-            orgSchema,
-            buildBreadcrumbList(cleanOrigin, [
-              { name: 'Home', path: '/' },
-              { name: 'Exam Calendar', path: '/planner' },
-            ]),
-          ],
-        },
+        title: 'ScoreVault',
+        description: 'This page is no longer available on SCORE VAULT.',
+        canonicalPath: '/',
+        noIndex: true,
       };
     case 'refer':
       return {

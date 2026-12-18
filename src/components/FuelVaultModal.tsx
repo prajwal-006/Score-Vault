@@ -5,7 +5,6 @@ import {
   Crown,
   IndianRupee,
   Loader2,
-  Mail,
   Shield,
   Sparkles,
   X,
@@ -19,11 +18,6 @@ import {
   type PatronTierConfig,
   type ScoreVaultCheckoutSuccessResult,
 } from '../utils/razorpayEngine';
-import {
-  buildVaultSupportReceiptEmail,
-  type SendGmailMessageInput,
-} from '../lib/gmailService';
-import { GmailConfirmModal } from './GmailConfirmModal';
 import { PatronTierBadge } from './PatronBadge';
 import { TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
 
@@ -64,13 +58,11 @@ export function FuelVaultModal({
   const [error, setError] = useState<string | null>(null);
   const [celebrationResult, setCelebrationResult] =
     useState<ScoreVaultCheckoutSuccessResult | null>(null);
-  const [gmailDraft, setGmailDraft] = useState<SendGmailMessageInput | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
     setCelebrationResult(null);
-    setGmailDraft(null);
     setBusy(false);
   }, [isOpen]);
 
@@ -277,27 +269,6 @@ export function FuelVaultModal({
                       type="button"
                       whileHover={TACTILE_HOVER}
                       whileTap={TACTILE_TAP}
-                      onClick={() =>
-                        setGmailDraft(
-                          buildVaultSupportReceiptEmail({
-                            recipientName: profile?.displayName || 'Supporter',
-                            recipientEmail: profile?.email || '',
-                            amountINR: celebrationResult.amountINR,
-                            tierLabel:
-                              celebrationResult.patronTier?.badgeLabel || 'Vault Supporter',
-                            paymentId: celebrationResult.paymentId,
-                          })
-                        )
-                      }
-                      className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-white text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer"
-                    >
-                      <Mail className="w-4 h-4 text-[#4A7C59]" />
-                      <span>Email Receipt via Gmail</span>
-                    </motion.button>
-                    <motion.button
-                      type="button"
-                      whileHover={TACTILE_HOVER}
-                      whileTap={TACTILE_TAP}
                       onClick={onClose}
                       className="px-6 py-2.5 rounded-xl bg-[#4A7C59] hover:bg-[#3d674a] text-white text-sm font-bold transition-colors cursor-pointer"
                     >
@@ -480,13 +451,6 @@ export function FuelVaultModal({
         </motion.div>
       )}
     </AnimatePresence>
-      <GmailConfirmModal
-        isOpen={Boolean(gmailDraft)}
-        draft={gmailDraft}
-        heading="Send Contribution Receipt via Gmail"
-        onClose={() => setGmailDraft(null)}
-        onSent={({ to }) => onSuccessToast?.(`Confirmation receipt sent to ${to} via Gmail.`)}
-      />
     </>
   );
 }

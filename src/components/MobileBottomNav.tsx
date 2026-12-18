@@ -1,7 +1,6 @@
 import type { User } from 'firebase/auth';
 import {
   BookOpen,
-  Calendar,
   Menu,
   ShoppingBag,
 } from 'lucide-react';
@@ -29,7 +28,7 @@ interface MobileBottomNavProps {
 
 /**
  * Clean Thumb-zone Bottom Navigation Bar for Phone & Tablet (< lg).
- * Keeps mobile navigation uncluttered: Exams, Courses, Calendar, and Menu.
+ * Keeps mobile navigation uncluttered: Exams, Courses, and Menu.
  */
 export function MobileBottomNav({
   siteSettings,
@@ -38,7 +37,6 @@ export function MobileBottomNav({
   onOpenDrawer,
 }: MobileBottomNavProps) {
   const passesEnabled = siteSettings.passesEnabled !== false;
-  const calendarEnabled = siteSettings.calendarEnabled !== false;
 
   const isExamsActive =
     route.view === 'home' || route.view === 'exam' || route.view === 'analysis';
@@ -66,16 +64,6 @@ export function MobileBottomNav({
       icon: ShoppingBag,
       active: route.view === 'passes',
       onClick: () => onNavigate({ view: 'passes' }),
-    });
-  }
-
-  if (calendarEnabled) {
-    items.push({
-      id: 'calendar',
-      label: 'Calendar',
-      icon: Calendar,
-      active: route.view === 'planner',
-      onClick: () => onNavigate({ view: 'planner' }),
     });
   }
 

@@ -30,6 +30,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ActiveRecallHub } from './active-recall/ActiveRecallHub';
+import { BroadcastBannerRenderer } from './BroadcastBannerRenderer';
 import { AnimatedPadlock, UnlockSheenOverlay } from './MotionPrimitives';
 import { VaultHeroStage } from './VaultHeroStage';
 import { ACTIVE_RECALL_ROOT_ID } from '../data/seedActiveRecall';
@@ -47,6 +48,8 @@ import {
   type ActiveRecallTreeNode,
   type ActiveUserPass,
   type AppRoute,
+  type BannerCtaAction,
+  type BroadcastBanner,
   type Exam,
   type ExamCategory,
   type HubButtonConfig,
@@ -80,7 +83,10 @@ interface UpscExplorerFlowProps {
   justUnlockedAt?: number;
   profile: UserProfile | null;
   isAdmin: boolean;
+  hasEffectivePass?: boolean;
   userTier?: 'guest' | 'free' | 'paid';
+  banners?: BroadcastBanner[];
+  onBannerAction?: (action: BannerCtaAction, couponCode?: string) => void;
   isAllAccess?: boolean;
   seeding: boolean;
   todaySprintCompleted?: boolean;
@@ -146,7 +152,10 @@ export function UpscExplorerFlow({
   justUnlockedAt = 0,
   profile,
   isAdmin,
+  hasEffectivePass = false,
   userTier,
+  banners = [],
+  onBannerAction,
   isAllAccess = false,
   seeding,
   todaySprintCompleted = false,
@@ -274,7 +283,7 @@ export function UpscExplorerFlow({
         if (!activeRecallEnabled && isRecallBtn) return false;
         if (b.targetType === 'route') {
           if (b.targetRoute === 'passes' && siteSettings?.passesEnabled === false) return false;
-          if (b.targetRoute === 'planner' && siteSettings?.calendarEnabled === false) return false;
+          if (b.targetRoute === 'planner') return false;
           if (b.targetRoute === 'revision' && siteSettings?.mistakeVaultEnabled === false) return false;
           if (b.targetRoute === 'refer' && siteSettings?.referralEnabled === false) return false;
           if (b.targetRoute === 'faq' && siteSettings?.faqDrawerEnabled === false) return false;
@@ -286,7 +295,6 @@ export function UpscExplorerFlow({
     hubButtons,
     activeRecallEnabled,
     siteSettings?.passesEnabled,
-    siteSettings?.calendarEnabled,
     siteSettings?.mistakeVaultEnabled,
     siteSettings?.referralEnabled,
     siteSettings?.faqDrawerEnabled,
@@ -939,6 +947,20 @@ export function UpscExplorerFlow({
                 )}
               </motion.div>
 
+              {siteSettings?.notificationsEnabled !== false && banners.length > 0 && onBannerAction && (
+                <div className="max-w-4xl mx-auto w-full">
+                  <BroadcastBannerRenderer
+                    banners={banners}
+                    isSignedIn={Boolean(userId)}
+                    hasPass={hasEffectivePass}
+                    attemptCount={userAttempts.length}
+                    variant="spotlight"
+                    onAction={onBannerAction}
+                    onNotify={(msg) => onNotify?.(msg)}
+                  />
+                </div>
+              )}
+
               <div
                 className={`grid grid-cols-1 gap-4 sm:gap-5 max-w-4xl mx-auto w-full ${
                   visibleHubButtons.length === 1
@@ -950,6 +972,66 @@ export function UpscExplorerFlow({
               >
                 {visibleHubButtons.map((btn, idx) => {
                   const Icon = HUB_ICON_MAP[btn.iconKey] || Target;
+                  const isRecallBtn =
+                    btn.targetType === 'active_recall' ||
+                    (btn.targetType === 'custom_tree' && btn.treeMode === 'active_recall');
+                  const targetRoot =
+                    btn.targetType === 'custom_tree' && btn.rootNodeId
+                      ? btn.rootNodeId
+                      : isRecallBtn
+                      ? ACTIVE_RECALL_ROOT_ID
+                      : UPSC_BOARD_ID;
+
+                  let statLine = '';
+                  if (btn.targetType !== 'route') {
+                    if (isRecallBtn) {
+                      const examCount = activeRecallNodes.filter(
+                        (n) => n.parentId === targetRoot && n.isPublished !== false
+                      ).length;
+                      const gameCount =
+                        btn.targetType === 'active_recall'
+                          ? activeRecallGames.filter((g) => isAdmin || g.isPublished).length
+                          : activeRecallGames.filter((g) => {
+                              if (!isAdmin && !g.isPublished) return false;
+                              return activeRecallNodes.some(
+                                (n) => n.id === g.nodeId && n.parentId === targetRoot
+                              );
+                            }).length;
+                      const parts: string[] = [];
+                      if (examCount > 0) parts.push(`${examCount} ${examCount === 1 ? 'Exam' : 'Exams'}`);
+                      if (gameCount > 0) parts.push(`${gameCount} ${gameCount === 1 ? 'Drill' : 'Drills'}`);
+                      statLine = parts.join(' · ');
+                    } else {
+                      const topCount = nodes.filter(
+                        (n) =>
+                          (n.nodeType === 'exam' || n.nodeType === 'sub_exam') &&
+                          (targetRoot === UPSC_BOARD_ID
+                            ? n.parentId === UPSC_BOARD_ID ||
+                              !n.parentId ||
+                              (!n.parentId.startsWith('custom_root_') && !nodesById.has(n.parentId))
+                            : n.parentId === targetRoot)
+                      ).length;
+                      const testCount =
+                        targetRoot === UPSC_BOARD_ID
+                          ? nodes.filter((n) => {
+                              if (n.nodeType !== 'test') return false;
+                              let cur = nodesById.get(n.parentId);
+                              const seen = new Set<string>();
+                              while (cur && !seen.has(cur.id)) {
+                                seen.add(cur.id);
+                                if (cur.parentId?.startsWith('custom_root_')) return false;
+                                cur = cur.parentId ? nodesById.get(cur.parentId) : undefined;
+                              }
+                              return true;
+                            }).length
+                          : countDescendantTests(targetRoot);
+                      const parts: string[] = [];
+                      if (topCount > 0) parts.push(`${topCount} ${topCount === 1 ? 'Exam' : 'Exams'}`);
+                      if (testCount > 0) parts.push(`${testCount} ${testCount === 1 ? 'Test' : 'Tests'}`);
+                      statLine = parts.join(' · ');
+                    }
+                  }
+
                   return (
                     <motion.button
                       key={btn.id}
@@ -980,6 +1062,11 @@ export function UpscExplorerFlow({
                           {btn.subtitle && (
                             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 truncate">
                               {btn.subtitle}
+                            </p>
+                          )}
+                          {statLine && (
+                            <p className="text-[11px] font-mono tabular-nums font-semibold text-amber-700/90 dark:text-[#FACC15]/90 pt-0.5">
+                              {statLine}
                             </p>
                           )}
                         </div>
@@ -1275,120 +1362,171 @@ export function UpscExplorerFlow({
               )}
 
               {/* 2. Horizontal Section Tabs (PYQ / Full Length / Sectional) + Clean Test List */}
-              {directCategories.length > 0 && (
-                <div className="space-y-5">
-                  <div className="border-b border-slate-200/80 dark:border-slate-800">
-                    <div
-                      role="tablist"
-                      aria-label="Exam sections"
-                      className="flex items-center gap-2 overflow-x-auto pb-3.5 -mb-px scrollbar-thin"
-                    >
-                      {directCategories.map((cat) => {
-                        const Icon = categoryIcon(cat.categoryType);
-                        const isActive = resolvedCategoryId === cat.id;
+              {directCategories.length > 0 && (() => {
+                const freeInSection = displayedSectionTests.filter((t) => t.isFree !== false).length;
+                return (
+                  <div className="space-y-4 sm:space-y-5">
+                    <div className="border-b border-slate-200 dark:border-slate-800 -mx-1 px-1 overflow-x-auto scrollbar-thin">
+                      <div
+                        role="tablist"
+                        aria-label="Exam sections"
+                        className="flex items-center gap-1 sm:gap-2 min-w-max"
+                      >
+                        {directCategories.map((cat) => {
+                          const Icon = categoryIcon(cat.categoryType);
+                          const isActive = resolvedCategoryId === cat.id;
+                          return (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              role="tab"
+                              aria-selected={isActive}
+                              onClick={() => {
+                                setActiveCategoryId(cat.id);
+                                setActiveSubjectTag('all');
+                              }}
+                              className={`relative inline-flex items-center gap-2 px-4 py-3 text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                                isActive
+                                  ? 'text-[#0F172A] dark:text-[#FACC15]'
+                                  : 'text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
+                              }`}
+                            >
+                              <Icon className="w-4 h-4 shrink-0" />
+                              <span>{cat.title}</span>
+                              <span
+                                className={`font-mono text-xs tabular-nums ${
+                                  isActive
+                                    ? 'text-amber-700 dark:text-[#FACC15]'
+                                    : 'text-slate-400 dark:text-slate-500'
+                                }`}
+                              >
+                                {countDescendantTests(cat.id)}
+                              </span>
+                              {isActive && (
+                                <motion.span
+                                  layoutId="sv-test-section-underline"
+                                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                                  className="absolute inset-x-2 bottom-0 h-[3px] rounded-t-full bg-[#0F172A] dark:bg-[#FACC15]"
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
 
-                        return (
+                        {directCategories.length > 1 && (
                           <button
-                            key={cat.id}
                             type="button"
                             role="tab"
-                            aria-selected={isActive}
+                            aria-selected={resolvedCategoryId === '__all__'}
                             onClick={() => {
-                              setActiveCategoryId(cat.id);
+                              setActiveCategoryId('__all__');
                               setActiveSubjectTag('all');
                             }}
-                            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 border ${
-                              isActive
-                                ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] border-[#0F172A] dark:border-[#FACC15] shadow-[0_10px_24px_-10px_rgba(15,23,42,0.45)] dark:shadow-[0_10px_24px_-10px_rgba(250,204,21,0.5)]'
-                                : 'bg-white/85 dark:bg-slate-900/75 backdrop-blur-md text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-800 hover:border-[#FACC15] dark:hover:border-[#FACC15]/70 hover:text-[#0F172A] dark:hover:text-white'
+                            className={`relative inline-flex items-center gap-2 px-4 py-3 text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                              resolvedCategoryId === '__all__'
+                                ? 'text-[#0F172A] dark:text-[#FACC15]'
+                                : 'text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
                             }`}
                           >
-                            <Icon className="w-4 h-4 shrink-0" />
-                            <span>{cat.title}</span>
-                            <span className={`font-mono text-[11px] tabular-nums ${isActive ? 'opacity-80' : 'text-slate-400'}`}>
-                              {countDescendantTests(cat.id)}
+                            <span>All Tests</span>
+                            <span
+                              className={`font-mono text-xs tabular-nums ${
+                                resolvedCategoryId === '__all__'
+                                  ? 'text-amber-700 dark:text-[#FACC15]'
+                                  : 'text-slate-400 dark:text-slate-500'
+                              }`}
+                            >
+                              {totalDirectCategoryTests}
                             </span>
+                            {resolvedCategoryId === '__all__' && (
+                              <motion.span
+                                layoutId="sv-test-section-underline"
+                                transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                                className="absolute inset-x-2 bottom-0 h-[3px] rounded-t-full bg-[#0F172A] dark:bg-[#FACC15]"
+                              />
+                            )}
                           </button>
-                        );
-                      })}
+                        )}
+                      </div>
+                    </div>
 
-                      {directCategories.length > 1 && (
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={resolvedCategoryId === '__all__'}
-                          onClick={() => {
-                            setActiveCategoryId('__all__');
-                            setActiveSubjectTag('all');
-                          }}
-                          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 border ${
-                            resolvedCategoryId === '__all__'
-                              ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] border-[#0F172A] dark:border-[#FACC15] shadow-[0_10px_24px_-10px_rgba(15,23,42,0.45)] dark:shadow-[0_10px_24px_-10px_rgba(250,204,21,0.5)]'
-                              : 'bg-white/85 dark:bg-slate-900/75 backdrop-blur-md text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-800 hover:border-[#FACC15] dark:hover:border-[#FACC15]/70 hover:text-[#0F172A] dark:hover:text-white'
-                          }`}
+                    {/* Selected Section Summary Strip */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      <p className="font-semibold text-[#0F172A] dark:text-white tabular-nums">
+                        {resolvedCategoryId === '__all__'
+                          ? 'All Sections'
+                          : activeCategoryNode?.title || 'Section'}
+                        <span className="font-normal text-slate-400 dark:text-slate-500 mx-1.5">·</span>
+                        <span className="font-mono font-normal text-slate-600 dark:text-slate-300">
+                          {displayedSectionTests.length}{' '}
+                          {displayedSectionTests.length === 1 ? 'Test' : 'Tests'}
+                          {freeInSection > 0 ? ` · ${freeInSection} Free` : ''}
+                        </span>
+                      </p>
+
+                      {subjectSectionTags.length > 1 && (
+                        <div
+                          role="tablist"
+                          aria-label="Filter by topic"
+                          className="flex items-center gap-1.5 overflow-x-auto max-w-full"
                         >
-                          <span>All Tests</span>
-                          <span className={`font-mono text-[11px] tabular-nums ${resolvedCategoryId === '__all__' ? 'opacity-80' : 'text-slate-400'}`}>
-                            {totalDirectCategoryTests}
-                          </span>
-                        </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeSubjectTag === 'all'}
+                            onClick={() => setActiveSubjectTag('all')}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                              activeSubjectTag === 'all'
+                                ? 'bg-[#0F172A] text-[#FACC15] dark:bg-[#FACC15] dark:text-[#0F172A]'
+                                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            All
+                          </button>
+                          {subjectSectionTags.map((tag) => {
+                            const selected = activeSubjectTag === tag;
+                            return (
+                              <button
+                                key={tag}
+                                type="button"
+                                role="tab"
+                                aria-selected={selected}
+                                onClick={() => setActiveSubjectTag(tag)}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                                  selected
+                                    ? 'bg-[#0F172A] text-[#FACC15] dark:bg-[#FACC15] dark:text-[#0F172A]'
+                                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                {tag}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div key={`${resolvedCategoryId}-${activeSubjectTag}`}>
+                      {renderTestRows(
+                        displayedSectionTests,
+                        `No tests published in ${activeCategoryNode?.title || 'this section'} yet.`
                       )}
                     </div>
                   </div>
-
-                  {subjectSectionTags.length > 1 && (
-                    <div
-                      role="tablist"
-                      aria-label="Subject sections"
-                      className="flex items-center gap-2 overflow-x-auto pb-1"
-                    >
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={activeSubjectTag === 'all'}
-                        onClick={() => setActiveSubjectTag('all')}
-                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                          activeSubjectTag === 'all'
-                            ? 'bg-[#FEF9C3] dark:bg-amber-500/20 text-[#0F172A] dark:text-[#FACC15] border border-[#FACC15]/80'
-                            : 'bg-white/80 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-800 hover:text-[#0F172A] dark:hover:text-white'
-                        }`}
-                      >
-                        All
-                      </button>
-                      {subjectSectionTags.map((tag) => {
-                        const selected = activeSubjectTag === tag;
-                        return (
-                          <button
-                            key={tag}
-                            type="button"
-                            role="tab"
-                            aria-selected={selected}
-                            onClick={() => setActiveSubjectTag(tag)}
-                            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                              selected
-                                ? 'bg-[#FEF9C3] dark:bg-amber-500/20 text-[#0F172A] dark:text-[#FACC15] border border-[#FACC15]/80'
-                                : 'bg-white/80 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-800 hover:text-[#0F172A] dark:hover:text-white'
-                            }`}
-                          >
-                            {tag}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  <div key={`${resolvedCategoryId}-${activeSubjectTag}`}>
-                    {renderTestRows(
-                      displayedSectionTests,
-                      `No tests published in ${activeCategoryNode?.title || 'this section'} yet.`
-                    )}
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* 3. Direct Tests attached to current level (whether Category or intermediate Branch) */}
-              {(currentNode.nodeType === 'category' || directTests.length > 0) &&
-                renderTestRows(directTests, `No tests published in ${currentNode.title} yet.`)}
+              {(currentNode.nodeType === 'category' || directTests.length > 0) && (
+                <div className="space-y-3">
+                  {directCategories.length > 0 && directTests.length > 0 && (
+                    <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 pt-1">
+                      Direct Tests in {currentNode.title}
+                    </h3>
+                  )}
+                  {renderTestRows(directTests, `No tests published in ${currentNode.title} yet.`)}
+                </div>
+              )}
 
               {currentNode.nodeType !== 'category' &&
                 directSubExams.length === 0 &&

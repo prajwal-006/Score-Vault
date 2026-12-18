@@ -1138,7 +1138,30 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
             </div>
           </div>
 
-          {renderFormatFilterBar(activeSectionGames)}
+          {/* Selected Section Summary Strip */}
+          {(() => {
+            const activeSecObj =
+              resolvedSectionId && resolvedSectionId !== '__all__'
+                ? sectionChildNodes.find((s) => s.id === resolvedSectionId)
+                : null;
+            const freeCount = filteredSectionGames.filter((g) => g.isFree !== false).length;
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <p className="font-semibold text-[#0F172A] dark:text-white tabular-nums">
+                  {resolvedSectionId === '__all__'
+                    ? 'All Sections'
+                    : activeSecObj?.title || 'Section'}
+                  <span className="font-normal text-slate-400 dark:text-slate-500 mx-1.5">·</span>
+                  <span className="font-mono font-normal text-slate-600 dark:text-slate-300">
+                    {filteredSectionGames.length}{' '}
+                    {filteredSectionGames.length === 1 ? 'Set' : 'Sets'}
+                    {freeCount > 0 ? ` · ${freeCount} Free` : ''}
+                  </span>
+                </p>
+                {renderFormatFilterBar(activeSectionGames)}
+              </div>
+            );
+          })()}
 
           {filteredSectionGames.length > 0 ? (
             renderGameCards(filteredSectionGames)

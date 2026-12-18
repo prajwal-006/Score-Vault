@@ -143,7 +143,7 @@ export function BroadcastBannerRenderer({
       setWelcomeReady(false);
       return;
     }
-    const timer = window.setTimeout(() => setWelcomeReady(true), 1200);
+    const timer = window.setTimeout(() => setWelcomeReady(true), 800);
     return () => window.clearTimeout(timer);
   }, [variant, welcomeBanner]);
 
@@ -295,12 +295,12 @@ export function BroadcastBannerRenderer({
       >
         <div className="space-y-1.5 max-w-2xl">
           <span
-            className={`inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ${
-              isLight ? 'text-amber-800' : 'text-blue-200'
+            className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+              isLight ? 'text-amber-800' : 'text-white/85'
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            Featured Campaign
+            {spotlight.badgeText || 'Featured Post'}
           </span>
           <h3 className="text-lg sm:text-xl font-bold leading-snug">{spotlight.title}</h3>
           {spotlight.message && (
@@ -397,9 +397,9 @@ export function BroadcastBannerRenderer({
                 >
                   <X className="w-4 h-4" />
                 </button>
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider opacity-85">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold opacity-85">
                   <Gift className="w-3.5 h-3.5" />
-                  Special Welcome Offer
+                  {welcomeBanner.badgeText || 'Notice'}
                 </span>
                 <h2 id="welcome-ad-title" className="mt-2 text-xl font-bold leading-snug pr-6">
                   {welcomeBanner.title}
@@ -478,7 +478,7 @@ export function BroadcastBannerRenderer({
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 16 }}
-            className="fixed left-4 bottom-4 z-30 w-72 max-w-[calc(100vw-6rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-lg overflow-hidden hidden sm:block"
+            className="fixed left-4 bottom-16 lg:bottom-4 z-30 w-72 max-w-[calc(100vw-5.5rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-lg overflow-hidden"
           >
             <div
               className={`px-3.5 py-2 flex items-center justify-between gap-2 text-[11px] font-bold ${
@@ -487,7 +487,7 @@ export function BroadcastBannerRenderer({
             >
               <span className="inline-flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5" />
-                Live Offer
+                {floatingOffer.badgeText || 'Live Update'}
               </span>
               {floatingOffer.dismissible && (
                 <button

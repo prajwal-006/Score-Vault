@@ -1892,7 +1892,7 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       dailyQuizTestId: '',
       dailyQuizTitle: '',
       dailyQuizSubtitle: '',
-      calendarEnabled: settings.calendarEnabled !== false,
+      calendarEnabled: false,
       leaderboardEnabled: settings.leaderboardEnabled !== false,
       passesEnabled: settings.passesEnabled !== false,
       doubtSolverEnabled: false,

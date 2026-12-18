@@ -4,7 +4,6 @@ import {
   Bell,
   BookMarked,
   Brain,
-  Calendar,
   Flame,
   Gift,
   HeartHandshake,
@@ -34,7 +33,6 @@ interface AdminFeatureSwitchesTabProps {
 
 type FeatureKey =
   | 'passesEnabled'
-  | 'calendarEnabled'
   | 'activeRecallEnabled'
   | 'mistakeVaultEnabled'
   | 'focusVaultEnabled'
@@ -86,13 +84,6 @@ const FEATURE_GROUPS: FeatureGroup[] = [
         label: 'Mistake Vault',
         description: 'Show Mistake Vault in left sidebar & analysis',
         icon: BookMarked,
-        defaultOn: true,
-      },
-      {
-        key: 'calendarEnabled',
-        label: 'Exam Calendar',
-        description: 'Show Calendar in left sidebar & mobile bar',
-        icon: Calendar,
         defaultOn: true,
       },
       {
@@ -296,7 +287,6 @@ export function AdminFeatureSwitchesTab({
       await saveSiteSettings({
         ...siteSettings,
         passesEnabled: true,
-        calendarEnabled: true,
         activeRecallEnabled: true,
         mistakeVaultEnabled: true,
         focusVaultEnabled: true,

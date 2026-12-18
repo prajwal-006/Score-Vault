@@ -415,6 +415,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setError('Network error during sign-in. Check your mobile data or Wi-Fi and try again.');
       } else if (code === 'auth/web-storage-unsupported') {
         setError('Enable browser cookies / storage (or exit private mode) to sign in.');
+      } else if (code === 'auth/invalid-api-key' || code === 'auth/configuration-not-found') {
+        setError(
+          `Firebase project "${FIREBASE_PROJECT_ID}" is misconfigured or Authentication is not enabled yet. Check your Firebase project setup.`
+        );
       } else {
         setGoogleReadyGlow(true);
         setError(
@@ -548,7 +552,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         return;
       }
 
-      let profile = await ensureUserProfile(cred.user);
+      let profile: UserProfile;
+      try {
+        profile = await ensureUserProfile(cred.user);
+      } catch {
+        profile = {
+          uid: cred.user.uid,
+          email: cred.user.email || trimmedEmail,
+          displayName:
+            sanitizeNameInput(cred.user.displayName || '').trim() ||
+            trimmedEmail.split('@')[0] ||
+            'Learner',
+          photoUrl: cred.user.photoURL || '',
+          phone: cred.user.phoneNumber || '',
+          authMethod: 'email',
+          registrationCompleted: true,
+          activePassPlanId: '',
+          activePassName: '',
+          validUntil: null,
+          lastPassId: '',
+        };
+      }
       if (!profile.registrationCompleted) {
         const fallbackName =
           sanitizeNameInput(profile.displayName || cred.user.displayName || '').trim() ||
@@ -572,6 +596,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         } catch {
           // Non-fatal
         }
+      }
+      if (isFounderEmail(cred.user.email)) {
+        profile = {
+          ...profile,
+          username: FOUNDER_USERNAME,
+          usernameLower: FOUNDER_USERNAME,
+        };
       }
       onAuthComplete(cred.user, profile, `Welcome back, ${profile.displayName}!`);
     } catch (err: unknown) {
@@ -597,6 +628,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setError('Too many attempts. Wait a moment or continue with Google.');
       } else if (code === 'auth/network-request-failed') {
         setError('Network error during sign-in. Check your internet and try again.');
+      } else if (code === 'auth/invalid-api-key' || code === 'auth/configuration-not-found') {
+        setError(
+          `Firebase project "${FIREBASE_PROJECT_ID}" is misconfigured or Authentication is not enabled yet.`
+        );
       } else {
         setError(formatCleanAuthError(err, 'Unable to sign in. Please try Continue with Google.'));
       }

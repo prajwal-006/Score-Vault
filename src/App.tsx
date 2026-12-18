@@ -40,7 +40,6 @@ import {
   type TestAccessDescriptor,
 } from './lib/accessControl';
 import { auth } from './lib/firebase';
-import { disconnectGoogleCalendar, subscribeToScheduledTests } from './lib/googleCalendarService';
 import { lazyWithRetry } from './lib/lazyWithRetry';
 import {
   subscribeToPricingPlans,
@@ -259,15 +258,17 @@ const ResultAnalysisDashboard = lazyWithRetry(() =>
 const RevisionVaultPage = lazyWithRetry(() =>
   import('./components/RevisionVaultPage').then((m) => ({ default: m.RevisionVaultPage }))
 );
-const StudyPlannerPage = lazyWithRetry(() =>
-  import('./components/StudyPlannerPage').then((m) => ({ default: m.StudyPlannerPage }))
-);
 const AuthModal = lazyWithRetry(() =>
   import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
 );
 const BroadcastBannerRenderer = lazyWithRetry(() =>
   import('./components/BroadcastBannerRenderer').then((m) => ({
     default: m.BroadcastBannerRenderer,
+  }))
+);
+const LiveNotificationToast = lazyWithRetry(() =>
+  import('./components/LiveNotificationToast').then((m) => ({
+    default: m.LiveNotificationToast,
   }))
 );
 const PermissionsPreferencesModal = lazyWithRetry(() =>
@@ -447,7 +448,7 @@ function parsePathToRoute(pathname: string): AppRoute {
   if (clean === '/courses' || clean === '/purchased-courses') return { view: 'purchased_courses' };
   if (clean === '/history') return { view: 'history' };
   if (clean === '/refer') return { view: 'refer' };
-  if (clean === '/planner') return { view: 'planner' };
+  if (clean === '/planner') return { view: 'home' };
   if (clean === '/focus') {
     const roomCode =
       typeof window !== 'undefined'
@@ -730,7 +731,6 @@ export default function App() {
   const [recallGameId, setRecallGameId] = useState<string | null>(null);
   const [searchFocusSignal, setSearchFocusSignal] = useState(0);
   const [formulaSheetOpen, setFormulaSheetOpen] = useState(false);
-  const [scheduledTests, setScheduledTests] = useState<ScheduledTestEvent[]>([]);
   const [publicNotifications, setPublicNotifications] = useState<PushNotificationRecord[]>([]);
   const [notifLastReadMs, setNotifLastReadMs] = useState<number>(() =>
     getNotificationsLastReadMs()
@@ -893,7 +893,7 @@ export default function App() {
         navigate({ view: 'active_recall', examId });
       }
       else if (clean === '/revision') navigate({ view: 'revision' });
-      else if (clean === '/planner') navigate({ view: 'planner' });
+      else if (clean === '/planner') navigate({ view: 'home' });
       else if (clean === '/notifications') navigate({ view: 'notifications' });
       else if (clean === '/faq') navigate({ view: 'faq' });
       else if (clean === '/feedback') navigate({ view: 'feedback' });
@@ -1263,8 +1263,6 @@ export default function App() {
   const isOwnerLevel = isAdmin && (adminAccess.isRootOwner || adminAccess.level === 0);
   const canEditAppearance =
     isOwnerLevel || (isAdmin && adminAccess.permissions.includes('manage_appearance'));
-  const canEditCalendar =
-    isOwnerLevel || (isAdmin && adminAccess.permissions.includes('manage_calendar'));
   const openAdminAtTab = useCallback(
     (tab: AdminTabId) => {
       setAdminInitialTab(tab);
@@ -1305,13 +1303,6 @@ export default function App() {
       unsubActiveRecall();
     };
   }, [needActiveRecall, canSeeDraftCurriculum]);
-
-  // Scheduled calendar tests — attach only on Planner or Admin
-  const needScheduledTests = route.view === 'planner' || route.view === 'admin';
-  useEffect(() => {
-    if (!needScheduledTests) return;
-    return subscribeToScheduledTests(false, setScheduledTests);
-  }, [needScheduledTests]);
 
   // Single live listener for public notifications (shared across top Bell and Sidebar)
   useEffect(() => {
@@ -1358,9 +1349,7 @@ export default function App() {
 
   const isLandingPortal = route.view === 'home' && explorerView === 'portal';
 
-  const needBanners =
-    (Boolean(user) && !isLandingPortal && route.view !== 'runner' && route.view !== 'blitz') ||
-    route.view === 'admin';
+  const needBanners = route.view !== 'runner' && route.view !== 'blitz';
   useEffect(() => {
     if (!needBanners) return;
     return subscribeToBroadcastBanners(canSeeInactiveBanners, setBroadcastBanners);
@@ -1713,7 +1702,6 @@ export default function App() {
       const nextUser = cred.user;
 
       if (prevUid && prevUid !== nextUser.uid) {
-        disconnectGoogleCalendar();
         setProfile(null);
         setUserAttempts([]);
         setUserPasses([]);
@@ -1769,7 +1757,6 @@ export default function App() {
 
   const handleSignOut = useCallback(async () => {
     try {
-      disconnectGoogleCalendar();
       await signOut(auth);
       wasSignedInRef.current = false;
       pendingCheckoutPlanIdRef.current = null;
@@ -2826,7 +2813,7 @@ export default function App() {
       } else if (action === 'refer') {
         navigate({ view: 'refer' });
       } else if (action === 'planner') {
-        navigate({ view: 'planner' });
+        navigate({ view: 'home' });
       } else if (action === 'exams' || action === 'leaderboard') {
         navigate({ view: 'home' });
       }
@@ -3026,13 +3013,12 @@ export default function App() {
           />
         )}
 
-        {/* Segregated Top Announcement Bar & Urgent User Alert Strip (only after signing in when banners exist) */}
-        {Boolean(user) &&
+        {/* Top Announcement Bar & Urgent Alert Strip (controlled by Admin Notifications Hub) */}
+        {siteSettings.notificationsEnabled !== false &&
           broadcastBanners.length > 0 &&
           route.view !== 'runner' &&
+          route.view !== 'blitz' &&
           route.view !== 'admin' &&
-          route.view !== 'home' &&
-          route.view !== 'exam' &&
           !isMaintenanceBlocked && (
             <Suspense fallback={null}>
               <BroadcastBannerRenderer
@@ -3143,7 +3129,6 @@ export default function App() {
                   activeRecallNodes={activeRecallNodes}
                   legacyTests={tests}
                   legacyExams={exams}
-                  scheduledTests={scheduledTests}
                   activeRecallGames={activeRecallGames}
                   userAttempts={userAttempts}
                   userPasses={userPasses}
@@ -3155,7 +3140,10 @@ export default function App() {
                   user={user}
                   profile={profile}
                   isAdmin={isAdmin}
+                  hasEffectivePass={hasEffectivePass}
                   userTier={userTierScope.tier}
+                  banners={broadcastBanners}
+                  onBannerAction={handleBannerCtaAction}
                   isAllAccess={userTierScope.unlockedScopes.isAllAccess}
                   seeding={seeding}
                   todaySprintCompleted={todaySprintCompleted}
@@ -3197,7 +3185,6 @@ export default function App() {
                   onNavigateRoute={navigate}
                   onStartUpscTest={handleStartUpscTest}
                   onStartDailySprint={handleLaunchDailySprint}
-                  onOpenTestCalendar={() => navigate({ view: 'planner' })}
                   onEditHomeSettings={
                     canEditAppearance ? () => openAdminAtTab('appearance') : undefined
                   }
@@ -3449,7 +3436,6 @@ export default function App() {
                   onStartNextTest={(nextTest) => handleRequestStartTest(nextTest)}
                   onBackToExam={() => navigate({ view: 'home' }, { preserveExplorer: true })}
                   onOpenRevision={() => navigate({ view: 'revision' })}
-                  onOpenAiPlanner={() => navigate({ view: 'planner' })}
                   onSignInToSave={() => void handleSignIn()}
                   onOpenLegal={(section) => navigate({ view: 'legal', section })}
                 />
@@ -3543,61 +3529,23 @@ export default function App() {
                 />
               )}
 
-              {route.view === 'planner' &&
-                (siteSettings.calendarEnabled !== false ? (
-                  <StudyPlannerPage
-                    user={user}
-                    profile={profile}
-                    userPasses={userPasses}
-                    userAttempts={userAttempts}
-                    isAdmin={isAdmin}
-                    scheduledTests={scheduledTests}
-                    notifications={visibleNotifications}
-                    banners={broadcastBanners}
-                    testNodes={upscNodes}
-                    legacyTests={tests}
-                    legacyExams={exams}
-                    onEditCalendar={
-                      canEditCalendar ? () => openAdminAtTab('test_calendar') : undefined
-                    }
-                    onEditNotifications={
-                      canEditCalendar ? () => openAdminAtTab('push_alerts') : undefined
-                    }
-                    onStartTestById={(testId) => {
-                      const node = upscNodes.find((n) => n.id === testId && n.nodeType === 'test');
-                      if (node) {
-                        handleStartUpscTest(node);
-                      } else {
-                        const legacy = tests.find((t) => t.id === testId);
-                        if (legacy) {
-                          handleRequestStartTest(legacy);
-                        } else {
-                          showNotice('Open Explore Exams to launch this test.');
-                          navigate({ view: 'home' });
-                        }
-                      }
-                    }}
-                    onNotify={(msg) => showNotice(msg)}
-                    onNavigatePasses={() => navigate({ view: 'passes' })}
-                    onSignIn={() => void handleSignIn()}
-                  />
-                ) : (
-                  <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
-                    <h1 className="text-xl font-bold text-slate-900 dark:text-white">
-                      Exam Calendar Temporarily Paused
-                    </h1>
-                    <p className="text-sm text-slate-500 dark:text-slate-400">
-                      This feature is currently turned off by the site administrator.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => navigate({ view: 'home' })}
-                      className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
-                    >
-                      Back to Exams
-                    </button>
-                  </div>
-                ))}
+              {route.view === 'planner' && (
+                <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+                  <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+                    Calendar Unavailable
+                  </h1>
+                  <p className="text-sm text-slate-500 dark:text-slate-400">
+                    The calendar feature has been removed from this site.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ view: 'home' })}
+                    className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                  >
+                    Back to Exams
+                  </button>
+                </div>
+              )}
 
               {route.view === 'focus' &&
                 (siteSettings.focusVaultEnabled !== false ? (
@@ -3995,7 +3943,6 @@ export default function App() {
               onAuthComplete={(authedUser, updatedProfile, msg) => {
                 const isSwitchingUid = Boolean(user && user.uid !== authedUser.uid);
                 if (isSwitchingUid) {
-                  disconnectGoogleCalendar();
                   setUserAttempts([]);
                   setUserPasses([]);
                   setDirectActivePasses([]);
@@ -4295,13 +4242,12 @@ export default function App() {
           );
         })()}
 
-        {/* Segregated New-User Entry Ad Popup & Bottom-Left Floating Offer Card (only after login when banners exist) */}
-        {Boolean(user) &&
+        {/* Entry Post Popup & Floating Corner Card (controlled by Admin Notifications Hub) */}
+        {siteSettings.notificationsEnabled !== false &&
           broadcastBanners.length > 0 &&
           route.view !== 'runner' &&
+          route.view !== 'blitz' &&
           route.view !== 'admin' &&
-          route.view !== 'home' &&
-          route.view !== 'exam' &&
           !isMaintenanceBlocked && (
             <Suspense fallback={null}>
               <BroadcastBannerRenderer
@@ -4312,6 +4258,32 @@ export default function App() {
                 variant="overlays"
                 onAction={handleBannerCtaAction}
                 onNotify={(msg) => showNotice(msg)}
+              />
+            </Suspense>
+          )}
+
+        {/* Live Slide-In Toast Alert (powered by newest Bell & Push notification) */}
+        {siteSettings.notificationsEnabled !== false &&
+          visibleNotifications.length > 0 &&
+          route.view !== 'runner' &&
+          route.view !== 'blitz' &&
+          route.view !== 'admin' &&
+          !isMaintenanceBlocked && (
+            <Suspense fallback={null}>
+              <LiveNotificationToast
+                notifications={visibleNotifications}
+                enabled
+                onOpenAction={(url) => {
+                  const clean = (url || '/').trim();
+                  if (clean.startsWith('/passes') || clean.startsWith('/pricing')) {
+                    navigate({ view: 'passes' });
+                  } else if (clean.startsWith('/revision')) navigate({ view: 'revision' });
+                  else if (clean.startsWith('/refer')) navigate({ view: 'refer' });
+                  else if (clean.startsWith('/notifications')) navigate({ view: 'notifications' });
+                  else if (clean.startsWith('/active-recall')) navigate({ view: 'active_recall' });
+                  else if (clean.startsWith('/rivals')) navigate({ view: 'rivals' });
+                  else navigate({ view: 'home' });
+                }}
               />
             </Suspense>
           )}

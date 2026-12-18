@@ -1,3 +1,4 @@
+import { getAnalytics, isSupported, type Analytics } from 'firebase/analytics';
 import { initializeApp } from 'firebase/app';
 import {
   getToken as getAppCheckToken,
@@ -55,6 +56,19 @@ function initOptimizedFirestore(): Firestore {
 export const db = initOptimizedFirestore();
 export const auth = getAuth(app);
 auth.useDeviceLanguage();
+
+export let analytics: Analytics | null = null;
+if (typeof window !== 'undefined' && firebaseConfig.measurementId) {
+  void isSupported()
+    .then((supported) => {
+      if (supported) {
+        analytics = getAnalytics(app);
+      }
+    })
+    .catch(() => {
+      analytics = null;
+    });
+}
 
 // Resilient persistence chain so iOS Safari private mode & strict mobile WebViews still sign in cleanly
 export let authPersistenceSettled = false;

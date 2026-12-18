@@ -168,6 +168,28 @@ const examApiRateLimiter = rateLimit({
   },
 });
 
+const translateRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 40,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: buildRateLimitKey,
+  message: {
+    error: 'Too many translation requests. Please wait a moment and try again.',
+  },
+});
+
+const locationRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 20,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: buildRateLimitKey,
+  message: {
+    error: 'Too many location requests. Please wait a moment and try again.',
+  },
+});
+
 // Strict per-user cap: max 3 active test starts per user per rolling hour
 const userHourlyTestStarts = new Map<string, number[]>();
 const ONE_HOUR_MS = 60 * 60 * 1000;
@@ -4441,7 +4463,7 @@ async function startServer() {
   // 4e-2. Server-Side Google Maps Platform Reverse Geocoding Proxy (Avoids CORS)
   // POST /api/location/reverse-geocode
   // ---------------------------------------------------------------------------
-  app.post('/api/location/reverse-geocode', async (req: Request, res: Response) => {
+  app.post('/api/location/reverse-geocode', locationRateLimiter, async (req: Request, res: Response) => {
     const caller = await verifyOptionalBearer(req);
     if (!caller) {
       res.status(401).json({ error: 'Authenticated sign-in is required.' });
@@ -4624,7 +4646,7 @@ async function startServer() {
   //        user clicks Allow and browser GPS/Wi-Fi is unavailable or blocked)
   // POST /api/location/geolocate
   // ---------------------------------------------------------------------------
-  app.post('/api/location/geolocate', async (req: Request, res: Response) => {
+  app.post('/api/location/geolocate', locationRateLimiter, async (req: Request, res: Response) => {
     const caller = await verifyOptionalBearer(req);
     if (!caller) {
       res.status(401).json({ error: 'Authenticated sign-in is required.' });
@@ -4867,7 +4889,7 @@ async function startServer() {
     ur: 'Urdu',
   };
 
-  app.post('/api/translate', async (req: Request, res: Response) => {
+  app.post('/api/translate', translateRateLimiter, async (req: Request, res: Response) => {
     try {
       const targetLang =
         typeof req.body?.targetLang === 'string' ? req.body.targetLang.trim() : '';
@@ -5445,9 +5467,9 @@ CRITICAL LOCALIZATION RULES:
         ? body.examCategory.trim()
         : '';
 
-    const rawUrl = typeof body.actionUrl === 'string' ? body.actionUrl.trim() : '/planner';
+    const rawUrl = typeof body.actionUrl === 'string' ? body.actionUrl.trim() : '/';
     const actionUrl =
-      rawUrl.startsWith('/') && !rawUrl.startsWith('//') ? rawUrl.slice(0, 200) : '/planner';
+      rawUrl.startsWith('/') && !rawUrl.startsWith('//') ? rawUrl.slice(0, 200) : '/';
     const actionLabel =
       typeof body.actionLabel === 'string' ? body.actionLabel.trim().slice(0, 40) : '';
     const priority: 'normal' | 'urgent' = body.priority === 'urgent' ? 'urgent' : 'normal';
@@ -5678,10 +5700,21 @@ CRITICAL LOCALIZATION RULES:
   // ---------------------------------------------------------------------------
   const resolvePublicOrigin = (req: Request): string => {
     const configured = process.env.APP_URL?.trim();
-    if (configured) return configured.replace(/\/+$/, '');
-    const proto = (req.header('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
-    const host = (req.header('x-forwarded-host') || req.get('host') || 'scorevault.web.app').split(',')[0].trim();
-    return `${proto}://${host}`;
+    if (configured) {
+      try {
+        const parsed = new URL(configured);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          return parsed.origin;
+        }
+      } catch {
+        // Fall back to validated host header or canonical origin
+      }
+    }
+    const rawProto = (req.header('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim().toLowerCase();
+    const proto = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
+    const rawHost = (req.header('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+    const safeHost = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(rawHost) ? rawHost : 'scorevault.web.app';
+    return `${proto}://${safeHost}`;
   };
 
   const escapeHtmlAttr = (str: string): string =>
@@ -5788,11 +5821,11 @@ CRITICAL LOCALIZATION RULES:
 
     if (lower === '/planner') {
       return {
-        title: 'Exam Calendar & Updates | ScoreVault',
-        description: 'Track upcoming exam dates, mock schedules, and notifications on ScoreVault.',
-        canonicalPath: '/planner',
-        noIndex: false,
-        heading: 'Competitive Exam Calendar & Updates',
+        title: 'ScoreVault — Page Unavailable',
+        description: 'This page is no longer available on ScoreVault.',
+        canonicalPath: '/',
+        noIndex: true,
+        heading: 'ScoreVault',
       };
     }
 
@@ -5929,7 +5962,6 @@ CRITICAL LOCALIZATION RULES:
       'Allow: /pricing',
       'Allow: /passes',
       'Allow: /rivals',
-      'Allow: /planner',
       'Allow: /about',
       'Allow: /privacy',
       'Allow: /terms',
@@ -6003,7 +6035,6 @@ CRITICAL LOCALIZATION RULES:
       { path: '/pricing', changefreq: 'weekly', priority: '0.95' },
       { path: '/passes', changefreq: 'weekly', priority: '0.95' },
       { path: '/rivals', changefreq: 'daily', priority: '0.85' },
-      { path: '/planner', changefreq: 'weekly', priority: '0.75' },
     ];
     const urls = fallbackRoutes
       .map(

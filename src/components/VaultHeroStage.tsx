@@ -5,6 +5,7 @@ import { ArrowRight, Pencil } from 'lucide-react';
 interface VaultHeroStageProps {
   brandName: string;
   tagline: string;
+  ctaLabel?: string;
   onExploreExams: () => void;
   onEditHomeSettings?: () => void;
 }
@@ -21,6 +22,7 @@ const STAGE_EASE = [0.22, 1, 0.36, 1] as const;
 export function VaultHeroStage({
   brandName,
   tagline,
+  ctaLabel = 'Explore Exams',
   onExploreExams,
   onEditHomeSettings,
 }: VaultHeroStageProps) {
@@ -223,7 +225,7 @@ export function VaultHeroStage({
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 skew-x-[-22deg] bg-gradient-to-r from-transparent via-white/25 dark:via-white/45 to-transparent transition-transform duration-700 ease-out group-hover:translate-x-[360%]"
               />
-              <span className="relative z-10">Explore Exams</span>
+              <span className="relative z-10">{ctaLabel}</span>
               <ArrowRight className="relative z-10 w-4 h-4 shrink-0 transition-transform duration-200 group-hover:translate-x-1" />
             </motion.button>
           </motion.div>

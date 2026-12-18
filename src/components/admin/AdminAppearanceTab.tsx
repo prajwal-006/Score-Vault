@@ -64,7 +64,7 @@ export function AdminAppearanceTab({
     showAnnouncement: s.showAnnouncement,
     freeTrialLimit: s.freeTrialLimit,
     maintenanceMode: s.maintenanceMode,
-    calendarEnabled: s.calendarEnabled !== false,
+    calendarEnabled: false,
     passesEnabled: s.passesEnabled !== false,
     showSidebarFeedbackButton: s.showSidebarFeedbackButton !== false,
     voiceInputEnabled: s.voiceInputEnabled !== false,

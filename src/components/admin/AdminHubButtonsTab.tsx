@@ -22,20 +22,30 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ACTIVE_RECALL_ROOT_ID,
+} from '../../data/seedActiveRecall';
+import {
   DEFAULT_HUB_BUTTONS,
-  deleteHubButton,
+  deleteCustomHubButtonWithBoard,
   reorderHubButtons,
   saveHubButton,
   seedDefaultHubButtons,
 } from '../../lib/hubButtonsService';
+import { UPSC_BOARD_ID } from '../../lib/upscTreeService';
 import type {
+  ActiveRecallGame,
+  ActiveRecallTreeNode,
   HubButtonConfig,
   HubButtonIconKey,
   HubButtonTargetType,
+  UpscTreeNode,
 } from '../../types/platform';
 
 interface AdminHubButtonsTabProps {
   hubButtons: HubButtonConfig[];
+  upscNodes?: UpscTreeNode[];
+  activeRecallNodes?: ActiveRecallTreeNode[];
+  activeRecallGames?: ActiveRecallGame[];
   onOpenTree?: (target: 'upsc_tree' | 'active_recall') => void;
   onNotify: (message: string, tone?: 'success' | 'error') => void;
 }
@@ -57,7 +67,6 @@ const ROUTE_OPTIONS: Array<{
   label: string;
 }> = [
   { value: 'passes', label: 'Pro Passes & Plans' },
-  { value: 'planner', label: 'Exam Calendar & Planner' },
   { value: 'progress', label: 'Progress & Analytics' },
   { value: 'revision', label: 'Revision Vault' },
   { value: 'refer', label: 'Refer & Earn' },
@@ -66,6 +75,9 @@ const ROUTE_OPTIONS: Array<{
 
 export const AdminHubButtonsTab: React.FC<AdminHubButtonsTabProps> = ({
   hubButtons,
+  upscNodes = [],
+  activeRecallNodes = [],
+  activeRecallGames = [],
   onOpenTree,
   onNotify,
 }) => {
@@ -230,13 +242,64 @@ export const AdminHubButtonsTab: React.FC<AdminHubButtonsTabProps> = ({
     setBusyId(btn.id);
     try {
       if (isUsingFallback) await seedDefaultHubButtons();
-      await deleteHubButton(btn.id);
+      await deleteCustomHubButtonWithBoard(btn);
       onNotify(`Removed "${btn.title}" from Page 2.`, 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not delete button.', 'error');
     } finally {
       setBusyId(null);
     }
+  };
+
+  const getButtonCounts = (btn: HubButtonConfig): string => {
+    if (btn.targetType === 'route') return '';
+    const isRecall =
+      btn.targetType === 'active_recall' ||
+      (btn.targetType === 'custom_tree' && btn.treeMode === 'active_recall');
+    const rootId =
+      btn.targetType === 'custom_tree' && btn.rootNodeId
+        ? btn.rootNodeId
+        : isRecall
+        ? ACTIVE_RECALL_ROOT_ID
+        : UPSC_BOARD_ID;
+
+    if (isRecall) {
+      const exams = activeRecallNodes.filter((n) => n.parentId === rootId).length;
+      const sets =
+        btn.targetType === 'active_recall'
+          ? activeRecallGames.length
+          : activeRecallGames.filter((g) =>
+              activeRecallNodes.some((n) => n.id === g.nodeId && n.parentId === rootId)
+            ).length;
+      return `${exams} ${exams === 1 ? 'Exam' : 'Exams'} · ${sets} ${sets === 1 ? 'Set' : 'Sets'}`;
+    }
+
+    const byId = new Map(upscNodes.map((n) => [n.id, n]));
+    const exams = upscNodes.filter(
+      (n) =>
+        (n.nodeType === 'exam' || n.nodeType === 'sub_exam') &&
+        (rootId === UPSC_BOARD_ID
+          ? n.parentId === UPSC_BOARD_ID ||
+            !n.parentId ||
+            (!n.parentId.startsWith('custom_root_') && !byId.has(n.parentId))
+          : n.parentId === rootId)
+    ).length;
+    const tests = upscNodes.filter((n) => {
+      if (n.nodeType !== 'test') return false;
+      let cur = byId.get(n.parentId);
+      const seen = new Set<string>();
+      while (cur && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        if (rootId === UPSC_BOARD_ID) {
+          if (cur.parentId?.startsWith('custom_root_')) return false;
+        } else if (cur.parentId === rootId) {
+          return true;
+        }
+        cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+      }
+      return rootId === UPSC_BOARD_ID;
+    }).length;
+    return `${exams} ${exams === 1 ? 'Exam' : 'Exams'} · ${tests} ${tests === 1 ? 'Test' : 'Tests'}`;
   };
 
   const describeDestination = (btn: HubButtonConfig): string => {
@@ -256,7 +319,7 @@ export const AdminHubButtonsTab: React.FC<AdminHubButtonsTabProps> = ({
       {/* Header Control Bar */}
       <section className="rounded-3xl bg-[#0F172A] text-white border border-slate-800 p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg">
         <div className="space-y-1">
-          <p className="text-xs font-bold uppercase tracking-wider text-[#FACC15]">
+          <p className="text-xs font-bold text-[#FACC15]">
             Page 2 Mode Selector
           </p>
           <h2 className="font-display text-2xl font-extrabold">
@@ -396,7 +459,7 @@ export const AdminHubButtonsTab: React.FC<AdminHubButtonsTabProps> = ({
                 <option value="active_recall">Main Active Recall (Multi-Level Sheets &amp; Games)</option>
                 <option value="test_series">Main Test Series (Multi-Level Exam Tree)</option>
                 <option value="custom_tree">Brand-New Dedicated Multi-Level Tree</option>
-                <option value="route">Built-in Platform Page (Passes / Calendar / Progress)</option>
+                <option value="route">Built-in Platform Page (Passes / Progress / Vault)</option>
               </select>
             </label>
 
@@ -550,9 +613,19 @@ export const AdminHubButtonsTab: React.FC<AdminHubButtonsTabProps> = ({
                     {btn.subtitle && (
                       <p className="text-xs text-slate-600 dark:text-slate-300">{btn.subtitle}</p>
                     )}
-                    <p className="text-[11px] font-mono text-slate-400 inline-flex items-center gap-1">
-                      <ArrowRight className="w-3 h-3" />
-                      {describeDestination(btn)}
+                    <p className="text-[11px] font-mono text-slate-400 inline-flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1">
+                        <ArrowRight className="w-3 h-3" />
+                        {describeDestination(btn)}
+                      </span>
+                      {getButtonCounts(btn) && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-amber-700 dark:text-[#FACC15] font-semibold tabular-nums">
+                            {getButtonCounts(btn)}
+                          </span>
+                        </>
+                      )}
                     </p>
                   </div>
                 </div>

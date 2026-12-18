@@ -34,9 +34,9 @@ export const DEFAULT_CHATBOT_FAQS: ChatbotFaqItem[] = [
   {
     id: 'faq_payment_confirmation',
     question: 'How do I get a payment confirmation or receipt?',
-    keywords: ['payment', 'receipt', 'confirmation', 'razorpay', 'gmail', 'invoice'],
+    keywords: ['payment', 'receipt', 'confirmation', 'razorpay', 'invoice'],
     answer:
-      'Once your payment succeeds, your enrolled course appears immediately under Purchased Courses with its Payment ID and validity date. You can also email a formatted receipt directly via Gmail or submit a Course / Payment Query using the bottom-corner Query button.',
+      'Once your payment succeeds, your enrolled course appears immediately under Purchased Courses with its Payment ID and validity date. You can also submit a Course / Payment Query using the bottom-corner Query button.',
     isActive: true,
   },
   {
@@ -74,7 +74,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   dailyQuizEnabled: false,
   dailyQuizTestId: '',
   dailyQuizTitle: '',
-  calendarEnabled: true,
+  calendarEnabled: false,
   leaderboardEnabled: true,
   passesEnabled: true,
   doubtSolverEnabled: false,

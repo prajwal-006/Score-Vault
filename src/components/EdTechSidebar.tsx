@@ -2,7 +2,6 @@ import type { User } from 'firebase/auth';
 import {
   BookMarked,
   BookOpen,
-  Calendar,
   ChevronLeft,
   ChevronRight,
   Gift,
@@ -102,7 +101,6 @@ export function EdTechSidebar({
   const isGuest = effectiveTier === 'guest';
   const isPaidOrAdmin = effectiveTier === 'paid' || isAdmin;
 
-  const calendarEnabled = siteSettings.calendarEnabled !== false;
   const passesEnabled = siteSettings.passesEnabled !== false;
   const mistakeVaultEnabled = siteSettings.mistakeVaultEnabled !== false;
   const friendsEnabled = siteSettings.friendsEnabled !== false;
@@ -135,17 +133,8 @@ export function EdTechSidebar({
       onClick: () => go({ view: 'revision' }),
     });
   }
-  if (!isGuest && calendarEnabled) {
-    studyItems.push({
-      id: 'calendar',
-      label: 'Calendar',
-      icon: Calendar,
-      active: route.view === 'planner',
-      metaText: unreadNotificationsCount > 0 ? String(unreadNotificationsCount) : undefined,
-      metaTone: 'emerald',
-      onClick: () => go({ view: 'planner' }),
-    });
-  }
+  void isGuest;
+  void unreadNotificationsCount;
   if (isPaidOrAdmin && user && friendsEnabled) {
     studyItems.push({
       id: 'friends',

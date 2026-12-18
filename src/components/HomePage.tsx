@@ -6,6 +6,8 @@ import type {
   ActiveRecallTreeNode,
   ActiveUserPass,
   AppRoute,
+  BannerCtaAction,
+  BroadcastBanner,
   Exam,
   ExamCategory,
   ExamMode,
@@ -39,7 +41,10 @@ interface HomePageProps {
   user: User | null;
   profile: UserProfile | null;
   isAdmin: boolean;
+  hasEffectivePass?: boolean;
   userTier?: 'guest' | 'free' | 'paid';
+  banners?: BroadcastBanner[];
+  onBannerAction?: (action: BannerCtaAction, couponCode?: string) => void;
   isAllAccess?: boolean;
   seeding: boolean;
   todaySprintCompleted?: boolean;
@@ -94,7 +99,10 @@ export function HomePage({
   user,
   profile,
   isAdmin,
+  hasEffectivePass = false,
   userTier,
+  banners = [],
+  onBannerAction,
   isAllAccess,
   seeding,
   todaySprintCompleted = false,
@@ -148,7 +156,10 @@ export function HomePage({
         justUnlockedAt={justUnlockedAt}
         profile={profile}
         isAdmin={isAdmin}
+        hasEffectivePass={hasEffectivePass}
         userTier={userTier}
+        banners={banners}
+        onBannerAction={onBannerAction}
         isAllAccess={isAllAccess}
         seeding={seeding}
         todaySprintCompleted={todaySprintCompleted}

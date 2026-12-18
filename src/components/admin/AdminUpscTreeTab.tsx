@@ -37,6 +37,12 @@ import {
   type TestImportResult,
 } from '../../lib/questionParsers';
 import {
+  DEFAULT_HUB_BUTTONS,
+  deleteCustomHubButtonWithBoard,
+  saveHubButton,
+  seedDefaultHubButtons,
+} from '../../lib/hubButtonsService';
+import {
   UPSC_BOARD_ID,
   deleteUpscTreeNodeCascade,
   insertIntermediateUpscNode,
@@ -71,6 +77,7 @@ interface AdminUpscTreeTabProps {
 
 type ModalScreen =
   | null
+  | { type: 'hub_button'; editing?: HubButtonConfig }
   | { type: 'exam'; parentId: string; isSubExam: boolean; editing?: UpscTreeNode }
   | { type: 'category'; parentExamId: string; editing?: UpscTreeNode }
   | { type: 'test'; parentCategoryId: string; editing?: UpscTreeNode }
@@ -102,24 +109,40 @@ export function AdminUpscTreeTab({
   onSeedUpscTree,
   onNotify,
 }: AdminUpscTreeTabProps) {
+  const testSeriesHubButtons = useMemo(() => {
+    const src = hubButtons.length > 0 ? hubButtons : DEFAULT_HUB_BUTTONS;
+    return src
+      .filter(
+        (b) =>
+          b.targetType === 'test_series' ||
+          (b.targetType === 'custom_tree' && b.treeMode !== 'active_recall')
+      )
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title));
+  }, [hubButtons]);
+
   const customTreeRoots = useMemo(
     () =>
-      hubButtons
-        .filter(
-          (b) =>
-            b.targetType === 'custom_tree' &&
-            b.treeMode !== 'active_recall' &&
-            Boolean(b.rootNodeId)
-        )
-        .map((b) => ({ id: b.rootNodeId!, label: `${b.title} (Page 2 Button)` })),
-    [hubButtons]
+      testSeriesHubButtons
+        .filter((b) => b.targetType === 'custom_tree' && Boolean(b.rootNodeId))
+        .map((b) => ({ id: b.rootNodeId!, label: b.title })),
+    [testSeriesHubButtons]
+  );
+
+  const rootBoardIdSet = useMemo(
+    () => new Set([UPSC_BOARD_ID, ...customTreeRoots.map((r) => r.id)]),
+    [customTreeRoots]
   );
 
   const [activeRootBoardId, setActiveRootBoardId] = useState<string>(UPSC_BOARD_ID);
   const activeRootLabel =
     activeRootBoardId === UPSC_BOARD_ID
-      ? 'Test Series'
+      ? testSeriesHubButtons.find((b) => b.targetType === 'test_series')?.title || 'Test Series'
       : customTreeRoots.find((r) => r.id === activeRootBoardId)?.label || 'Custom Tree';
+
+  // Page 2 Button modal fields
+  const [btnTitle, setBtnTitle] = useState('');
+  const [btnSubtitle, setBtnSubtitle] = useState('');
+  const [btnTag, setBtnTag] = useState('Test Series');
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -216,6 +239,25 @@ export function AdminUpscTreeTab({
       (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title)
     );
 
+  const resolveNodeRootBoard = (node: UpscTreeNode): string => {
+    const seen = new Set<string>();
+    let cur: UpscTreeNode | undefined = node;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (cur.parentId && cur.parentId.startsWith('custom_root_')) return cur.parentId;
+      if (cur.parentId === UPSC_BOARD_ID || !cur.parentId) return UPSC_BOARD_ID;
+      const parent = nodesById.get(cur.parentId);
+      if (!parent) return UPSC_BOARD_ID;
+      cur = parent;
+    }
+    return UPSC_BOARD_ID;
+  };
+
+  const scopedNodes = useMemo(
+    () => nodes.filter((n) => n.nodeType !== 'board' && resolveNodeRootBoard(n) === activeRootBoardId),
+    [nodes, nodesById, activeRootBoardId]
+  );
+
   const topExamNodes = useMemo(() => {
     if (activeRootBoardId === UPSC_BOARD_ID) {
       return sortNodes(
@@ -238,30 +280,30 @@ export function AdminUpscTreeTab({
   const subExamNodes = useMemo(
     () =>
       sortNodes(
-        nodes.filter(
+        scopedNodes.filter(
           (n) =>
             (n.nodeType === 'sub_exam' || n.nodeType === 'exam') &&
             n.parentId !== activeRootBoardId &&
-            !n.parentId.startsWith('custom_root_') &&
+            Boolean(n.parentId) &&
             nodesById.has(n.parentId)
         )
       ),
-    [nodes, nodesById, activeRootBoardId]
+    [scopedNodes, nodesById, activeRootBoardId]
   );
 
   const allExamBranchNodes = useMemo(
-    () => sortNodes(nodes.filter((n) => n.nodeType === 'exam' || n.nodeType === 'sub_exam')),
-    [nodes]
+    () => sortNodes(scopedNodes.filter((n) => n.nodeType === 'exam' || n.nodeType === 'sub_exam')),
+    [scopedNodes]
   );
 
   const categoryNodes = useMemo(
-    () => sortNodes(nodes.filter((n) => n.nodeType === 'category')),
-    [nodes]
+    () => sortNodes(scopedNodes.filter((n) => n.nodeType === 'category')),
+    [scopedNodes]
   );
 
   const testNodes = useMemo(
-    () => sortNodes(nodes.filter((n) => n.nodeType === 'test')),
-    [nodes]
+    () => sortNodes(scopedNodes.filter((n) => n.nodeType === 'test')),
+    [scopedNodes]
   );
 
   // Build readable ancestor path label e.g. "UPSC → CSE → Prelims"
@@ -307,13 +349,79 @@ export function AdminUpscTreeTab({
     return out;
   };
 
+  const openHubButtonModal = (editing?: HubButtonConfig) => {
+    setBtnTitle(editing?.title || '');
+    setBtnSubtitle(editing?.subtitle || '');
+    setBtnTag(editing?.badgeText || 'Test Series');
+    setModal({ type: 'hub_button', editing });
+  };
+
+  const handleSaveHubButton = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (btnTitle.trim().length < 2) {
+      onNotify('Enter a button name (at least 2 characters).', 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      if (hubButtons.length === 0) await seedDefaultHubButtons();
+      const editing = modal?.type === 'hub_button' ? modal.editing : undefined;
+      const slug = btnTitle
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .slice(0, 28);
+      const nextId = editing?.id || `hub_ts_${slug || 'btn'}_${Date.now().toString(36)}`;
+      const isCustom = (editing?.targetType || 'custom_tree') === 'custom_tree';
+      const nextRootId = isCustom ? editing?.rootNodeId || `custom_root_${nextId}` : undefined;
+      await saveHubButton({
+        id: nextId,
+        title: btnTitle.trim(),
+        subtitle: btnSubtitle.trim() || 'Exams, horizontal sections & mock tests',
+        badgeText: btnTag.trim() || 'Test Series',
+        iconKey: editing?.iconKey || 'book',
+        targetType: editing?.targetType || 'custom_tree',
+        treeMode: isCustom ? 'test_series' : undefined,
+        rootNodeId: nextRootId,
+        isPublished: editing ? editing.isPublished : true,
+        sortOrder: editing?.sortOrder || hubButtons.length + 1,
+      });
+      if (nextRootId) setActiveRootBoardId(nextRootId);
+      setModal(null);
+      onNotify(
+        editing
+          ? `Updated "${btnTitle.trim()}".`
+          : `Added Page 2 button "${btnTitle.trim()}"! Add exams directly under it.`
+      );
+    } catch (err) {
+      onNotify(formatTreeError(err, 'Could not save Page 2 button.'), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteHubButton = async (btn: HubButtonConfig) => {
+    setDeletingId(`btn:${btn.id}`);
+    try {
+      if (hubButtons.length === 0) await seedDefaultHubButtons();
+      await deleteCustomHubButtonWithBoard(btn);
+      if (activeRootBoardId === btn.rootNodeId) setActiveRootBoardId(UPSC_BOARD_ID);
+      setConfirmDeleteId(null);
+      onNotify(`Removed Page 2 button "${btn.title}".`);
+    } catch (err) {
+      onNotify(formatTreeError(err, 'Could not remove Page 2 button.'), 'error');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   // Open Screen 1: Exam or Sub-Exam Node
   const openExamScreen = (parentId = activeRootBoardId, editing?: UpscTreeNode) => {
     const resolvedParent = editing?.parentId || parentId || activeRootBoardId;
     const isSubExam =
       editing
-        ? editing.nodeType === 'sub_exam' || resolvedParent !== activeRootBoardId
-        : resolvedParent !== activeRootBoardId;
+        ? editing.nodeType === 'sub_exam' || !rootBoardIdSet.has(resolvedParent)
+        : !rootBoardIdSet.has(resolvedParent);
     const parentNode = nodesById.get(resolvedParent);
     const siblings = sortNodes(
       nodes.filter(
@@ -676,7 +784,7 @@ export function AdminUpscTreeTab({
         ? editing.nodeType === 'exam' || editing.nodeType === 'sub_exam'
           ? editing.nodeType
           : 'sub_exam'
-        : targetParent === activeRootBoardId
+        : rootBoardIdSet.has(targetParent)
         ? 'exam'
         : 'sub_exam';
       const siblings = sortNodes(
@@ -1037,7 +1145,7 @@ export function AdminUpscTreeTab({
       const visualChildren = rawChildren.map((c) => buildNode(c, rawChildren));
 
       if (node.nodeType === 'exam' || node.nodeType === 'sub_exam') {
-        const isSub = node.nodeType === 'sub_exam' || node.parentId !== activeRootBoardId;
+        const isSub = node.nodeType === 'sub_exam' || !rootBoardIdSet.has(node.parentId);
         const examSiblings = siblingPool.filter(
           (s) => s.nodeType === 'exam' || s.nodeType === 'sub_exam'
         );
@@ -1241,59 +1349,130 @@ export function AdminUpscTreeTab({
       };
     };
 
-    const topLevelRaw = getSortedChildren(activeRootBoardId);
-    const topLevelVisualChildren = topLevelRaw
-      .filter((c) => !visited.has(c.id))
-      .map((c) => buildNode(c, topLevelRaw));
+    return testSeriesHubButtons.map((btn) => {
+      const rootKey =
+        btn.targetType === 'custom_tree' && btn.rootNodeId
+          ? btn.rootNodeId
+          : UPSC_BOARD_ID;
+      const topLevelRaw = getSortedChildren(rootKey).filter((c) => !visited.has(c.id));
+      const topLevelVisualChildren = topLevelRaw.map((c) => buildNode(c, topLevelRaw));
+      const isDefaultPrimary = btn.targetType === 'test_series';
 
-    return [
-      {
-        id: activeRootBoardId,
+      const rootDescendants = nodes.filter(
+        (n) => n.nodeType !== 'board' && resolveNodeRootBoard(n) === rootKey
+      );
+      const rExams = topLevelRaw.filter((n) => n.nodeType === 'exam' || n.nodeType === 'sub_exam').length;
+      const rSections = rootDescendants.filter((n) => n.nodeType === 'category').length;
+      const rTests = rootDescendants.filter((n) => n.nodeType === 'test').length;
+
+      return {
+        id: rootKey,
         parentId: null,
-        kindLabel: 'Page 2 Button Root',
-        title: activeRootLabel,
-        subtitle: 'Everything below shows on your website in exact #1, #2, #3 order',
+        kindLabel: 'Page 2 Button',
+        title: btn.title,
+        subtitle: btn.subtitle || 'Shown on Student Page 2 · Everything below appears in #1, #2, #3 order',
         meta: [
-          `${topExamNodes.length} ${topExamNodes.length === 1 ? 'exam' : 'exams'}`,
-          `${subExamNodes.length} sub`,
-          `${categoryNodes.length} sections`,
-          `${testNodes.length} tests`,
+          `${rExams} ${rExams === 1 ? 'exam' : 'exams'}`,
+          `${rSections} sections`,
+          `${rTests} tests`,
+          btn.isPublished === false ? 'Hidden' : 'Visible',
         ],
         accent: 'root',
+        paused: btn.isPublished === false,
+        iconActions: [
+          {
+            id: `edit-btn-${btn.id}`,
+            label: 'Edit Button',
+            icon: <Edit3 className="w-3.5 h-3.5" />,
+            onClick: () => openHubButtonModal(btn),
+            title: `Rename or update "${btn.title}" button on Page 2`,
+          },
+          ...(!isDefaultPrimary
+            ? [
+                {
+                  id: `del-btn-${btn.id}`,
+                  label: 'Delete Button',
+                  tone: 'danger' as const,
+                  icon: <Trash2 className="w-3.5 h-3.5" />,
+                  onClick: () => setConfirmDeleteId(`btn:${btn.id}`),
+                  title: `Remove "${btn.title}" from Page 2`,
+                },
+              ]
+            : []),
+        ],
         actions: [
           {
-            id: 'root-add-exam',
+            id: `root-add-exam-${rootKey}`,
             label: 'Add Exam',
             tone: 'primary',
             icon: <Plus className="w-3 h-3" />,
-            onClick: () => openExamScreen(activeRootBoardId),
-            title: 'Add a new main exam to this track',
+            onClick: () => {
+              setActiveRootBoardId(rootKey);
+              openExamScreen(rootKey);
+            },
+            title: `Add a new main exam under "${btn.title}"`,
           },
           {
-            id: 'root-insert-level',
+            id: `root-insert-level-${rootKey}`,
             label: 'Insert Level',
             tone: 'dark',
             icon: <Layers className="w-3 h-3" />,
-            onClick: () => openInsertLevelScreen(activeRootBoardId, activeRootLabel),
+            onClick: () => {
+              setActiveRootBoardId(rootKey);
+              openInsertLevelScreen(rootKey, btn.title);
+            },
             title: 'Insert a new intermediate level at root and group existing exams inside it',
           },
+          ...(isDefaultPrimary
+            ? [
+                {
+                  id: 'root-add-hub-btn',
+                  label: 'New Page 2 Button',
+                  tone: 'subtle' as const,
+                  icon: <Plus className="w-3 h-3" />,
+                  onClick: () => openHubButtonModal(),
+                  title: 'Add a new button card to Student Page 2',
+                },
+              ]
+            : []),
         ],
+        inlineConfirm:
+          confirmDeleteId === `btn:${btn.id}` ? (
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-rose-950/70 border border-rose-700 px-2.5 py-1.5">
+              <span className="text-[10px] font-bold text-rose-200 truncate">
+                Remove "{btn.title}" from Page 2?
+              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  disabled={deletingId === `btn:${btn.id}`}
+                  onClick={() => void handleDeleteHubButton(btn)}
+                  className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {deletingId === `btn:${btn.id}` ? '...' : 'Remove'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteId(null)}
+                  className="px-1.5 py-0.5 text-[10px] font-bold text-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : undefined,
         children: topLevelVisualChildren,
-      },
-    ];
+      };
+    });
   }, [
     nodes,
     nodesById,
-    activeRootBoardId,
-    activeRootLabel,
+    testSeriesHubButtons,
+    rootBoardIdSet,
     confirmDeleteId,
     deletingId,
     togglingTestId,
     reordering,
-    topExamNodes.length,
-    subExamNodes.length,
-    categoryNodes.length,
-    testNodes.length,
   ]);
 
   const disallowedParentsForEditingExam = useMemo(
@@ -1314,7 +1493,7 @@ export function AdminUpscTreeTab({
               Exams, Sections &amp; Tests Tree
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 max-w-2xl">
-              Manage exams, sections, and tests. Use the order arrows on any row to reorder items live.
+              Manage Page 2 buttons, exams, horizontal sections, and tests in one tree. Use the order arrows on any row to reorder live.
             </p>
           </div>
         </div>
@@ -1324,7 +1503,7 @@ export function AdminUpscTreeTab({
             <select
               value={activeRootBoardId}
               onChange={(e) => setActiveRootBoardId(e.target.value)}
-              aria-label="Switch Exam Tree Root"
+              aria-label="Filter metrics by Page 2 button"
               className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
             >
               <option value={UPSC_BOARD_ID}>Main Test Series</option>
@@ -1335,7 +1514,7 @@ export function AdminUpscTreeTab({
               ))}
             </select>
           )}
-          {topExamNodes.length === 0 && (
+          {activeRootBoardId === UPSC_BOARD_ID && topExamNodes.length === 0 && (
             <button
               type="button"
               disabled={seeding}
@@ -1372,6 +1551,15 @@ export function AdminUpscTreeTab({
               <span>Add Section</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => openHubButtonModal()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4 text-amber-600 dark:text-[#FACC15]" />
+            <span>Add Page 2 Button</span>
+          </button>
 
           <button
             type="button"
@@ -1479,7 +1667,9 @@ export function AdminUpscTreeTab({
               <div className="bg-[#0F172A] text-white px-5 py-4 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <span className="w-9 h-9 rounded-xl bg-[#FACC15] text-[#0F172A] flex items-center justify-center shrink-0">
-                    {modal.type === 'exam' ? (
+                    {modal.type === 'hub_button' ? (
+                      <Layers className="w-5 h-5" />
+                    ) : modal.type === 'exam' ? (
                       <Shield className="w-5 h-5" />
                     ) : modal.type === 'category' ? (
                       <Layers className="w-5 h-5" />
@@ -1491,8 +1681,10 @@ export function AdminUpscTreeTab({
                   </span>
                   <div>
                     <p className="text-[11px] font-bold text-[#FACC15]">
-                      {modal.type === 'exam'
-                        ? examParentId === activeRootBoardId
+                      {modal.type === 'hub_button'
+                        ? 'Shows on Student Page 2'
+                        : modal.type === 'exam'
+                        ? rootBoardIdSet.has(examParentId)
                           ? 'Main Exam on Website'
                           : 'Sub-Exam Inside an Exam'
                         : modal.type === 'category'
@@ -1504,13 +1696,17 @@ export function AdminUpscTreeTab({
                         : 'Playable Student Test'}
                     </p>
                     <h3 className="text-base font-extrabold">
-                      {modal.type === 'insert_level'
+                      {modal.type === 'hub_button'
+                        ? modal.editing
+                          ? 'Edit Page 2 Button'
+                          : 'Add Page 2 Button'
+                        : modal.type === 'insert_level'
                         ? `Insert Level inside "${modal.parentTitle}"`
                         : modal.type === 'import_test'
                         ? 'Import Test (CSV / JSON)'
                         : `${modal.editing ? 'Edit' : 'Add'} ${
                             modal.type === 'exam'
-                              ? examParentId === activeRootBoardId
+                              ? rootBoardIdSet.has(examParentId)
                                 ? 'Exam'
                                 : 'Sub-Exam'
                               : modal.type === 'category'
@@ -2973,6 +3169,66 @@ export function AdminUpscTreeTab({
                         {importResult?.validCount ?? 0} Qs)
                       </button>
                     </div>
+                  </div>
+                </form>
+              )}
+
+              {modal.type === 'hub_button' && (
+                <form onSubmit={(e) => void handleSaveHubButton(e)} className="p-5 space-y-4">
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                      Button Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={btnTitle}
+                      onChange={(e) => setBtnTitle(e.target.value)}
+                      placeholder="e.g., Banking Special, Sectional Drills, PYQ Vault"
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                      Short Description
+                    </label>
+                    <input
+                      type="text"
+                      value={btnSubtitle}
+                      onChange={(e) => setBtnSubtitle(e.target.value)}
+                      placeholder="e.g., Full mocks, horizontal sections & instant scorecards"
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                      Short Tag
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={20}
+                      value={btnTag}
+                      onChange={(e) => setBtnTag(e.target.value)}
+                      placeholder="e.g., Test Series"
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setModal(null)}
+                      className="px-4 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                    >
+                      {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      {modal.editing ? 'Save Button' : 'Create Button & Tree'}
+                    </button>
                   </div>
                 </form>
               )}

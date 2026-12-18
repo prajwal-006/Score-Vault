@@ -361,11 +361,11 @@ export function AdminOverviewTab({
       {/* Header + Neatly Aligned Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg sm:text-xl font-bold text-[#0F172A] dark:text-white tracking-tight">
-            Website Summary
-          </h2>
+          <h3 className="text-sm font-bold text-[#0F172A] dark:text-white">
+            Website Numbers
+          </h3>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-            Track students, active passes, revenue, and test activity.
+            Live counts for students, active passes, earnings, and test activity.
           </p>
         </div>
 
@@ -380,7 +380,7 @@ export function AdminOverviewTab({
                   : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
               }`}
             >
-              Charts &amp; Funnel
+              Charts &amp; Trends
             </button>
             <button
               type="button"
@@ -391,7 +391,7 @@ export function AdminOverviewTab({
                   : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
               }`}
             >
-              Orders &amp; Top Lists
+              Recent Activity
             </button>
           </div>
         </div>
