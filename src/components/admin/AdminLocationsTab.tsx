@@ -1289,7 +1289,7 @@ export function AdminLocationsTab({
                   </p>
                 </div>
               ) : (
-                <APIProvider apiKey={MAPS_API_KEY} libraries={['marker']} language="en">
+                <APIProvider apiKey={MAPS_API_KEY} libraries={['marker']} language="en" region="IN">
                   <MapLoadStatusOverlay />
                   <GoogleMap
                     defaultCenter={WORLD_CENTER}

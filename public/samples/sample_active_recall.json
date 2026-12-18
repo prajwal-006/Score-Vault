@@ -1,0 +1,23 @@
+[
+  {
+    "topic": "RBI Policy Tools",
+    "front": "What is the Cash Reserve Ratio (CRR)?",
+    "back": "The minimum percentage of Net Demand and Time Liabilities (NDTL) that scheduled banks must keep as cash with the RBI.",
+    "hint": "Cash parked with RBI earns 0% interest.",
+    "tags": "RBI,CRR,Monetary Policy"
+  },
+  {
+    "topic": "Payment Systems",
+    "front": "Who operates UPI and IMPS in India?",
+    "back": "National Payments Corporation of India (NPCI), established in 2008 as an umbrella retail payment body.",
+    "hint": "NPCI = Retail payments umbrella under RBI & IBA.",
+    "tags": "NPCI,UPI,Digital Banking"
+  },
+  {
+    "topic": "Quantitative Shortcuts",
+    "front": "What is the Compound Interest effective rate for 2 years at R% p.a.?",
+    "back": "Effective Rate = R + R + (R^2 / 100)%",
+    "hint": "At 10% for 2 years: 10 + 10 + 1 = 21%.",
+    "tags": "Quant,CI,Formula"
+  }
+]

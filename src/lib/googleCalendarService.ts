@@ -138,6 +138,17 @@ export async function connectGoogleCalendar(): Promise<{
         'Your browser blocked the Google sign-in popup. Please allow popups for this site and try again.'
       );
     }
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      throw new Error(
+        `This domain (${host}) is not authorized for Google Sign-In in Firebase Authentication.`
+      );
+    }
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error(
+        'Google Sign-In is not enabled in Firebase Authentication providers yet.'
+      );
+    }
     throw err;
   } finally {
     await signOut(calAuth).catch(() => {});

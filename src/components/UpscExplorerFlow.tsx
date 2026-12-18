@@ -191,7 +191,9 @@ export function UpscExplorerFlow({
   const [internalCategoryId, setInternalCategoryId] = useState<string | null>(null);
   const [activeSubjectTag, setActiveSubjectTag] = useState<string>('all');
 
-  const view = controlledView ?? internalView;
+  const isSignedIn = Boolean(userId);
+  const rawView = controlledView ?? internalView;
+  const view: ExplorerScreenView = isSignedIn ? rawView : 'portal';
   const pathIds = controlledPathIds ?? internalPathIds;
   const activeCategoryId =
     controlledCategoryId !== undefined ? controlledCategoryId : internalCategoryId;
@@ -892,8 +894,15 @@ export function UpscExplorerFlow({
               <VaultHeroStage
                 brandName={siteSettings?.businessBrandName?.trim() || 'SCORE VAULT'}
                 tagline={catchyTagline}
-                onExploreExams={goToHub}
-                onEditHomeSettings={onEditHomeSettings}
+                ctaLabel={isSignedIn ? 'Explore Exams' : 'Sign In to Explore'}
+                onExploreExams={() => {
+                  if (!isSignedIn) {
+                    onSignIn?.();
+                    return;
+                  }
+                  goToHub();
+                }}
+                onEditHomeSettings={isAdmin ? onEditHomeSettings : undefined}
               />
             );
           })()}

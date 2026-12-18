@@ -1,0 +1,24 @@
+[
+  {
+    "topic": "Banking & RBI",
+    "prompt": "What is the minimum paid-up equity capital required to set up a Small Finance Bank (SFB) in India as per RBI guidelines?",
+    "optionA": "Rs. 100 crore",
+    "optionB": "Rs. 200 crore",
+    "optionC": "Rs. 300 crore",
+    "optionD": "Rs. 500 crore",
+    "correctIndex": "B",
+    "explanation": "Under RBI on-tap licensing guidelines for Small Finance Banks, the minimum paid-up voting equity capital is Rs. 200 crore.",
+    "shortcutTip": "SFB = Rs. 200 Cr; Universal Bank = Rs. 500 Cr."
+  },
+  {
+    "topic": "Reasoning Ability",
+    "prompt": "In a certain code language, VAULT is written as WBVUM. How is SCORE written in the same code?",
+    "optionA": "TDPSF",
+    "optionB": "TDPSE",
+    "optionC": "TDQSF",
+    "optionD": "SCPSF",
+    "correctIndex": "A",
+    "explanation": "Each letter is shifted forward by +1 position in the alphabet: S->T, C->D, O->P, R->S, E->F gives TDPSF.",
+    "shortcutTip": "Check first and last letters first (+1 shift) to eliminate quickly."
+  }
+]
