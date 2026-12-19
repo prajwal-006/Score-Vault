@@ -52,13 +52,11 @@ export function LegalCompliancePage({
   }, [initialSection]);
 
   const brandName = siteSettings.businessBrandName?.trim() || SCORE_VAULT_BUSINESS.brandName;
-  const proprietor = siteSettings.businessProprietor?.trim() || SCORE_VAULT_BUSINESS.proprietor;
-  const udyamNumber = siteSettings.businessUdyamNumber?.trim() || SCORE_VAULT_BUSINESS.udyamNumber;
-  const address = siteSettings.businessAddress?.trim() || SCORE_VAULT_BUSINESS.address;
   const supportEmail = siteSettings.supportEmail?.trim() || SCORE_VAULT_BUSINESS.supportEmail;
+  const supportHours = siteSettings.supportHours?.trim() || SCORE_VAULT_BUSINESS.supportHours;
 
   return (
-    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+    <div className="sv-container max-w-3xl py-10 space-y-6">
       <div>
         <button
           type="button"
@@ -74,7 +72,7 @@ export function LegalCompliancePage({
       </div>
 
       {/* Minimal Tab Bar */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+      <div className="flex flex-wrap gap-2 border-b border-[#E5EAF2] dark:border-slate-800 pb-3">
         {LEGAL_TABS.map((tab) => {
           const Icon = tab.icon;
           const active = section === tab.id;
@@ -83,10 +81,10 @@ export function LegalCompliancePage({
               key={tab.id}
               type="button"
               onClick={() => setSection(tab.id)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-[10px] transition-all duration-200 cursor-pointer ${
                 active
-                  ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
-                  : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  ? 'bg-[#3B5BDB] hover:bg-[#2563EB] text-white shadow-sm'
+                  : 'bg-white dark:bg-slate-900 border border-[#E5EAF2] dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-[#F7F9FC] dark:hover:bg-slate-800'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -97,7 +95,7 @@ export function LegalCompliancePage({
       </div>
 
       {/* Point-Wise Document Body */}
-      <article className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 space-y-6 text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+      <article className="sv-card p-6 sm:p-8 space-y-6 text-sm text-slate-700 dark:text-slate-300 leading-[1.65]">
         {/* 1. ABOUT US */}
         {section === 'about' && (
           <>
@@ -107,32 +105,26 @@ export function LegalCompliancePage({
 
             <ul className="list-disc pl-5 space-y-2.5">
               <li>
-                <strong>Educational Purpose:</strong> {brandName} is an independent Indian banking
-                exam preparation platform offering structured mock tests, sectional drills, study
-                notes, and banking awareness PDFs for SBI Clerk, IBPS Clerk, SBI PO, and IBPS PO.
+                <strong>Educational Purpose:</strong> {brandName} is an independent Indian
+                competitive exam preparation platform offering structured mock tests, sectional
+                drills, previous year papers, and performance analytics.
               </li>
               <li>
-                <strong>Entity Details:</strong> Sole Proprietorship (Proprietor:{' '}
-                <strong>{proprietor}</strong>), registered under Udyam No.{' '}
-                <span className="font-mono font-semibold">{udyamNumber}</span> (NIC 85500 —
-                Educational support services).
-              </li>
-              <li>
-                <strong>Registered Address:</strong> {address}
-              </li>
-              <li>
-                <strong>Official Support Email:</strong>{' '}
+                <strong>Platform Support Email:</strong>{' '}
                 <a
                   href={`mailto:${supportEmail}`}
-                  className="font-mono font-semibold text-slate-950 dark:text-[#FACC15] hover:underline"
+                  className="font-mono font-semibold text-[#3B5BDB] dark:text-[#60A5FA] hover:underline"
                 >
                   {supportEmail}
                 </a>
               </li>
               <li>
+                <strong>Support Hours:</strong> {supportHours}
+              </li>
+              <li>
                 <strong>Strict Educational Standards:</strong> No gambling, betting, lotteries, cash
                 prizes, or guaranteed selection claims. Independent platform not affiliated with
-                SBI, IBPS, or any government body.
+                SBI, IBPS, RBI, UPSC, or any government body.
               </li>
             </ul>
 
@@ -161,31 +153,26 @@ export function LegalCompliancePage({
 
             <ul className="list-disc pl-5 space-y-2.5">
               <li>
-                <strong>Brand &amp; Legal Entity:</strong> {brandName} — Sole Proprietorship
-                (Proprietor: {proprietor})
-              </li>
-              <li>
-                <strong>Udyam Registration:</strong>{' '}
-                <span className="font-mono font-semibold">{udyamNumber}</span> (Micro enterprise,
-                Services, NIC 85500 — Educational support services)
+                <strong>Platform:</strong> {brandName} — Online Exam Preparation &amp; Mock Test
+                Platform (India)
               </li>
               <li>
                 <strong>Official Support &amp; Grievance Email:</strong>{' '}
                 <a
                   href={`mailto:${supportEmail}`}
-                  className="font-mono font-semibold text-slate-950 dark:text-[#FACC15] hover:underline"
+                  className="font-mono font-semibold text-[#3B5BDB] dark:text-[#60A5FA] hover:underline"
                 >
                   {supportEmail}
                 </a>{' '}
                 (typical reply within 24–48 business hours)
               </li>
               <li>
-                <strong>Registered Office Address:</strong> {address}
+                <strong>Support Hours:</strong> {supportHours}
               </li>
               <li>
-                <strong>Quick In-Site Help:</strong> Check common answers in the left slide-bar{' '}
-                <strong>FAQs</strong> drawer, or use the bottom-corner <strong>Query</strong> button
-                to log a tracked request with a Reference ID (e.g., #SV-1024).
+                <strong>Quick In-Site Help:</strong> Check common answers on the{' '}
+                <strong>FAQ</strong> page, or use the in-app support option to log a tracked
+                request with a Reference ID.
               </li>
             </ul>
           </>
@@ -200,9 +187,8 @@ export function LegalCompliancePage({
 
             <ul className="list-disc pl-5 space-y-2.5">
               <li>
-                <strong>Operator:</strong> {brandName} (Sole Proprietorship, Proprietor:{' '}
-                {proprietor}, Udyam: <span className="font-mono">{udyamNumber}</span>, Shivamogga,
-                Karnataka).
+                <strong>Operator:</strong> {brandName} (Independent online educational platform,
+                India).
               </li>
               <li>
                 <strong>Pure Educational Scope:</strong> All mock tests, study notes, and PDFs are
@@ -211,7 +197,7 @@ export function LegalCompliancePage({
               </li>
               <li>
                 <strong>Non-Affiliation:</strong> {brandName} is an independent platform and is not
-                affiliated with SBI, IBPS, RBI, or any government recruitment body.
+                affiliated with SBI, IBPS, RBI, UPSC, or any government recruitment body.
               </li>
               <li>
                 <strong>Fixed Pricing &amp; Free Mocks:</strong> Paid courses carry exact one-time
@@ -229,8 +215,7 @@ export function LegalCompliancePage({
                 contribution.
               </li>
               <li>
-                <strong>Jurisdiction:</strong> Governed by the laws of India, subject to the courts
-                of {SCORE_VAULT_BUSINESS.jurisdiction}.
+                <strong>Jurisdiction:</strong> Governed by the laws of India.
               </li>
             </ul>
 
@@ -270,7 +255,7 @@ export function LegalCompliancePage({
                 <strong>Access &amp; Deletion:</strong> Email{' '}
                 <a
                   href={`mailto:${supportEmail}`}
-                  className="font-mono font-semibold text-slate-950 dark:text-[#FACC15] hover:underline"
+                  className="font-mono font-semibold text-[#3B5BDB] dark:text-[#60A5FA] hover:underline"
                 >
                   {supportEmail}
                 </a>{' '}
@@ -317,7 +302,7 @@ export function LegalCompliancePage({
                 <strong>How to Request:</strong> Email{' '}
                 <a
                   href={`mailto:${supportEmail}`}
-                  className="font-mono font-semibold text-slate-950 dark:text-[#FACC15] hover:underline"
+                  className="font-mono font-semibold text-[#3B5BDB] dark:text-[#60A5FA] hover:underline"
                 >
                   {supportEmail}
                 </a>{' '}

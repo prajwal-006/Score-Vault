@@ -38,6 +38,7 @@ import {
   type SheetAutoSyncResult,
 } from '../../lib/sheetAccessService';
 import { SyncStatusBadge } from '../SyncStatusBadge';
+import { WorkspaceDriveLinkerCard } from './WorkspaceDriveLinkerCard';
 import type {
   ActiveRecallGame,
   ActiveRecallTreeNode,
@@ -223,10 +224,10 @@ export function GoogleSheetsSyncModal({
     }
   };
 
-  const buildConfigPayload = (): Partial<MasterSheetConfig> => ({
+  const buildConfigPayload = (overrideExamSources?: ExamSheetSource[]): Partial<MasterSheetConfig> => ({
     sheetUrlOrId: sheetUrlOrId.trim(),
     tabs,
-    examSources,
+    examSources: overrideExamSources ?? examSources,
     studentAccessTab: studentAccessTab.trim() || 'Student_Access',
     accessPassesTab: accessPassesTab.trim() || 'Access_Passes',
     autoSyncEnabled,
@@ -236,6 +237,43 @@ export function GoogleSheetsSyncModal({
     emailCheckIntervalHours,
     appsScriptWebhookUrl: appsScriptWebhookUrl.trim(),
   });
+
+  const handleRegisterWorkspaceSource = async (input: {
+    examKey: string;
+    label: string;
+    sheetUrlOrId: string;
+    driveFolderUrlOrId: string;
+    tabNames?: string[];
+  }) => {
+    const cleanKey = input.examKey.trim().replace(/\s+/g, '_');
+    const newSource: ExamSheetSource = {
+      id: `exam_${cleanKey.toLowerCase()}_${Date.now().toString(36)}`,
+      examKey: cleanKey,
+      label: input.label.trim() || cleanKey.replace(/_/g, ' '),
+      sheetUrlOrId: input.sheetUrlOrId.trim(),
+      driveFolderUrlOrId: input.driveFolderUrlOrId.trim(),
+      ...(input.tabNames && input.tabNames.length > 0 ? { tabNames: input.tabNames } : {}),
+    };
+    const nextSources = [
+      ...examSources.filter((s) => s.examKey.toLowerCase() !== cleanKey.toLowerCase()),
+      newSource,
+    ];
+    setExamSources(nextSources);
+    try {
+      const saved = await saveMasterSheetConfig(buildConfigPayload(nextSources));
+      if (Array.isArray(saved.examSources)) {
+        setExamSources(saved.examSources);
+      }
+      setLastSyncedAt(saved.lastSyncedAt);
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? `Added locally, but failed saving config: ${err.message}`
+          : 'Added locally — click Save Settings to persist.',
+        'error'
+      );
+    }
+  };
 
   const handleSaveSettings = async (): Promise<boolean> => {
     const cleanUrl = sheetUrlOrId.trim();
@@ -377,6 +415,11 @@ export function GoogleSheetsSyncModal({
                   </div>
                 </div>
 
+                <WorkspaceDriveLinkerCard
+                  onRegisterExamSource={handleRegisterWorkspaceSource}
+                  onNotify={onNotify}
+                />
+
                 {examSources.length > 0 && (
                   <div className="space-y-2">
                     {examSources.map((src) => (
@@ -402,7 +445,7 @@ export function GoogleSheetsSyncModal({
                           <button
                             type="button"
                             onClick={() => void handleCopyExamLinks(src)}
-                            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[#0F172A] dark:bg-slate-800 hover:bg-slate-800 text-[#FACC15] text-[11px] font-bold cursor-pointer"
+                            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] bg-[#3B5BDB] hover:bg-[#2563EB] text-white text-[11px] font-semibold cursor-pointer"
                           >
                             {copiedExamId === src.id ? (
                               <Check className="w-3 h-3" />
@@ -500,7 +543,7 @@ export function GoogleSheetsSyncModal({
                   <button
                     type="button"
                     onClick={() => void handleCopyAppsScript()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F172A] dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-[#FACC15] text-xs font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#3B5BDB] hover:bg-[#2563EB] text-white text-xs font-semibold cursor-pointer"
                   >
                     {copiedScript ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                     {copiedScript ? 'Script Copied!' : 'Copy Setup & Email Trigger Script'}

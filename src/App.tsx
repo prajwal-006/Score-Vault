@@ -3341,7 +3341,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => navigate({ view: 'home' })}
-                      className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#3B5BDB] hover:bg-[#2563EB] rounded-[10px] transition-colors cursor-pointer"
                     >
                       Back to Exams
                     </button>
@@ -3370,7 +3370,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => navigate({ view: 'home' })}
-                      className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#3B5BDB] hover:bg-[#2563EB] rounded-[10px] transition-colors cursor-pointer"
                     >
                       Back to Exams
                     </button>
@@ -3547,7 +3547,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => navigate({ view: 'home' })}
-                      className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#3B5BDB] hover:bg-[#2563EB] rounded-[10px] transition-colors cursor-pointer"
                     >
                       Back to Exams
                     </button>
@@ -3572,7 +3572,7 @@ export default function App() {
                       setHighlightedTestId(null);
                       navigate({ view: 'home' }, { preserveExplorer: true });
                     }}
-                    className="px-5 py-2.5 text-sm font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                    className="px-5 py-2.5 text-sm font-semibold text-white bg-[#3B5BDB] hover:bg-[#2563EB] rounded-[10px] transition-colors cursor-pointer"
                   >
                     Explore Exams
                   </button>
@@ -3603,7 +3603,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => navigate({ view: 'home' })}
-                    className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                    className="px-4 py-2 text-xs font-semibold text-white bg-[#3B5BDB] hover:bg-[#2563EB] rounded-[10px] transition-colors cursor-pointer"
                   >
                     Back to Exams
                   </button>
@@ -3644,7 +3644,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => navigate({ view: 'home' })}
-                      className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#3B5BDB] hover:bg-[#2563EB] rounded-[10px] transition-colors cursor-pointer"
                     >
                       Back to Exams
                     </button>
@@ -3678,7 +3678,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => navigate({ view: 'home' })}
-                      className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#3B5BDB] hover:bg-[#2563EB] rounded-[10px] transition-colors cursor-pointer"
                     >
                       Back to Exams
                     </button>
@@ -3706,7 +3706,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => navigate({ view: 'home' })}
-                      className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#3B5BDB] hover:bg-[#2563EB] rounded-[10px] transition-colors cursor-pointer"
                     >
                       Back to Exams
                     </button>
@@ -3745,7 +3745,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => navigate({ view: 'home' })}
-                      className="px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#3B5BDB] hover:bg-[#2563EB] rounded-[10px] transition-colors cursor-pointer"
                     >
                       Back to Exams
                     </button>
@@ -3779,7 +3779,7 @@ export default function App() {
                 <Suspense
                   fallback={
                     <div className="max-w-3xl mx-auto px-4 py-16 text-center text-sm font-semibold text-slate-600 dark:text-slate-300 flex items-center justify-center gap-2">
-                      <Loader2 className="w-4 h-4 animate-spin text-[#EAB308]" />
+                      <Loader2 className="w-4 h-4 animate-spin text-[#3B5BDB] dark:text-[#60A5FA]" />
                       Loading Settings...
                     </div>
                   }
@@ -3881,8 +3881,8 @@ export default function App() {
           {route.view !== 'runner' &&
             route.view !== 'blitz' &&
             !(route.view === 'admin' && isAdmin) && (
-            <footer className="shrink-0 border-t border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#090C14] mt-12">
-              <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col gap-3">
+            <footer className="shrink-0 border-t border-[#E5EAF2] dark:border-slate-800 bg-white/90 dark:bg-[#0B1120]/90 backdrop-blur-sm mt-12">
+              <div className="sv-container py-6 flex flex-col gap-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="space-y-1">
                     <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
@@ -3890,13 +3890,13 @@ export default function App() {
                       <span className="font-bold text-[#0F172A] dark:text-white">
                         {siteSettings.businessBrandName?.trim() || SCORE_VAULT_BUSINESS.brandName}
                       </span>{' '}
-                      · Proprietor: {SCORE_VAULT_BUSINESS.proprietor}
+                      · Independent Exam Preparation Platform
                     </p>
                     <address className="not-italic text-[11px] text-slate-500 dark:text-slate-400">
-                      Shivamogga, Karnataka ({SCORE_VAULT_BUSINESS.udyamNumber}) · Support:{' '}
+                      India · Support:{' '}
                       <a
                         href={`mailto:${SCORE_VAULT_BUSINESS.supportEmail}`}
-                        className="underline decoration-slate-300 dark:decoration-slate-700 hover:text-[#0F172A] dark:hover:text-[#FACC15]"
+                        className="underline decoration-slate-300 dark:decoration-slate-700 hover:text-[#3B5BDB] dark:hover:text-[#60A5FA] transition-colors"
                       >
                         {SCORE_VAULT_BUSINESS.supportEmail}
                       </a>
@@ -3923,7 +3923,7 @@ export default function App() {
                           e.preventDefault();
                           navigate({ view: 'legal', section: item.section });
                         }}
-                        className="text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors whitespace-nowrap"
+                        className="text-slate-600 dark:text-slate-300 hover:text-[#3B5BDB] dark:hover:text-[#60A5FA] transition-colors whitespace-nowrap"
                       >
                         {item.label}
                       </a>

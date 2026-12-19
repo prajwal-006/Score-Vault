@@ -243,39 +243,62 @@
 }
 
 .sv-hero-wash {
-  background: linear-gradient(135deg, #FAF9F6 0%, #F3F1EC 55%, #EBF3ED 100%);
+  background: linear-gradient(135deg, #F7F9FC 0%, #EEF2FF 52%, #EFF6FF 100%);
 }
 
 .dark .sv-hero-wash {
-  background: linear-gradient(135deg, #1E2022 0%, #24272A 60%, #263029 100%);
+  background: linear-gradient(135deg, #0B1120 0%, #111A2E 58%, #15223B 100%);
 }
 
 .sv-btn-yellow,
 .sv-btn-sage {
-  background-color: #4A7C59;
+  background-color: var(--sv-primary);
   color: #FFFFFF;
-  border-radius: 9999px;
+  border-radius: var(--sv-radius-control);
   font-weight: 600;
-  transition: background-color 200ms ease-out, transform 200ms ease-out, box-shadow 200ms ease-out;
+  box-shadow: 0 1px 2px rgba(59, 91, 219, 0.2), 0 6px 16px -6px rgba(59, 91, 219, 0.35);
+  transition: background-color 180ms var(--sv-ease), transform 180ms var(--sv-ease), box-shadow 180ms var(--sv-ease);
 }
 
 .sv-btn-yellow:hover,
 .sv-btn-sage:hover {
-  background-color: #3D684A;
-  transform: translateY(-1px);
+  background-color: var(--sv-primary-hover);
+  transform: translate3d(0, -1px, 0);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28), 0 10px 24px -10px rgba(37, 99, 235, 0.38);
+}
+
+.sv-btn-yellow:active,
+.sv-btn-sage:active {
+  transform: translate3d(0, 0, 0) scale(0.985);
 }
 
 .sv-btn-charcoal {
-  background-color: #2A2D34;
-  color: #FAF9F6;
-  border-radius: 9999px;
+  background-color: #0F172A;
+  color: #F8FAFC;
+  border-radius: var(--sv-radius-control);
   font-weight: 600;
-  transition: background-color 200ms ease-out, transform 200ms ease-out;
+  transition: background-color 180ms var(--sv-ease), transform 180ms var(--sv-ease), box-shadow 180ms var(--sv-ease);
 }
 
 .sv-btn-charcoal:hover {
-  background-color: #3B3F48;
-  transform: translateY(-1px);
+  background-color: #1E293B;
+  transform: translate3d(0, -1px, 0);
+  box-shadow: 0 8px 20px -10px rgba(15, 23, 42, 0.35);
+}
+
+@keyframes sv-fade-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.sv-fade-up {
+  animation: sv-fade-up 360ms var(--sv-ease) both;
 }
 
 @keyframes sv-timer-urgent-pulse {
@@ -298,34 +321,34 @@
    ========================================================================= */
 .sv-ambient-stage {
   background-image:
-    radial-gradient(68% 50% at 50% -8%, rgba(250, 204, 21, 0.07) 0%, rgba(250, 204, 21, 0.025) 44%, transparent 74%),
-    radial-gradient(50% 44% at 88% 92%, rgba(15, 23, 42, 0.025) 0%, transparent 70%);
+    radial-gradient(68% 50% at 50% -8%, rgba(59, 91, 219, 0.08) 0%, rgba(37, 99, 235, 0.03) 44%, transparent 74%),
+    radial-gradient(50% 44% at 88% 92%, rgba(96, 165, 250, 0.045) 0%, transparent 70%);
 }
 
 .dark .sv-ambient-stage {
   background-image:
-    radial-gradient(66% 48% at 50% -8%, rgba(250, 204, 21, 0.06) 0%, rgba(234, 179, 8, 0.02) 42%, transparent 74%),
-    radial-gradient(48% 44% at 14% 92%, rgba(148, 163, 184, 0.035) 0%, transparent 72%);
+    radial-gradient(66% 48% at 50% -8%, rgba(59, 130, 246, 0.11) 0%, rgba(59, 91, 219, 0.04) 42%, transparent 74%),
+    radial-gradient(48% 44% at 14% 92%, rgba(96, 165, 250, 0.05) 0%, transparent 72%);
 }
 
 .sv-ambient-drift {
   background-image:
-    radial-gradient(46% 38% at 32% 24%, rgba(250, 204, 21, 0.038) 0%, transparent 70%);
+    radial-gradient(46% 38% at 32% 24%, rgba(59, 91, 219, 0.05) 0%, transparent 70%);
 }
 
 .dark .sv-ambient-drift {
   background-image:
-    radial-gradient(48% 40% at 32% 22%, rgba(250, 204, 21, 0.032) 0%, transparent 70%);
+    radial-gradient(48% 40% at 32% 22%, rgba(96, 165, 250, 0.055) 0%, transparent 70%);
 }
 
 .sv-ambient-drift-2 {
   background-image:
-    radial-gradient(42% 36% at 72% 72%, rgba(15, 23, 42, 0.022) 0%, transparent 70%);
+    radial-gradient(42% 36% at 72% 72%, rgba(37, 99, 235, 0.035) 0%, transparent 70%);
 }
 
 .dark .sv-ambient-drift-2 {
   background-image:
-    radial-gradient(44% 38% at 72% 72%, rgba(148, 163, 184, 0.032) 0%, transparent 70%);
+    radial-gradient(44% 38% at 72% 72%, rgba(99, 102, 241, 0.045) 0%, transparent 70%);
 }
 
 .sv-ambient-rays {
@@ -338,24 +361,24 @@
 
 .sv-hero-stage-light {
   background-image:
-    radial-gradient(72% 56% at 50% -10%, rgba(250, 204, 21, 0.16) 0%, rgba(253, 224, 71, 0.06) 40%, transparent 72%),
-    radial-gradient(50% 48% at 50% 108%, rgba(15, 23, 42, 0.04) 0%, transparent 70%);
+    radial-gradient(72% 56% at 50% -10%, rgba(59, 91, 219, 0.14) 0%, rgba(37, 99, 235, 0.05) 40%, transparent 72%),
+    radial-gradient(50% 48% at 50% 108%, rgba(96, 165, 250, 0.06) 0%, transparent 70%);
 }
 
 .dark .sv-hero-stage-light {
   background-image:
-    radial-gradient(72% 56% at 50% -10%, rgba(250, 204, 21, 0.13) 0%, rgba(234, 179, 8, 0.045) 40%, transparent 72%),
-    radial-gradient(52% 48% at 50% 108%, rgba(148, 163, 184, 0.06) 0%, transparent 72%);
+    radial-gradient(72% 56% at 50% -10%, rgba(59, 130, 246, 0.16) 0%, rgba(59, 91, 219, 0.055) 40%, transparent 72%),
+    radial-gradient(52% 48% at 50% 108%, rgba(99, 102, 241, 0.07) 0%, transparent 72%);
 }
 
 .sv-hero-beam {
   background-image:
-    radial-gradient(56% 42% at 50% 0%, rgba(250, 204, 21, 0.085) 0%, transparent 72%);
+    radial-gradient(56% 42% at 50% 0%, rgba(59, 91, 219, 0.09) 0%, transparent 72%);
 }
 
 .dark .sv-hero-beam {
   background-image:
-    radial-gradient(56% 42% at 50% 0%, rgba(250, 204, 21, 0.075) 0%, transparent 72%);
+    radial-gradient(56% 42% at 50% 0%, rgba(96, 165, 250, 0.1) 0%, transparent 72%);
 }
 
 .sv-hero-beam-secondary {
@@ -369,7 +392,7 @@
 .sv-hero-cursor-glow {
   background-image: radial-gradient(
     420px circle at var(--mx, 50%) var(--my, 38%),
-    rgba(250, 204, 21, 0.11),
+    rgba(59, 91, 219, 0.1),
     transparent 70%
   );
 }
@@ -377,7 +400,7 @@
 .dark .sv-hero-cursor-glow {
   background-image: radial-gradient(
     440px circle at var(--mx, 50%) var(--my, 38%),
-    rgba(250, 204, 21, 0.095),
+    rgba(96, 165, 250, 0.11),
     transparent 72%
   );
 }
@@ -385,7 +408,7 @@
 .sv-stage-specular-rim {
   background: radial-gradient(
     480px circle at var(--mx, 50%) var(--my, 38%),
-    rgba(234, 179, 8, 0.42),
+    rgba(59, 91, 219, 0.36),
     transparent 72%
   );
   -webkit-mask:
@@ -398,7 +421,7 @@
 .dark .sv-stage-specular-rim {
   background: radial-gradient(
     520px circle at var(--mx, 50%) var(--my, 38%),
-    rgba(250, 204, 21, 0.42),
+    rgba(96, 165, 250, 0.4),
     transparent 72%
   );
 }
@@ -564,20 +587,20 @@
 @keyframes sv-google-ready-pulse {
   0%, 100% {
     box-shadow:
-      0 0 0 1.5px rgba(234, 179, 8, 0.55),
-      0 6px 18px -8px rgba(234, 179, 8, 0.32);
+      0 0 0 1.5px rgba(59, 91, 219, 0.45),
+      0 6px 18px -8px rgba(59, 91, 219, 0.28);
   }
   50% {
     box-shadow:
-      0 0 0 2.5px rgba(250, 204, 21, 0.7),
-      0 8px 22px -8px rgba(234, 179, 8, 0.42);
+      0 0 0 2.5px rgba(37, 99, 235, 0.65),
+      0 8px 22px -8px rgba(37, 99, 235, 0.36);
   }
 }
 
 .sv-google-ready-glow {
   box-shadow:
-    0 0 0 1.5px rgba(234, 179, 8, 0.55),
-    0 6px 18px -8px rgba(234, 179, 8, 0.32);
+    0 0 0 1.5px rgba(59, 91, 219, 0.45),
+    0 6px 18px -8px rgba(59, 91, 219, 0.28);
 }
 
 .sv-google-ready-sheen {
@@ -611,11 +634,11 @@
 /* Cursor-tracking specular border highlight (Dark) + Tactile Prism lift (Light) */
 .sv-specular-card {
   position: relative;
-  border-radius: 16px;
+  border-radius: var(--sv-radius-card);
   transition:
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 200ms ease-out;
+    transform 220ms var(--sv-ease),
+    box-shadow 220ms var(--sv-ease),
+    border-color 200ms var(--sv-ease);
 }
 
 .sv-specular-card::before {
@@ -626,11 +649,11 @@
   padding: 1px;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 220ms ease-out;
+  transition: opacity 220ms var(--sv-ease);
   background: radial-gradient(
     320px circle at var(--mx, 50%) var(--my, 50%),
-    rgba(14, 165, 233, 0.45),
-    rgba(16, 185, 129, 0.25) 45%,
+    rgba(59, 91, 219, 0.45),
+    rgba(37, 99, 235, 0.22) 45%,
     transparent 75%
   );
   -webkit-mask:
@@ -643,8 +666,8 @@
 .dark .sv-specular-card::before {
   background: radial-gradient(
     340px circle at var(--mx, 50%) var(--my, 50%),
-    rgba(16, 185, 129, 0.72),
-    rgba(34, 211, 238, 0.4) 44%,
+    rgba(96, 165, 250, 0.65),
+    rgba(59, 91, 219, 0.35) 44%,
     transparent 74%
   );
 }
@@ -654,23 +677,24 @@
 }
 
 .sv-tactile-card {
+  border-radius: var(--sv-radius-card);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.9),
     0 1px 2px rgba(15, 23, 42, 0.04),
     0 8px 20px -14px rgba(15, 23, 42, 0.09);
-  transition: transform 170ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 170ms cubic-bezier(0.16, 1, 0.3, 1), border-color 150ms ease-out;
+  transition: transform 180ms var(--sv-ease), box-shadow 180ms var(--sv-ease), border-color 160ms var(--sv-ease);
 }
 
 .sv-tactile-card:hover {
   transform: translate3d(0, -1.5px, 0);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 4px 10px rgba(15, 23, 42, 0.05),
+    0 4px 12px rgba(59, 91, 219, 0.06),
     0 14px 28px -16px rgba(15, 23, 42, 0.12);
 }
 
 .sv-tactile-card:active {
-  transform: translate3d(0, 0, 0) scale(0.994);
+  transform: translate3d(0, 0, 0) scale(0.992);
 }
 
 .dark .sv-tactile-card {
@@ -684,21 +708,21 @@
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.08),
     0 14px 32px -16px rgba(0, 0, 0, 0.65),
-    0 0 20px -12px rgba(16, 185, 129, 0.22);
+    0 0 22px -12px rgba(96, 165, 250, 0.25);
 }
 
 .sv-tier-glow {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 0 0 1px rgba(16, 185, 129, 0.28),
-    0 18px 42px -18px rgba(16, 185, 129, 0.34);
+    0 0 0 1px rgba(59, 91, 219, 0.28),
+    0 18px 42px -18px rgba(59, 91, 219, 0.3);
 }
 
 .dark .sv-tier-glow {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 0 0 1px rgba(16, 185, 129, 0.42),
-    0 0 42px -12px rgba(16, 185, 129, 0.32),
+    0 0 0 1px rgba(96, 165, 250, 0.42),
+    0 0 42px -12px rgba(59, 130, 246, 0.3),
     0 16px 38px -14px rgba(0, 0, 0, 0.72);
 }
 
@@ -763,52 +787,52 @@
 
 @keyframes sv-pin-spark {
   0%, 100% {
-    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.55);
+    box-shadow: 0 0 0 0 rgba(59, 91, 219, 0.5);
   }
   50% {
-    box-shadow: 0 0 0 4px rgba(250, 204, 21, 0);
+    box-shadow: 0 0 0 4px rgba(59, 91, 219, 0);
   }
 }
 
 .sv-pcb-trace-base {
-  stroke: rgba(15, 23, 42, 0.16);
+  stroke: rgba(15, 23, 42, 0.14);
   stroke-width: 1.5;
   fill: none;
   stroke-linecap: square;
   stroke-linejoin: round;
-  transition: stroke 180ms ease, opacity 180ms ease;
+  transition: stroke 180ms var(--sv-ease), opacity 180ms var(--sv-ease);
 }
 
 .dark .sv-pcb-trace-base {
-  stroke: rgba(148, 163, 184, 0.24);
+  stroke: rgba(148, 163, 184, 0.22);
 }
 
 .sv-pcb-trace-active {
-  stroke: #eab308;
+  stroke: #3B5BDB;
   stroke-width: 1.75;
   fill: none;
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-dasharray: 8 6;
-  animation: sv-signal-pulse 0.85s linear infinite;
+  animation: sv-signal-pulse 0.9s linear infinite;
 }
 
 .dark .sv-pcb-trace-active {
-  stroke: #facc15;
+  stroke: #60A5FA;
 }
 
 .sv-pcb-trace-emerald {
-  stroke: #059669;
+  stroke: #10B981;
   stroke-width: 1.75;
   fill: none;
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-dasharray: 8 6;
-  animation: sv-signal-pulse 0.85s linear infinite;
+  animation: sv-signal-pulse 0.9s linear infinite;
 }
 
 .dark .sv-pcb-trace-emerald {
-  stroke: #10b981;
+  stroke: #34D399;
 }
 
 .sv-solder-pad {
@@ -817,41 +841,41 @@
   border-radius: 9999px;
   border: 1.5px solid currentColor;
   background-color: #ffffff;
-  transition: transform 160ms ease, background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  transition: transform 160ms var(--sv-ease), background-color 160ms var(--sv-ease), border-color 160ms var(--sv-ease), box-shadow 160ms var(--sv-ease);
   pointer-events: none;
 }
 
 .dark .sv-solder-pad {
-  background-color: #090c14;
+  background-color: #0B1120;
 }
 
 .sv-circuit-node-btn:hover .sv-solder-pad,
 .sv-circuit-node-btn:focus-visible .sv-solder-pad,
 .sv-solder-pad-energized {
-  background-color: #facc15 !important;
-  border-color: #0f172a !important;
+  background-color: #3B5BDB !important;
+  border-color: #1E3A8A !important;
   transform: scale(1.22);
-  box-shadow: 0 0 8px rgba(250, 204, 21, 0.72);
+  box-shadow: 0 0 8px rgba(59, 91, 219, 0.55);
 }
 
 .dark .sv-circuit-node-btn:hover .sv-solder-pad,
 .dark .sv-circuit-node-btn:focus-visible .sv-solder-pad,
 .dark .sv-solder-pad-energized {
-  background-color: #facc15 !important;
-  border-color: #fef08a !important;
-  box-shadow: 0 0 10px rgba(250, 204, 21, 0.85);
+  background-color: #60A5FA !important;
+  border-color: #DBEAFE !important;
+  box-shadow: 0 0 10px rgba(96, 165, 250, 0.72);
 }
 
 .sv-circuit-node-btn-emerald:hover .sv-solder-pad,
 .sv-circuit-node-btn-emerald:focus-visible .sv-solder-pad,
 .sv-solder-pad-emerald {
-  background-color: #10b981 !important;
-  border-color: #064e3b !important;
-  box-shadow: 0 0 8px rgba(16, 185, 129, 0.72);
+  background-color: #10B981 !important;
+  border-color: #065F46 !important;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.6);
 }
 
 .sv-circuit-signal-flash {
-  animation: sv-pin-spark 520ms ease-out 1;
+  animation: sv-pin-spark 520ms var(--sv-ease) 1;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -11,7 +11,7 @@
    - **Timed Exam Mode**: Strict wall-clock countdown (resumes accurately across browser/tab closures), full-screen exam lock curtain, privacy veil & tab-switch tracking (`tabSwitches`), and sectional locks/timers with auto-advance for banking exams (SBI/IBPS).
    - **Practice Mode**: Self-paced elapsed timer with Pause/Resume, optional subtle audio feedback (`Mute/Unmute`), and instant expandable solution + shortcut tip drawer upon option selection.
 3. **In-Test Productivity & Strategy Tools**:
-   - **5-State Question Palette**: Answered (Green), Not Answered (Red), Marked for Review (Purple), Answered & Marked for Review — Evaluated (Purple + Green dot), Not Visited (Grey).
+   - **5-State Question Palette**: Answered (Emerald), Not Answered (Coral Red), Marked for Review (Amber), Answered & Marked for Review — Evaluated (Violet + Emerald dot), Not Visited (Slate).
    - **Option Elimination (Strike-through)**: Right-click or tap the strikethrough icon to cross out distractors.
    - **3-Level Confidence Tagging**: Tag questions as `100% Sure`, `50:50 Logic`, or `Guess` to diagnose guessing habits post-test.
    - **Utilities**: Built-in `ExamCalculator`, floating Digital Rough Sheet / Scratchpad (`R`), Full Question Paper Overview (`P`), instant Bilingual `EN / हिं` switch, split-pane Passage/DI viewer, Focus Mode (`F`), Auto-Advance speed drill toggle, Question Bookmarking (`K`), Issue Reporting, and Keyboard Shortcuts (`?`).
@@ -41,9 +41,8 @@
 - **SBI PO & IBPS PO Pass**: ₹999 for 180 days (SBI PO + IBPS PO Prelims & Mains).
 - **Banking All-in-One Combo**: ₹1,499 for 365 days (SBI Clerk, IBPS Clerk, SBI PO, IBPS PO).
 
-## 5. Official Contact & Entity Info
-- Entity: Score Vault (Sole Proprietorship — Proprietor: Varijakshi K)
-- Udyam Registration: UDYAM-KR-24-0085814
-- Location: Shivamogga - 577204, Karnataka, India
+## 5. Official Contact & Platform Info
+- Platform: Score Vault (Independent Online Education Platform)
+- Region: India
 - Support Email: scorevault47@gmail.com
 - Sitemap: https://scorevault.web.app/sitemap.xml

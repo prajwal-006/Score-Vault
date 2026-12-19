@@ -4,9 +4,8 @@
 
 ## Entity & Official Details
 - Brand Name: Score Vault
-- Legal Structure: Sole Proprietorship (Proprietor: Varijakshi K)
-- Udyam Registration: UDYAM-KR-24-0085814 (NIC 85500 - Educational support services)
-- Registered Address: 677/A, Sri Laxminarayana Nilaya, Near Nagalingeshwara Temple, KHB Colony, 2nd Stage, Vinoba Nagar, Shivamogga - 577204, Karnataka, India
+- Platform Type: Independent Online Exam Preparation Platform
+- Region: India
 - Support Email: scorevault47@gmail.com
 - Independence Notice: Score Vault is an independent private educational preparation platform and is not affiliated with SBI, IBPS, UPSC, or any government body.
 - Extended AI Search Reference: [llms-full.txt](https://scorevault.web.app/llms-full.txt)
@@ -35,8 +34,8 @@
 - [UPSC CSE Tests & PYQs](https://scorevault.web.app/exams/upsc-cse): UPSC CSE mock tests and previous year papers
 - [Courses & Passes](https://scorevault.web.app/passes): Fixed INR exam passes and inclusions
 - [Rivals & Aspirant Profiles](https://scorevault.web.app/rivals): Public aspirant profiles and accuracy comparisons
-- [About Us](https://scorevault.web.app/legal/about): Platform overview and proprietor information
-- [Contact Us](https://scorevault.web.app/legal/contact): Support email and Shivamogga registered office address
+- [About Us](https://scorevault.web.app/legal/about): Platform overview and educational mission
+- [Contact Us](https://scorevault.web.app/legal/contact): Official support email and help options
 - [Terms & Conditions](https://scorevault.web.app/legal/terms): Platform usage terms
 - [Privacy Policy](https://scorevault.web.app/legal/privacy): Data privacy and protection policy
 - [Refund & Cancellation Policy](https://scorevault.web.app/legal/refund): Digital pass refund terms

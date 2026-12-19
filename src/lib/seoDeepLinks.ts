@@ -605,20 +605,7 @@ export function buildSeoMetaForState(params: {
     name: SCORE_VAULT_BUSINESS.brandName,
     url: `${cleanOrigin}/`,
     email: SCORE_VAULT_BUSINESS.supportEmail,
-    founder: {
-      '@type': 'Person',
-      name: SCORE_VAULT_BUSINESS.proprietor,
-    },
     areaServed: 'IN',
-    address: {
-      '@type': 'PostalAddress',
-      streetAddress:
-        '677/A, Sri Laxminarayana Nilaya, Near Nagalingeshwara Temple, KHB Colony, 2nd Stage, Vinoba Nagar',
-      addressLocality: 'Shivamogga',
-      addressRegion: 'Karnataka',
-      postalCode: '577204',
-      addressCountry: 'IN',
-    },
   };
 
   if (route.view === 'home') {
@@ -1116,7 +1103,7 @@ export function buildSeoMetaForState(params: {
       const label = sectionTitles[sec] || 'Legal & Policies';
       return {
         title: label,
-        description: `${label} for Score Vault (${SCORE_VAULT_BUSINESS.legalStructure}, Proprietor: ${SCORE_VAULT_BUSINESS.proprietor}, Shivamogga, Karnataka — ${SCORE_VAULT_BUSINESS.supportEmail}).`,
+        description: `${label} for Score Vault — Independent online competitive exam preparation platform (India). Contact: ${SCORE_VAULT_BUSINESS.supportEmail}.`,
         canonicalPath: `/legal/${sec}`,
         structuredData: {
           '@context': 'https://schema.org',

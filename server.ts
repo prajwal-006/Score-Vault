@@ -9936,7 +9936,7 @@ CRITICAL LOCALIZATION RULES:
       const label = labels[sec] || 'Legal & Policies';
       return {
         title: `${label} | Score Vault`,
-        description: `${label} for Score Vault (Sole Proprietorship — Proprietor: Varijakshi K, Shivamogga, Karnataka).`,
+        description: `${label} for Score Vault — Independent online competitive exam preparation platform (India).`,
         canonicalPath: cleanPath,
         noIndex: false,
         heading: `Score Vault — ${label}`,

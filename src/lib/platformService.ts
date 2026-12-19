@@ -2011,14 +2011,14 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       businessProprietor: (
         settings.businessProprietor ??
         DEFAULT_SITE_SETTINGS.businessProprietor ??
-        'Varijakshi K'
+        ''
       )
         .trim()
         .slice(0, 80),
       businessUdyamNumber: (
         settings.businessUdyamNumber ??
         DEFAULT_SITE_SETTINGS.businessUdyamNumber ??
-        'UDYAM-KR-24-0085814'
+        ''
       )
         .trim()
         .slice(0, 60),

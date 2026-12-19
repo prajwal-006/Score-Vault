@@ -78,7 +78,7 @@ export function AdminManualQrTab({
   const [qrEnabled, setQrEnabled] = useState(Boolean(siteSettings.manualQrModeEnabled));
   const [qrImage, setQrImage] = useState(siteSettings.manualQrImageDataUrl || '');
   const [payeeName, setPayeeName] = useState(
-    siteSettings.manualQrPayeeName || 'Score Vault · Varijakshi K'
+    siteSettings.manualQrPayeeName || 'Score Vault'
   );
   const [upiId, setUpiId] = useState(siteSettings.manualQrUpiId || '');
   const [savingConfig, setSavingConfig] = useState(false);
@@ -100,7 +100,7 @@ export function AdminManualQrTab({
   useEffect(() => {
     setQrEnabled(Boolean(siteSettings.manualQrModeEnabled));
     setQrImage(siteSettings.manualQrImageDataUrl || '');
-    setPayeeName(siteSettings.manualQrPayeeName || 'Score Vault · Varijakshi K');
+    setPayeeName(siteSettings.manualQrPayeeName || 'Score Vault');
     setUpiId(siteSettings.manualQrUpiId || '');
   }, [
     siteSettings.manualQrModeEnabled,
@@ -467,7 +467,7 @@ function formatAdminError(err: unknown, fallback: string): string {
                   maxLength={120}
                   value={payeeName}
                   onChange={(e) => setPayeeName(e.target.value)}
-                  placeholder="Score Vault · Varijakshi K"
+                  placeholder="Score Vault"
                   className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
                 />
               </div>

@@ -52,7 +52,7 @@ export const DEFAULT_CHATBOT_FAQS: ChatbotFaqItem[] = [
     question: 'Is Score Vault affiliated with SBI or IBPS, or does it guarantee selection?',
     keywords: ['affiliated', 'sbi', 'ibps', 'government', 'guarantee', 'selection'],
     answer:
-      'No. Score Vault (Sole Proprietorship — Proprietor: Varijakshi K, Udyam: UDYAM-KR-24-0085814) is an independent private educational support and mock-test platform. We are not affiliated with SBI, IBPS, or any government body, and our practice resources do not guarantee exam selection or employment.',
+      'No. Score Vault is an independent private educational support and mock-test platform. We are not affiliated with SBI, IBPS, RBI, UPSC, or any government body, and our practice resources do not guarantee exam selection or employment.',
     isActive: true,
   },
 ];
@@ -130,7 +130,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   razorpayEnabled: true,
   manualQrModeEnabled: true,
   manualQrImageDataUrl: '',
-  manualQrPayeeName: 'Score Vault · Varijakshi K',
+  manualQrPayeeName: 'Score Vault',
   manualQrUpiId: '',
   showSidebarFeedbackButton: true,
   mistakeVaultEnabled: true,
