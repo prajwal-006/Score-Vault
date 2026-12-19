@@ -475,12 +475,18 @@ export function ExamRunner({
       }
     }
 
-    // Prefetch next 2-3 question images (sz=s1200 Drive thumbnails) for low-internet smoothness
+    // Prefetch next 1–3 upcoming question images (skips offset 0 because the active <img> already loads it)
     const upcomingImageUrls: string[] = [];
-    for (let offset = 0; offset <= 3; offset++) {
+    for (let offset = 1; offset <= 3; offset++) {
       const targetQ = questions[currentIndex + offset];
-      if (targetQ?.imageUrl) {
-        const normalized = normalizeDriveImageUrl(targetQ.imageUrl);
+      if (!targetQ) continue;
+      const peerImg =
+        !targetQ.imageUrl && targetQ.passageId
+          ? questions.find((p) => p.passageId === targetQ.passageId && p.imageUrl)?.imageUrl
+          : undefined;
+      const rawUrl = targetQ.imageUrl || peerImg;
+      if (rawUrl) {
+        const normalized = normalizeDriveImageUrl(rawUrl);
         if (normalized) upcomingImageUrls.push(normalized);
       }
     }
