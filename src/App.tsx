@@ -46,6 +46,12 @@ import {
   subscribeToUserActivePasses,
 } from './lib/pricingService';
 import {
+  fetchMySheetEntitlements,
+  redeemAccessPassCode,
+  sortByExpiryAsc,
+  type StudentAccessRow,
+} from './lib/sheetAccessService';
+import {
   buildTodayDailySprintBundle,
   DAILY_SPRINT_TEST_ID,
   getTodayDateKey,
@@ -1494,9 +1500,68 @@ export default function App() {
     [upscNodes]
   );
 
+  const [sheetEntitlements, setSheetEntitlements] = useState<StudentAccessRow[]>([]);
+  const [sheetActivePasses, setSheetActivePasses] = useState<ActiveUserPass[]>([]);
+  const [sheetEntitlementTick, setSheetEntitlementTick] = useState(0);
+
+  const refreshSheetEntitlements = useCallback(() => {
+    setSheetEntitlementTick((t) => t + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!user?.uid) {
+      setSheetEntitlements([]);
+      setSheetActivePasses([]);
+      return;
+    }
+    let cancelled = false;
+    void fetchMySheetEntitlements().then((res) => {
+      if (cancelled || !res.ok) return;
+      setSheetEntitlements(res.entitlements);
+      setSheetActivePasses(res.activePasses);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid, user?.email, sheetEntitlementTick]);
+
+  // Capture ?redeem=CODE or ?code=CODE QR/deep-link pass codes and redeem automatically once signed in
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlCode = (params.get('redeem') || params.get('code') || '').trim().toUpperCase();
+      if (urlCode && /^[A-Z0-9_-]{3,40}$/.test(urlCode)) {
+        window.sessionStorage.setItem('sv_pending_redeem_code', urlCode);
+        params.delete('redeem');
+        params.delete('code');
+        const nextQuery = params.toString();
+        const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+      const pending = window.sessionStorage.getItem('sv_pending_redeem_code');
+      if (!pending || !user?.uid) return;
+      window.sessionStorage.removeItem('sv_pending_redeem_code');
+      void redeemAccessPassCode(pending)
+        .then((res) => {
+          showNotice(res.message, 'success');
+          setSheetEntitlementTick((t) => t + 1);
+        })
+        .catch((err) => {
+          showNotice(err instanceof Error ? err.message : 'Could not redeem pass link.', 'error');
+        });
+    } catch {
+      // ignore storage errors
+    }
+  }, [user?.uid]);
+
   const unionActivePasses = useMemo<ActiveUserPass[]>(
-    () => buildUnionActivePasses(directActivePasses, userPasses, profile),
-    [directActivePasses, userPasses, profile]
+    () =>
+      sortByExpiryAsc([
+        ...buildUnionActivePasses(directActivePasses, userPasses, profile),
+        ...sheetActivePasses,
+      ]),
+    [directActivePasses, userPasses, profile, sheetActivePasses]
   );
 
   const userTierScope = useUserTierAndScope({
@@ -3695,6 +3760,8 @@ export default function App() {
                   userAttempts={userAttempts}
                   userSubscriptions={userSubscriptions}
                   userPayments={userPayments}
+                  sheetEntitlements={sheetEntitlements}
+                  onRefreshEntitlements={refreshSheetEntitlements}
                   walletBalanceInr={walletBalanceInr}
                   initialSection="overview"
                   patronPerks={patronPerks}

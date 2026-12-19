@@ -87,6 +87,7 @@ import {
   resolveOfficialIdentityFromPublicProfile,
 } from '../OfficialHandleBadge';
 import { DoubleConfirmModal, type DoubleConfirmSpec } from './DoubleConfirmModal';
+import { AdminSheetAccessPanel } from './AdminSheetAccessPanel';
 
 interface AdminUsersTabProps {
   users: UserProfile[];
@@ -801,6 +802,9 @@ export function AdminUsersTab({
           Add User
         </button>
       </div>
+
+      {/* Google-Sheet-Driven Student Access, Auto-Sorted Expiry & QR Pass Panel */}
+      <AdminSheetAccessPanel onNotify={onNotify} />
 
       {/* Filter Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

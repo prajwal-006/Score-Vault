@@ -19,6 +19,12 @@ import {
   isSubscriptionEntitled,
 } from '../data/subscriptionPlans';
 import { cancelOwnSubscriptionAtCycleEnd } from '../lib/billingService';
+import {
+  formatDaysRemainingLabel,
+  redeemAccessPassCode,
+  sortByExpiryAsc,
+  type StudentAccessRow,
+} from '../lib/sheetAccessService';
 import { getPatronAvatarRingClass, PatronTierBadge } from './PatronBadge';
 import { auth, sendPasswordResetEmail, updateProfile } from '../lib/firebase';
 import { computeGamificationProfile } from '../lib/gamification';
@@ -70,6 +76,8 @@ interface ProfilePageProps {
   userAttempts: TestAttempt[];
   userSubscriptions?: UserSubscriptionRecord[];
   userPayments?: ScoreVaultPaymentRecord[];
+  sheetEntitlements?: StudentAccessRow[];
+  onRefreshEntitlements?: () => void;
   walletBalanceInr: number;
   initialSection?: ProfileSection;
   patronPerks?: PatronPerksRecord | null;
@@ -91,6 +99,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   userAttempts,
   userSubscriptions = [],
   userPayments = [],
+  sheetEntitlements = [],
+  onRefreshEntitlements,
   walletBalanceInr,
   initialSection = 'overview',
   patronPerks,
@@ -110,6 +120,33 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [sendingReset, setSendingReset] = useState(false);
   const [confirmCancelSubId, setConfirmCancelSubId] = useState<string | null>(null);
   const [cancellingSub, setCancellingSub] = useState(false);
+  const [redeemCodeInput, setRedeemCodeInput] = useState('');
+  const [redeemingCode, setRedeemingCode] = useState(false);
+
+  const sortedSheetEntitlements = useMemo(
+    () => sortByExpiryAsc(sheetEntitlements),
+    [sheetEntitlements]
+  );
+
+  const handleRedeemCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = redeemCodeInput.trim().toUpperCase();
+    if (!clean) {
+      onNotify('Enter an access pass code first.', 'error');
+      return;
+    }
+    setRedeemingCode(true);
+    try {
+      const res = await redeemAccessPassCode(clean);
+      setRedeemCodeInput('');
+      onNotify(res.message, 'success');
+      onRefreshEntitlements?.();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not redeem access pass code.', 'error');
+    } finally {
+      setRedeemingCode(false);
+    }
+  };
 
   useEffect(() => {
     setActiveSection(initialSection);
@@ -824,6 +861,85 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                   )}
                 </div>
               )}
+          </div>
+
+          {/* Active Courses — Auto-Sorted Soonest Expiring First */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-950 dark:text-white">
+                  Active Courses (Soonest Expiring First)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Synced automatically from Score Vault access records and redeemed pass codes.
+                </p>
+              </div>
+              <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
+                {sortedSheetEntitlements.length} {sortedSheetEntitlements.length === 1 ? 'course' : 'courses'}
+              </span>
+            </div>
+
+            {sortedSheetEntitlements.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
+                No Google Sheet course grants or redeemed pass codes on your email yet.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {sortedSheetEntitlements.map((row) => {
+                  const urgent = row.status === 'expires_today' || row.status === 'expiring_soon';
+                  const inactive = row.status === 'expired' || row.status === 'revoked';
+                  return (
+                    <div key={row.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-900 dark:text-white truncate">{row.scope}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {row.source === 'access_pass_code' ? 'Redeemed Pass Code' : 'Google Sheet Grant'}
+                          {row.purchasedOn ? ` · Purchased ${row.purchasedOn}` : ''}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="font-mono font-bold text-slate-900 dark:text-white">
+                          Expires {row.expiresAt || '—'}
+                        </p>
+                        <span
+                          className={`inline-block mt-0.5 px-2 py-0.5 rounded text-[10px] font-bold ${
+                            inactive
+                              ? 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                              : urgent
+                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                              : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          }`}
+                        >
+                          {formatDaysRemainingLabel(row)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Self-Service QR / Batch Pass Code Redemption */}
+            <form
+              onSubmit={(e) => void handleRedeemCode(e)}
+              className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row gap-2"
+            >
+              <input
+                type="text"
+                value={redeemCodeInput}
+                onChange={(e) => setRedeemCodeInput(e.target.value.toUpperCase())}
+                placeholder="Enter Access Pass Code (e.g. SVBANK2026)"
+                className="flex-1 h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs font-bold text-slate-900 dark:text-white uppercase"
+              />
+              <button
+                type="submit"
+                disabled={redeemingCode || !redeemCodeInput.trim()}
+                className="h-10 px-5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                {redeemingCode && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Redeem Pass Code
+              </button>
+            </form>
           </div>
 
           {/* Payment History Table */}

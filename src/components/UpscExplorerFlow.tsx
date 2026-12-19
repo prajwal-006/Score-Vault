@@ -41,6 +41,18 @@ import {
   type TestAccessDescriptor,
 } from '../lib/accessControl';
 import { DEFAULT_HUB_BUTTONS } from '../lib/hubButtonsService';
+import {
+  LOCKED_BRANCH_BUTTON_CLASS,
+  LOCKED_HUB_ARROW_CLASS,
+  LOCKED_HUB_BUTTON_CLASS,
+  LOCKED_HUB_ICON_BOX_CLASS,
+  LOCKED_HUB_SUBTITLE_CLASS,
+  LOCKED_HUB_TITLE_CLASS,
+  LOCKED_SECTION_TAB_ACTIVE_CLASS,
+  LOCKED_SECTION_TAB_BASE_CLASS,
+  LOCKED_SECTION_TAB_INACTIVE_CLASS,
+  LOCKED_SECTION_TAB_INDICATOR_CLASS,
+} from '../lib/buttonDesignSystem';
 import { UPSC_BOARD_ID } from '../lib/upscTreeService';
 import {
   extractTestExtendedMeta,
@@ -983,16 +995,6 @@ export function UpscExplorerFlow({
                 <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400">
                   Choose between full mock Test Series and interactive Active Recall.
                 </p>
-                {isAdmin && onEditHubButtons && (
-                  <button
-                    type="button"
-                    onClick={onEditHubButtons}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#0F172A] dark:hover:border-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <Sliders className="w-3.5 h-3.5 text-[#CA8A04] dark:text-[#FACC15]" />
-                    Manage Buttons
-                  </button>
-                )}
               </motion.div>
 
               {siteSettings?.notificationsEnabled !== false && banners.length > 0 && onBannerAction && (
@@ -1088,40 +1090,24 @@ export function UpscExplorerFlow({
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.34, delay: idx * 0.06, ease: [0.22, 1, 0.36, 1] }}
                       onClick={() => handleOpenHubButton(btn)}
-                      className="group relative overflow-hidden text-left rounded-2xl border border-slate-200/80 dark:border-slate-800/90 hover:border-[#FACC15] dark:hover:border-[#FACC15]/80 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-5 sm:p-7 transition-all duration-200 hover:-translate-y-1 active:scale-[0.99] hover:shadow-[0_24px_52px_-22px_rgba(234,179,8,0.34)] dark:hover:shadow-[0_24px_52px_-20px_rgba(250,204,21,0.22)] flex items-center justify-between gap-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+                      className={LOCKED_HUB_BUTTON_CLASS}
                     >
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute -top-16 -right-16 w-40 h-40 rounded-full bg-[#FACC15]/0 group-hover:bg-[#FACC15]/18 blur-2xl transition-colors duration-300"
-                      />
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-[#FACC15]/0 group-hover:via-[#FACC15]/85 to-transparent transition-all duration-300"
-                      />
-
-                      <div className="relative flex items-center gap-3.5 sm:gap-4 min-w-0">
-                        <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#0F172A] to-slate-800 dark:from-[#FACC15] dark:to-amber-400 text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0 shadow-xs transition-transform duration-200 group-hover:scale-105">
+                      <div className="relative flex items-center gap-4 min-w-0 flex-1">
+                        <div className={LOCKED_HUB_ICON_BOX_CLASS}>
                           <Icon className="w-5 h-5" />
                         </div>
-                        <div className="min-w-0 space-y-0.5">
-                          <h3 className="font-display text-lg sm:text-xl lg:text-2xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <h3 className={LOCKED_HUB_TITLE_CLASS}>
                             {btn.title}
                           </h3>
-                          {btn.subtitle && (
-                            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 truncate">
-                              {btn.subtitle}
-                            </p>
-                          )}
-                          {statLine && (
-                            <p className="text-[11px] font-mono tabular-nums font-semibold text-amber-700/90 dark:text-[#FACC15]/90 pt-0.5">
-                              {statLine}
-                            </p>
-                          )}
+                          <p className={LOCKED_HUB_SUBTITLE_CLASS}>
+                            {btn.subtitle || statLine || 'Explore synced tests & practice'}
+                          </p>
                         </div>
                       </div>
 
-                      <span className="relative w-10 h-10 rounded-xl bg-[#FEF9C3] dark:bg-amber-500/15 group-hover:bg-[#FACC15] text-[#0F172A] dark:text-[#FACC15] dark:group-hover:text-[#0F172A] flex items-center justify-center shrink-0 transition-all duration-200">
-                        <ArrowRight className="w-4.5 h-4.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+                      <span className={LOCKED_HUB_ARROW_CLASS}>
+                        <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
                       </span>
                     </motion.button>
                   );
@@ -1244,48 +1230,38 @@ export function UpscExplorerFlow({
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.32, delay: Math.min(idx * 0.045, 0.3), ease: [0.22, 1, 0.36, 1] }}
                         onClick={() => enterNode(exam.id)}
-                        className="group relative overflow-hidden text-left rounded-2xl border border-slate-200/80 dark:border-slate-800/90 hover:border-[#FACC15] dark:hover:border-[#FACC15]/80 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-5 sm:p-6 transition-all duration-200 hover:-translate-y-1 active:scale-[0.99] hover:shadow-[0_22px_48px_-22px_rgba(234,179,8,0.34)] dark:hover:shadow-[0_22px_48px_-20px_rgba(250,204,21,0.22)] flex items-center justify-between gap-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+                        className={LOCKED_BRANCH_BUTTON_CLASS}
                       >
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute -top-14 -right-14 w-32 h-32 rounded-full bg-[#FACC15]/0 group-hover:bg-[#FACC15]/18 blur-2xl transition-colors duration-300"
-                        />
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-x-7 top-0 h-px bg-gradient-to-r from-transparent via-[#FACC15]/0 group-hover:via-[#FACC15]/85 to-transparent transition-all duration-300"
-                        />
-
-                        <div className="relative flex items-center gap-3.5 sm:gap-4 min-w-0">
-                          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-br from-[#0F172A] to-slate-800 dark:from-[#FACC15] dark:to-amber-400 text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0 shadow-xs transition-transform duration-200 group-hover:scale-105">
+                        <div className="w-full flex items-center justify-between gap-3">
+                          <div className={LOCKED_HUB_ICON_BOX_CLASS}>
                             <Landmark className="w-5 h-5" />
                           </div>
-                          <div className="min-w-0">
-                            <h3 className="font-display text-lg sm:text-xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
-                              {exam.title}
-                            </h3>
-                            <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5 flex items-center gap-1.5 flex-wrap">
-                              {countDirectTracks(exam.id) > 0 && (
-                                <span>{countDirectTracks(exam.id)} {countDirectTracks(exam.id) === 1 ? 'Branch' : 'Branches'}</span>
-                              )}
-                              {countDirectTracks(exam.id) > 0 && countDescendantTests(exam.id) > 0 && (
-                                <span aria-hidden="true">·</span>
-                              )}
-                              {countDescendantTests(exam.id) > 0 && (
-                                <span>{countDescendantTests(exam.id)} {countDescendantTests(exam.id) === 1 ? 'Test' : 'Tests'}</span>
-                              )}
-                              {branchUnlocked && (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                                  <CheckCircle2 className="w-3 h-3" />
-                                  Unlocked
-                                </span>
-                              )}
-                            </p>
-                          </div>
+                          <span className={LOCKED_HUB_ARROW_CLASS}>
+                            <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
+                          </span>
                         </div>
-
-                        <span className="relative w-9 h-9 rounded-xl bg-[#FEF9C3] dark:bg-amber-500/15 group-hover:bg-[#FACC15] text-[#0F172A] dark:text-[#FACC15] dark:group-hover:text-[#0F172A] flex items-center justify-center shrink-0 transition-all duration-200">
-                          <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
-                        </span>
+                        <div className="min-w-0 w-full space-y-0.5">
+                          <h3 className={LOCKED_HUB_TITLE_CLASS}>
+                            {exam.title}
+                          </h3>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums flex items-center gap-1.5 flex-wrap">
+                            {countDirectTracks(exam.id) > 0 && (
+                              <span>{countDirectTracks(exam.id)} {countDirectTracks(exam.id) === 1 ? 'Branch' : 'Branches'}</span>
+                            )}
+                            {countDirectTracks(exam.id) > 0 && countDescendantTests(exam.id) > 0 && (
+                              <span aria-hidden="true">·</span>
+                            )}
+                            {countDescendantTests(exam.id) > 0 && (
+                              <span>{countDescendantTests(exam.id)} {countDescendantTests(exam.id) === 1 ? 'Test' : 'Tests'}</span>
+                            )}
+                            {branchUnlocked && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                                <CheckCircle2 className="w-3 h-3" />
+                                Unlocked
+                              </span>
+                            )}
+                          </p>
+                        </div>
                       </motion.button>
                     );
                   })}
@@ -1433,10 +1409,10 @@ export function UpscExplorerFlow({
                                 setActiveCategoryId(cat.id);
                                 setActiveSubjectTag('all');
                               }}
-                              className={`relative inline-flex items-center gap-2 px-4 py-3 text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                              className={`${LOCKED_SECTION_TAB_BASE_CLASS} ${
                                 isActive
-                                  ? 'text-[#0F172A] dark:text-[#FACC15]'
-                                  : 'text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
+                                  ? LOCKED_SECTION_TAB_ACTIVE_CLASS
+                                  : LOCKED_SECTION_TAB_INACTIVE_CLASS
                               }`}
                             >
                               <Icon className="w-4 h-4 shrink-0" />
@@ -1451,11 +1427,7 @@ export function UpscExplorerFlow({
                                 {countDescendantTests(cat.id)}
                               </span>
                               {isActive && (
-                                <motion.span
-                                  layoutId="sv-test-section-underline"
-                                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                                  className="absolute inset-x-2 bottom-0 h-[3px] rounded-t-full bg-[#0F172A] dark:bg-[#FACC15]"
-                                />
+                                <span className={LOCKED_SECTION_TAB_INDICATOR_CLASS} />
                               )}
                             </button>
                           );
@@ -1470,10 +1442,10 @@ export function UpscExplorerFlow({
                               setActiveCategoryId('__all__');
                               setActiveSubjectTag('all');
                             }}
-                            className={`relative inline-flex items-center gap-2 px-4 py-3 text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                            className={`${LOCKED_SECTION_TAB_BASE_CLASS} ${
                               resolvedCategoryId === '__all__'
-                                ? 'text-[#0F172A] dark:text-[#FACC15]'
-                                : 'text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
+                                ? LOCKED_SECTION_TAB_ACTIVE_CLASS
+                                : LOCKED_SECTION_TAB_INACTIVE_CLASS
                             }`}
                           >
                             <span>All Tests</span>

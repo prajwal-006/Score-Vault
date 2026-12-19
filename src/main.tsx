@@ -4,7 +4,10 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { initSavedSiteLanguage } from './lib/siteTranslation.ts';
 import { applyFontScaleToDocument, loadUserPreferences } from './lib/userPreferences.ts';
+import { installGlobalErrorMonitoring } from './lib/errorMonitor.ts';
 import './index.css';
+
+installGlobalErrorMonitoring();
 
 if (typeof document !== 'undefined') {
   applyFontScaleToDocument(loadUserPreferences().fontScale);

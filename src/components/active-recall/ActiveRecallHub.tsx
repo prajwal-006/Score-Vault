@@ -42,6 +42,13 @@ import {
   hasTestAccess,
 } from '../../lib/accessControl';
 import {
+  LOCKED_BRANCH_BUTTON_CLASS,
+  LOCKED_SECTION_TAB_ACTIVE_CLASS,
+  LOCKED_SECTION_TAB_BASE_CLASS,
+  LOCKED_SECTION_TAB_INACTIVE_CLASS,
+  LOCKED_SECTION_TAB_INDICATOR_CLASS,
+} from '../../lib/buttonDesignSystem';
+import {
   EXAM_CATEGORY_LABELS,
   inferExamCategoryFromText,
   type ActiveRecallGame,
@@ -1006,7 +1013,7 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
                 key={node.id}
                 type="button"
                 onClick={() => enterChildNode(node.id)}
-                className="group text-left rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15] bg-white dark:bg-slate-900 p-6 transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.99] hover:shadow-md flex flex-col justify-between gap-5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+                className={LOCKED_BRANCH_BUTTON_CLASS}
               >
                 <div className="space-y-3.5">
                   <div className="flex items-center justify-between gap-3">
@@ -1090,10 +1097,10 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
                     setTypeFilter('all');
                     setSelectedGameId(null);
                   }}
-                  className={`relative px-4 py-3 text-sm font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`${LOCKED_SECTION_TAB_BASE_CLASS} ${
                     resolvedSectionId === '__all__'
-                      ? 'text-[#0F172A] dark:text-[#FACC15]'
-                      : 'text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
+                      ? LOCKED_SECTION_TAB_ACTIVE_CLASS
+                      : LOCKED_SECTION_TAB_INACTIVE_CLASS
                   }`}
                 >
                   <span>All Sections</span>
@@ -1101,7 +1108,7 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
                     {totalSectionGames}
                   </span>
                   {resolvedSectionId === '__all__' && (
-                    <span className="absolute inset-x-2 bottom-0 h-[3px] rounded-t-full bg-[#0F172A] dark:bg-[#FACC15]" />
+                    <span className={LOCKED_SECTION_TAB_INDICATOR_CLASS} />
                   )}
                 </button>
               )}
@@ -1119,10 +1126,10 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
                       setTypeFilter('all');
                       setSelectedGameId(null);
                     }}
-                    className={`relative px-4 py-3 text-sm font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                    className={`${LOCKED_SECTION_TAB_BASE_CLASS} ${
                       active
-                        ? 'text-[#0F172A] dark:text-[#FACC15]'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white'
+                        ? LOCKED_SECTION_TAB_ACTIVE_CLASS
+                        : LOCKED_SECTION_TAB_INACTIVE_CLASS
                     }`}
                   >
                     <span>{sec.title}</span>
@@ -1130,7 +1137,7 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
                       {count}
                     </span>
                     {active && (
-                      <span className="absolute inset-x-2 bottom-0 h-[3px] rounded-t-full bg-[#0F172A] dark:bg-[#FACC15]" />
+                      <span className={LOCKED_SECTION_TAB_INDICATOR_CLASS} />
                     )}
                   </button>
                 );

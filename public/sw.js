@@ -1,5 +1,11 @@
-const CACHE_NAME = 'scorevault-shell-v4';
+const CACHE_NAME = 'scorevault-shell-v6';
+const DRIVE_IMAGE_CACHE = 'scorevault-drive-images-v1';
+const API_SWR_CACHE = 'scorevault-api-swr-v1';
+const NAV_TIMEOUT_MS = 6000;
+const DRIVE_IMG_TIMEOUT_MS = 6500;
+
 const APP_SHELL_URLS = [
+  '/',
   '/manifest.json',
   '/icon.svg',
   '/pwa-192x192.png',
@@ -17,19 +23,57 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
+  const keep = new Set([CACHE_NAME, DRIVE_IMAGE_CACHE, API_SWR_CACHE]);
   event.waitUntil(
     caches
       .keys()
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== CACHE_NAME)
+            .filter((key) => !keep.has(key))
             .map((staleKey) => caches.delete(staleKey))
         )
       )
       .then(() => self.clients.claim())
   );
 });
+
+function fetchWithSwTimeout(request, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error('Network timeout'));
+    }, timeoutMs);
+    fetch(request, { signal: controller.signal })
+      .then((resp) => {
+        clearTimeout(timer);
+        resolve(resp);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
+function isCacheableDriveImage(url) {
+  if (url.protocol !== 'https:') return false;
+  const host = url.hostname.toLowerCase();
+  if (host === 'drive.google.com' && url.pathname.startsWith('/thumbnail')) return true;
+  if (host === 'lh3.googleusercontent.com') return true;
+  if (host === 'drive.usercontent.google.com') return true;
+  return false;
+}
+
+function isSwrPublicApi(url) {
+  if (url.origin !== self.location.origin) return false;
+  return (
+    url.pathname.startsWith('/api/public/') ||
+    url.pathname.startsWith('/api/catalog/') ||
+    url.pathname.startsWith('/api/exams/')
+  );
+}
 
 function shouldBypassCache(url) {
   const host = url.hostname;
@@ -48,7 +92,7 @@ function shouldBypassCache(url) {
     return true;
   }
 
-  // Never cache backend APIs, live exams, Firebase/Firestore, Auth, or Razorpay payments
+  // Never cache authenticated APIs, live submits, Firebase/Firestore, Auth, or Razorpay
   if (pathname.startsWith('/api/')) return true;
   if (
     host.includes('googleapis.com') ||
@@ -70,13 +114,54 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+
+  // 1) Cache-first with timeout for Google Drive exam diagram thumbnails (low-internet ready)
+  if (isCacheableDriveImage(url)) {
+    event.respondWith(
+      caches.open(DRIVE_IMAGE_CACHE).then((cache) =>
+        cache.match(request).then((cached) => {
+          if (cached) return cached;
+          return fetchWithSwTimeout(request, DRIVE_IMG_TIMEOUT_MS)
+            .then((response) => {
+              if (response && (response.ok || response.type === 'opaque')) {
+                cache.put(request, response.clone()).catch(() => undefined);
+              }
+              return response;
+            })
+            .catch(() => cached || Response.error());
+        })
+      )
+    );
+    return;
+  }
+
+  // 2) Stale-While-Revalidate for read-only public exam/metadata endpoints
+  if (isSwrPublicApi(url)) {
+    event.respondWith(
+      caches.open(API_SWR_CACHE).then((cache) =>
+        cache.match(request).then((cached) => {
+          const networkPromise = fetchWithSwTimeout(request, 6000)
+            .then((response) => {
+              if (response && response.ok) {
+                cache.put(request, response.clone()).catch(() => undefined);
+              }
+              return response;
+            })
+            .catch(() => cached || Response.error());
+          return cached || networkPromise;
+        })
+      )
+    );
+    return;
+  }
+
   if (url.origin !== self.location.origin) return;
   if (shouldBypassCache(url)) return;
 
-  // Network-first for HTML page navigations so latest deployments load immediately
+  // 3) HTML navigations: timeout-guarded network-first with instant cached shell fallback
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetchWithSwTimeout(request, NAV_TIMEOUT_MS)
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();
@@ -84,12 +169,12 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => caches.match('/') || caches.match(request))
+        .catch(() => caches.match('/').then((r) => r || caches.match(request)))
     );
     return;
   }
 
-  // Cache-first for immutable content-hashed Vite bundles (/assets/*) and static media/icons/fonts
+  // 4) Cache-first for immutable content-hashed Vite bundles (/assets/*) and static media/icons/fonts
   const isImmutableBundle =
     url.pathname.startsWith('/assets/') && /-[a-zA-Z0-9_-]{6,}\.(js|css)$/i.test(url.pathname);
   const isMediaAsset =
@@ -101,41 +186,62 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;
-        return fetch(request).then((response) => {
-          if (response && response.ok && response.type === 'basic') {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
-          }
-          return response;
-        });
+        return fetchWithSwTimeout(request, 8000)
+          .then((response) => {
+            if (response && response.ok && response.type === 'basic') {
+              const copy = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
+            }
+            return response;
+          })
+          .catch(() => Response.error());
       })
     );
     return;
   }
 
-  // Other /assets/* files (non-hashed): network-first with cache fallback
+  // 5) Other /assets/* files (non-hashed): Stale-While-Revalidate
   if (url.pathname.startsWith('/assets/')) {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response && response.ok && response.type === 'basic') {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
-          }
-          return response;
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(request).then((cached) => {
+          const net = fetchWithSwTimeout(request, 6500)
+            .then((response) => {
+              if (response && response.ok && response.type === 'basic') {
+                cache.put(request, response.clone()).catch(() => undefined);
+              }
+              return response;
+            })
+            .catch(() => cached || Response.error());
+          return cached || net;
         })
-        .catch(() => caches.match(request))
+      )
     );
   }
 });
 
 // ---------------------------------------------------------------------------
-// Background Web Push Notifications (Works even when closed, offline, or logged out)
+// Background Sync API — flush offline test submission outbox when online
+// ---------------------------------------------------------------------------
+self.addEventListener('sync', (event) => {
+  if (event.tag === 'scorevault-submission-sync') {
+    event.waitUntil(
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+        for (const client of clients) {
+          client.postMessage({ type: 'SV_FLUSH_SUBMISSIONS' });
+        }
+      })
+    );
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Background Web Push Notifications
 // ---------------------------------------------------------------------------
 self.addEventListener('push', (event) => {
   let payload = {
     title: 'Score Vault Update',
-    body: 'New UPSC mock test update is ready.',
+    body: 'New mock test update is ready.',
     url: '/',
     tag: 'scorevault-alert',
     priority: 'normal',

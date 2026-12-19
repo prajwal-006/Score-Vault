@@ -59,6 +59,11 @@ import {
   saveExamDraft,
   saveQuestionIssueReport,
 } from '../lib/studyVault';
+import {
+  createAttemptLockController,
+  LOCK_HEARTBEAT_MS,
+} from '../lib/attemptLock';
+import { captureMonitorEvent } from '../lib/errorMonitor';
 import type { UserPreferences } from '../lib/userPreferences';
 import type {
   ConfidenceTag,
@@ -69,6 +74,23 @@ import type {
   SanitizedQuestion,
 } from '../types/platform';
 import { useTestContentGuard } from '../hooks/useTestContentGuard';
+import {
+  DistortionFreeTable,
+  extractInlineMarkdownTable,
+  formatExamText,
+  normalizeDriveImageUrl,
+  parseTableData,
+} from '../lib/cbtContentFormatter';
+import {
+  attachOfflineSyncListeners,
+  cacheTestBundle,
+  clearOfflineDraft,
+  enqueueAttemptSubmission,
+  prefetchQuestionImages,
+  saveOfflineDraft,
+} from '../lib/offlineCbtStore';
+import { getAdaptiveDriveImageUrl } from '../lib/resilientFetch';
+import { SyncStatusBadge } from './SyncStatusBadge';
 import { ExamCalculator } from './ExamCalculator';
 import { ExamScratchpad } from './ExamScratchpad';
 import { TestShieldOverlay } from './TestShieldOverlay';
@@ -231,6 +253,12 @@ export function ExamRunner({
   const [restoredDraftBanner, setRestoredDraftBanner] = useState(false);
   const [lockedPaywallOpen, setLockedPaywallOpen] = useState(false);
   const [lockedSectionIndex, setLockedSectionIndex] = useState(0);
+  const [pendingSectionAdvanceOpen, setPendingSectionAdvanceOpen] = useState(false);
+  const [attemptConflict, setAttemptConflict] = useState(false);
+  const lockControllerRef = useRef<ReturnType<typeof createAttemptLockController> | null>(null);
+  const attemptIdRef = useRef<string>(`${test.id}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`);
+  const [failedImgUrl, setFailedImgUrl] = useState<string | null>(null);
+  const [imgRetryCount, setImgRetryCount] = useState(0);
 
   // Real-world official exam languages for this specific exam
   const languagePolicy = useMemo(
@@ -265,18 +293,29 @@ export function ExamRunner({
       lastIndex: number;
       total: number;
       answered: number;
+      durationMinutes?: number;
     }> = [];
     const byName = new Map<string, (typeof groups)[number]>();
     questions.forEach((q, idx) => {
-      const name = q.topic || 'General';
+      const name = q.sectionName || q.topic || 'General';
       let entry = byName.get(name);
       if (!entry) {
-        entry = { name, firstIndex: idx, lastIndex: idx, total: 0, answered: 0 };
+        entry = {
+          name,
+          firstIndex: idx,
+          lastIndex: idx,
+          total: 0,
+          answered: 0,
+          durationMinutes: q.sectionDurationMins,
+        };
         byName.set(name, entry);
         groups.push(entry);
       }
       entry.lastIndex = idx;
       entry.total += 1;
+      if (!entry.durationMinutes && q.sectionDurationMins) {
+        entry.durationMinutes = q.sectionDurationMins;
+      }
       if (answers[q.id] !== undefined) entry.answered += 1;
     });
     return groups;
@@ -286,7 +325,7 @@ export function ExamRunner({
 
   const strictSectionLock =
     mode === 'timed' &&
-    (test.allowSectionSwitching === false || manualStrictSectionLock) &&
+    (test.allowSectionSwitching === false || test.sectionLockOneWay === true || manualStrictSectionLock) &&
     sectionGroups.length > 1;
   const activeLockedSection = strictSectionLock
     ? sectionGroups[Math.min(lockedSectionIndex, Math.max(0, sectionGroups.length - 1))]
@@ -436,6 +475,19 @@ export function ExamRunner({
       }
     }
 
+    // Prefetch next 2-3 question images (sz=s1200 Drive thumbnails) for low-internet smoothness
+    const upcomingImageUrls: string[] = [];
+    for (let offset = 0; offset <= 3; offset++) {
+      const targetQ = questions[currentIndex + offset];
+      if (targetQ?.imageUrl) {
+        const normalized = normalizeDriveImageUrl(targetQ.imageUrl);
+        if (normalized) upcomingImageUrls.push(normalized);
+      }
+    }
+    if (upcomingImageUrls.length > 0) {
+      prefetchQuestionImages(upcomingImageUrls);
+    }
+
     return () => {
       cancelled = true;
     };
@@ -486,21 +538,42 @@ export function ExamRunner({
       if (submitting || autoSubmittedRef.current) return;
       autoSubmittedRef.current = true;
       setConfirmOpen(false);
+      setPendingSectionAdvanceOpen(false);
       setFullscreenLockBroken(false);
       clearExamDraft(userId, test.id, mode);
+      void clearOfflineDraft(test.id, userId || 'anon');
+      lockControllerRef.current?.release();
       releaseFullscreenAndKeyboard();
-      const execute = () => {
-        void onSubmit({
-          answers: latestRef.current.answers,
-          durationSeconds: Math.max(1, latestRef.current.elapsedSeconds),
-          questionTimes: latestRef.current.questionTimes,
-          bookmarkedIds: Array.from(latestRef.current.bookmarkedIds),
-          tabSwitches: latestRef.current.tabSwitches,
-          confidenceTags: latestRef.current.confidenceTags,
-          paperHallMode: latestRef.current.hallStyle,
-        });
+      const submitPayload: ExamSubmissionPayload = {
+        answers: latestRef.current.answers,
+        durationSeconds: Math.max(1, latestRef.current.elapsedSeconds),
+        questionTimes: latestRef.current.questionTimes,
+        bookmarkedIds: Array.from(latestRef.current.bookmarkedIds),
+        tabSwitches: latestRef.current.tabSwitches,
+        confidenceTags: latestRef.current.confidenceTags,
+        paperHallMode: latestRef.current.hallStyle,
       };
-      if (opts?.autoSubmitted) {
+      // Queue idempotent server-side timestamp verification with automatic offline retry & Background Sync
+      const isCurrentlyOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+      void enqueueAttemptSubmission({
+        clientAttemptId: attemptIdRef.current,
+        testId: test.id,
+        userId: userId || 'anon',
+        submittedAtClient: new Date().toISOString(),
+        tabSwitchCount: submitPayload.tabSwitches,
+        answersCount: Object.keys(submitPayload.answers).length,
+        totalQuestions: questions.length,
+        elapsedSeconds: submitPayload.durationSeconds,
+        sectionTimes: latestRef.current.questionTimes,
+        payload: { testId: test.id },
+      });
+      const execute = () => {
+        void onSubmit(submitPayload);
+      };
+      if (isCurrentlyOffline) {
+        showToast('Submitted Locally — Will Sync When Online.', 'warning', 4500);
+        window.setTimeout(execute, 700);
+      } else if (opts?.autoSubmitted) {
         showToast('Time is up — auto-submitting your test now.', 'warning', 4000);
         window.setTimeout(execute, 900);
       } else {
@@ -598,12 +671,41 @@ export function ExamRunner({
 
   // Instant auto-save on every answer / mark / visit / elimination / navigation / language change
   useEffect(() => {
+    attachOfflineSyncListeners();
+  }, []);
+
+  // Pre-cache current test JSON, passageData, and tableData into IndexedDB for 0ms offline reload
+  useEffect(() => {
+    if (loading || questions.length === 0) return;
+    void cacheTestBundle(test.id, {
+      testId: test.id,
+      title: test.title,
+      cachedAt: Date.now(),
+      questions,
+    });
+  }, [loading, test.id, test.title, questions]);
+
+  useEffect(() => {
     if (loading || questions.length === 0 || submitting || !draftLoadedRef.current) return;
     persistCurrentDraft();
+    void saveOfflineDraft({
+      testId: test.id,
+      userId: userId || 'anon',
+      updatedAt: Date.now(),
+      answers,
+      markedForReview: Array.from(markedIds),
+      visitedIds: Array.from(visitedIds),
+      currentIndex,
+      elapsedSeconds,
+      activeSectionIndex: lockedSectionIndex,
+      tabSwitchCount: tabSwitches,
+    });
   }, [
     loading,
     questions.length,
     submitting,
+    test.id,
+    userId,
     answers,
     visitedIds,
     markedIds,
@@ -612,6 +714,9 @@ export function ExamRunner({
     confidenceTags,
     currentIndex,
     examLanguage,
+    elapsedSeconds,
+    lockedSectionIndex,
+    tabSwitches,
     persistCurrentDraft,
   ]);
 
@@ -677,9 +782,59 @@ export function ExamRunner({
     }
   }, [strictSectionLock, lockedSectionIndex, sectionGroups, triggerSubmit]);
 
+  // Single-active-attempt guard: block opening the same test simultaneously in a second tab
+  useEffect(() => {
+    if (loading || questions.length === 0 || submitting) return;
+    const controller = createAttemptLockController(userId || 'guest', test.id);
+    lockControllerRef.current = controller;
+
+    const acquired = controller.acquire(false);
+    setAttemptConflict(!acquired);
+    if (!acquired) {
+      captureMonitorEvent({
+        severity: 'INFO',
+        category: 'User',
+        source: 'attempt_lock',
+        errorCode: 'DUPLICATE_TAB_BLOCKED',
+        summary: `Blocked duplicate open tab for "${test.title}" to protect timer and autosaves.`,
+        affected: { exam: examName || test.category, testId: test.id },
+        role: 'Student',
+      });
+    }
+
+    const unsubscribe = controller.subscribe(() => {
+      setAttemptConflict(true);
+    });
+
+    const handlePageExit = () => {
+      controller.release();
+    };
+    window.addEventListener('pagehide', handlePageExit);
+    window.addEventListener('beforeunload', handlePageExit);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('pagehide', handlePageExit);
+      window.removeEventListener('beforeunload', handlePageExit);
+      controller.release();
+      if (lockControllerRef.current === controller) {
+        lockControllerRef.current = null;
+      }
+    };
+  }, [loading, questions.length, submitting, userId, test.id]);
+
+  // Send heartbeat only while this tab owns the active attempt lock
+  useEffect(() => {
+    if (loading || questions.length === 0 || submitting || attemptConflict) return;
+    const id = window.setInterval(() => {
+      lockControllerRef.current?.heartbeat();
+    }, LOCK_HEARTBEAT_MS);
+    return () => window.clearInterval(id);
+  }, [loading, questions.length, submitting, attemptConflict]);
+
   // Master 1-second wall-clock timer + per-question stopwatch + per-section countdown
   useEffect(() => {
-    if (loading || questions.length === 0 || submitting || paused || sealOpen || hallStyle === 'paper_mains') return;
+    if (loading || questions.length === 0 || submitting || paused || attemptConflict || sealOpen || hallStyle === 'paper_mains') return;
     const currentQ = questions[currentIndex];
     const currentQId = currentQ?.id;
     const matchedTimerKey =
@@ -756,6 +911,7 @@ export function ExamRunner({
     currentIndex,
     submitting,
     paused,
+    attemptConflict,
     sealOpen,
     hallStyle,
     mode,
@@ -848,7 +1004,8 @@ export function ExamRunner({
   const isIndexInActiveSection = useCallback(
     (idx: number) => {
       if (!strictSectionLock || !activeLockedSection) return true;
-      return (questions[idx]?.topic || 'General') === activeLockedSection.name;
+      const q = questions[idx];
+      return (q?.sectionName || q?.topic || 'General') === activeLockedSection.name;
     },
     [strictSectionLock, activeLockedSection, questions]
   );
@@ -1050,19 +1207,24 @@ export function ExamRunner({
       } else if (e.key.toLowerCase() === 'm') {
         e.preventDefault();
         markForReviewAndNext();
-      } else if (e.key.toLowerCase() === 'x' || e.key === 'Delete') {
+      } else if (e.key.toLowerCase() === 'c' || e.key.toLowerCase() === 'x' || e.key === 'Delete') {
         e.preventDefault();
         clearResponse();
       } else if (e.key.toLowerCase() === 'k') {
         e.preventDefault();
         toggleBookmark();
-      } else if (e.key.toLowerCase() === 'r') {
+      } else if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
-        setCalculatorOpen(false);
-        setScratchpadOpen((prev) => !prev);
-      } else if (e.key.toLowerCase() === 'p') {
+        setMarkedIds((prev) => {
+          const next = new Set(prev);
+          if (next.has(currentQuestion.id)) next.delete(currentQuestion.id);
+          else next.add(currentQuestion.id);
+          return next;
+        });
+      } else if (e.key.toLowerCase() === 'p' && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
-        setPaperViewOpen((prev) => !prev);
+        const prevIdx = getAdjacentIndex(currentIndex, -1);
+        if (prevIdx !== null) setCurrentIndex(prevIdx);
       } else if (e.key === 'ArrowRight') {
         const nextIdx = getAdjacentIndex(currentIndex, 1);
         if (nextIdx !== null) setCurrentIndex(nextIdx);
@@ -1133,6 +1295,45 @@ export function ExamRunner({
     );
   }
 
+  if (attemptConflict) {
+    return (
+      <div className="min-h-screen bg-[var(--sv-canvas)] flex items-center justify-center p-6">
+        <div className="max-w-md w-full sv-card p-7 text-center space-y-5">
+          <div className="w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 flex items-center justify-center mx-auto">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="font-display text-xl font-extrabold text-[var(--sv-ink)]">
+              Test Active in Another Tab
+            </h2>
+            <p className="text-sm text-[var(--sv-ink-muted)] leading-relaxed">
+              To keep your countdown timer and autosave log conflict-free, only one active session is allowed for <span className="font-semibold text-[var(--sv-ink)]">{test.title}</span> at a time.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                lockControllerRef.current?.acquire(true);
+                setAttemptConflict(false);
+              }}
+              className="w-full sm:w-auto px-4 h-10 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer transition-colors"
+            >
+              Take Over in This Tab
+            </button>
+            <button
+              type="button"
+              onClick={onExit}
+              className="w-full sm:w-auto px-4 h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+            >
+              Return to Dashboard
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (questions.length === 0 || !currentQuestion) {
     return (
       <div className="min-h-screen bg-[#FAF8F5] dark:bg-[#0B1120] flex items-center justify-center p-6">
@@ -1169,15 +1370,49 @@ export function ExamRunner({
     examLanguage !== 'en'
       ? translatedBundles[`${examLanguage}::${currentQuestion.id}`]
       : undefined;
-  const displayPassage = activeTranslatedBundle?.passageOrSetData ?? currentQuestion.passageOrSetData;
-  const displayPrompt = activeTranslatedBundle?.prompt ?? currentQuestion.prompt;
+  const useSheetAltLang =
+    examLanguage !== 'en' &&
+    Boolean(currentQuestion.promptAltLang?.trim() || currentQuestion.optionsAlt?.some(Boolean));
+  const sharedPassagePeer = currentQuestion.passageId
+    ? questions.find(
+        (q) =>
+          q.passageId === currentQuestion.passageId &&
+          (q.passageOrSetData?.trim() || q.tableData?.trim() || q.imageUrl?.trim())
+      )
+    : undefined;
+  const displayPassage =
+    activeTranslatedBundle?.passageOrSetData ??
+    currentQuestion.passageOrSetData ??
+    sharedPassagePeer?.passageOrSetData;
+  const displayPrompt =
+    (useSheetAltLang && currentQuestion.promptAltLang?.trim()
+      ? currentQuestion.promptAltLang
+      : activeTranslatedBundle?.prompt) ?? currentQuestion.prompt;
   const displayStatements = activeTranslatedBundle?.statements ?? currentQuestion.statements;
-  const displayOptions = activeTranslatedBundle?.options ?? currentQuestion.options;
+  const displayOptions =
+    (useSheetAltLang && currentQuestion.optionsAlt && currentQuestion.optionsAlt.some(Boolean)
+      ? currentQuestion.optionsAlt
+      : activeTranslatedBundle?.options) ?? currentQuestion.options;
+  const displayTableDataRaw = currentQuestion.tableData?.trim() || sharedPassagePeer?.tableData?.trim() || '';
+  const displayTableParsed = parseTableData(displayTableDataRaw);
+  const inlineTableExtract = !displayTableParsed && displayPassage
+    ? extractInlineMarkdownTable(displayPassage)
+    : { before: displayPassage || '', table: null, after: '' };
+  const resolvedPassageTable = displayTableParsed || inlineTableExtract.table;
+  const displayImageUrl = getAdaptiveDriveImageUrl(
+    normalizeDriveImageUrl(currentQuestion.imageUrl || sharedPassagePeer?.imageUrl || '')
+  );
+  const displayImageRenderSrc =
+    displayImageUrl && imgRetryCount > 0
+      ? `${displayImageUrl}${displayImageUrl.includes('?') ? '&' : '?'}retry=${imgRetryCount}`
+      : displayImageUrl;
   const displayExplanation =
     activeTranslatedBundle?.explanation ?? practiceExplanations?.[currentQuestion.id]?.explanation;
   const displayShortcutTip =
     activeTranslatedBundle?.shortcutTip ?? practiceExplanations?.[currentQuestion.id]?.shortcutTip;
-  const hasPassagePane = Boolean(displayPassage?.trim());
+  const hasPassagePane = Boolean(
+    displayPassage?.trim() || resolvedPassageTable || (currentQuestion.passageId && displayImageUrl)
+  );
 
   // Unified calm, realistic CBT theme tokens
   const isTcsCbt = false;
@@ -1237,29 +1472,25 @@ export function ExamRunner({
             const isBookmarked = bookmarkedIds.has(q.id);
 
             let stateCls = dark
-              ? 'rounded-md bg-slate-800/80 text-slate-300 border border-slate-600 hover:bg-slate-700'
-              : 'rounded-md bg-slate-100 text-slate-700 border border-slate-300 hover:bg-slate-200';
+              ? 'rounded-[10px] bg-slate-800/85 text-slate-200 border border-[#94A3B8]/55 hover:bg-slate-700'
+              : 'rounded-[10px] bg-slate-100 text-slate-700 border border-[#94A3B8]/70 hover:bg-slate-200/80';
             let stateLabel = 'Not Visited';
 
             if (st === 'answered') {
-              stateCls = dark
-                ? 'rounded-full bg-[#059669] text-white border border-[#10B981] hover:bg-[#047857]'
-                : 'rounded-full bg-[#15803D] text-white border border-[#166534] hover:bg-[#166534]';
+              stateCls =
+                'rounded-[10px] bg-[#10B981] text-white border border-[#059669] hover:bg-[#059669]';
               stateLabel = 'Answered & Saved';
             } else if (st === 'answered_marked') {
-              stateCls = dark
-                ? 'rounded-full bg-[#059669] text-white border border-[#10B981] hover:bg-[#047857]'
-                : 'rounded-full bg-[#15803D] text-white border border-[#166534] hover:bg-[#166534]';
+              stateCls =
+                'rounded-[10px] bg-[#7C3AED] text-white border border-[#6D28D9] hover:bg-[#6D28D9]';
               stateLabel = 'Answered & Marked for Review';
             } else if (st === 'marked') {
-              stateCls = dark
-                ? 'rounded-full bg-indigo-950/60 text-indigo-200 border-2 border-indigo-400 hover:bg-indigo-900/60'
-                : 'rounded-full bg-indigo-50 text-[#4338CA] border-2 border-[#6366F1] hover:bg-indigo-100';
+              stateCls =
+                'rounded-[10px] bg-[#F59E0B] text-[#0F172A] border border-[#D97706] hover:bg-[#D97706] hover:text-white';
               stateLabel = 'Marked for Review';
             } else if (st === 'not_answered') {
-              stateCls = dark
-                ? 'rounded-md bg-amber-950/45 text-amber-200 border border-amber-500/75 hover:bg-amber-900/50'
-                : 'rounded-md bg-amber-50 text-amber-900 border border-amber-400 hover:bg-amber-100';
+              stateCls =
+                'rounded-[10px] bg-[#EF4444] text-white border border-[#DC2626] hover:bg-[#DC2626]';
               stateLabel = 'Not Answered / Visited';
             }
 
@@ -1276,12 +1507,12 @@ export function ExamRunner({
                 }}
                 aria-label={`Question ${idx + 1} — ${stateLabel}${isCurrent ? ' (Current)' : ''}`}
                 title={!inActiveSec ? 'Locked until current section timer finishes' : `Q${idx + 1}: ${stateLabel}`}
-                className={`relative h-10 w-full font-mono text-xs font-semibold tabular-nums transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 dark:focus-visible:ring-slate-100 ${
+                className={`sv-palette-cell relative w-full aspect-square flex items-center justify-center font-mono text-xs font-semibold tabular-nums transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B5BDB] dark:focus-visible:ring-[#60A5FA] ${
                   inActiveSec ? 'cursor-pointer' : 'opacity-35 cursor-not-allowed'
                 } ${stateCls} ${
                   isCurrent && !lockedPaywallOpen
-                    ? `ring-2 ring-offset-2 ring-[#0F172A] dark:ring-slate-100 ${
-                        dark ? 'ring-offset-[#0F172A]' : 'ring-offset-white'
+                    ? `ring-2 ring-offset-2 ring-[#3B5BDB] dark:ring-[#60A5FA] ${
+                        dark ? 'ring-offset-[#111827]' : 'ring-offset-white'
                       }`
                     : ''
                 }`}
@@ -1290,15 +1521,15 @@ export function ExamRunner({
                 {st === 'answered_marked' && (
                   <span
                     aria-hidden="true"
-                    className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-[#6366F1] border-2 ${
-                      dark ? 'border-[#0F172A]' : 'border-white'
+                    className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-[#10B981] border-2 ${
+                      dark ? 'border-[#111827]' : 'border-white'
                     }`}
                   />
                 )}
                 {isBookmarked && st !== 'answered_marked' && (
                   <span
                     aria-hidden="true"
-                    className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border border-slate-900"
+                    className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#F59E0B] border border-slate-900"
                   />
                 )}
               </button>
@@ -1316,7 +1547,7 @@ export function ExamRunner({
                     setMobilePaletteOpen(false);
                   }}
                   title={`Question ${qNum} — Locked (Pass required)`}
-                  className={`relative h-10 rounded-md border font-mono text-[11px] font-semibold tabular-nums flex items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+                  className={`sv-palette-cell relative w-full aspect-square rounded-[10px] border font-mono text-[11px] font-semibold tabular-nums flex items-center justify-center gap-0.5 transition-colors cursor-pointer ${
                     dark
                       ? 'bg-slate-950 text-amber-400/80 border-amber-900/60 hover:border-amber-600'
                       : 'bg-amber-50/70 text-amber-800 border-amber-200 hover:bg-amber-100'
@@ -1342,7 +1573,7 @@ export function ExamRunner({
             <button
               type="button"
               onClick={() => onUnlockPass?.()}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-700 rounded-md cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#3B5BDB] hover:bg-[#2563EB] rounded-[10px] cursor-pointer"
             >
               <Unlock className="w-3.5 h-3.5" />
               Unlock All {effectiveTotalQuestions} Questions
@@ -1356,27 +1587,27 @@ export function ExamRunner({
         <div className="grid grid-cols-1 gap-2 text-xs">
           <div className={`flex items-center justify-between gap-2 ${dark ? 'text-slate-200' : 'text-slate-700'}`}>
             <span className="inline-flex items-center gap-2.5">
-              <span className={`w-6 h-6 rounded-full flex items-center justify-center border font-mono text-[11px] font-bold tabular-nums shrink-0 ${dark ? 'bg-[#059669] border-[#10B981] text-white' : 'bg-[#15803D] border-[#166534] text-white'}`}>
+              <span className="w-6 h-6 rounded-[8px] flex items-center justify-center border border-[#059669] bg-[#10B981] text-white font-mono text-[11px] font-bold tabular-nums shrink-0">
                 {stats.answered}
               </span>
-              <span>Attempted</span>
+              <span>Answered</span>
             </span>
             <span className={`font-mono text-[11px] tabular-nums ${mutedText}`}>Saved</span>
           </div>
 
           <div className={`flex items-center justify-between gap-2 ${dark ? 'text-slate-200' : 'text-slate-700'}`}>
             <span className="inline-flex items-center gap-2.5">
-              <span className={`w-6 h-6 rounded-md flex items-center justify-center border font-mono text-[11px] font-bold tabular-nums shrink-0 ${dark ? 'bg-amber-950/45 border-amber-500/75 text-amber-200' : 'bg-amber-50 border-amber-400 text-amber-900'}`}>
+              <span className="w-6 h-6 rounded-[8px] flex items-center justify-center border border-[#DC2626] bg-[#EF4444] text-white font-mono text-[11px] font-bold tabular-nums shrink-0">
                 {stats.notAnswered}
               </span>
-              <span>Not Answered / Left</span>
+              <span>Not Answered</span>
             </span>
             <span className={`font-mono text-[11px] tabular-nums ${mutedText}`}>Visited</span>
           </div>
 
           <div className={`flex items-center justify-between gap-2 ${dark ? 'text-slate-200' : 'text-slate-700'}`}>
             <span className="inline-flex items-center gap-2.5">
-              <span className={`w-6 h-6 rounded-full flex items-center justify-center border-2 font-mono text-[11px] font-bold tabular-nums shrink-0 ${dark ? 'bg-indigo-950/60 border-indigo-400 text-indigo-200' : 'bg-indigo-50 border-[#6366F1] text-[#4338CA]'}`}>
+              <span className="w-6 h-6 rounded-[8px] flex items-center justify-center border border-[#D97706] bg-[#F59E0B] text-[#0F172A] font-mono text-[11px] font-bold tabular-nums shrink-0">
                 {stats.marked}
               </span>
               <span>Marked for Review</span>
@@ -1386,11 +1617,11 @@ export function ExamRunner({
 
           <div className={`flex items-center justify-between gap-2 ${dark ? 'text-slate-200' : 'text-slate-700'}`}>
             <span className="inline-flex items-center gap-2.5">
-              <span className={`relative w-6 h-6 rounded-full flex items-center justify-center border font-mono text-[11px] font-bold tabular-nums shrink-0 ${dark ? 'bg-[#059669] border-[#10B981] text-white' : 'bg-[#15803D] border-[#166534] text-white'}`}>
+              <span className="relative w-6 h-6 rounded-[8px] flex items-center justify-center border border-[#6D28D9] bg-[#7C3AED] text-white font-mono text-[11px] font-bold tabular-nums shrink-0">
                 {stats.answeredMarked}
                 <span
                   aria-hidden="true"
-                  className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#6366F1] border ${dark ? 'border-[#0F172A]' : 'border-white'}`}
+                  className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#10B981] border ${dark ? 'border-[#111827]' : 'border-white'}`}
                 />
               </span>
               <span>Answered &amp; Marked</span>
@@ -1400,7 +1631,7 @@ export function ExamRunner({
 
           <div className={`flex items-center justify-between gap-2 ${dark ? 'text-slate-200' : 'text-slate-700'}`}>
             <span className="inline-flex items-center gap-2.5">
-              <span className={`w-6 h-6 rounded-md flex items-center justify-center border font-mono text-[11px] font-bold tabular-nums shrink-0 ${dark ? 'bg-slate-800/80 border-slate-600 text-slate-300' : 'bg-slate-100 border-slate-300 text-slate-700'}`}>
+              <span className={`w-6 h-6 rounded-[8px] flex items-center justify-center border font-mono text-[11px] font-bold tabular-nums shrink-0 ${dark ? 'bg-slate-800/85 border-[#94A3B8]/55 text-slate-200' : 'bg-slate-100 border-[#94A3B8]/70 text-slate-700'}`}>
                 {stats.notVisited}
               </span>
               <span>Not Visited</span>
@@ -1424,13 +1655,13 @@ export function ExamRunner({
         onDismissVeil={dismissPrivacyVeil}
       />
       <div
-        className={`min-h-screen flex flex-col transition-colors ${pageBg} ${
+        className={`min-h-[100svh] overflow-x-clip flex flex-col transition-colors ${pageBg} ${
           privacyVeilActive ? 'blur-xl pointer-events-none select-none' : ''
         }`}
       >
       {/* Clean Realistic CBT Top Bar */}
-      <header className={`sticky top-0 z-30 border-b ${surfaceBg}`}>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 border-b sv-glass-header pt-[env(safe-area-inset-top,0px)]">
+        <div className="sv-container h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="min-w-0">
               <p className={`text-xs truncate ${mutedText}`}>
@@ -1500,7 +1731,7 @@ export function ExamRunner({
               }
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-mono text-sm font-semibold tabular-nums transition-colors ${
                 isTimerUrgent
-                  ? 'bg-red-50 dark:bg-red-950/70 border-red-400 dark:border-red-500 text-red-700 dark:text-red-300 font-bold sv-timer-urgent'
+                  ? 'bg-red-50 dark:bg-red-950/70 border-red-400 dark:border-red-500 text-red-700 dark:text-red-300 font-bold motion-safe:animate-pulse sv-timer-urgent'
                   : dark
                   ? 'bg-slate-800 border-slate-700 text-slate-100'
                   : 'bg-slate-50 border-slate-200 text-slate-900'
@@ -1520,6 +1751,17 @@ export function ExamRunner({
                 {mode === 'timed' ? (isTimerUrgent ? 'left!' : 'left') : paused ? 'paused' : 'elapsed'}
               </span>
             </div>
+
+            <SyncStatusBadge className="hidden xl:inline-flex" />
+
+            {mode === 'timed' && tabSwitches > 0 && (
+              <span
+                title="Non-blocking tab switch counter recorded with this attempt"
+                className="hidden xl:inline-flex items-center gap-1 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200"
+              >
+                Tab switches: {tabSwitches}
+              </span>
+            )}
 
             {/* Audio Mute Toggle */}
             <button
@@ -1802,7 +2044,7 @@ export function ExamRunner({
             {sectionGroups.map((sec, secIdx) => {
               const isCurrentSection = strictSectionLock
                 ? secIdx === lockedSectionIndex
-                : currentQuestion.topic === sec.name;
+                : (currentQuestion.sectionName || currentQuestion.topic || 'General') === sec.name;
               const isSectionLocked = strictSectionLock && secIdx !== lockedSectionIndex;
               const isSectionFinished = strictSectionLock && secIdx < lockedSectionIndex;
               const matchedTimer = (test.sectionalTimers || []).find(
@@ -1867,10 +2109,10 @@ export function ExamRunner({
             {strictSectionLock && lockedSectionIndex + 1 < sectionGroups.length && (
               <button
                 type="button"
-                onClick={advanceToNextLockedSection}
+                onClick={() => setPendingSectionAdvanceOpen(true)}
                 className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 bg-slate-900 text-white hover:bg-slate-800 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Next Section
+                Submit Section &amp; Next
                 <ArrowRight className="w-3 h-3" />
               </button>
             )}
@@ -1879,13 +2121,13 @@ export function ExamRunner({
       )}
 
       {/* Main Split CBT Workspace */}
-      <div className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 pb-24 md:pb-8">
+      <div className="flex-1 sv-container py-6 sm:py-8 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-8">
         <div className="grid grid-cols-1 gap-6 items-start lg:grid-cols-12">
           {/* Question Stage */}
-          <div className="lg:col-span-8">
+          <div className="lg:col-span-8 min-w-0">
             <div
               data-protected-question="true"
-              className={`relative border rounded-xl p-6 sm:p-8 space-y-6 sv-protected-question ${surfaceBg}`}
+              className={`relative border rounded-[12px] p-4 sm:p-6 lg:p-8 space-y-6 sv-protected-question ${surfaceBg}`}
             >
               {/* Paused Veil in Practice Mode */}
               {paused && (
@@ -2077,7 +2319,7 @@ export function ExamRunner({
                 >
                   {hasPassagePane && (
                     <div
-                      className={`xl:col-span-5 xl:max-h-[58vh] xl:overflow-y-auto rounded-xl border p-4 space-y-2 ${
+                      className={`xl:col-span-5 min-w-0 xl:sticky xl:top-24 xl:max-h-[68vh] xl:overflow-y-auto sv-scroll-pane rounded-[12px] border p-4 space-y-3 ${
                         dark
                           ? 'bg-slate-950/70 border-slate-800 text-slate-200'
                           : 'bg-[#FFFDF7] border-amber-200/80 text-slate-800'
@@ -2085,19 +2327,125 @@ export function ExamRunner({
                     >
                       <p className="text-[11px] font-bold uppercase tracking-wider text-[#B45309]">
                         Directions / Passage / Data Set
+                        {currentQuestion.passageId ? ` · ${currentQuestion.passageId}` : ''}
                       </p>
-                      <div className={`${passageTextSize} leading-relaxed whitespace-pre-line font-sans`}>
-                        {displayPassage}
-                      </div>
+                      {displayPassage && (
+                        <div className={`${passageTextSize} sv-reading-measure whitespace-pre-line font-sans`}>
+                          {formatExamText(
+                            !displayTableParsed && inlineTableExtract.table
+                              ? inlineTableExtract.before
+                              : displayPassage
+                          )}
+                        </div>
+                      )}
+                      {resolvedPassageTable && (
+                        <DistortionFreeTable data={resolvedPassageTable} compact />
+                      )}
+                      {!displayTableParsed && inlineTableExtract.after && (
+                        <div className={`${passageTextSize} leading-relaxed whitespace-pre-line font-sans`}>
+                          {formatExamText(inlineTableExtract.after)}
+                        </div>
+                      )}
+                      {displayImageUrl && (
+                        failedImgUrl === displayImageUrl ? (
+                          <div className="rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 p-4 text-center space-y-2">
+                            <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                              Chart image couldn&apos;t load on this connection. You can still read &amp; answer normally.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFailedImgUrl(null);
+                                setImgRetryCount((n) => n + 1);
+                              }}
+                              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#0F172A] dark:bg-[#FACC15] text-white dark:text-[#0F172A] text-xs font-bold cursor-pointer"
+                            >
+                              Retry Image
+                            </button>
+                          </div>
+                        ) : (
+                          <img
+                            key={displayImageRenderSrc}
+                            src={displayImageRenderSrc}
+                            alt={`Reference chart or diagram for question ${currentIndex + 1}`}
+                            loading="lazy"
+                            decoding="async"
+                            onError={() => {
+                              setFailedImgUrl(displayImageUrl);
+                              captureMonitorEvent({
+                                severity: 'WARNING',
+                                category: 'Network',
+                                source: 'drive_image',
+                                errorCode: 'DRIVE_IMG_403_OR_404',
+                                summary: `Passage/DI chart failed to load for ${test.title} Q${currentIndex + 1}. Verify Drive sharing.`,
+                                affected: {
+                                  exam: examName || test.category,
+                                  testId: test.id,
+                                  questionNumber: currentIndex + 1,
+                                },
+                                context: { url: displayImageUrl },
+                              });
+                            }}
+                            className="w-full h-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white object-contain"
+                          />
+                        )
+                      )}
                     </div>
                   )}
 
-                  <div className={hasPassagePane ? 'xl:col-span-7 space-y-5' : 'space-y-6'}>
+                  <div className={hasPassagePane ? 'xl:col-span-7 min-w-0 space-y-5' : 'min-w-0 space-y-6'}>
                     <h2
-                      className={`${promptTextSize} font-semibold leading-relaxed whitespace-pre-line ${headingText}`}
+                      className={`${promptTextSize} font-semibold sv-reading-measure whitespace-pre-line ${headingText}`}
                     >
-                      {displayPrompt}
+                      {formatExamText(displayPrompt)}
                     </h2>
+
+                    {!hasPassagePane && displayImageUrl && (
+                      failedImgUrl === displayImageUrl ? (
+                        <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 p-4 text-center space-y-2">
+                          <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                            Diagram timed out on this connection. You can still answer the question.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFailedImgUrl(null);
+                              setImgRetryCount((n) => n + 1);
+                            }}
+                            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#0F172A] dark:bg-[#FACC15] text-white dark:text-[#0F172A] text-xs font-bold cursor-pointer"
+                          >
+                            Retry Image
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-2 overflow-hidden">
+                          <img
+                            key={displayImageRenderSrc}
+                            src={displayImageRenderSrc}
+                            alt={`Diagram for question ${currentIndex + 1}`}
+                            loading="lazy"
+                            decoding="async"
+                            onError={() => {
+                              setFailedImgUrl(displayImageUrl);
+                              captureMonitorEvent({
+                                severity: 'WARNING',
+                                category: 'Network',
+                                source: 'drive_image',
+                                errorCode: 'DRIVE_IMG_403_OR_404',
+                                summary: `Question diagram failed to load for ${test.title} Q${currentIndex + 1}. Verify Drive sharing.`,
+                                affected: {
+                                  exam: examName || test.category,
+                                  testId: test.id,
+                                  questionNumber: currentIndex + 1,
+                                },
+                                context: { url: displayImageUrl },
+                              });
+                            }}
+                            className="max-h-80 w-auto mx-auto rounded-lg object-contain"
+                          />
+                        </div>
+                      )
+                    )}
 
                     {displayStatements && displayStatements.length > 0 && (
                       <div
@@ -2112,7 +2460,7 @@ export function ExamRunner({
                             <span className="font-mono font-bold text-[#B45309] mr-2">
                               {sIdx + 1}.
                             </span>
-                            {stmt}
+                            {formatExamText(stmt)}
                           </p>
                         ))}
                       </div>
@@ -2178,7 +2526,7 @@ export function ExamRunner({
                                   isEliminated ? 'line-through opacity-40' : ''
                                 }`}
                               >
-                                {opt}
+                                {formatExamText(opt)}
                               </span>
                             </button>
 
@@ -2256,10 +2604,10 @@ export function ExamRunner({
                                     : 'border-[#6E9C87]/25 text-slate-700'
                                 }`}
                               >
-                                <p>{displayExplanation}</p>
+                                <p>{formatExamText(displayExplanation)}</p>
                                 {displayShortcutTip && (
                                   <p className="mt-2 font-semibold text-emerald-800 dark:text-emerald-300">
-                                    Shortcut: {displayShortcutTip}
+                                    Shortcut: {formatExamText(displayShortcutTip)}
                                   </p>
                                 )}
                               </motion.div>
@@ -2381,10 +2729,10 @@ export function ExamRunner({
                   {strictSectionLock && lockedSectionIndex + 1 < sectionGroups.length && nextQuestionIdx === null ? (
                     <button
                       type="button"
-                      onClick={advanceToNextLockedSection}
+                      onClick={() => setPendingSectionAdvanceOpen(true)}
                       className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                     >
-                      <span>Submit Section &amp; Continue</span>
+                      <span>Submit Section &amp; Next</span>
                       <ArrowRight className="w-4 h-4" />
                     </button>
                   ) : nextQuestionIdx !== null ? (
@@ -3146,6 +3494,69 @@ export function ExamRunner({
           />
         </Suspense>
       )}
+      {/* Confirmation Modal for One-Way Section Lock ("Submit Section & Next") */}
+      {pendingSectionAdvanceOpen && strictSectionLock && activeLockedSection && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPendingSectionAdvanceOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`max-w-md w-full rounded-2xl border shadow-2xl p-6 space-y-4 ${surfaceBg}`}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-950/60 flex items-center justify-center shrink-0">
+                <Lock className="w-5 h-5 text-amber-700 dark:text-amber-300" />
+              </div>
+              <div>
+                <h2 className={`text-base font-bold ${headingText}`}>
+                  Submit &amp; Lock {activeLockedSection.name}?
+                </h2>
+                <p className={`text-xs mt-1 leading-relaxed ${mutedText}`}>
+                  This exam uses one-way sectional locking. Once you proceed to the next section, you cannot return to edit {activeLockedSection.name}.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className={`rounded-lg border p-2.5 ${dividerCls}`}>
+                <p className={mutedText}>Answered</p>
+                <p className={`text-sm font-bold tabular-nums ${headingText}`}>
+                  {activeLockedSection.answered} / {activeLockedSection.total}
+                </p>
+              </div>
+              <div className={`rounded-lg border p-2.5 ${dividerCls}`}>
+                <p className={mutedText}>Unanswered</p>
+                <p className="text-sm font-bold tabular-nums text-amber-600 dark:text-amber-400">
+                  {Math.max(0, activeLockedSection.total - activeLockedSection.answered)}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingSectionAdvanceOpen(false)}
+                className={`px-4 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${toolBtnCls}`}
+              >
+                Stay in Section
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingSectionAdvanceOpen(false);
+                  advanceToNextLockedSection();
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white text-xs font-bold cursor-pointer"
+              >
+                <span>Lock &amp; Continue</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       </div>
     </>
   );

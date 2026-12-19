@@ -93,49 +93,130 @@ export interface BackendSyncResult {
 }
 
 export const GOOGLE_APPS_SCRIPT_TEMPLATE = `/**
- * Score Vault — Master Google Sheet Auto-Creator (24 Columns)
- * Creates a multi-tab Master Sheet with exact columns, dropdown data validation
- * (category, isFree, isVisible, difficulty, correctIndex), styled headers, and a live Dashboard tab.
+ * Score Vault — Per-Exam Google Sheet (36-Column CBT Schema), Drive Image Auto-Linker & Expiry Email Trigger
  *
- * HOW TO USE:
- * 1. Open https://script.google.com/home and click "New project"
- * 2. Delete the default code, paste this entire script, and click Save
- * 3. Select "createScoreVaultMasterSheet" in the toolbar and click "Run"
- * 4. Approve access when prompted, then copy the Sheet URL from the Execution Log
- * 5. Open the created Sheet → Share → General access → "Anyone with the link" (Viewer)
+ * EXACT 36-COLUMN SCHEMA PER EXAM SHEET:
+ * category, domain, body, exam, section, sectionOrder, sectionDurationMins, sectionLockOneWay,
+ * testId, testTitle, questionOrder, passageId, isFree, isVisible, unlockDate, durationMins,
+ * positiveMarks, negativeMarks, difficulty, badgeText, topic, prompt, promptAltLang, tableData,
+ * imageUrl, optionA, optionB, optionC, optionD, optionAAlt, optionBAlt, optionCAlt, optionDAlt,
+ * correctIndex, explanation, shortcutTip
+ *
+ * DRIVE IMAGE AUTO-MATCHER (ZERO MANUAL URL PASTING):
+ * 1. Set DRIVE_FOLDER_ID below to the exam's public Google Drive Image Folder ID.
+ * 2. Name images as testId_Q#.png (e.g. sbi_clerk_mock_01_Q1.png) or passageId.png (e.g. di_set_01.png).
+ * 3. Run "syncDriveImagesToSheet()" (or add a 5-min trigger) — it fills imageUrl with:
+ *    https://drive.google.com/thumbnail?id=FILE_ID&sz=s1200
+ *
+ * AUTOMATED EXPIRY REMINDER EMAILS (FREE, NO AI):
+ * Add a daily Time-Driven Trigger on "sendExpiryReminderEmails".
  */
+
+var DRIVE_FOLDER_ID = 'PASTE_EXAM_DRIVE_FOLDER_ID_HERE';
+var REMINDER_DAYS_BEFORE = [7, 1, 0];
+var SITE_NAME = 'Score Vault';
+var SITE_URL = 'https://scorevault.in';
+
+var CBT_HEADERS = [
+  'category', 'domain', 'body', 'exam', 'section',
+  'sectionOrder', 'sectionDurationMins', 'sectionLockOneWay',
+  'testId', 'testTitle', 'questionOrder', 'passageId',
+  'isFree', 'isVisible', 'unlockDate', 'durationMins',
+  'positiveMarks', 'negativeMarks', 'difficulty', 'badgeText',
+  'topic', 'prompt', 'promptAltLang', 'tableData', 'imageUrl',
+  'optionA', 'optionB', 'optionC', 'optionD',
+  'optionAAlt', 'optionBAlt', 'optionCAlt', 'optionDAlt',
+  'correctIndex', 'explanation', 'shortcutTip'
+];
+
+function syncDriveImagesToSheet() {
+  if (!DRIVE_FOLDER_ID || DRIVE_FOLDER_ID.indexOf('PASTE_') === 0) {
+    throw new Error('Set DRIVE_FOLDER_ID at the top of the script first.');
+  }
+  var folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+  var files = folder.getFiles();
+  var fileMap = {};
+  while (files.hasNext()) {
+    var f = files.next();
+    var baseName = f.getName().replace(/\\.(png|jpg|jpeg|webp|gif)$/i, '').toLowerCase().trim();
+    fileMap[baseName] = 'https://drive.google.com/thumbnail?id=' + f.getId() + '&sz=s1200';
+  }
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  ss.getSheets().forEach(function(sh) {
+    var name = sh.getName();
+    if (name === 'Dashboard' || name === 'Student_Access' || name === 'Access_Passes') return;
+    var lastRow = sh.getLastRow();
+    var lastCol = sh.getLastColumn();
+    if (lastRow < 2 || lastCol < 5) return;
+
+    var headers = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function(h) {
+      return String(h || '').trim().toLowerCase();
+    });
+    var iTest = headers.indexOf('testid');
+    var iOrder = headers.indexOf('questionorder');
+    var iPassage = headers.indexOf('passageid');
+    var iImg = headers.indexOf('imageurl');
+    if (iImg === -1 || iTest === -1) return;
+
+    var data = sh.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    var updated = 0;
+    for (var r = 0; r < data.length; r++) {
+      var testId = String(data[r][iTest] || '').trim().toLowerCase();
+      var qNum = iOrder >= 0 ? String(data[r][iOrder] || (r + 1)).trim() : String(r + 1);
+      var passageId = iPassage >= 0 ? String(data[r][iPassage] || '').trim().toLowerCase() : '';
+      var matchedUrl =
+        fileMap[testId + '_q' + qNum] ||
+        (passageId ? fileMap[passageId] : '') ||
+        '';
+      if (matchedUrl && String(data[r][iImg] || '').trim() !== matchedUrl) {
+        sh.getRange(r + 2, iImg + 1).setValue(matchedUrl);
+        updated++;
+      }
+    }
+    Logger.log('Tab ' + name + ': linked ' + updated + ' Drive image(s).');
+  });
+}
+
 function createScoreVaultMasterSheet() {
-  var HEADERS = [
-    'category', 'domain', 'body', 'exam', 'section',
-    'testId', 'testTitle', 'isFree', 'isVisible', 'unlockDate',
-    'durationMins', 'positiveMarks', 'negativeMarks', 'difficulty', 'badgeText',
-    'topic', 'prompt', 'optionA', 'optionB', 'optionC', 'optionD',
-    'correctIndex', 'explanation', 'shortcutTip'
-  ];
+  var HEADERS = CBT_HEADERS;
 
   var TABS = [
     {
       name: 'SBI_Clerk',
       sample: [
-        'Test Series', 'Banking', 'SBI', 'SBI Clerk Prelims', 'Full Mock Tests',
-        'sbi_clerk_prelims_mock_01', 'SBI Clerk Prelims Mock 1', 'Yes', 'Yes', '',
-        60, 1, 0.25, 'Medium', 'New',
-        'Quantitative Aptitude',
-        'If 25% of a number is 75, what is 40% of the same number?',
-        '100', '120', '135', '150', 'B',
-        '25% = 75 so 100% = 300. Therefore 40% of 300 = 120.',
-        'Ratio shortcut: 40/25 × 75 = 120.'
+        'Test Series', 'Banking', 'SBI', 'SBI Clerk Prelims', 'Quantitative Aptitude',
+        1, 20, 'Yes',
+        'sbi_clerk_prelims_mock_01', 'SBI Clerk Prelims Mock 1', 1, 'di_set_01',
+        'Yes', 'Yes', '', 60,
+        1, 0.25, 'Medium', 'New',
+        'Data Interpretation',
+        'What is the ratio of branch sales in 2024 to 2025 for Branch A?',
+        'वर्ष 2024 से 2025 में शाखा A की बिक्री का अनुपात क्या है?',
+        '{"headers":["Branch","2024","2025"],"rows":[["Branch A","120","150"],["Branch B","90","135"]]}',
+        '',
+        '4:5', '5:4', '3:4', '2:3',
+        '4:5', '5:4', '3:4', '2:3',
+        'A',
+        'Branch A sales ratio = 120:150 = 4:5.',
+        'Divide both by 30 directly.'
       ]
     },
     {
       name: 'IBPS_PO',
       sample: [
-        'Test Series', 'Banking', 'IBPS', 'IBPS PO Prelims', 'Reasoning Drills',
-        'ibps_po_reason_01', 'IBPS PO Reasoning Drill 1', 'No', 'Yes', '2026-12-25',
-        45, 1, 0.25, 'Hard', 'Live',
+        'Test Series', 'Banking', 'IBPS', 'IBPS PO Prelims', 'Reasoning Ability',
+        1, 20, 'Yes',
+        'ibps_po_reason_01', 'IBPS PO Reasoning Drill 1', 1, '',
+        'No', 'Yes', '2026-12-25', 45,
+        1, 0.25, 'Hard', 'Live',
         'Coding-Decoding',
-        'If CAT is coded as 24, what is DOG coded as in the same positional sum?',
-        '24', '26', '28', '30', 'B',
+        'If CAT is coded as 24, what is DOG coded as?',
+        '',
+        '', '',
+        '24', '26', '28', '30',
+        '', '', '', '',
+        'B',
         'C(3)+A(1)+T(20)=24. Similarly D(4)+O(15)+G(7)=26.',
         'Sum alphabet positions directly.'
       ]
@@ -143,25 +224,37 @@ function createScoreVaultMasterSheet() {
     {
       name: 'UPSC_Prelims',
       sample: [
-        'Test Series', 'UPSC', 'Civil Services', 'UPSC Prelims', 'Full Mock Tests',
-        'upsc_gs1_mock_01', 'UPSC GS Paper 1 Mock 1', 'Yes', 'Yes', '',
-        120, 2, 0.66, 'Hard', 'PYQ 2025',
+        'Test Series', 'UPSC', 'Civil Services', 'UPSC Prelims', 'General Studies I',
+        1, 120, 'No',
+        'upsc_gs1_mock_01', 'UPSC GS Paper 1 Mock 1', 1, '',
+        'Yes', 'Yes', '', 120,
+        2, 0.66, 'Hard', 'PYQ 2025',
         'Indian Polity',
-        'Which Article of the Indian Constitution provides for the Finance Commission?',
-        'Article 275', 'Article 280', 'Article 312', 'Article 324', 'B',
+        'Which Article provides for the Finance Commission?',
+        '',
+        '', '',
+        'Article 275', 'Article 280', 'Article 312', 'Article 324',
+        '', '', '', '',
+        'B',
         'Article 280 empowers the President to constitute a Finance Commission every five years.',
-        'Remember 280 = Finance Commission, 324 = Election Commission.'
+        '280 = Finance Commission, 324 = Election Commission.'
       ]
     },
     {
       name: 'SSC_CGL',
       sample: [
-        'Test Series', 'SSC', 'SSC CGL', 'Tier I', 'Quant Sectionals',
-        'ssc_cgl_quant_01', 'SSC CGL Quant Sectional 1', 'Yes', 'No', '',
-        60, 2, 0.5, 'Easy', 'Draft',
+        'Test Series', 'SSC', 'SSC CGL', 'Tier I', 'Quantitative Aptitude',
+        1, 15, 'No',
+        'ssc_cgl_quant_01', 'SSC CGL Quant Sectional 1', 1, '',
+        'Yes', 'Yes', '', 60,
+        2, 0.5, 'Easy', 'Live',
         'Percentages',
         'A price rises by 20% and then drops by 20%. What is the net percentage change?',
-        'No change', '4% increase', '4% decrease', '2% decrease', 'C',
+        '',
+        '', '',
+        'No change', '4% increase', '4% decrease', '2% decrease',
+        '', '', '', '',
+        'C',
         'Net change = 20 - 20 - (20×20)/100 = -4% (4% decrease).',
         'Successive +x% and -x% is always -x²/100 %.'
       ]
@@ -170,26 +263,27 @@ function createScoreVaultMasterSheet() {
       name: 'Active_Recall',
       sample: [
         'Active Recall', 'UPSC', '', 'UPSC Prelims', 'Polity Flashcards',
-        'ar_upsc_polity_01', 'Key Constitutional Articles', 'Yes', 'Yes', '',
-        10, 1, 0, 'Easy', 'New',
+        1, 10, 'No',
+        'ar_upsc_polity_01', 'Key Constitutional Articles', 1, '',
+        'Yes', 'Yes', '', 10,
+        1, 0, 'Easy', 'New',
         'Indian Polity',
         'Which Article guarantees Equality before Law in India?',
-        'Article 12', 'Article 14', 'Article 17', 'Article 21', 'B',
-        'Article 14 guarantees equality before the law and equal protection of laws.',
+        '',
+        '', '',
+        'Article 12', 'Article 14', 'Article 17', 'Article 21',
+        '', '', '', '',
+        'B',
+        'Article 14 guarantees equality before the law.',
         '14 = Equality, 17 = Untouchability, 21 = Life & Liberty.'
       ]
     }
   ];
 
-  var ss = SpreadsheetApp.create('Score Vault — Master Question Bank');
+  var ss = SpreadsheetApp.create('Score Vault — Master Question & Access Bank');
   var dash = ss.getSheets()[0];
   dash.setName('Dashboard');
 
-  // Build dropdown validations
-  var categoryRule = SpreadsheetApp.newDataValidation()
-    .requireValueInList(['Test Series', 'Active Recall'], true)
-    .setAllowInvalid(false)
-    .build();
   var yesNoRule = SpreadsheetApp.newDataValidation()
     .requireValueInList(['Yes', 'No'], true)
     .setAllowInvalid(false)
@@ -208,37 +302,58 @@ function createScoreVaultMasterSheet() {
     sh.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
     sh.getRange(2, 1, 1, HEADERS.length).setValues([tab.sample]);
 
-    var headerRange = sh.getRange(1, 1, 1, HEADERS.length);
-    headerRange
+    sh.getRange(1, 1, 1, HEADERS.length)
       .setBackground('#0F172A')
       .setFontColor('#FACC15')
       .setFontWeight('bold')
       .setHorizontalAlignment('left');
     sh.setFrozenRows(1);
 
-    // Dropdown data validation down to row 1000
-    sh.getRange('A2:A1000').setDataValidation(categoryRule);   // category
-    sh.getRange('H2:H1000').setDataValidation(yesNoRule);      // isFree
-    sh.getRange('I2:I1000').setDataValidation(yesNoRule);      // isVisible
-    sh.getRange('N2:N1000').setDataValidation(difficultyRule); // difficulty
-    sh.getRange('V2:V1000').setDataValidation(correctRule);    // correctIndex
-
-    // Force plain text YYYY-MM-DD format on unlockDate column J
-    sh.getRange('J2:J1000').setNumberFormat('yyyy-mm-dd');
-
-    // Clean column widths
-    sh.setColumnWidths(1, 16, 145);
-    sh.setColumnWidth(17, 320); // prompt
-    sh.setColumnWidths(18, 4, 170); // options A-D
-    sh.setColumnWidth(22, 100); // correctIndex
-    sh.setColumnWidth(23, 280); // explanation
-    sh.setColumnWidth(24, 220); // shortcutTip
+    sh.getRange('H2:H1000').setDataValidation(yesNoRule);
+    sh.getRange('M2:N1000').setDataValidation(yesNoRule);
+    sh.getRange('S2:S1000').setDataValidation(difficultyRule);
+    sh.getRange('AH2:AH1000').setDataValidation(correctRule);
+    sh.getRange('O2:O1000').setNumberFormat('yyyy-mm-dd');
   });
 
-  // Build Dashboard summary tab
-  dash.getRange('A1:C1').setValues([['Score Vault — Master Question Bank', '', '']]);
+  // Student_Access tab (manual purchase grants + auto-sorted expiry tracking + reminderSent)
+  var sa = ss.insertSheet('Student_Access');
+  var saHeaders = ['studentEmail', 'studentName', 'scope', 'purchasedOn', 'expiresAt', 'isActive', 'reminderSent'];
+  sa.getRange(1, 1, 1, saHeaders.length).setValues([saHeaders]);
+  sa.getRange(2, 1, 1, saHeaders.length).setValues([
+    ['student@example.com', 'Sample Student', 'ALL', '2026-12-01', '2027-01-31', 'Yes', '']
+  ]);
+  sa.getRange(1, 1, 1, saHeaders.length)
+    .setBackground('#064E3B').setFontColor('#FFFFFF').setFontWeight('bold');
+  sa.setFrozenRows(1);
+  sa.getRange('D2:E2000').setNumberFormat('yyyy-mm-dd');
+  sa.getRange('F2:F2000').setDataValidation(yesNoRule);
+  sa.setColumnWidth(1, 240);
+  sa.setColumnWidth(2, 180);
+  sa.setColumnWidth(3, 200);
+  sa.setColumnWidth(4, 120);
+  sa.setColumnWidth(5, 120);
+  sa.setColumnWidth(6, 95);
+  sa.setColumnWidth(7, 210);
+
+  // Access_Passes tab (QR / deep-link / batch redeemable codes)
+  var ap = ss.insertSheet('Access_Passes');
+  var apHeaders = ['code', 'scope', 'isActive', 'maxUses', 'usedCount', 'expiresAt'];
+  ap.getRange(1, 1, 1, apHeaders.length).setValues([apHeaders]);
+  ap.getRange(2, 1, 1, apHeaders.length).setValues([
+    ['SVBANK2026', 'Banking', 'Yes', 100, 0, '2027-03-31']
+  ]);
+  ap.getRange(1, 1, 1, apHeaders.length)
+    .setBackground('#1E293B').setFontColor('#FACC15').setFontWeight('bold');
+  ap.setFrozenRows(1);
+  ap.getRange('C2:C1000').setDataValidation(yesNoRule);
+  ap.getRange('F2:F1000').setNumberFormat('yyyy-mm-dd');
+  ap.setColumnWidths(1, 6, 150);
+
+  // Dashboard tab
+  dash.getRange('A1:C1').setValues([['Score Vault — Master Question & Access Bank', '', '']]);
   dash.getRange('A1:C1').setBackground('#0F172A').setFontColor('#FACC15').setFontWeight('bold').setFontSize(14);
-  dash.getRange('A3:C3').setValues([['Exam Tab Name', 'Total Questions (rows)', 'Quick Notes']]);
+  dash.getRange('A3:C3').setValues([['Tab Name', 'Live Row Count', 'Notes']]);
   dash.getRange('A3:C3').setBackground('#E2E8F0').setFontWeight('bold');
 
   TABS.forEach(function(tab, i) {
@@ -247,20 +362,391 @@ function createScoreVaultMasterSheet() {
     dash.getRange(r, 2).setFormula('=MAX(0, COUNTA(' + tab.name + '!Q2:Q10000))');
     dash.getRange(r, 3).setValue(
       tab.name === 'Active_Recall'
-        ? 'Syncs to Active Recall flashcards'
-        : 'isVisible (No=Hidden), unlockDate (YYYY-MM-DD=Coming Soon), defaults: 60m, +1 / -0.25'
+        ? 'Auto-generates Active Recall button & flashcards'
+        : 'Auto-generates Test Series buttons, exams, sections & tests'
     );
   });
+  dash.getRange(9, 1, 2, 3).setValues([
+    ['Student_Access', '=MAX(0, COUNTA(Student_Access!A2:A10000))', 'Grant manual purchases here (set isActive=No to revoke)'],
+    ['Access_Passes', '=MAX(0, COUNTA(Access_Passes!A2:A10000))', 'Redeemable QR/deep-link codes with atomic maxUses limit']
+  ]);
 
-  dash.getRange('A11').setValue('NEXT STEP: Click Share → General access → Anyone with the link (Viewer), then paste this Sheet URL in Score Vault Admin Panel → Google Sheets Live Sync.');
-  dash.getRange('A11:C11').setWrap(true).setBackground('#FEF9C3').setFontWeight('bold');
+  dash.getRange('A12').setValue('NEXT STEP: Share → General access → Anyone with the link (Viewer). Paste this Sheet URL in Score Vault Admin Panel → Google Sheets Settings.');
+  dash.getRange('A12:C12').setWrap(true).setBackground('#FEF9C3').setFontWeight('bold');
   dash.setColumnWidth(1, 220);
-  dash.setColumnWidth(2, 180);
-  dash.setColumnWidth(3, 420);
+  dash.setColumnWidth(2, 160);
+  dash.setColumnWidth(3, 440);
   ss.setActiveSheet(dash);
 
   Logger.log('SUCCESS! Master Sheet URL: ' + ss.getUrl());
   Logger.log('Sheet ID: ' + ss.getId());
+}
+
+/**
+ * Scheduled Trigger: Sends automated expiry reminders based on REMINDER_DAYS_BEFORE.
+ * Automatically tracks sent flags (7D_SENT, 1D_SENT, EXPIRED_SENT) so duplicates never send.
+ */
+function sendExpiryReminderEmails() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName('Student_Access');
+  if (!sh) return;
+
+  var lastRow = sh.getLastRow();
+  if (lastRow < 2) return;
+  var range = sh.getRange(2, 1, lastRow - 1, 7);
+  var values = range.getValues();
+
+  var today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  for (var i = 0; i < values.length; i++) {
+    var email = String(values[i][0] || '').trim();
+    var name = String(values[i][1] || 'Student').trim();
+    var scope = String(values[i][2] || 'All Courses').trim();
+    var rawExp = values[i][4];
+    var isActive = String(values[i][5] || '').trim().toLowerCase();
+    var sentRaw = String(values[i][6] || '').trim();
+
+    if (!email || email.indexOf('@') === -1) continue;
+    if (isActive === 'no' || isActive === 'false' || isActive === '0') continue;
+
+    var expDate = rawExp instanceof Date ? new Date(rawExp) : new Date(String(rawExp));
+    if (isNaN(expDate.getTime())) continue;
+    expDate.setHours(0, 0, 0, 0);
+
+    var daysLeft = Math.round((expDate.getTime() - today.getTime()) / (24 * 60 * 60 * 1000));
+    var sentFlags = sentRaw ? sentRaw.split(/[,\\s|]+/).filter(Boolean) : [];
+
+    for (var j = 0; j < REMINDER_DAYS_BEFORE.length; j++) {
+      var targetDays = REMINDER_DAYS_BEFORE[j];
+      var tag = targetDays === 0 ? 'EXPIRED_SENT' : targetDays + 'D_SENT';
+      if (daysLeft === targetDays && sentFlags.indexOf(tag) === -1) {
+        var subject = targetDays === 0
+          ? '[' + SITE_NAME + '] Your ' + scope + ' pass expires today'
+          : '[' + SITE_NAME + '] Reminder: ' + scope + ' pass expires in ' + targetDays + ' day' + (targetDays === 1 ? '' : 's');
+        var body = 'Hi ' + name + ',\\n\\n'
+          + 'Your ' + SITE_NAME + ' access for "' + scope + '" '
+          + (targetDays === 0 ? 'expires today.' : 'expires in ' + targetDays + ' day(s).')
+          + '\\n\\nVisit ' + SITE_URL + ' to continue preparing or renew your pass.\\n\\nBest regards,\\n' + SITE_NAME;
+
+        MailApp.sendEmail(email, subject, body);
+        sentFlags.push(tag);
+        sh.getRange(i + 2, 7).setValue(sentFlags.join(', '));
+      }
+    }
+  }
+}
+
+/**
+ * Optional Web App Endpoint for live two-way write-back from Score Vault backend.
+ * Actions: increment_pass_use, mark_reminder_sent
+ */
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var payload = JSON.parse((e.postData && e.postData.contents) || '{}');
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+
+    if (payload.action === 'increment_pass_use') {
+      var ap = ss.getSheetByName('Access_Passes');
+      if (!ap) return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Missing Access_Passes tab' })).setMimeType(ContentService.MimeType.JSON);
+      var codeTarget = String(payload.code || '').trim().toUpperCase();
+      var rows = ap.getRange(2, 1, Math.max(0, ap.getLastRow() - 1), 6).getValues();
+      for (var i = 0; i < rows.length; i++) {
+        if (String(rows[i][0] || '').trim().toUpperCase() === codeTarget) {
+          var nextCount = Number(payload.usedCount || (Number(rows[i][4] || 0) + 1));
+          ap.getRange(i + 2, 5).setValue(nextCount);
+          return ContentService.createTextOutput(JSON.stringify({ ok: true, usedCount: nextCount })).setMimeType(ContentService.MimeType.JSON);
+        }
+      }
+      return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Code not found' })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (payload.action === 'mark_reminder_sent') {
+      var sa = ss.getSheetByName('Student_Access');
+      if (!sa) return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Missing Student_Access tab' })).setMimeType(ContentService.MimeType.JSON);
+      var targetEmail = String(payload.studentEmail || '').trim().toLowerCase();
+      var targetScope = String(payload.scope || '').trim().toLowerCase();
+      var flag = String(payload.tag || '').trim().toUpperCase();
+      var saRows = sa.getRange(2, 1, Math.max(0, sa.getLastRow() - 1), 7).getValues();
+      for (var k = 0; k < saRows.length; k++) {
+        if (String(saRows[k][0] || '').trim().toLowerCase() === targetEmail &&
+            String(saRows[k][2] || '').trim().toLowerCase() === targetScope) {
+          var existing = String(saRows[k][6] || '').split(/[,\\s|]+/).filter(Boolean);
+          if (flag && existing.indexOf(flag) === -1) {
+            existing.push(flag);
+            sa.getRange(k + 2, 7).setValue(existing.join(', '));
+          }
+          return ContentService.createTextOutput(JSON.stringify({ ok: true, reminderSent: existing })).setMimeType(ContentService.MimeType.JSON);
+        }
+      }
+      return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Row not found' })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (payload.action === 'mirror_error_flags') {
+      var ef = ss.getSheetByName('Error_Flags');
+      if (!ef) {
+        ef = ss.insertSheet('Error_Flags');
+        ef.appendRow(['Severity', 'Category', 'ErrorCode', 'Issue Summary', 'Affected', 'Role', 'Count', 'First Seen (IST)', 'Last Seen (IST)', 'Status', 'Fingerprint']);
+        ef.setFrozenRows(1);
+      }
+      var alerts = Array.isArray(payload.alerts) ? payload.alerts : [];
+      var existingVals = ef.getLastRow() >= 2 ? ef.getRange(2, 1, ef.getLastRow() - 1, 11).getValues() : [];
+      var rowByFp = {};
+      for (var m = 0; m < existingVals.length; m++) {
+        rowByFp[String(existingVals[m][10] || '')] = m + 2;
+      }
+      alerts.forEach(function(a) {
+        var fp = String(a.fingerprint || '').slice(0, 180);
+        if (!fp) return;
+        var rowData = [
+          String(a.severity || 'INFO'),
+          String(a.category || 'System'),
+          String(a.errorCode || ''),
+          String(a.summary || '').slice(0, 280),
+          String(a.affectedLabel || ''),
+          String(a.role || 'System'),
+          Number(a.occurrenceCount || 1),
+          String(a.firstSeenIST || ''),
+          String(a.lastSeenIST || ''),
+          String(a.status || 'open').toUpperCase(),
+          fp
+        ];
+        if (rowByFp[fp]) {
+          ef.getRange(rowByFp[fp], 1, 1, 11).setValues([rowData]);
+        } else {
+          ef.appendRow(rowData);
+          rowByFp[fp] = ef.getLastRow();
+        }
+      });
+      // Rolling retention cap: keep Sheet fast (max 200 alert rows)
+      var totalRows = ef.getLastRow() - 1;
+      if (totalRows > 200) {
+        ef.deleteRows(2, totalRows - 200);
+      }
+      return ContentService.createTextOutput(JSON.stringify({ ok: true, mirrored: alerts.length })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Unknown action' })).setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Scheduled Sheet & Drive Health Validator (FREE, NO AI)
+ * Setup: Add a Time-Driven Trigger every 30-60 minutes on "auditSheetAndDriveHealth".
+ * Catches missing headers, blank prompts/options, missing correctIndex, invalid IST dates,
+ * duplicate testId+questionOrder, broken passageId, malformed tableData, and private Drive files
+ * BEFORE students open the test. Writes deduplicated rows to Error_Flags and emails owner on CRITICAL.
+ */
+function formatNowIST_() {
+  return Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd HH:mm:ss') + ' IST';
+}
+
+function auditSheetAndDriveHealth() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var nowIst = formatNowIST_();
+  var findings = [];
+  var skipTabs = { Dashboard: 1, Student_Access: 1, Access_Passes: 1, Error_Flags: 1, Audit_Log: 1 };
+  var requiredCols = ['category', 'domain', 'body', 'exam', 'section', 'testid', 'testtitle', 'prompt', 'optiona', 'optionb', 'correctindex'];
+  var dateRe = /^\\d{4}-\\d{2}-\\d{2}$/;
+
+  ss.getSheets().forEach(function(sh) {
+    var tabName = sh.getName();
+    if (skipTabs[tabName]) return;
+    var lastRow = sh.getLastRow();
+    var lastCol = sh.getLastColumn();
+    if (lastRow < 1 || lastCol < 1) return;
+
+    var rawHeaders = sh.getRange(1, 1, 1, lastCol).getValues()[0];
+    var headers = rawHeaders.map(function(h) { return String(h || '').trim().toLowerCase(); });
+    var missing = requiredCols.filter(function(col) { return headers.indexOf(col) === -1; });
+    if (missing.length > 0) {
+      findings.push({
+        severity: 'CRITICAL',
+        category: 'Sheet',
+        errorCode: 'HEADER_LOCK_MISMATCH',
+        summary: 'Missing required column(s): ' + missing.join(', '),
+        affectedLabel: tabName + ' (Header Row 1)',
+        role: 'System',
+        fingerprint: 'apps_script|header_lock|' + tabName.toLowerCase()
+      });
+      return;
+    }
+    if (lastRow < 2) return;
+
+    var iTest = headers.indexOf('testid');
+    var iOrder = headers.indexOf('questionorder');
+    var iPassage = headers.indexOf('passageid');
+    var iUnlock = headers.indexOf('unlockdate');
+    var iPrompt = headers.indexOf('prompt');
+    var iOptA = headers.indexOf('optiona');
+    var iOptB = headers.indexOf('optionb');
+    var iCorrect = headers.indexOf('correctindex');
+    var iTable = headers.indexOf('tabledata');
+    var iImg = headers.indexOf('imageurl');
+
+    var rows = sh.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    var seenKeys = {};
+    var passageSet = {};
+
+    rows.forEach(function(r) {
+      if (iPassage >= 0) {
+        var pid = String(r[iPassage] || '').trim().toLowerCase();
+        if (pid) passageSet[pid] = true;
+      }
+    });
+
+    rows.forEach(function(r, idx) {
+      var rowNum = idx + 2;
+      var testId = String(r[iTest] || '').trim();
+      var qOrder = iOrder >= 0 ? String(r[iOrder] || '').trim() : String(idx + 1);
+      var prompt = String(r[iPrompt] || '').trim();
+      if (!testId && !prompt) return;
+
+      if (!prompt || !String(r[iOptA] || '').trim() || !String(r[iOptB] || '').trim()) {
+        findings.push({
+          severity: 'CRITICAL',
+          category: 'Sheet',
+          errorCode: 'BLANK_PROMPT_OR_OPTIONS',
+          summary: 'Blank prompt or missing option A/B.',
+          affectedLabel: tabName + ' | ' + (testId || '?') + ' | Row ' + rowNum,
+          role: 'System',
+          fingerprint: 'apps_script|blank_q|' + tabName.toLowerCase() + '|' + testId + '|r' + rowNum
+        });
+      }
+
+      var corr = String(r[iCorrect] || '').trim().toUpperCase();
+      if (!/^[A-D0-3]$/.test(corr)) {
+        findings.push({
+          severity: 'CRITICAL',
+          category: 'Sheet',
+          errorCode: 'MISSING_CORRECT_INDEX',
+          summary: 'Invalid or blank correctIndex ("' + corr + '").',
+          affectedLabel: tabName + ' | ' + testId + ' | Q' + qOrder + ' (Row ' + rowNum + ')',
+          role: 'System',
+          fingerprint: 'apps_script|correct_idx|' + tabName.toLowerCase() + '|' + testId + '|q' + qOrder
+        });
+      }
+
+      if (iUnlock >= 0 && String(r[iUnlock] || '').trim()) {
+        var uVal = r[iUnlock];
+        var uStr = (uVal instanceof Date) ? Utilities.formatDate(uVal, 'Asia/Kolkata', 'yyyy-MM-dd') : String(uVal).trim();
+        if (!dateRe.test(uStr)) {
+          findings.push({
+            severity: 'WARNING',
+            category: 'Sheet',
+            errorCode: 'INVALID_UNLOCK_DATE',
+            summary: 'Invalid unlockDate "' + uStr + '" (expected YYYY-MM-DD IST).',
+            affectedLabel: tabName + ' | ' + testId + ' | Row ' + rowNum,
+            role: 'System',
+            fingerprint: 'apps_script|unlock_date|' + tabName.toLowerCase() + '|' + testId + '|r' + rowNum
+          });
+        }
+      }
+
+      if (testId && qOrder) {
+        var dupKey = testId.toLowerCase() + '::' + qOrder;
+        if (seenKeys[dupKey]) {
+          findings.push({
+            severity: 'WARNING',
+            category: 'Sheet',
+            errorCode: 'DUPLICATE_QUESTION_ORDER',
+            summary: 'Duplicate testId + questionOrder (' + testId + ' Q' + qOrder + ').',
+            affectedLabel: tabName + ' | Row ' + seenKeys[dupKey] + ' & Row ' + rowNum,
+            role: 'System',
+            fingerprint: 'apps_script|dup_q|' + tabName.toLowerCase() + '|' + dupKey
+          });
+        } else {
+          seenKeys[dupKey] = rowNum;
+        }
+      }
+
+      if (iTable >= 0) {
+        var tbl = String(r[iTable] || '').trim();
+        if (tbl && (tbl.charAt(0) === '{' || tbl.charAt(0) === '[')) {
+          try { JSON.parse(tbl); } catch (e) {
+            findings.push({
+              severity: 'WARNING',
+              category: 'Sheet',
+              errorCode: 'MALFORMED_TABLE_JSON',
+              summary: 'Invalid JSON inside tableData cell.',
+              affectedLabel: tabName + ' | ' + testId + ' | Row ' + rowNum,
+              role: 'System',
+              fingerprint: 'apps_script|table_json|' + tabName.toLowerCase() + '|' + testId + '|r' + rowNum
+            });
+          }
+        }
+      }
+
+      if (iImg >= 0) {
+        var imgUrl = String(r[iImg] || '').trim();
+        var m = imgUrl.match(/[?&]id=([a-zA-Z0-9_-]{18,})/);
+        if (m) {
+          try {
+            var file = DriveApp.getFileById(m[1]);
+            var access = file.getSharingAccess();
+            if (access === DriveApp.Access.PRIVATE) {
+              findings.push({
+                severity: 'WARNING',
+                category: 'Network',
+                errorCode: 'DRIVE_FILE_PRIVATE',
+                summary: 'Drive diagram is PRIVATE — students will see a broken image.',
+                affectedLabel: tabName + ' | ' + testId + ' | Q' + qOrder,
+                role: 'System',
+                fingerprint: 'apps_script|drive_priv|' + m[1]
+              });
+            }
+          } catch (driveErr) {
+            findings.push({
+              severity: 'WARNING',
+              category: 'Network',
+              errorCode: 'DRIVE_FILE_INACCESSIBLE',
+              summary: 'Drive diagram ID could not be opened or was deleted.',
+              affectedLabel: tabName + ' | ' + testId + ' | Q' + qOrder,
+              role: 'System',
+              fingerprint: 'apps_script|drive_404|' + m[1]
+            });
+          }
+        }
+      }
+    });
+  });
+
+  if (findings.length === 0) {
+    Logger.log('[' + nowIst + '] Score Vault audit complete: 0 issues found.');
+    return;
+  }
+
+  var ef = ss.getSheetByName('Error_Flags');
+  if (!ef) {
+    ef = ss.insertSheet('Error_Flags');
+    ef.appendRow(['Severity', 'Category', 'ErrorCode', 'Issue Summary', 'Affected', 'Role', 'Count', 'First Seen (IST)', 'Last Seen (IST)', 'Status', 'Fingerprint']);
+    ef.setFrozenRows(1);
+  }
+  findings.forEach(function(f) {
+    ef.appendRow([f.severity, f.category, f.errorCode, f.summary, f.affectedLabel, f.role, 1, nowIst, nowIst, 'OPEN', f.fingerprint]);
+  });
+  var total = ef.getLastRow() - 1;
+  if (total > 200) ef.deleteRows(2, total - 200);
+
+  // Cooldown-throttled CRITICAL owner email (max once per 30 mins)
+  var criticals = findings.filter(function(f) { return f.severity === 'CRITICAL'; });
+  if (criticals.length > 0) {
+    var props = PropertiesService.getScriptProperties();
+    var lastAlertMs = Number(props.getProperty('SV_LAST_CRIT_EMAIL_MS') || '0');
+    if (Date.now() - lastAlertMs > 30 * 60 * 1000) {
+      var ownerEmail = Session.getEffectiveUser().getEmail();
+      if (ownerEmail) {
+        var body = 'Score Vault Automated Sheet Audit (' + nowIst + ') detected ' + criticals.length + ' CRITICAL issue(s):\\n\\n' +
+          criticals.slice(0, 10).map(function(c) { return '- [' + c.errorCode + '] ' + c.affectedLabel + ': ' + c.summary; }).join('\\n');
+        MailApp.sendEmail(ownerEmail, '[Score Vault CRITICAL] ' + criticals.length + ' Sheet Audit Alert(s)', body);
+        props.setProperty('SV_LAST_CRIT_EMAIL_MS', String(Date.now()));
+      }
+    }
+  }
 }`;
 
 export function loadSavedGoogleSheetConfig(): SavedGoogleSheetConfig {
@@ -445,6 +931,20 @@ export function downloadMasterGoogleSheetTemplate(): void {
     ws['!cols'] = colWidths;
     XLSX.utils.book_append_sheet(wb, ws, t.name);
   }
+
+  const wsStudentAccess = XLSX.utils.aoa_to_sheet([
+    ['studentEmail', 'studentName', 'scope', 'purchasedOn', 'expiresAt', 'isActive', 'reminderSent'],
+    ['student@example.com', 'Sample Student', 'ALL', '2026-12-01', '2027-01-31', 'Yes', ''],
+  ]);
+  wsStudentAccess['!cols'] = [{ wch: 28 }, { wch: 20 }, { wch: 20 }, { wch: 14 }, { wch: 14 }, { wch: 10 }, { wch: 22 }];
+  XLSX.utils.book_append_sheet(wb, wsStudentAccess, 'Student_Access');
+
+  const wsAccessPasses = XLSX.utils.aoa_to_sheet([
+    ['code', 'scope', 'isActive', 'maxUses', 'usedCount', 'expiresAt'],
+    ['SVBANK2026', 'Banking', 'Yes', 100, 0, '2027-03-31'],
+  ]);
+  wsAccessPasses['!cols'] = [{ wch: 18 }, { wch: 20 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 14 }];
+  XLSX.utils.book_append_sheet(wb, wsAccessPasses, 'Access_Passes');
 
   XLSX.writeFile(wb, 'ScoreVault_Master_GoogleSheet_Template.xlsx');
 }

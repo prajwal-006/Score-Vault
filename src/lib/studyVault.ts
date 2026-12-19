@@ -155,6 +155,7 @@ export interface ReportedQuestionIssue {
   reason: string;
   details: string;
   createdAt: number;
+  status?: 'open' | 'resolved';
 }
 
 function vaultKey(uid: string | null | undefined): string {
@@ -224,26 +225,85 @@ export function saveStudyGoal(uid: string | null | undefined, config: StudyGoalC
   }
 }
 
+const ADMIN_ISSUE_REPORTS_KEY = 'sv_admin_error_flags_v1';
+
 export function saveQuestionIssueReport(
   uid: string | null | undefined,
   report: Omit<ReportedQuestionIssue, 'id' | 'createdAt'>
 ): void {
   if (typeof window === 'undefined') return;
+  const record: ReportedQuestionIssue = {
+    ...report,
+    id: `rep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    createdAt: Date.now(),
+    status: 'open',
+  };
   try {
     const raw = window.localStorage.getItem(issueReportKey(uid));
     const list: ReportedQuestionIssue[] = raw ? JSON.parse(raw) : [];
-    const next: ReportedQuestionIssue[] = [
-      {
-        ...report,
-        id: `rep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        createdAt: Date.now(),
-      },
-      ...(Array.isArray(list) ? list : []),
-    ].slice(0, 100);
+    const next: ReportedQuestionIssue[] = [record, ...(Array.isArray(list) ? list : [])].slice(0, 100);
     window.localStorage.setItem(issueReportKey(uid), JSON.stringify(next));
   } catch {
     // Ignore storage quota errors gracefully
   }
+  try {
+    const rawAll = window.localStorage.getItem(ADMIN_ISSUE_REPORTS_KEY);
+    const listAll: ReportedQuestionIssue[] = rawAll ? JSON.parse(rawAll) : [];
+    const nextAll: ReportedQuestionIssue[] = [record, ...(Array.isArray(listAll) ? listAll : [])].slice(0, 250);
+    window.localStorage.setItem(ADMIN_ISSUE_REPORTS_KEY, JSON.stringify(nextAll));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function loadAllQuestionIssueReports(): ReportedQuestionIssue[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(ADMIN_ISSUE_REPORTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    const seen = new Set<string>();
+    const out: ReportedQuestionIssue[] = [];
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (item && typeof item.id === 'string' && !seen.has(item.id)) {
+          seen.add(item.id);
+          out.push(item as ReportedQuestionIssue);
+        }
+      }
+    }
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (!k || !k.startsWith('scorevault_question_reports_v1_')) continue;
+      const uRaw = window.localStorage.getItem(k);
+      const uList = uRaw ? JSON.parse(uRaw) : [];
+      if (Array.isArray(uList)) {
+        for (const item of uList) {
+          if (item && typeof item.id === 'string' && !seen.has(item.id)) {
+            seen.add(item.id);
+            out.push(item as ReportedQuestionIssue);
+          }
+        }
+      }
+    }
+    return out.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  } catch {
+    return [];
+  }
+}
+
+export function updateQuestionIssueReportStatus(
+  reportId: string,
+  status: 'open' | 'resolved'
+): ReportedQuestionIssue[] {
+  if (typeof window === 'undefined') return [];
+  const all = loadAllQuestionIssueReports();
+  const next = all.map((r) => (r.id === reportId ? { ...r, status } : r));
+  try {
+    window.localStorage.setItem(ADMIN_ISSUE_REPORTS_KEY, JSON.stringify(next.slice(0, 250)));
+  } catch {
+    // ignore quota errors
+  }
+  return next;
 }
 
 export function loadStudyVault(uid: string | null | undefined): SavedVaultQuestion[] {

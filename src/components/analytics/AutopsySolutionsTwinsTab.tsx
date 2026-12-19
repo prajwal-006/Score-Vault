@@ -7,6 +7,7 @@ import {
   StickyNote,
   Trash2,
 } from 'lucide-react';
+import { formatExamText } from '../../lib/cbtContentFormatter';
 import {
   deleteErrorNotebookEntry,
   upsertPostTestQuestionToErrorNotebook,
@@ -390,7 +391,7 @@ export default function AutopsySolutionsTwinsTab({
               </div>
 
               <h3 className="text-sm sm:text-base font-bold text-[#0F172A] dark:text-white leading-relaxed whitespace-pre-line">
-                {sol.prompt}
+                {formatExamText(sol.prompt)}
               </h3>
 
               {sol.statements && sol.statements.length > 0 && (
@@ -400,7 +401,7 @@ export default function AutopsySolutionsTwinsTab({
                       <strong className="font-mono text-amber-700 dark:text-[#FACC15] mr-1.5">
                         {sIdx + 1}.
                       </strong>
-                      {st}
+                      {formatExamText(st)}
                     </p>
                   ))}
                 </div>
@@ -422,15 +423,22 @@ export default function AutopsySolutionsTwinsTab({
                       }`}
                     >
                       <span className="font-mono font-bold mr-2">{LETTERS[optIdx]}.</span>
-                      {opt}
+                      {formatExamText(opt)}
                     </div>
                   );
                 })}
               </div>
 
-              <div className="p-3.5 rounded-xl bg-[#FAF8F5] dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                <strong className="text-[#0F172A] dark:text-white">Explanation:</strong>{' '}
-                {sol.explanation}
+              <div className="p-3.5 rounded-xl bg-[#FAF8F5] dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 leading-relaxed space-y-1.5">
+                <p>
+                  <strong className="text-[#0F172A] dark:text-white">Explanation:</strong>{' '}
+                  {formatExamText(sol.explanation)}
+                </p>
+                {sol.shortcutTip && (
+                  <p className="font-semibold text-emerald-800 dark:text-emerald-300">
+                    Shortcut: {formatExamText(sol.shortcutTip)}
+                  </p>
+                )}
               </div>
 
               {/* Post-Test Revision Classification & Note Strip */}

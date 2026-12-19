@@ -253,6 +253,86 @@ export default function AutopsyScoreTab({ test, result }: AutopsyScoreTabProps) 
           })}
         </div>
       </section>
+
+      {/* Section / Topic-Wise Score Breakdown */}
+      {result.solutions.length > 0 && (() => {
+        const map = new Map<string, {
+          topic: string;
+          total: number;
+          correct: number;
+          incorrect: number;
+          skipped: number;
+          timeSec: number;
+        }>();
+        for (const sol of result.solutions) {
+          const key = (sol.topic || 'General').trim() || 'General';
+          const cur = map.get(key) || { topic: key, total: 0, correct: 0, incorrect: 0, skipped: 0, timeSec: 0 };
+          cur.total += 1;
+          if (sol.outcome === 'correct') cur.correct += 1;
+          else if (sol.outcome === 'incorrect') cur.incorrect += 1;
+          else cur.skipped += 1;
+          cur.timeSec += Math.max(0, Math.round(sol.timeSpentSeconds || 0));
+          map.set(key, cur);
+        }
+        const rows = Array.from(map.values());
+        return (
+          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+            <div>
+              <h3 className="text-base font-bold text-[#0F172A] dark:text-white">
+                Section &amp; Topic-Wise Scorecard
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Marks breakdown (+{result.positiveMarks} / -{result.negativeMarks}), accuracy %, and time spent per section.
+              </p>
+            </div>
+            <div className="w-full overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              <table className="w-full min-w-max border-collapse text-left text-xs tabular-nums">
+                <thead className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                  <tr>
+                    <th className="px-3.5 py-2.5 font-bold border-b border-slate-200 dark:border-slate-700 sticky left-0 bg-slate-100 dark:bg-slate-800">
+                      Topic / Section
+                    </th>
+                    <th className="px-3 py-2.5 font-bold border-b border-slate-200 dark:border-slate-700">Attempted</th>
+                    <th className="px-3 py-2.5 font-bold border-b border-slate-200 dark:border-slate-700">Correct</th>
+                    <th className="px-3 py-2.5 font-bold border-b border-slate-200 dark:border-slate-700">Wrong</th>
+                    <th className="px-3 py-2.5 font-bold border-b border-slate-200 dark:border-slate-700">+Marks</th>
+                    <th className="px-3 py-2.5 font-bold border-b border-slate-200 dark:border-slate-700">-Marks</th>
+                    <th className="px-3 py-2.5 font-bold border-b border-slate-200 dark:border-slate-700">Net</th>
+                    <th className="px-3 py-2.5 font-bold border-b border-slate-200 dark:border-slate-700">Accuracy</th>
+                    <th className="px-3 py-2.5 font-bold border-b border-slate-200 dark:border-slate-700">Time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => {
+                    const attempted = r.correct + r.incorrect;
+                    const plus = Number((r.correct * result.positiveMarks).toFixed(2));
+                    const minus = Number((r.incorrect * result.negativeMarks).toFixed(2));
+                    const net = Number((plus - minus).toFixed(2));
+                    const acc = attempted > 0 ? Math.round((r.correct / attempted) * 100) : 0;
+                    const mins = Math.floor(r.timeSec / 60);
+                    const secs = r.timeSec % 60;
+                    return (
+                      <tr key={r.topic} className="odd:bg-white even:bg-slate-50/70 dark:odd:bg-slate-900 dark:even:bg-slate-800/35">
+                        <th scope="row" className="px-3.5 py-2.5 font-semibold text-slate-900 dark:text-slate-100 border-b border-slate-100 dark:border-slate-800 sticky left-0 bg-inherit whitespace-nowrap">
+                          {r.topic}
+                        </th>
+                        <td className="px-3 py-2.5 border-b border-slate-100 dark:border-slate-800">{attempted}/{r.total}</td>
+                        <td className="px-3 py-2.5 border-b border-slate-100 dark:border-slate-800 text-emerald-700 dark:text-emerald-400 font-semibold">{r.correct}</td>
+                        <td className="px-3 py-2.5 border-b border-slate-100 dark:border-slate-800 text-red-600 dark:text-red-400 font-semibold">{r.incorrect}</td>
+                        <td className="px-3 py-2.5 border-b border-slate-100 dark:border-slate-800 text-emerald-700 dark:text-emerald-400">+{plus}</td>
+                        <td className="px-3 py-2.5 border-b border-slate-100 dark:border-slate-800 text-red-600 dark:text-red-400">-{minus}</td>
+                        <td className="px-3 py-2.5 border-b border-slate-100 dark:border-slate-800 font-bold text-slate-900 dark:text-white">{net}</td>
+                        <td className="px-3 py-2.5 border-b border-slate-100 dark:border-slate-800 font-semibold">{acc}%</td>
+                        <td className="px-3 py-2.5 border-b border-slate-100 dark:border-slate-800 text-slate-500">{mins}m {String(secs).padStart(2, '0')}s</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        );
+      })()}
     </div>
   );
 }

@@ -656,6 +656,7 @@ export interface MockTest {
   stateOrCircle?: string;
   allowedLanguages?: string[];
   allowSectionSwitching?: boolean; // false = IBPS/SBI strict sectional lock, true = UPSC/SSC free switching
+  sectionLockOneWay?: boolean;
   xpReward?: number;
   expectedCutoff?: number;
   sectionalTimers?: SectionTimerConfig[];
@@ -694,6 +695,16 @@ export interface TestQuestion {
   orderIndex: number;
   isFreeSample: boolean;
   isPublished: boolean;
+  sectionName?: string;
+  sectionOrder?: number;
+  sectionDurationMins?: number;
+  sectionLockOneWay?: boolean;
+  questionOrder?: number;
+  passageId?: string;
+  promptAltLang?: string;
+  tableData?: string;
+  imageUrl?: string;
+  optionsAlt?: [string, string, string, string];
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -714,6 +725,16 @@ export interface SanitizedQuestion {
   stateOrCircle?: string;
   difficulty?: 1 | 2 | 3;
   pyqTag?: string;
+  sectionName?: string;
+  sectionOrder?: number;
+  sectionDurationMins?: number;
+  sectionLockOneWay?: boolean;
+  questionOrder?: number;
+  passageId?: string;
+  promptAltLang?: string;
+  tableData?: string;
+  imageUrl?: string;
+  optionsAlt?: [string, string, string, string];
 }
 
 export type UpscNodeType = 'board' | 'exam' | 'sub_exam' | 'category' | 'test';
@@ -743,6 +764,16 @@ export interface UpscTreeQuestion {
   difficulty?: 'easy' | 'moderate' | 'hard';
   conceptTitle?: string;
   sourceReference?: string;
+  sectionName?: string;
+  sectionOrder?: number;
+  sectionDurationMins?: number;
+  sectionLockOneWay?: boolean;
+  questionOrder?: number;
+  passageId?: string;
+  promptAltLang?: string;
+  tableData?: string;
+  imageUrl?: string;
+  optionsAlt?: [string, string, string, string];
 }
 
 export interface LiveMockWindow {
@@ -776,6 +807,9 @@ export interface UpscTreeNode {
   unlockDate?: string; // YYYY-MM-DD
   difficulty?: 'Easy' | 'Medium' | 'Hard';
   badgeText?: string;
+  sectionLockOneWay?: boolean;
+  sectionalTimers?: SectionTimerConfig[];
+  allowSectionSwitching?: boolean;
   sortOrder: number;
   questions?: UpscTreeQuestion[];
   mainsPrompts?: MainsPromptItem[];

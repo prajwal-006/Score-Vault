@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Crown,
+  Flag,
   Gift,
   GitBranch,
   HelpCircle,
@@ -18,6 +19,7 @@ import {
   Palette,
   PlayCircle,
   QrCode,
+  RefreshCw,
   Search,
   ShieldCheck,
   SlidersHorizontal,
@@ -34,6 +36,8 @@ import { FIXED_BANKING_PRICING_PLANS } from '../data/scoreVaultCatalog';
 import { pricingPlanToPassPlan } from '../lib/accessControl';
 import { saveSiteSettings } from '../lib/platformService';
 import { setAdminTranslationLock } from '../lib/siteTranslation';
+import { fetchMasterSheetConfig, triggerSheetAutoSync } from '../lib/sheetAccessService';
+import { setSyncIndicatorState } from '../lib/offlineCbtStore';
 import {
   getGovernanceTierMeta,
   type ActiveRecallGame,
@@ -66,6 +70,7 @@ import { AdminAppearanceTab } from './admin/AdminAppearanceTab';
 import { AdminNotificationsHubTab } from './admin/AdminNotificationsHubTab';
 import { AdminCommentsTab } from './admin/AdminCommentsTab';
 import { AdminCouponsTab } from './admin/AdminCouponsTab';
+import { AdminErrorFlagsTab } from './admin/AdminErrorFlagsTab';
 import { AdminFaqManagerTab } from './admin/AdminFaqManagerTab';
 import { AdminFeatureSwitchesTab } from './admin/AdminFeatureSwitchesTab';
 import { AdminFreeMocksTab } from './admin/AdminFreeMocksTab';
@@ -77,10 +82,15 @@ import { AdminPassPlansTab } from './admin/AdminPassPlansTab';
 import { AdminPaymentsHubTab } from './admin/AdminPaymentsHubTab';
 import { AdminQueriesInboxTab } from './admin/AdminQueriesInboxTab';
 import { AdminReferralsTab } from './admin/AdminReferralsTab';
+import { AdminSheetAccessPanel } from './admin/AdminSheetAccessPanel';
+import { AdminSyncStatusTab } from './admin/AdminSyncStatusTab';
 import { AdminUpscTreeTab } from './admin/AdminUpscTreeTab';
 import { AdminUsersTab } from './admin/AdminUsersTab';
 
 export type AdminTabId =
+  | 'sync_status'
+  | 'access_expiry'
+  | 'error_flags'
   | 'overview'
   | 'feature_switches'
   | 'hub_buttons'
@@ -196,24 +206,24 @@ const SIMPLE_NAV_ITEMS: SimpleNavItem[] = [
       {
         id: 'upsc_tree',
         label: 'Courses & Tests',
-        helperText: 'Add exams, subjects, and mock tests, then upload or edit questions (including CSV).',
-        keywords: ['exam', 'test', 'mock', 'question', 'csv', 'upload', 'subject', 'upsc', 'bank', 'folder', 'tree', 'syllabus'],
+        helperText: 'Read-only tree mirror synced exclusively from your connected Master Google Sheet.',
+        keywords: ['exam', 'test', 'mock', 'question', 'sheet', 'google', 'sync', 'subject', 'upsc', 'bank', 'folder', 'tree', 'syllabus'],
         icon: Layers,
         requiredPerms: ['manage_curriculum', 'manage_questions'],
       },
       {
         id: 'active_recall',
         label: 'Memory Games',
-        helperText: 'Create and edit Active Recall flashcards and quick practice games.',
-        keywords: ['recall', 'flashcard', 'game', 'quiz', 'memory', 'practice'],
+        helperText: 'Active Recall flashcards and decks synced exclusively from the Master Google Sheet.',
+        keywords: ['recall', 'flashcard', 'game', 'quiz', 'memory', 'practice', 'sheet'],
         icon: Brain,
         requiredPerms: ['manage_curriculum', 'manage_questions'],
       },
       {
         id: 'hub_buttons',
         label: 'Home Screen Buttons',
-        helperText: 'Manage the main category cards students see when they open Explore.',
-        keywords: ['explore', 'button', 'card', 'hub', 'page 2', 'home', 'tile', 'shortcut'],
+        helperText: 'Read-only preview of locked-style buttons generated strictly from the Google Sheet.',
+        keywords: ['explore', 'button', 'card', 'hub', 'page 2', 'home', 'tile', 'shortcut', 'sheet'],
         icon: LayoutGrid,
         requiredPerms: ['manage_curriculum', 'manage_appearance'],
       },
@@ -276,8 +286,8 @@ const SIMPLE_NAV_ITEMS: SimpleNavItem[] = [
       {
         id: 'users',
         label: 'Students',
-        helperText: 'Find any student account, view test history, or grant and revoke pass access.',
-        keywords: ['user', 'student', 'account', 'grant', 'block', 'ban', 'email', 'member'],
+        helperText: 'Google-Sheet-driven student access sorted soonest-expiring first, QR pass codes, and automated expiry email frequency.',
+        keywords: ['user', 'student', 'account', 'grant', 'block', 'ban', 'email', 'member', 'sheet', 'expiry', 'pass'],
         icon: Users,
         requiredPerms: ['manage_users'],
       },
@@ -375,8 +385,8 @@ const SIMPLE_NAV_ITEMS: SimpleNavItem[] = [
 const QUICK_GUIDE_STEPS = [
   {
     step: '1',
-    title: 'Add your exams & tests',
-    desc: 'Go to Courses & Tests to create folders, add tests, and upload questions.',
+    title: 'Connect your Master Google Sheet',
+    desc: 'Go to Courses & Tests to connect your Sheet URL; buttons, exams, tests, and access sync automatically.',
     target: 'upsc_tree' as AdminTabId,
   },
   {
@@ -460,9 +470,13 @@ export function AdminControlPanel({
 
   const [activeTab, setActiveTab] = useState<AdminTabId>(() => {
     const normalized = normalizeInitialTab(initialTab);
+    if (normalized === 'sync_status' || normalized === 'access_expiry' || normalized === 'error_flags') {
+      return normalized;
+    }
     if (normalized && flatAllowedTabs.some((t) => t.id === normalized)) return normalized;
-    return flatAllowedTabs[0]?.id || 'overview';
+    return 'sync_status';
   });
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [navQuery, setNavQuery] = useState('');
   const [showQuickGuide, setShowQuickGuide] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -482,19 +496,29 @@ export function AdminControlPanel({
     [flatAllowedTabs]
   );
 
+  const isPrimaryTab =
+    activeTab === 'sync_status' ||
+    activeTab === 'access_expiry' ||
+    activeTab === 'error_flags';
+
   useEffect(() => {
     const normalized = normalizeInitialTab(initialTab);
+    if (normalized === 'sync_status' || normalized === 'access_expiry' || normalized === 'error_flags') {
+      setActiveTab(normalized);
+      return;
+    }
     if (normalized && flatAllowedTabs.some((t) => t.id === normalized)) {
       setActiveTab(normalized);
     }
   }, [initialTab, flatAllowedTabs]);
 
   useEffect(() => {
+    if (isPrimaryTab) return;
     if (flatAllowedTabs.length === 0) return;
     if (!flatAllowedTabs.some((t) => t.id === activeTab)) {
-      setActiveTab(flatAllowedTabs[0].id);
+      setActiveTab('sync_status');
     }
-  }, [flatAllowedTabs, activeTab]);
+  }, [flatAllowedTabs, activeTab, isPrimaryTab]);
 
   const activeNavItem = useMemo(
     () =>
@@ -512,12 +536,6 @@ export function AdminControlPanel({
 
   const selectTab = useCallback((tabId: AdminTabId) => {
     setActiveTab(tabId);
-    adminScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
-  const selectNavItem = useCallback((item: SimpleNavItem) => {
-    if (item.tabs.length === 0) return;
-    setActiveTab((cur) => (item.tabs.some((t) => t.id === cur) ? cur : item.tabs[0].id));
     adminScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -588,6 +606,60 @@ export function AdminControlPanel({
     return () => setAdminTranslationLock(false);
   }, []);
 
+  // Fast background auto-sync for the connected Master Google Sheet while Admin Panel is open & visible
+  useEffect(() => {
+    let cancelled = false;
+    let timerId: number | null = null;
+    let inFlight = false;
+    let pollMs = 20000;
+
+    const tick = async () => {
+      if (cancelled || inFlight) return;
+      if (
+        typeof document !== 'undefined' &&
+        (document.visibilityState !== 'visible' || document.body.classList.contains('sv-test-active'))
+      ) {
+        timerId = window.setTimeout(() => void tick(), pollMs);
+        return;
+      }
+      inFlight = true;
+      try {
+        const cfg = await fetchMasterSheetConfig();
+        if (cancelled) return;
+        const clampedSec = Math.max(15, Math.min(300, Number(cfg.autoSyncIntervalSeconds) || 20));
+        pollMs = clampedSec * 1000;
+        const hasSources = Boolean(
+          cfg.sheetUrlOrId?.trim() || (Array.isArray(cfg.examSources) && cfg.examSources.length > 0)
+        );
+        const isPaused = Boolean(
+          cfg.autoSyncPausedUntil && Date.parse(cfg.autoSyncPausedUntil) > Date.now()
+        );
+        if (cfg.autoSyncEnabled && hasSources && !isPaused) {
+          setSyncIndicatorState('syncing');
+          const res = await triggerSheetAutoSync({ force: false });
+          if (!res.paused) {
+            setSyncIndicatorState('synced', res.lastSyncedAt);
+          } else {
+            setSyncIndicatorState('synced');
+          }
+        }
+      } catch {
+        setSyncIndicatorState(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'synced');
+      } finally {
+        inFlight = false;
+        if (!cancelled) {
+          timerId = window.setTimeout(() => void tick(), pollMs);
+        }
+      }
+    };
+
+    timerId = window.setTimeout(() => void tick(), 4000);
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, []);
+
   const tierMeta = getGovernanceTierMeta(
     adminAccess.isRootOwner ? 0 : adminAccess.level,
     Boolean(adminAccess.isPrimaryFounder)
@@ -598,259 +670,263 @@ export function AdminControlPanel({
       lang="en"
       translate="no"
       data-admin-panel="true"
-      className="notranslate w-full h-full min-h-0 flex flex-col lg:flex-row items-stretch overflow-hidden bg-[#FFFDF7] dark:bg-slate-950"
+      className="notranslate w-full h-full min-h-0 flex flex-col items-stretch overflow-hidden bg-[#FFFDF7] dark:bg-slate-950 relative"
     >
-      {/* SIMPLE DESKTOP ADMIN RAIL */}
-      <aside
-        className="hidden lg:flex lg:flex-col w-60 shrink-0 h-full min-h-0 overflow-hidden bg-[#0F172A] text-slate-200 border-r border-slate-800 z-20"
-        aria-label="Admin navigation"
-      >
-        <div className="px-4 py-3.5 border-b border-white/10 shrink-0">
-          <div className="flex items-center gap-2 text-xs font-bold text-white">
-            {adminAccess.isRootOwner || adminAccess.level === 0 ? (
-              <Crown className="w-4 h-4 text-[#FACC15] shrink-0" />
-            ) : (
-              <ShieldCheck className="w-4 h-4 text-[#FACC15] shrink-0" />
-            )}
-            <span className="truncate">{tierMeta.shortBadge}</span>
+      {/* MINIMAL 3-TAB TOP BAR */}
+      <header className="shrink-0 z-20 bg-[#0F172A] text-white border-b border-slate-800 px-4 sm:px-6 lg:px-8 py-3">
+        <div className="max-w-6xl w-full mx-auto flex flex-col md:flex-row md:items-center justify-between gap-3">
+          {/* Left: Identity + Back */}
+          <div className="flex items-center justify-between md:justify-start gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onExitAdmin}
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-slate-100 cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Website
+            </button>
+            <div className="flex items-center gap-2 min-w-0">
+              {adminAccess.isRootOwner || adminAccess.level === 0 ? (
+                <Crown className="w-4 h-4 text-[#FACC15] shrink-0" />
+              ) : (
+                <ShieldCheck className="w-4 h-4 text-[#FACC15] shrink-0" />
+              )}
+              <span className="text-xs font-extrabold tracking-tight truncate">
+                Score Vault Admin
+              </span>
+              <span className="hidden sm:inline text-[11px] font-mono text-slate-400 truncate max-w-[180px]">
+                {tierMeta.shortBadge}
+              </span>
+            </div>
           </div>
-          <p className="text-[11px] font-mono text-slate-400 truncate mt-1">{adminAccess.email}</p>
 
-          <div className="relative mt-3">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={navQuery}
-              onChange={(e) => setNavQuery(e.target.value)}
-              placeholder="Find a setting..."
-              aria-label="Find an admin setting"
-              className="w-full h-8 pl-8 pr-7 rounded-lg bg-white/8 border border-white/10 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-[#FACC15]"
-            />
-            {navQuery && (
+          {/* Center: ONLY 3 Pinned Tabs */}
+          <nav
+            aria-label="Primary admin tabs"
+            className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/10 overflow-x-auto max-w-full"
+          >
+            {(
+              [
+                { id: 'sync_status' as const, label: 'Sync Status', icon: RefreshCw },
+                { id: 'access_expiry' as const, label: 'Access/Expiry', icon: Users },
+                { id: 'error_flags' as const, label: 'Error Flags', icon: Flag },
+              ]
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const selected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    selectTab(tab.id);
+                    setAdvancedOpen(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    selected
+                      ? 'bg-[#FACC15] text-[#0F172A]'
+                      : 'text-slate-200 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right: Collapsed Advanced Drawer Trigger */}
+          <div className="flex items-center justify-end gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setAdvancedOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                advancedOpen || !isPrimaryTab
+                  ? 'border-[#FACC15] bg-[#FACC15]/15 text-[#FACC15]'
+                  : 'border-white/20 bg-white/5 hover:bg-white/10 text-slate-100'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              Advanced
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Secondary Sub-View Banner when an item from Advanced drawer is open */}
+      {!isPrimaryTab && (
+        <div className="shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 lg:px-8 py-2.5">
+          <div className="max-w-6xl w-full mx-auto flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
-                onClick={() => setNavQuery('')}
-                aria-label="Clear search"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                onClick={() => selectTab('sync_status')}
+                className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white cursor-pointer shrink-0"
               >
-                <X className="w-3.5 h-3.5" />
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back to 3-Tab View
               </button>
-            )}
-          </div>
-        </div>
-
-        <nav className="sv-scroll-pane flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 py-3 space-y-1">
-          {navQuery.trim() ? (
-            matchingTabs.length === 0 ? (
-              <div className="px-3 py-6 text-center space-y-2">
-                <p className="text-xs text-slate-400">No setting matches &ldquo;{navQuery.trim()}&rdquo;.</p>
-                <button
-                  type="button"
-                  onClick={() => setNavQuery('')}
-                  className="text-xs font-semibold text-[#FACC15] hover:underline cursor-pointer"
-                >
-                  Clear search
-                </button>
-              </div>
-            ) : (
-              matchingTabs.map((tab) => {
-                const TabIcon = tab.icon;
-                const isSelected = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => {
-                      selectTab(tab.id);
-                      setNavQuery('');
-                    }}
-                    className={`w-full flex items-start gap-2.5 px-3 py-2 rounded-xl text-left transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#FACC15] text-[#0F172A]'
-                        : 'text-slate-200 hover:bg-white/8'
-                    }`}
-                  >
-                    <TabIcon
-                      className={`w-4 h-4 shrink-0 mt-0.5 ${
-                        isSelected ? 'text-[#0F172A]' : 'text-slate-400'
-                      }`}
-                    />
-                    <span className="min-w-0">
-                      <span className="block text-[13px] font-bold truncate">{tab.label}</span>
-                      <span
-                        className={`block text-[11px] leading-snug line-clamp-2 ${
-                          isSelected ? 'text-[#0F172A]/80' : 'text-slate-400'
-                        }`}
-                      >
-                        {tab.helperText}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })
-            )
-          ) : (
-            allowedNavItems.map((item) => {
-              const Icon = item.icon;
-              const isSelected = activeNavItem?.id === item.id;
-              return (
-                <div key={item.id}>
-                  {item.section && (
-                    <p className="px-3 pt-3.5 pb-1 text-[11px] font-semibold text-slate-400">
-                      {item.section}
-                    </p>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => selectNavItem(item)}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left text-[13px] font-semibold transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#FACC15] text-[#0F172A] font-bold'
-                        : 'text-slate-200 hover:bg-white/8 hover:text-white'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          isSelected ? 'text-[#0F172A]' : 'text-slate-400'
-                        }`}
-                      />
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    {item.tabs.length > 1 && (
-                      <span
-                        className={`text-[11px] font-mono tabular-nums shrink-0 ${
-                          isSelected ? 'text-[#0F172A]/75' : 'text-slate-500'
-                        }`}
-                      >
-                        {item.tabs.length}
-                      </span>
-                    )}
-                  </button>
-                </div>
-              );
-            })
-          )}
-        </nav>
-
-        <div className="p-2.5 border-t border-white/10 shrink-0">
-          <button
-            type="button"
-            onClick={onExitAdmin}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-200 hover:text-white bg-white/8 hover:bg-white/14 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Back to Website
-          </button>
-        </div>
-      </aside>
-
-      {/* MOBILE / TABLET ADMIN HEADER (lists every allowed page directly) */}
-      <div className="lg:hidden shrink-0 z-20 w-full bg-[#0F172A] text-white border-b border-slate-800 px-3.5 py-2.5 flex items-center justify-between gap-2">
-        <select
-          value={activeTab}
-          onChange={(e) => selectTab(e.target.value as AdminTabId)}
-          aria-label="Go to admin page"
-          className="flex-1 min-w-0 min-h-[40px] px-3 py-1.5 text-xs font-bold bg-white/10 text-white border border-white/15 rounded-xl"
-        >
-          {allowedNavItems.map((item) =>
-            item.tabs.length === 1 ? (
-              <option key={item.tabs[0].id} value={item.tabs[0].id} className="bg-[#0F172A] text-white">
-                {item.tabs[0].label}
-              </option>
-            ) : (
-              <optgroup key={item.id} label={item.label} className="bg-[#0F172A] text-slate-300">
-                {item.tabs.map((tab) => (
-                  <option key={tab.id} value={tab.id} className="bg-[#0F172A] text-white">
-                    {tab.label}
-                  </option>
-                ))}
-              </optgroup>
-            )
-          )}
-        </select>
-        <button
-          type="button"
-          onClick={onExitAdmin}
-          className="min-h-[40px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:text-white bg-white/10 hover:bg-white/15 rounded-xl cursor-pointer shrink-0 whitespace-nowrap"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Exit
-        </button>
-      </div>
-
-      {/* MAIN ADMIN CONTENT */}
-      <main className="flex-1 min-w-0 h-full min-h-0 flex flex-col overflow-hidden">
-        <div className="shrink-0 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200/80 dark:border-slate-800 px-4 sm:px-8 py-3.5 flex flex-col gap-3">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 min-w-0">
-                {activeTab !== 'overview' && flatAllowedTabs.some((t) => t.id === 'overview') && (
-                  <button
-                    type="button"
-                    onClick={() => selectTab('overview')}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    Home
-                  </button>
-                )}
-                {activeTab !== 'overview' && flatAllowedTabs.some((t) => t.id === 'overview') && (
-                  <span aria-hidden="true" className="text-slate-300 dark:text-slate-700 text-xs">
-                    /
-                  </span>
-                )}
-                <h2 className="text-base font-extrabold text-[#0F172A] dark:text-white truncate">
-                  {activeTabDef?.label || activeNavItem?.label || 'Admin'}
-                </h2>
-              </div>
-              {activeTabDef?.helperText && (
-                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
-                  {activeTabDef.helperText}
-                </p>
-              )}
+              <span className="text-slate-300 dark:text-slate-700 text-xs">/</span>
+              <span className="text-xs font-extrabold text-[#0F172A] dark:text-white truncate">
+                {activeTabDef?.label || activeNavItem?.label || 'Advanced'}
+              </span>
             </div>
-
             {activeTab === 'overview' && (
               <button
                 type="button"
                 onClick={() => setShowQuickGuide((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
               >
-                <HelpCircle className="w-3.5 h-3.5" />
-                {showQuickGuide ? 'Hide Guide' : 'New Admin Guide'}
+                <HelpCircle className="w-3 h-3" />
+                {showQuickGuide ? 'Hide Guide' : 'Admin Guide'}
               </button>
             )}
           </div>
-
-          {activeNavItem && activeNavItem.tabs.length > 1 && (
-            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs overflow-x-auto max-w-full w-fit">
-              {activeNavItem.tabs.map((tab) => {
-                const active = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => selectTab(tab.id)}
-                    className={`px-3 py-1.5 rounded-lg font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A]'
-                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </div>
+      )}
 
+      {/* COLLAPSED ADVANCED DRAWER */}
+      <AnimatePresence>
+        {advancedOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setAdvancedOpen(false)}
+              className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[1px]"
+            />
+            <motion.aside
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ type: 'spring', damping: 28, stiffness: 280 }}
+              aria-label="Advanced admin settings drawer"
+              className="fixed top-0 right-0 bottom-0 z-50 w-80 max-w-[92vw] bg-[#0F172A] text-slate-200 border-l border-slate-800 shadow-2xl flex flex-col"
+            >
+              <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+                <div className="min-w-0">
+                  <p className="text-sm font-extrabold text-white">Advanced Tools</p>
+                  <p className="text-[11px] text-slate-400 truncate">
+                    Connectors, pricing, team &amp; diagnostics
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAdvancedOpen(false)}
+                  aria-label="Close advanced drawer"
+                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-slate-200 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="px-3.5 pt-3 pb-2 shrink-0">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={navQuery}
+                    onChange={(e) => setNavQuery(e.target.value)}
+                    placeholder="Find a tool..."
+                    className="w-full h-8 pl-8 pr-7 rounded-lg bg-white/8 border border-white/10 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-[#FACC15]"
+                  />
+                  {navQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setNavQuery('')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <nav className="sv-scroll-pane flex-1 min-h-0 overflow-y-auto px-2.5 py-2 space-y-3">
+                {navQuery.trim() ? (
+                  matchingTabs.length === 0 ? (
+                    <p className="text-xs text-slate-400 px-3 py-6 text-center">
+                      No tool matches &ldquo;{navQuery.trim()}&rdquo;.
+                    </p>
+                  ) : (
+                    <div className="space-y-1">
+                      {matchingTabs.map((tab) => {
+                        const TabIcon = tab.icon;
+                        const isSelected = activeTab === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => {
+                              selectTab(tab.id);
+                              setNavQuery('');
+                              setAdvancedOpen(false);
+                            }}
+                            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-xs font-bold cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#FACC15] text-[#0F172A]'
+                                : 'text-slate-200 hover:bg-white/10'
+                            }`}
+                          >
+                            <TabIcon className="w-4 h-4 shrink-0" />
+                            <span className="truncate">{tab.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : (
+                  allowedNavItems.map((item) => (
+                    <div key={item.id} className="space-y-1">
+                      <p className="px-3 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        {item.section || item.label}
+                      </p>
+                      {item.tabs.map((tab) => {
+                        const TabIcon = tab.icon;
+                        const isSelected = activeTab === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => {
+                              selectTab(tab.id);
+                              setAdvancedOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left text-xs font-semibold cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#FACC15] text-[#0F172A] font-bold'
+                                : 'text-slate-200 hover:bg-white/10'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <TabIcon className="w-4 h-4 shrink-0 opacity-80" />
+                              <span className="truncate">{tab.label}</span>
+                            </span>
+                            <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))
+                )}
+              </nav>
+
+              <div className="p-3 border-t border-white/10 shrink-0 text-[11px] font-mono text-slate-400 truncate">
+                {adminAccess.email}
+              </div>
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
+
+      {/* MAIN ADMIN CONTENT */}
+      <main className="flex-1 min-w-0 h-full min-h-0 flex flex-col overflow-hidden">
         <div
           ref={adminScrollRef}
           className="sv-scroll-pane flex-1 min-h-0 overflow-y-auto overscroll-contain"
         >
-          <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
             <AnimatePresence mode="wait">
               <motion.div
                 key={activeTab}
@@ -859,6 +935,27 @@ export function AdminControlPanel({
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.14 }}
               >
+                {activeTab === 'sync_status' && (
+                  <AdminSyncStatusTab
+                    tests={tests}
+                    upscNodes={upscNodes}
+                    onNotify={notify}
+                  />
+                )}
+
+                {activeTab === 'access_expiry' && (
+                  <AdminSheetAccessPanel onNotify={notify} />
+                )}
+
+                {activeTab === 'error_flags' && (
+                  <AdminErrorFlagsTab
+                    adminEmail={adminAccess.email}
+                    tests={tests}
+                    upscNodes={upscNodes}
+                    onNotify={notify}
+                  />
+                )}
+
                 {activeTab === 'overview' && (
                   <div className="space-y-6">
                     {showQuickGuide && (

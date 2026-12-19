@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { FIREBASE_PROJECT_ID, FIRESTORE_DATABASE_ID } from '../lib/firebase';
+import { captureMonitorEvent } from '../lib/errorMonitor';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -52,10 +53,27 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     if (this.props.silent) {
-      console.warn('Non-critical widget failed to load and was skipped:', error?.message || error);
+      captureMonitorEvent({
+        severity: 'WARNING',
+        category: 'Frontend',
+        source: 'error_boundary_widget',
+        errorCode: error?.name || 'WIDGET_ERROR',
+        summary: error?.message || 'Non-critical widget failed to render.',
+        context: { stack: error?.stack || info?.componentStack || undefined },
+      });
       return;
     }
     console.error('Application ErrorBoundary caught:', error, info);
+    captureMonitorEvent({
+      severity: 'CRITICAL',
+      category: 'Frontend',
+      source: 'error_boundary',
+      errorCode: error?.name || 'REACT_CRASH',
+      summary: error?.message || 'Unhandled React rendering crash.',
+      context: {
+        stack: [error?.stack, info?.componentStack].filter(Boolean).join('\n').slice(0, 1400),
+      },
+    });
 
     // One-time automatic recovery for stale dynamic module chunks after an update
     const msg = error?.message || '';

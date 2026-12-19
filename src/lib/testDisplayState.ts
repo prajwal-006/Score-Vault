@@ -1,3 +1,5 @@
+import { getTodayIsoIST, toIsoDateIST } from './istTime';
+
 export type TestDifficultyLabel = 'Easy' | 'Medium' | 'Hard';
 
 export interface TestExtendedMeta {
@@ -126,10 +128,7 @@ export function normalizeIsVisible(raw: unknown): { value: boolean; recognized: 
 export function normalizeUnlockDate(raw: unknown): { value?: string; valid: boolean } {
   if (raw === null || raw === undefined) return { value: undefined, valid: true };
   if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
-    const y = raw.getFullYear();
-    const m = String(raw.getMonth() + 1).padStart(2, '0');
-    const d = String(raw.getDate()).padStart(2, '0');
-    return { value: `${y}-${m}-${d}`, valid: true };
+    return { value: toIsoDateIST(raw), valid: true };
   }
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 20000 && raw < 90000) {
     const utcMs = Math.round((raw - 25569) * 86400 * 1000);
@@ -192,11 +191,7 @@ export function normalizeOptionalNumber(
 }
 
 export function getTodayIsoLocal(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return getTodayIsoIST();
 }
 
 export function formatUnlockDateDisplay(isoDate: string): string {

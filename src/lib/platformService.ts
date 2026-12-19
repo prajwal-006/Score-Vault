@@ -3262,7 +3262,7 @@ export async function upsertCoupon(params: {
 
   const expiresAt =
     params.expiresAtIso && params.expiresAtIso.trim()
-      ? Timestamp.fromDate(new Date(`${params.expiresAtIso.trim()}T23:59:59`))
+      ? Timestamp.fromDate(new Date(`${params.expiresAtIso.trim()}T23:59:59.999+05:30`))
       : null;
 
   try {

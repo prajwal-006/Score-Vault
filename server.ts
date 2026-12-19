@@ -6422,6 +6422,3328 @@ CRITICAL LOCALIZATION RULES:
     }
   );
 
+  // ===========================================================================
+  // 4.4 Single-Source-of-Truth Google Sheets Auto-Sync, Access Passes,
+  //     Student_Access Sorted Expiry Tracking & Automated Expiry Email Engine
+  // ===========================================================================
+  const SHEET_CONFIG_DOC_ID = 'sv_sheet_config_v1';
+  const SHEET_STATE_FILE = path.resolve(__dirname, '.scorevault_sheet_state.json');
+
+  interface ServerExamSheetSource {
+    id: string;
+    examKey: string;
+    label: string;
+    sheetUrlOrId: string;
+    driveFolderUrlOrId: string;
+    tabNames?: string[];
+    lastSyncedAt?: string;
+    lastSchemaWarnings?: string[];
+  }
+
+  interface ServerMasterSheetConfig {
+    sheetUrlOrId: string;
+    tabs: string[];
+    examSources: ServerExamSheetSource[];
+    studentAccessTab: string;
+    accessPassesTab: string;
+    autoSyncEnabled: boolean;
+    autoSyncIntervalSeconds: number;
+    autoSyncPausedUntil?: string;
+    appsScriptWebhookUrl: string;
+    reminderDaysBefore: number[];
+    autoEmailEnabled: boolean;
+    emailCheckIntervalHours: number;
+    lastSyncedAt?: string;
+    lastEmailRunAt?: string;
+    lastTabHashes: Record<string, string>;
+    lastTabEtags: Record<string, string>;
+  }
+
+  interface ServerAccessScope {
+    isAllAccess: boolean;
+    allowedCategories: string[];
+    allowedExams: string[];
+  }
+
+  interface ServerStudentAccessRow {
+    id: string;
+    studentEmail: string;
+    studentName: string;
+    scope: string;
+    accessScope: ServerAccessScope;
+    purchasedOn: string;
+    expiresAt: string;
+    expiresAtMs: number;
+    isActive: boolean;
+    status: 'active' | 'expiring_soon' | 'expires_today' | 'expired' | 'revoked';
+    daysRemaining: number;
+    reminderSent: string[];
+    source: 'google_sheet' | 'access_pass_code';
+  }
+
+  interface ServerAccessPassRow {
+    code: string;
+    scope: string;
+    accessScope: ServerAccessScope;
+    isActive: boolean;
+    maxUses: number;
+    usedCount: number;
+    remainingUses: number;
+    expiresAt: string;
+    expiresAtMs: number;
+    isExpired: boolean;
+  }
+
+  interface PersistedSheetState {
+    config: ServerMasterSheetConfig;
+    syncedTestIds: string[];
+    syncedRecallIds: string[];
+    syncedNodeIds: string[];
+    syncedButtonIds: string[];
+    studentAccessRows: Array<{
+      id: string;
+      studentEmail: string;
+      studentName: string;
+      scope: string;
+      purchasedOn: string;
+      expiresAt: string;
+      expiresAtMs: number;
+      isActive: boolean;
+      reminderSent: string[];
+      source: 'google_sheet' | 'access_pass_code';
+    }>;
+    accessPassRows: Array<{
+      code: string;
+      scope: string;
+      isActive: boolean;
+      maxUses: number;
+      usedCount: number;
+      expiresAt: string;
+      expiresAtMs: number;
+    }>;
+    localRedemptions: Array<{
+      code: string;
+      userId: string;
+      userEmail: string;
+      userName: string;
+      scope: string;
+      redeemedAt: string;
+      expiresAt: string;
+      expiresAtMs: number;
+    }>;
+    sentReminderLog: Record<string, string[]>; // key = email|scope|expiresAt -> tags
+    lastTestFingerprints: Record<string, string>;
+    syncSnapshots: Array<{
+      id: string;
+      createdAt: string;
+      summary: string;
+      testCount: number;
+      recallCount: number;
+      testsData: Array<{ docId: string; data: Record<string, unknown> }>;
+      archivedTestIds: string[];
+    }>;
+    archivedTests: Array<{
+      id: string;
+      title: string;
+      sectionTag?: string;
+      parentId?: string;
+      archivedAt: string;
+      reason: 'removed_from_sheet' | 'manual';
+      data?: Record<string, unknown>;
+    }>;
+    lastHealthWarnings: Array<{
+      severity: 'error' | 'warning';
+      kind: 'missing_correct_index' | 'invalid_unlock_date' | 'broken_passage_id' | 'broken_table_data' | 'missing_column';
+      tabName: string;
+      rowNumber: number;
+      testId?: string;
+      message: string;
+    }>;
+    lastHeaderLockErrors: Array<{
+      tabName: string;
+      missingHeaders: string[];
+      reason: string;
+    }>;
+    lastDefaultsAppliedCount: number;
+    lastDiffSummary?: {
+      added: number;
+      edited: number;
+      removed: number;
+      addedTitles: string[];
+      editedTitles: string[];
+      removedTitles: string[];
+      computedAt: string;
+    };
+  }
+
+  const DEFAULT_SERVER_SHEET_CONFIG: ServerMasterSheetConfig = {
+    sheetUrlOrId: (process.env.MASTER_GOOGLE_SHEET_URL || '').trim(),
+    tabs: [...DEFAULT_MASTER_SHEET_TABS],
+    examSources: [],
+    studentAccessTab: 'Student_Access',
+    accessPassesTab: 'Access_Passes',
+    autoSyncEnabled: true,
+    autoSyncIntervalSeconds: 20,
+    appsScriptWebhookUrl: (process.env.APPS_SCRIPT_WEBHOOK_URL || '').trim(),
+    reminderDaysBefore: [7, 1, 0],
+    autoEmailEnabled: true,
+    emailCheckIntervalHours: 6,
+    lastTabHashes: {},
+    lastTabEtags: {},
+  };
+
+  function parseAllowedDriveFolderIdServer(raw: string): string | null {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return null;
+    if (/^[a-zA-Z0-9_-]{18,100}$/.test(trimmed)) return trimmed;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'drive.google.com') {
+        return null;
+      }
+      const m = parsed.pathname.match(/\/drive\/(?:u\/\d+\/)?folders\/([a-zA-Z0-9_-]{18,100})/i);
+      if (m) return m[1];
+      const idParam = parsed.searchParams.get('id');
+      if (idParam && /^[a-zA-Z0-9_-]{18,100}$/.test(idParam)) return idParam;
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function normalizeDriveImageUrlServer(raw: string): string {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    if (/^[a-zA-Z0-9_-]{18,100}$/.test(trimmed)) {
+      return `https://drive.google.com/thumbnail?id=${encodeURIComponent(trimmed)}&sz=s1200`;
+    }
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:') return '';
+      const host = parsed.hostname.toLowerCase();
+      if (host === 'drive.google.com') {
+        const m = parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]{18,100})/i);
+        const id = m?.[1] || parsed.searchParams.get('id') || '';
+        if (id && /^[a-zA-Z0-9_-]{18,100}$/.test(id)) {
+          return `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=s1200`;
+        }
+        return '';
+      }
+      if (host === 'lh3.googleusercontent.com' || host === 'drive.usercontent.google.com') {
+        return parsed.toString();
+      }
+      return '';
+    } catch {
+      return '';
+    }
+  }
+
+  function loadPersistedSheetState(): PersistedSheetState {
+    try {
+      if (fs.existsSync(SHEET_STATE_FILE)) {
+        const raw = fs.readFileSync(SHEET_STATE_FILE, 'utf8');
+        const parsed = JSON.parse(raw) as Partial<PersistedSheetState>;
+        return {
+          config: {
+            ...DEFAULT_SERVER_SHEET_CONFIG,
+            ...(parsed.config || {}),
+            examSources: Array.isArray(parsed.config?.examSources) ? parsed.config.examSources : [],
+            lastTabHashes: parsed.config?.lastTabHashes || {},
+            lastTabEtags: parsed.config?.lastTabEtags || {},
+          },
+          syncedTestIds: Array.isArray(parsed.syncedTestIds) ? parsed.syncedTestIds : [],
+          syncedRecallIds: Array.isArray(parsed.syncedRecallIds) ? parsed.syncedRecallIds : [],
+          syncedNodeIds: Array.isArray(parsed.syncedNodeIds) ? parsed.syncedNodeIds : [],
+          syncedButtonIds: Array.isArray(parsed.syncedButtonIds) ? parsed.syncedButtonIds : [],
+          studentAccessRows: Array.isArray(parsed.studentAccessRows) ? parsed.studentAccessRows : [],
+          accessPassRows: Array.isArray(parsed.accessPassRows) ? parsed.accessPassRows : [],
+          localRedemptions: Array.isArray(parsed.localRedemptions) ? parsed.localRedemptions : [],
+          sentReminderLog:
+            parsed.sentReminderLog && typeof parsed.sentReminderLog === 'object'
+              ? parsed.sentReminderLog
+              : {},
+          lastTestFingerprints:
+            parsed.lastTestFingerprints && typeof parsed.lastTestFingerprints === 'object'
+              ? parsed.lastTestFingerprints
+              : {},
+          syncSnapshots: Array.isArray(parsed.syncSnapshots) ? parsed.syncSnapshots.slice(0, 3) : [],
+          archivedTests: Array.isArray(parsed.archivedTests) ? parsed.archivedTests.slice(0, 200) : [],
+          lastHealthWarnings: Array.isArray(parsed.lastHealthWarnings)
+            ? parsed.lastHealthWarnings.slice(0, 120)
+            : [],
+          lastHeaderLockErrors: Array.isArray(parsed.lastHeaderLockErrors)
+            ? parsed.lastHeaderLockErrors.slice(0, 30)
+            : [],
+          lastDefaultsAppliedCount:
+            typeof parsed.lastDefaultsAppliedCount === 'number' ? parsed.lastDefaultsAppliedCount : 0,
+          lastDiffSummary:
+            parsed.lastDiffSummary && typeof parsed.lastDiffSummary === 'object'
+              ? parsed.lastDiffSummary
+              : undefined,
+        };
+      }
+    } catch {
+      // fall through to defaults
+    }
+    return {
+      config: { ...DEFAULT_SERVER_SHEET_CONFIG, lastTabHashes: {}, lastTabEtags: {} },
+      syncedTestIds: [],
+      syncedRecallIds: [],
+      syncedNodeIds: [],
+      syncedButtonIds: [],
+      studentAccessRows: [],
+      accessPassRows: [],
+      localRedemptions: [],
+      sentReminderLog: {},
+      lastTestFingerprints: {},
+      syncSnapshots: [],
+      archivedTests: [],
+      lastHealthWarnings: [],
+      lastHeaderLockErrors: [],
+      lastDefaultsAppliedCount: 0,
+    };
+  }
+
+  let sheetState: PersistedSheetState = loadPersistedSheetState();
+
+  function savePersistedSheetState(): void {
+    try {
+      fs.writeFileSync(SHEET_STATE_FILE, JSON.stringify(sheetState, null, 2), 'utf8');
+    } catch (err) {
+      console.warn('Could not persist sheet state file:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  function isSafeAppsScriptWebhookUrl(raw: string): boolean {
+    const trimmed = raw.trim();
+    if (!trimmed) return true;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:') return false;
+      if (parsed.hostname.toLowerCase() !== 'script.google.com') return false;
+      if (!/^\/macros\/s\/[a-zA-Z0-9_-]{20,160}\/exec$/i.test(parsed.pathname)) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function parseCsvMatrix(csvText: string): string[][] {
+    const rows: string[][] = [];
+    let row: string[] = [];
+    let field = '';
+    let inQuotes = false;
+    const text = csvText.replace(/^\uFEFF/, '');
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (text[i + 1] === '"') {
+            field += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          field += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        row.push(field.trim());
+        field = '';
+      } else if (ch === '\n') {
+        row.push(field.trim());
+        if (row.some((cell) => cell.length > 0)) rows.push(row);
+        row = [];
+        field = '';
+      } else if (ch === '\r') {
+        // skip CR
+      } else {
+        field += ch;
+      }
+    }
+    row.push(field.trim());
+    if (row.some((cell) => cell.length > 0)) rows.push(row);
+    return rows;
+  }
+
+  function normSheetHeader(raw: string): string {
+    return raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+  }
+
+  function parseBoolYesNo(raw: unknown, defaultVal = true): boolean {
+    const s = String(raw ?? '').trim().toLowerCase();
+    if (!s) return defaultVal;
+    if (['no', 'n', 'false', '0', 'inactive', 'revoked', 'off', 'disabled', 'hidden'].includes(s)) {
+      return false;
+    }
+    if (['yes', 'y', 'true', '1', 'active', 'on', 'enabled', 'visible', 'live', 'show'].includes(s)) {
+      return true;
+    }
+    return defaultVal;
+  }
+
+  // Indian Standard Time (IST / UTC+05:30) normalization helpers
+  const IST_OFFSET_MS_SERVER = (5 * 60 + 30) * 60 * 1000;
+  function getTodayIsoISTServer(nowMs = Date.now()): string {
+    const ist = new Date(nowMs + IST_OFFSET_MS_SERVER);
+    return `${ist.getUTCFullYear()}-${String(ist.getUTCMonth() + 1).padStart(2, '0')}-${String(
+      ist.getUTCDate()
+    ).padStart(2, '0')}`;
+  }
+
+  function parseDateToEndOfDayMs(raw: unknown): { iso: string; ms: number } {
+    const s = String(raw ?? '').trim();
+    if (!s) return { iso: '', ms: 0 };
+    const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) {
+      const [, y, mo, d] = isoMatch;
+      // Strict IST end-of-day (23:59:59.999+05:30) so expiries match Indian Standard Time everywhere
+      const istEndMs = Date.parse(`${y}-${mo}-${d}T23:59:59.999+05:30`);
+      if (Number.isFinite(istEndMs)) {
+        return { iso: `${y}-${mo}-${d}`, ms: istEndMs };
+      }
+    }
+    const parsed = Date.parse(s);
+    if (Number.isFinite(parsed)) {
+      return { iso: getTodayIsoISTServer(parsed), ms: parsed };
+    }
+    return { iso: '', ms: 0 };
+  }
+
+  function deriveAccessScopeFromLabel(scopeRaw: string): ServerAccessScope {
+    const cleaned = scopeRaw.trim();
+    const lower = cleaned.toLowerCase();
+    if (
+      !lower ||
+      lower === 'all' ||
+      lower === 'all access' ||
+      lower === 'all-access' ||
+      lower === 'pro' ||
+      lower.includes('all_access') ||
+      lower.includes('combo all')
+    ) {
+      return { isAllAccess: true, allowedCategories: [], allowedExams: [] };
+    }
+    const tokens = cleaned
+      .split(/[,;|]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const categories = new Set<string>();
+    const exams = new Set<string>();
+    for (const tok of tokens) {
+      const tl = tok.toLowerCase();
+      if (tl.includes('bank')) categories.add('Banking');
+      if (tl.includes('upsc') || tl.includes('civil')) categories.add('UPSC');
+      if (tl.includes('ssc')) categories.add('SSC');
+      if (tl.includes('capf')) categories.add('CAPF');
+      if (tl.includes('state psc') || tl.includes('psc')) categories.add('State PSC');
+      if (tl.includes('rail') || tl.includes('rrb')) categories.add('Railways');
+      if (tl.includes('defen') || tl.includes('cds') || tl.includes('nda')) categories.add('Defence');
+      exams.add(tok.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, ''));
+      exams.add(tok.toLowerCase());
+    }
+    return {
+      isAllAccess: false,
+      allowedCategories: Array.from(categories),
+      allowedExams: Array.from(exams).filter(Boolean),
+    };
+  }
+
+  function computeAccessRowStatus(
+    isActive: boolean,
+    expiresAtMs: number
+  ): {
+    status: ServerStudentAccessRow['status'];
+    daysRemaining: number;
+  } {
+    if (!isActive) return { status: 'revoked', daysRemaining: 0 };
+    if (!expiresAtMs || expiresAtMs <= 0) return { status: 'active', daysRemaining: 999 };
+    const nowMs = Date.now();
+    const diffMs = expiresAtMs - nowMs;
+    if (diffMs < 0) return { status: 'expired', daysRemaining: 0 };
+    // Compare calendar dates strictly in IST
+    const todayIst = getTodayIsoISTServer(nowMs);
+    const expIst = getTodayIsoISTServer(expiresAtMs);
+    if (todayIst === expIst) return { status: 'expires_today', daysRemaining: 0 };
+    const days = Math.max(1, Math.ceil(diffMs / 86_400_000));
+    if (days <= 7) return { status: 'expiring_soon', daysRemaining: days };
+    return { status: 'active', daysRemaining: days };
+  }
+
+  function buildStudentAccessView(
+    raw: PersistedSheetState['studentAccessRows'][number]
+  ): ServerStudentAccessRow {
+    const logKey = `${raw.studentEmail.toLowerCase()}|${raw.scope.toLowerCase()}|${raw.expiresAt}`;
+    const mergedSent = Array.from(
+      new Set([...(raw.reminderSent || []), ...(sheetState.sentReminderLog[logKey] || [])])
+    );
+    const { status, daysRemaining } = computeAccessRowStatus(raw.isActive, raw.expiresAtMs);
+    return {
+      id: raw.id,
+      studentEmail: raw.studentEmail,
+      studentName: raw.studentName,
+      scope: raw.scope,
+      accessScope: deriveAccessScopeFromLabel(raw.scope),
+      purchasedOn: raw.purchasedOn,
+      expiresAt: raw.expiresAt,
+      expiresAtMs: raw.expiresAtMs,
+      isActive: raw.isActive,
+      status,
+      daysRemaining,
+      reminderSent: mergedSent,
+      source: raw.source,
+    };
+  }
+
+  function buildAccessPassView(
+    raw: PersistedSheetState['accessPassRows'][number]
+  ): ServerAccessPassRow {
+    const now = Date.now();
+    const isExpired = raw.expiresAtMs > 0 && raw.expiresAtMs < now;
+    const remainingUses = raw.maxUses > 0 ? Math.max(0, raw.maxUses - raw.usedCount) : 999999;
+    return {
+      code: raw.code,
+      scope: raw.scope,
+      accessScope: deriveAccessScopeFromLabel(raw.scope),
+      isActive: raw.isActive && !isExpired && remainingUses > 0,
+      maxUses: raw.maxUses,
+      usedCount: raw.usedCount,
+      remainingUses,
+      expiresAt: raw.expiresAt,
+      expiresAtMs: raw.expiresAtMs,
+      isExpired,
+    };
+  }
+
+  function sortStudentAccessAsc(rows: ServerStudentAccessRow[]): ServerStudentAccessRow[] {
+    return [...rows].sort((a, b) => {
+      const aMs = a.expiresAtMs > 0 ? a.expiresAtMs : Number.MAX_SAFE_INTEGER;
+      const bMs = b.expiresAtMs > 0 ? b.expiresAtMs : Number.MAX_SAFE_INTEGER;
+      return aMs - bMs || a.studentEmail.localeCompare(b.studentEmail);
+    });
+  }
+
+  function makeServerSlug(raw: string, maxLen = 48): string {
+    return (
+      raw
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, maxLen) || 'item'
+    );
+  }
+
+  function stableServerHash(input: string): string {
+    let h = 2166136261;
+    for (let i = 0; i < input.length; i++) {
+      h ^= input.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36);
+  }
+
+  function makeServerDetId(prefix: string, seed: string): string {
+    const p = prefix.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 14) || 'n';
+    return `${p}_${makeServerSlug(seed, 56)}_${stableServerHash(seed.toLowerCase())}`.slice(0, 120);
+  }
+
+  function parseStudentAccessCsv(csv: string): PersistedSheetState['studentAccessRows'] {
+    const matrix = parseCsvMatrix(csv);
+    if (matrix.length <= 1) return [];
+    const headers = matrix[0].map(normSheetHeader);
+    const findIdx = (aliases: string[]) => headers.findIndex((h) => aliases.includes(h));
+    const idxEmail = findIdx(['studentemail', 'email', 'useremail', 'mail']);
+    const idxName = findIdx(['studentname', 'name', 'fullname', 'username']);
+    const idxScope = findIdx(['scope', 'course', 'scopecourse', 'plan', 'access', 'exam']);
+    const idxPurchased = findIdx(['purchasedon', 'purchasedat', 'startdate', 'boughtdate', 'date']);
+    const idxExpires = findIdx(['expiresat', 'expiry', 'expirydate', 'validuntil', 'enddate']);
+    const idxActive = findIdx(['isactive', 'active', 'status', 'enabled']);
+    const idxRem = findIdx(['remindersent', 'reminder', 'emailsent', 'sentstatus']);
+    if (idxEmail === -1) return [];
+
+    const out: PersistedSheetState['studentAccessRows'] = [];
+    for (let i = 1; i < matrix.length; i++) {
+      const r = matrix[i];
+      const email = String(r[idxEmail] || '').trim().toLowerCase();
+      if (!email || !email.includes('@')) continue;
+      const scope = String(idxScope >= 0 ? r[idxScope] || 'All Access' : 'All Access').trim() || 'All Access';
+      const studentName = String(idxName >= 0 ? r[idxName] || '' : '').trim() || email.split('@')[0];
+      const purchasedOn = idxPurchased >= 0 ? parseDateToEndOfDayMs(r[idxPurchased]).iso : '';
+      const exp = idxExpires >= 0 ? parseDateToEndOfDayMs(r[idxExpires]) : { iso: '', ms: 0 };
+      const isActive = idxActive >= 0 ? parseBoolYesNo(r[idxActive], true) : true;
+      const reminderSent =
+        idxRem >= 0
+          ? String(r[idxRem] || '')
+              .split(/[,;\s]+/)
+              .map((t) => t.trim().toUpperCase())
+              .filter(Boolean)
+          : [];
+      out.push({
+        id: makeServerDetId('sa', `${email}_${scope}_${exp.iso || 'open'}`),
+        studentEmail: email,
+        studentName: studentName.slice(0, 120),
+        scope: scope.slice(0, 120),
+        purchasedOn,
+        expiresAt: exp.iso,
+        expiresAtMs: exp.ms,
+        isActive,
+        reminderSent,
+        source: 'google_sheet',
+      });
+    }
+    return out;
+  }
+
+  function parseAccessPassesCsv(csv: string): PersistedSheetState['accessPassRows'] {
+    const matrix = parseCsvMatrix(csv);
+    if (matrix.length <= 1) return [];
+    const headers = matrix[0].map(normSheetHeader);
+    const findIdx = (aliases: string[]) => headers.findIndex((h) => aliases.includes(h));
+    const idxCode = findIdx(['code', 'passcode', 'accesscode', 'redeemcode', 'qrcode']);
+    const idxScope = findIdx(['scope', 'course', 'plan', 'exam', 'access']);
+    const idxActive = findIdx(['isactive', 'active', 'enabled', 'status']);
+    const idxMax = findIdx(['maxuses', 'limit', 'usagelimit', 'max']);
+    const idxUsed = findIdx(['usedcount', 'used', 'redemptions', 'count']);
+    const idxExpires = findIdx(['expiresat', 'expiry', 'expirydate', 'validuntil']);
+    if (idxCode === -1) return [];
+
+    const existingUsedMap = new Map(sheetState.accessPassRows.map((p) => [p.code, p.usedCount]));
+    const out: PersistedSheetState['accessPassRows'] = [];
+    for (let i = 1; i < matrix.length; i++) {
+      const r = matrix[i];
+      const code = String(r[idxCode] || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '');
+      if (code.length < 3) continue;
+      const scope = String(idxScope >= 0 ? r[idxScope] || 'All Access' : 'All Access').trim() || 'All Access';
+      const isActive = idxActive >= 0 ? parseBoolYesNo(r[idxActive], true) : true;
+      const maxUses = Math.max(0, Math.floor(Number(idxMax >= 0 ? r[idxMax] : 1) || 0));
+      const sheetUsed = Math.max(0, Math.floor(Number(idxUsed >= 0 ? r[idxUsed] : 0) || 0));
+      // Preserve higher atomic runtime usedCount so sheet sync never rolls back a redemption
+      const usedCount = Math.max(sheetUsed, existingUsedMap.get(code) || 0);
+      const exp = idxExpires >= 0 ? parseDateToEndOfDayMs(r[idxExpires]) : { iso: '', ms: 0 };
+      out.push({
+        code,
+        scope: scope.slice(0, 120),
+        isActive,
+        maxUses,
+        usedCount,
+        expiresAt: exp.iso,
+        expiresAtMs: exp.ms,
+      });
+    }
+    return out;
+  }
+
+  async function postAppsScriptWebhook(payload: Record<string, unknown>): Promise<boolean> {
+    const url = (sheetState.config.appsScriptWebhookUrl || '').trim();
+    if (!url || !isSafeAppsScriptWebhookUrl(url)) return false;
+    try {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(10_000),
+      });
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  function isEmailChannelConfigured(): boolean {
+    return Boolean(
+      (process.env.GMAIL_USER?.trim() && process.env.GMAIL_APP_PASSWORD?.trim()) ||
+        (process.env.SMTP_HOST?.trim() &&
+          process.env.SMTP_USER?.trim() &&
+          process.env.SMTP_PASS?.trim()) ||
+        process.env.RESEND_API_KEY?.trim()
+    );
+  }
+
+  async function sendGenericEmail(params: {
+    to: string;
+    subject: string;
+    text: string;
+    html: string;
+  }): Promise<{ sent: boolean; channel: string; note?: string }> {
+    const recipient = params.to.trim().toLowerCase();
+    const gmailUser = process.env.GMAIL_USER?.trim();
+    const gmailPass = process.env.GMAIL_APP_PASSWORD?.trim();
+    if (gmailUser && gmailPass) {
+      try {
+        const transporter = nodemailer.createTransport({
+          service: 'gmail',
+          auth: { user: gmailUser, pass: gmailPass },
+        });
+        await transporter.sendMail({
+          from: process.env.SMTP_FROM?.trim() || `"Score Vault" <${gmailUser}>`,
+          to: recipient,
+          subject: params.subject,
+          text: params.text,
+          html: params.html,
+        });
+        return { sent: true, channel: 'gmail_smtp' };
+      } catch (err) {
+        return {
+          sent: false,
+          channel: 'gmail_smtp',
+          note: err instanceof Error ? err.message : 'Gmail SMTP delivery failed.',
+        };
+      }
+    }
+
+    const smtpHost = process.env.SMTP_HOST?.trim();
+    const smtpUser = process.env.SMTP_USER?.trim();
+    const smtpPass = process.env.SMTP_PASS?.trim();
+    if (smtpHost && smtpUser && smtpPass) {
+      try {
+        const port = Number(process.env.SMTP_PORT) || 587;
+        const transporter = nodemailer.createTransport({
+          host: smtpHost,
+          port,
+          secure: port === 465,
+          auth: { user: smtpUser, pass: smtpPass },
+        });
+        await transporter.sendMail({
+          from: process.env.SMTP_FROM?.trim() || `"Score Vault" <${smtpUser}>`,
+          to: recipient,
+          subject: params.subject,
+          text: params.text,
+          html: params.html,
+        });
+        return { sent: true, channel: 'smtp' };
+      } catch (err) {
+        return {
+          sent: false,
+          channel: 'smtp',
+          note: err instanceof Error ? err.message : 'SMTP delivery failed.',
+        };
+      }
+    }
+
+    const resendKey = process.env.RESEND_API_KEY?.trim();
+    if (resendKey) {
+      try {
+        const resp = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${resendKey}`,
+          },
+          body: JSON.stringify({
+            from: process.env.SMTP_FROM?.trim() || 'Score Vault <onboarding@resend.dev>',
+            to: [recipient],
+            subject: params.subject,
+            text: params.text,
+            html: params.html,
+          }),
+        });
+        if (resp.ok) return { sent: true, channel: 'resend' };
+      } catch (err) {
+        return {
+          sent: false,
+          channel: 'resend',
+          note: err instanceof Error ? err.message : 'Resend delivery failed.',
+        };
+      }
+    }
+    return {
+      sent: false,
+      channel: 'unconfigured',
+      note: 'SMTP / Gmail / Resend credentials not set. Use the free Google Apps Script trigger inside your Sheet.',
+    };
+  }
+
+  // Fast in-flight deduplication so concurrent Sheet sync checks share one upstream fetch
+  const inFlightSheetFetches = new Map<
+    string,
+    Promise<{
+      tabName: string;
+      ok: boolean;
+      notModified: boolean;
+      csv: string;
+      hash: string;
+      etag: string;
+      error?: string;
+    }>
+  >();
+
+  async function fetchSheetTabCsvWithHash(
+    sheetId: string,
+    tabName: string,
+    prevEtag?: string
+  ): Promise<{
+    tabName: string;
+    ok: boolean;
+    notModified: boolean;
+    csv: string;
+    hash: string;
+    etag: string;
+    error?: string;
+  }> {
+    const dedupeKey = `${sheetId}::${tabName}::${prevEtag || ''}`;
+    const existing = inFlightSheetFetches.get(dedupeKey);
+    if (existing) return existing;
+
+    const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+      sheetId
+    )}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
+    const task = (async () => {
+    try {
+      const headers: Record<string, string> = {
+        Accept: 'text/csv,text/plain;q=0.9,*/*;q=0.5',
+        'Accept-Encoding': 'gzip, br',
+      };
+      if (prevEtag) headers['If-None-Match'] = prevEtag;
+      const resp = await fetch(url, {
+        method: 'GET',
+        redirect: 'follow',
+        signal: AbortSignal.timeout(10_000),
+        headers,
+      });
+      if (resp.status === 304) {
+        return { tabName, ok: true, notModified: true, csv: '', hash: '', etag: prevEtag || '' };
+      }
+      if (!resp.ok) {
+        return {
+          tabName,
+          ok: false,
+          notModified: false,
+          csv: '',
+          hash: '',
+          etag: '',
+          error:
+            resp.status === 404 || resp.status === 400
+              ? `Tab "${tabName}" not found.`
+              : `HTTP ${resp.status} reading "${tabName}".`,
+        };
+      }
+      const ct = (resp.headers.get('content-type') || '').toLowerCase();
+      const text = await resp.text();
+      if (text.length > 4_000_000) {
+        return { tabName, ok: false, notModified: false, csv: '', hash: '', etag: '', error: 'Exceeds 4 MB limit.' };
+      }
+      if (ct.includes('text/html') || /^\s*<!doctype html|^\s*<html/i.test(text)) {
+        return {
+          tabName,
+          ok: false,
+          notModified: false,
+          csv: '',
+          hash: '',
+          etag: '',
+          error: 'Sheet is private — share as "Anyone with the link → Viewer".',
+        };
+      }
+      const hash = crypto.createHash('sha256').update(text).digest('hex');
+      const etag = resp.headers.get('etag') || '';
+      return { tabName, ok: true, notModified: false, csv: text, hash, etag };
+      } catch (err) {
+        return {
+          tabName,
+          ok: false,
+          notModified: false,
+          csv: '',
+          hash: '',
+          etag: '',
+          error: err instanceof Error ? err.message : 'Network error.',
+        };
+      }
+    })();
+
+    inFlightSheetFetches.set(dedupeKey, task);
+    try {
+      return await task;
+    } finally {
+      inFlightSheetFetches.delete(dedupeKey);
+    }
+  }
+
+  async function saveSheetConfigToFirestore(idToken: string): Promise<void> {
+    const cfgPayload = {
+      id: SHEET_CONFIG_DOC_ID,
+      nodeType: 'category',
+      parentId: 'sv_system_config',
+      title: 'Master Google Sheet Config',
+      shortCode: 'SHEETCFG',
+      description: 'Single Source of Truth Google Sheet configuration.',
+      sectionTag: 'SHEET_CONFIG',
+      isPublished: false,
+      sortOrder: 0,
+      mainsPrompts: [
+        {
+          kind: 'sheet_config_v1',
+          sheetUrlOrId: sheetState.config.sheetUrlOrId.slice(0, 400),
+          tabs: sheetState.config.tabs.slice(0, 20),
+          examSources: (sheetState.config.examSources || []).slice(0, 30),
+          studentAccessTab: sheetState.config.studentAccessTab,
+          accessPassesTab: sheetState.config.accessPassesTab,
+          autoSyncEnabled: sheetState.config.autoSyncEnabled,
+          autoSyncIntervalSeconds: sheetState.config.autoSyncIntervalSeconds,
+          appsScriptWebhookUrl: sheetState.config.appsScriptWebhookUrl.slice(0, 400),
+          reminderDaysBefore: sheetState.config.reminderDaysBefore.slice(0, 8),
+          autoEmailEnabled: sheetState.config.autoEmailEnabled,
+          emailCheckIntervalHours: sheetState.config.emailCheckIntervalHours,
+          lastSyncedAt: sheetState.config.lastSyncedAt || '',
+          lastEmailRunAt: sheetState.config.lastEmailRunAt || '',
+        },
+      ],
+    };
+    const adminDb = getSafeAdminFirestore();
+    if (adminDb) {
+      try {
+        await adminDb.collection('upscTree').doc(SHEET_CONFIG_DOC_ID).set(
+          {
+            ...cfgPayload,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+        return;
+      } catch {
+        // fallback to caller token
+      }
+    }
+    const existing = await fetchRawFirestoreDocFieldsAsCaller('upscTree', SHEET_CONFIG_DOC_ID, idToken);
+    const encoded = encodeDocumentFields(cfgPayload);
+    const transforms: Array<Record<string, string>> = [
+      { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+    ];
+    if (existing?.createdAt) encoded.createdAt = existing.createdAt;
+    else transforms.push({ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' });
+    await commitFirestoreWritesAsCaller(
+      [
+        {
+          update: {
+            name: getFirestoreDocResourceName(`upscTree/${SHEET_CONFIG_DOC_ID}`),
+            fields: encoded,
+          },
+          updateTransforms: transforms,
+        },
+      ],
+      idToken
+    ).catch(() => {});
+  }
+
+  async function runServerAutoSync(options: {
+    force?: boolean;
+    dryRun?: boolean;
+    adminToken?: string;
+    sheetUrlOrId?: string;
+    tabs?: string[];
+    examSources?: ServerExamSheetSource[];
+    studentAccessTab?: string;
+    accessPassesTab?: string;
+  }) {
+    const rawUrl = (options.sheetUrlOrId ?? sheetState.config.sheetUrlOrId).trim();
+    const masterTarget = rawUrl ? parseAllowedGoogleSheetTarget(rawUrl) : null;
+    const examSources = (options.examSources ?? sheetState.config.examSources ?? []).filter(
+      (s) => s && s.sheetUrlOrId && parseAllowedGoogleSheetTarget(s.sheetUrlOrId)?.mode === 'sheet_id'
+    );
+
+    if ((!masterTarget || masterTarget.mode !== 'sheet_id') && examSources.length === 0) {
+      throw new Error('Connect at least one exam Google Sheet URL/ID (or Master Sheet URL/ID) first.');
+    }
+
+    const dryRun = Boolean(options.dryRun);
+    const force = Boolean(options.force) || dryRun;
+
+    // Respect Pause Auto-Sync timer for non-forced background syncs
+    if (!options.force && !dryRun && sheetState.config.autoSyncPausedUntil) {
+      const pausedUntilMs = Date.parse(sheetState.config.autoSyncPausedUntil);
+      if (Number.isFinite(pausedUntilMs) && pausedUntilMs > Date.now()) {
+        return {
+          ok: true,
+          paused: true,
+          pausedUntil: sheetState.config.autoSyncPausedUntil,
+          changed: false,
+          skippedTabs: [],
+          updatedTabs: [],
+          generatedButtonsCount: 0,
+          savedTests: 0,
+          savedRecallSheets: 0,
+          removedTests: 0,
+          removedRecallSheets: 0,
+          studentAccessCount: sheetState.studentAccessRows.length,
+          accessPassesCount: sheetState.accessPassRows.length,
+          skippedMalformedRows: 0,
+          schemaWarnings: [],
+          healthWarnings: sheetState.lastHealthWarnings || [],
+          defaultsAppliedCount: sheetState.lastDefaultsAppliedCount || 0,
+          lastSyncedAt: sheetState.config.lastSyncedAt || '',
+          tabSummaries: [],
+          note: 'Auto-sync is paused.',
+        };
+      } else {
+        sheetState.config.autoSyncPausedUntil = undefined;
+      }
+    }
+
+    const contentTabs = Array.from(
+      new Set(
+        (options.tabs && options.tabs.length > 0 ? options.tabs : sheetState.config.tabs)
+          .map((t) => String(t).trim().slice(0, 60))
+          .filter(Boolean)
+      )
+    ).slice(0, 15);
+    const studentAccessTab = (options.studentAccessTab || sheetState.config.studentAccessTab || 'Student_Access').trim();
+    const accessPassesTab = (options.accessPassesTab || sheetState.config.accessPassesTab || 'Access_Passes').trim();
+    interface SyncFetchJob {
+      cacheKey: string;
+      displayName: string;
+      sheetId: string;
+      tabName: string;
+      role: 'content' | 'student_access' | 'access_passes';
+      examSourceId?: string;
+    }
+    const jobs: SyncFetchJob[] = [];
+
+    if (masterTarget && masterTarget.mode === 'sheet_id') {
+      for (const tabName of contentTabs) {
+        jobs.push({
+          cacheKey: `master::${tabName}`,
+          displayName: tabName,
+          sheetId: masterTarget.sheetId,
+          tabName,
+          role: 'content',
+        });
+      }
+      jobs.push({
+        cacheKey: `master::${studentAccessTab}`,
+        displayName: studentAccessTab,
+        sheetId: masterTarget.sheetId,
+        tabName: studentAccessTab,
+        role: 'student_access',
+      });
+      jobs.push({
+        cacheKey: `master::${accessPassesTab}`,
+        displayName: accessPassesTab,
+        sheetId: masterTarget.sheetId,
+        tabName: accessPassesTab,
+        role: 'access_passes',
+      });
+    }
+
+    for (const src of examSources) {
+      const t = parseAllowedGoogleSheetTarget(src.sheetUrlOrId);
+      if (!t || t.mode !== 'sheet_id') continue;
+      const srcTabs =
+        Array.isArray(src.tabNames) && src.tabNames.length > 0
+          ? src.tabNames.map((x) => String(x).trim()).filter(Boolean)
+          : [src.examKey || 'Sheet1'];
+      for (const tabName of srcTabs.slice(0, 8)) {
+        jobs.push({
+          cacheKey: `exam::${src.id}::${tabName}`,
+          displayName: `${src.label || src.examKey} (${tabName})`,
+          sheetId: t.sheetId,
+          tabName,
+          role: 'content',
+          examSourceId: src.id,
+        });
+      }
+    }
+
+    const fetched = await Promise.all(
+      jobs.map(async (job) => ({
+        job,
+        res: await fetchSheetTabCsvWithHash(
+          job.sheetId,
+          job.tabName,
+          force ? undefined : sheetState.config.lastTabEtags[job.cacheKey]
+        ),
+      }))
+    );
+
+    const skippedTabs: string[] = [];
+    const updatedTabs: string[] = [];
+    const schemaWarnings: string[] = [];
+    let skippedMalformedRows = 0;
+    const tabSummaries: Array<{
+      tabName: string;
+      ok: boolean;
+      changed: boolean;
+      rows: number;
+      skippedRows?: number;
+      error?: string;
+      warnings?: string[];
+    }> = [];
+
+    let accessChanged = false;
+    let contentChanged = false;
+    const headerLockErrors: PersistedSheetState['lastHeaderLockErrors'] = [];
+    const abortedTabs: string[] = [];
+    const lockedContentTabKeys = new Set<string>();
+    let hasAbortedContentTab = false;
+
+    const validateTabHeaders = (
+      role: 'content' | 'student_access' | 'access_passes',
+      csvText: string
+    ): string[] => {
+      const matrix = parseCsvMatrix(csvText);
+      if (matrix.length === 0 || !matrix[0]?.length) {
+        return ['(empty header row)'];
+      }
+      const headers = matrix[0].map(normSheetHeader);
+      const hasAny = (aliases: string[]) => headers.some((h) => aliases.includes(h));
+      const missing: string[] = [];
+      if (role === 'student_access') {
+        if (!hasAny(['studentemail', 'email', 'useremail', 'mail'])) missing.push('studentEmail');
+        if (!hasAny(['expiresat', 'expiry', 'expirydate', 'validuntil', 'enddate'])) missing.push('expiresAt');
+        if (!hasAny(['isactive', 'active', 'status', 'enabled'])) missing.push('isActive');
+      } else if (role === 'access_passes') {
+        if (!hasAny(['code', 'passcode', 'accesscode', 'redeemcode', 'qrcode'])) missing.push('code');
+        if (!hasAny(['scope', 'course', 'plan', 'exam', 'access'])) missing.push('scope');
+        if (!hasAny(['isactive', 'active', 'enabled', 'status'])) missing.push('isActive');
+        if (!hasAny(['maxuses', 'limit', 'usagelimit', 'max'])) missing.push('maxUses');
+        if (!hasAny(['expiresat', 'expiry', 'expirydate', 'validuntil'])) missing.push('expiresAt');
+      } else {
+        if (!hasAny(['prompt', 'question', 'questiontext', 'stem', 'front'])) missing.push('prompt');
+        if (!hasAny(['optiona', 'opta', 'a', 'choicea'])) missing.push('optionA');
+        if (!hasAny(['optionb', 'optb', 'b', 'choiceb'])) missing.push('optionB');
+        if (!hasAny(['optionc', 'optc', 'c', 'choicec'])) missing.push('optionC');
+        if (!hasAny(['optiond', 'optd', 'd', 'choiced'])) missing.push('optionD');
+        if (!hasAny(['correctindex', 'correctanswer', 'correctoption', 'answer', 'ans', 'correct'])) {
+          missing.push('correctIndex');
+        }
+      }
+      return missing;
+    };
+
+    for (const { job, res } of fetched) {
+      if (!res.ok) {
+        if (job.role === 'content') hasAbortedContentTab = true;
+        abortedTabs.push(job.displayName);
+        headerLockErrors.push({
+          tabName: job.displayName,
+          missingHeaders: [],
+          reason: res.error || `Expected tab "${job.tabName}" is missing or unreadable. Live data preserved.`,
+        });
+        void recordServerMonitorEvent({
+          severity: 'WARNING',
+          category: 'Network',
+          source: 'sheet_fetch',
+          errorCode: 'SHEET_TAB_FETCH_FAIL',
+          summary: res.error || `Expected tab "${job.tabName}" could not be fetched. Live data preserved.`,
+          affected: { tabName: job.displayName },
+          role: 'System',
+        });
+        tabSummaries.push({
+          tabName: job.displayName,
+          ok: false,
+          changed: false,
+          rows: 0,
+          error: res.error,
+        });
+        continue;
+      }
+      if (res.notModified) {
+        skippedTabs.push(job.displayName);
+        tabSummaries.push({ tabName: job.displayName, ok: true, changed: false, rows: 0 });
+        continue;
+      }
+      // STRICT HEADER LOCK: abort & skip tab if any required column header is renamed/missing
+      const missingHeaders = validateTabHeaders(job.role, res.csv);
+      if (missingHeaders.length > 0) {
+        if (job.role === 'content') {
+          hasAbortedContentTab = true;
+          lockedContentTabKeys.add(job.cacheKey);
+        }
+        abortedTabs.push(job.displayName);
+        const msg = `Header lock aborted "${job.displayName}": missing/renamed ${missingHeaders.join(', ')}. Live tests preserved.`;
+        headerLockErrors.push({
+          tabName: job.displayName,
+          missingHeaders,
+          reason: msg,
+        });
+        schemaWarnings.push(msg);
+        tabSummaries.push({
+          tabName: job.displayName,
+          ok: false,
+          changed: false,
+          rows: 0,
+          error: msg,
+          warnings: [msg],
+        });
+        continue;
+      }
+
+      const prevHash = sheetState.config.lastTabHashes[job.cacheKey];
+      const changed = force || !prevHash || prevHash !== res.hash;
+      const rows = Math.max(0, parseCsvMatrix(res.csv).length - 1);
+      tabSummaries.push({ tabName: job.displayName, ok: true, changed, rows });
+      if (!changed) {
+        skippedTabs.push(job.displayName);
+        continue;
+      }
+      updatedTabs.push(job.displayName);
+      if (!dryRun) {
+        sheetState.config.lastTabHashes[job.cacheKey] = res.hash;
+        if (res.etag) sheetState.config.lastTabEtags[job.cacheKey] = res.etag;
+      }
+
+      if (job.role === 'student_access') {
+        if (!dryRun) sheetState.studentAccessRows = parseStudentAccessCsv(res.csv);
+        accessChanged = true;
+      } else if (job.role === 'access_passes') {
+        if (!dryRun) sheetState.accessPassRows = parseAccessPassesCsv(res.csv);
+        accessChanged = true;
+      } else {
+        contentChanged = true;
+      }
+    }
+
+    let generatedButtonsCount = 0;
+    let savedTests = 0;
+    let savedRecallSheets = 0;
+    let removedTests = 0;
+    let removedRecallSheets = 0;
+    let defaultsAppliedCount = 0;
+    let diffSummary: PersistedSheetState['lastDiffSummary'] | undefined;
+    const healthWarnings: PersistedSheetState['lastHealthWarnings'] = [];
+    let note: string | undefined;
+
+    if (contentChanged && (options.adminToken || dryRun)) {
+      const contentResults = fetched.filter(
+        ({ job, res }) =>
+          job.role === 'content' &&
+          res.ok &&
+          !res.notModified &&
+          res.csv.trim() &&
+          !lockedContentTabKeys.has(job.cacheKey)
+      );
+
+      // Build hierarchy nodes, Page 2 hub buttons (strictly from `category`), tests, and recall sheets
+      const hubButtonsMap = new Map<
+        string,
+        { id: string; title: string; subtitle: string; targetType: string; treeMode: string; rootNodeId: string; sortOrder: number }
+      >();
+      const nodesMap = new Map<string, Record<string, unknown>>();
+      const recallNodesMap = new Map<string, Record<string, unknown>>();
+      const testsMap = new Map<string, Record<string, unknown> & { questions: Array<Record<string, unknown>> }>();
+      const recallSheetsMap = new Map<
+        string,
+        {
+          id: string;
+          examId: string;
+          examTitle: string;
+          nodeId: string;
+          nodePathLabel: string;
+          subject: string;
+          title: string;
+          isFree: boolean;
+          isPublished: boolean;
+          cards: Array<Record<string, string>>;
+          notesSummary: string[];
+        }
+      >();
+
+      const ensureNode = (
+        parentId: string,
+        nodeType: 'exam' | 'sub_exam' | 'category',
+        titleRaw: string,
+        catType?: 'full' | 'sectional' | 'pyp'
+      ): string => {
+        const cleanTitle = sanitizeServerShortText(titleRaw, 120) || 'General';
+        const prefix = nodeType === 'exam' ? 'dom' : nodeType === 'sub_exam' ? 'sub' : 'sec';
+        const id = makeServerDetId(prefix, `${parentId}__${cleanTitle}`);
+        if (!nodesMap.has(id)) {
+          nodesMap.set(id, {
+            id,
+            nodeType,
+            parentId,
+            title: cleanTitle,
+            shortCode: cleanTitle.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 10) || 'EX',
+            description: `${cleanTitle} — synced from Google Sheets.`,
+            ...(nodeType === 'category' ? { categoryType: catType || 'full' } : {}),
+            ...(nodeType !== 'category'
+              ? {
+                  defaultMarking: {
+                    positive: cleanTitle.toLowerCase().includes('upsc') ? 2 : 1,
+                    negative: cleanTitle.toLowerCase().includes('upsc') ? 0.66 : 0.25,
+                  },
+                }
+              : {}),
+            isPublished: true,
+            sortOrder: nodesMap.size + 1,
+          });
+        }
+        return id;
+      };
+
+      const ensureRecallNode = (
+        parentId: string,
+        nodeType: 'exam' | 'sub_exam' | 'category',
+        titleRaw: string
+      ): string => {
+        const cleanTitle = sanitizeServerShortText(titleRaw, 120) || 'General';
+        const prefix = nodeType === 'exam' ? 'ar_ex' : nodeType === 'category' ? 'ar_sec' : 'ar_sub';
+        const id = makeServerDetId(prefix, `${parentId}__${cleanTitle}`);
+        if (!recallNodesMap.has(id)) {
+          recallNodesMap.set(id, {
+            id,
+            nodeType,
+            parentId,
+            title: cleanTitle,
+            shortCode: cleanTitle.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 10) || 'AR',
+            description: `${cleanTitle} recall flashcards and study sheets.`,
+            sectionTag: 'ACTIVE_RECALL_NODE',
+            isPublished: true,
+            sortOrder: recallNodesMap.size + 1,
+            mainsPrompts: [{ kind: 'active_recall_node_v1', arNodePublished: true }],
+          });
+        }
+        return id;
+      };
+
+      for (const { job, res: tabRes } of contentResults) {
+        const matrix = parseCsvMatrix(tabRes.csv);
+        if (matrix.length <= 1) continue;
+        const headers = matrix[0].map(normSheetHeader);
+        const col = (aliases: string[]) => headers.findIndex((h) => aliases.includes(h));
+        const iCat = col(['category', 'track', 'vertical', 'stream']);
+        const iDom = col(['domain', 'group', 'board', 'maincategory', 'mainexam']);
+        const iBody = col(['body', 'organization', 'organisation', 'agency', 'org']);
+        const iExam = col(['exam', 'examname', 'subexam', 'targetexam', 'post']);
+        const iSec = col(['section', 'tab', 'series', 'testseries', 'sectionname']);
+        const iSecOrder = col(['sectionorder', 'secorder']);
+        const iSecDur = col(['sectiondurationmins', 'sectionduration', 'secdurationmins']);
+        const iSecLock = col(['sectionlockoneway', 'onelock', 'strictsectionlock', 'sectionlock']);
+        const iTid = col(['testid', 'testcode', 'paperid', 'setid', 'slug', 'uniqueid']);
+        const iTitle = col(['testtitle', 'testname', 'papertitle', 'title', 'setname']);
+        const iQOrder = col(['questionorder', 'qorder', 'qno', 'orderindex']);
+        const iPassageId = col(['passageid', 'setid', 'diid', 'groupid']);
+        const iFree = col(['isfree', 'free', 'access', 'tier']);
+        const iVis = col(['isvisible', 'visible', 'show', 'published', 'ispublished']);
+        const iUnlock = col(['unlockdate', 'releasedate', 'availablefrom', 'golivedate']);
+        const iDur = col(['durationmins', 'durationminutes', 'duration', 'minutes']);
+        const iPos = col(['positivemarks', 'markspercorrect', 'marks', 'plusmarks']);
+        const iNeg = col(['negativemarks', 'negmarks', 'penalty', 'minusmarks']);
+        const iDiff = col(['difficulty', 'level']);
+        const iBadge = col(['badgetext', 'badge', 'label', 'ribbon']);
+        const iTopic = col(['topic', 'subject', 'chapter']);
+        const iPrompt = col(['prompt', 'question', 'questiontext', 'stem', 'front']);
+        const iPromptAlt = col(['promptaltlang', 'promptalt', 'prompthi', 'questionalt', 'stemhi']);
+        const iTable = col(['tabledata', 'table', 'ditable', 'passagetable']);
+        const iImg = col(['imageurl', 'image', 'diagramurl', 'charturl', 'imgurl']);
+        const iA = col(['optiona', 'opta', 'a', 'choicea']);
+        const iB = col(['optionb', 'optb', 'b', 'choiceb']);
+        const iC = col(['optionc', 'optc', 'c', 'choicec']);
+        const iD = col(['optiond', 'optd', 'd', 'choiced']);
+        const iAAlt = col(['optionaalt', 'optaalt', 'optionahi', 'aalt']);
+        const iBAlt = col(['optionbalt', 'optbalt', 'optionbhi', 'balt']);
+        const iCAlt = col(['optioncalt', 'optcalt', 'optionchi', 'calt']);
+        const iDAlt = col(['optiondalt', 'optdalt', 'optiondhi', 'dalt']);
+        const iCorrect = col(['correctindex', 'correctanswer', 'correctoption', 'answer', 'ans', 'correct']);
+        const iExp = col(['explanation', 'solution', 'rationale', 'back']);
+        const iTip = col(['shortcuttip', 'shortcut', 'tip', 'trick', 'hint']);
+
+        // Schema header validation (never crashes live tests)
+        const tabWarnings: string[] = [];
+        if (iPrompt === -1) {
+          tabWarnings.push(`${job.displayName}: missing "prompt" column`);
+          healthWarnings.push({
+            severity: 'error',
+            kind: 'missing_column',
+            tabName: job.displayName,
+            rowNumber: 1,
+            message: 'Missing "prompt" column header.',
+          });
+        }
+        if (iA === -1 || iB === -1 || iC === -1 || iD === -1) {
+          tabWarnings.push(`${job.displayName}: missing one or more optionA–optionD columns`);
+          healthWarnings.push({
+            severity: 'error',
+            kind: 'missing_column',
+            tabName: job.displayName,
+            rowNumber: 1,
+            message: 'Missing one or more optionA–optionD column headers.',
+          });
+        }
+        if (iCorrect === -1) {
+          tabWarnings.push(`${job.displayName}: missing "correctIndex" column`);
+          healthWarnings.push({
+            severity: 'error',
+            kind: 'missing_column',
+            tabName: job.displayName,
+            rowNumber: 1,
+            message: 'Missing "correctIndex" column header.',
+          });
+        }
+        if (tabWarnings.length > 0) {
+          schemaWarnings.push(...tabWarnings);
+          const sum = tabSummaries.find((s) => s.tabName === job.displayName);
+          if (sum) sum.warnings = tabWarnings;
+        }
+        let tabSkipped = 0;
+        const passageRowStats = new Map<string, { count: number; hasRef: boolean; firstRow: number; testId: string }>();
+
+        for (let rIdx = 1; rIdx < matrix.length; rIdx++) {
+          const r = matrix[rIdx];
+          const prompt = iPrompt >= 0 ? sanitizeServerShortText(r[iPrompt], 1950) : '';
+          if (!prompt) {
+            tabSkipped++;
+            skippedMalformedRows++;
+            continue;
+          }
+
+          const rawCategory =
+            (iCat >= 0 ? sanitizeServerShortText(r[iCat], 60) : '') ||
+            (job.tabName.toLowerCase().includes('recall') ? 'Active Recall' : 'Test Series');
+          const catLower = rawCategory.toLowerCase();
+          const isRecall = catLower.includes('recall');
+          const isDefaultTestSeries = catLower === 'test series' || catLower === 'tests' || catLower === 'mock tests';
+          const isDefaultRecall = catLower === 'active recall' || catLower === 'recall';
+
+          const btnKey = makeServerSlug(rawCategory, 36);
+          const btnId = isDefaultTestSeries
+            ? 'hub_btn_test_series'
+            : isDefaultRecall
+            ? 'hub_btn_active_recall'
+            : `hub_btn_${btnKey}`;
+          const btnRootId = isDefaultTestSeries
+            ? 'upsc_board'
+            : isDefaultRecall
+            ? 'active_recall_root'
+            : `custom_root_${btnId}`;
+
+          if (!hubButtonsMap.has(btnId)) {
+            hubButtonsMap.set(btnId, {
+              id: btnId,
+              title: rawCategory,
+              subtitle: isRecall
+                ? 'Interactive flashcards & recall drills'
+                : 'Structured mock tests & sectionals',
+              targetType: isDefaultTestSeries
+                ? 'test_series'
+                : isDefaultRecall
+                ? 'active_recall'
+                : 'custom_tree',
+              treeMode: isRecall ? 'active_recall' : 'test_series',
+              rootNodeId: btnRootId,
+              sortOrder: isDefaultTestSeries ? 1 : isDefaultRecall ? 2 : hubButtonsMap.size + 3,
+            });
+          }
+
+          const domain =
+            (iDom >= 0 ? sanitizeServerShortText(r[iDom], 100) : '') ||
+            job.tabName.replace(/_/g, ' ');
+          const body = iBody >= 0 ? sanitizeServerShortText(r[iBody], 100) : '';
+          const exam = iExam >= 0 ? sanitizeServerShortText(r[iExam], 100) : '';
+          const section =
+            (iSec >= 0 ? sanitizeServerShortText(r[iSec], 100) : '') ||
+            (isRecall ? 'Recall Sheets' : 'Full Mock Tests');
+          const sectionOrder = Math.max(1, Math.floor(Number(iSecOrder >= 0 ? r[iSecOrder] : 1) || 1));
+          const sectionDurationMins = Math.max(
+            0,
+            Math.min(240, Math.floor(Number(iSecDur >= 0 ? r[iSecDur] : 0) || 0))
+          );
+          const sectionLockOneWay = iSecLock >= 0 ? parseBoolYesNo(r[iSecLock], false) : false;
+          const questionOrder = Math.max(
+            1,
+            Math.floor(Number(iQOrder >= 0 ? r[iQOrder] : rIdx) || rIdx)
+          );
+          const passageId = iPassageId >= 0 ? sanitizeServerShortText(r[iPassageId], 80) : '';
+          const rawTestId = iTid >= 0 ? sanitizeServerShortText(r[iTid], 90) : '';
+          const testTitle =
+            (iTitle >= 0 ? sanitizeServerShortText(r[iTitle], 120) : '') ||
+            `${domain} ${section}`.slice(0, 120);
+          const isFreeRaw = iFree >= 0 ? String(r[iFree] ?? '').trim() : '';
+          const isFree = isFreeRaw ? parseBoolYesNo(isFreeRaw, true) : true;
+          const isVisRaw = iVis >= 0 ? String(r[iVis] ?? '').trim() : '';
+          if (!isVisRaw) defaultsAppliedCount++;
+          const isVisible = isVisRaw ? parseBoolYesNo(isVisRaw, true) : true;
+          const unlockCellRaw = iUnlock >= 0 ? String(r[iUnlock] ?? '').trim() : '';
+          const unlockParsed = unlockCellRaw ? parseDateToEndOfDayMs(unlockCellRaw) : { iso: '', ms: 0 };
+          const unlockRaw = unlockParsed.iso;
+          if (unlockCellRaw && (!unlockParsed.ms || !Number.isFinite(unlockParsed.ms))) {
+            healthWarnings.push({
+              severity: 'warning',
+              kind: 'invalid_unlock_date',
+              tabName: job.displayName,
+              rowNumber: rIdx + 1,
+              testId: rawTestId || undefined,
+              message: `Invalid unlockDate "${unlockCellRaw.slice(0, 30)}" — use YYYY-MM-DD.`,
+            });
+          }
+          const topic = (iTopic >= 0 ? sanitizeServerShortText(r[iTopic], 80) : '') || section;
+          const promptAltLang = iPromptAlt >= 0 ? sanitizeServerShortText(r[iPromptAlt], 1950) : '';
+          const tableData = iTable >= 0 ? String(r[iTable] || '').trim().slice(0, 8000) : '';
+          if (tableData) {
+            let validTable = false;
+            if (tableData.startsWith('{')) {
+              try {
+                const parsedTbl = JSON.parse(tableData) as { headers?: unknown; rows?: unknown };
+                validTable = Array.isArray(parsedTbl.headers) && Array.isArray(parsedTbl.rows);
+              } catch {
+                validTable = false;
+              }
+            } else if (tableData.includes('|')) {
+              validTable = tableData.split(/\r?\n/).some((line) => line.includes('|'));
+            }
+            if (!validTable) {
+              healthWarnings.push({
+                severity: 'error',
+                kind: 'broken_table_data',
+                tabName: job.displayName,
+                rowNumber: rIdx + 1,
+                testId: rawTestId || undefined,
+                message: 'Broken tableData — use JSON {"headers":[...],"rows":[...]} or pipe-delimited rows.',
+              });
+            }
+          }
+          const imageUrl = iImg >= 0 ? normalizeDriveImageUrlServer(r[iImg]) : '';
+          if (passageId) {
+            const pKey = `${rawTestId || testTitle}::${passageId}`;
+            const prevP = passageRowStats.get(pKey);
+            const hasRef = Boolean(tableData || imageUrl);
+            if (!prevP) {
+              passageRowStats.set(pKey, { count: 1, hasRef, firstRow: rIdx + 1, testId: rawTestId || testTitle });
+            } else {
+              prevP.count += 1;
+              if (hasRef) prevP.hasRef = true;
+            }
+          }
+          const optA = iA >= 0 ? sanitizeServerShortText(r[iA], 480) : '';
+          const optB = iB >= 0 ? sanitizeServerShortText(r[iB], 480) : '';
+          const optC = iC >= 0 ? sanitizeServerShortText(r[iC], 480) : '';
+          const optD = iD >= 0 ? sanitizeServerShortText(r[iD], 480) : '';
+          const optAAlt = iAAlt >= 0 ? sanitizeServerShortText(r[iAAlt], 480) : '';
+          const optBAlt = iBAlt >= 0 ? sanitizeServerShortText(r[iBAlt], 480) : '';
+          const optCAlt = iCAlt >= 0 ? sanitizeServerShortText(r[iCAlt], 480) : '';
+          const optDAlt = iDAlt >= 0 ? sanitizeServerShortText(r[iDAlt], 480) : '';
+          const ansRaw = iCorrect >= 0 ? String(r[iCorrect] || '').trim().toUpperCase() : '';
+          const ansMap: Record<string, number> = { A: 0, B: 1, C: 2, D: 3, '0': 0, '1': 1, '2': 2, '3': 3 };
+          const correctIndex = ansRaw in ansMap ? ansMap[ansRaw] : -1;
+          const explanation = iExp >= 0 ? sanitizeServerShortText(r[iExp], 1950) : '';
+          const shortcutTip = iTip >= 0 ? sanitizeServerShortText(r[iTip], 500) : '';
+
+          if (isRecall) {
+            const rootExamId = ensureRecallNode(btnRootId, 'exam', domain);
+            let cur = rootExamId;
+            const pathParts = [rawCategory, domain];
+            if (body) {
+              cur = ensureRecallNode(cur, 'sub_exam', body);
+              pathParts.push(body);
+            }
+            if (exam && exam.toLowerCase() !== body.toLowerCase()) {
+              cur = ensureRecallNode(cur, 'sub_exam', exam);
+              pathParts.push(exam);
+            }
+            const folderId = ensureRecallNode(cur, 'category', section);
+            pathParts.push(section, testTitle);
+            const arId = rawTestId
+              ? makeServerDetId('ar_sh', rawTestId)
+              : makeServerDetId('ar_sh', `${domain}_${body}_${exam}_${section}_${testTitle}`);
+            let group = recallSheetsMap.get(arId);
+            if (!group) {
+              group = {
+                id: arId,
+                examId: rootExamId,
+                examTitle: domain,
+                nodeId: folderId,
+                nodePathLabel: pathParts.join(' > '),
+                subject: topic,
+                title: testTitle,
+                isFree,
+                isPublished: isVisible,
+                cards: [],
+                notesSummary: [],
+              };
+              recallSheetsMap.set(arId, group);
+            } else {
+              if (!isFree) group.isFree = false;
+              if (!isVisible) group.isPublished = false;
+            }
+            const opts = [optA, optB, optC, optD];
+            const backText =
+              correctIndex >= 0 && opts[correctIndex]
+                ? `${['A', 'B', 'C', 'D'][correctIndex]}) ${opts[correctIndex]}${explanation ? ` — ${explanation}` : ''}`
+                : explanation || 'Review key concept.';
+            group.cards.push({
+              id: `fc_${group.cards.length + 1}`,
+              front: prompt.slice(0, 420),
+              back: backText.slice(0, 720),
+              ...(shortcutTip ? { hint: shortcutTip.slice(0, 260) } : {}),
+              tag: topic.slice(0, 32),
+            });
+            if (group.notesSummary.length < 4) {
+              group.notesSummary.push((shortcutTip ? `${topic}: ${shortcutTip}` : `${topic}: ${prompt}`).slice(0, 140));
+            }
+          } else {
+            if (!optA || !optB || !optC || !optD || correctIndex < 0) {
+              tabSkipped++;
+              skippedMalformedRows++;
+              if (correctIndex < 0) {
+                healthWarnings.push({
+                  severity: 'error',
+                  kind: 'missing_correct_index',
+                  tabName: job.displayName,
+                  rowNumber: rIdx + 1,
+                  testId: rawTestId || undefined,
+                  message: `Missing/invalid correctIndex "${ansRaw || 'blank'}" — use A/B/C/D or 0–3.`,
+                });
+              }
+              if (tabWarnings.length < 5) {
+                const msg = `${job.displayName} row ${rIdx + 1}: skipped (missing options or invalid correctIndex "${ansRaw}")`;
+                tabWarnings.push(msg);
+                schemaWarnings.push(msg);
+              }
+              continue;
+            }
+            const domId = ensureNode(btnRootId, 'exam', domain);
+            let cur = domId;
+            if (body) cur = ensureNode(cur, 'sub_exam', body);
+            if (exam && exam.toLowerCase() !== body.toLowerCase()) cur = ensureNode(cur, 'sub_exam', exam);
+            const secType: 'full' | 'sectional' | 'pyp' = section.toLowerCase().includes('pyq')
+              ? 'pyp'
+              : section.toLowerCase().includes('section') || section.toLowerCase().includes('drill')
+              ? 'sectional'
+              : 'full';
+            const secId = ensureNode(cur, 'category', section, secType);
+            const tid = rawTestId
+              ? makeServerDetId('test', rawTestId)
+              : makeServerDetId('test', `${domain}_${body}_${exam}_${section}_${testTitle}`);
+            let grp = testsMap.get(tid);
+            if (!grp) {
+              const durRaw = iDur >= 0 ? String(r[iDur] ?? '').trim() : '';
+              const posRaw = iPos >= 0 ? String(r[iPos] ?? '').trim() : '';
+              const negRaw = iNeg >= 0 ? String(r[iNeg] ?? '').trim() : '';
+              if (!durRaw) defaultsAppliedCount++;
+              if (!posRaw) defaultsAppliedCount++;
+              if (!negRaw) defaultsAppliedCount++;
+              const durationMinutes = Math.max(1, Math.min(360, Math.round(Number(durRaw || 60) || 60)));
+              const marksPerCorrect = Math.max(0.25, Math.min(20, Number(posRaw || 1) || 1));
+              const negativeMarks = Math.max(
+                0,
+                Math.min(10, negRaw !== '' && Number.isFinite(Number(negRaw)) ? Number(negRaw) : 0.25)
+              );
+              const diffRaw = iDiff >= 0 ? String(r[iDiff] || '').trim().toLowerCase() : '';
+              const difficulty =
+                diffRaw === 'easy' ? 'Easy' : diffRaw === 'hard' ? 'Hard' : diffRaw === 'medium' ? 'Medium' : '';
+              const badgeText = iBadge >= 0 ? sanitizeServerShortText(r[iBadge], 32) : '';
+              grp = {
+                id: tid,
+                parentId: secId,
+                title: testTitle,
+                sectionTag: section,
+                durationMinutes,
+                marksPerCorrect,
+                negativeMarks,
+                isFree,
+                isPublished: isVisible,
+                unlockDate: unlockRaw,
+                difficulty,
+                badgeText,
+                sectionLockOneWay,
+                sortOrder: testsMap.size + 1,
+                questions: [],
+              };
+              testsMap.set(tid, grp);
+            } else {
+              if (!isFree) grp.isFree = false;
+              if (!isVisible) grp.isPublished = false;
+              if (!grp.unlockDate && unlockRaw) grp.unlockDate = unlockRaw;
+              if (sectionLockOneWay) grp.sectionLockOneWay = true;
+            }
+            const hasAlt = Boolean(promptAltLang || optAAlt || optBAlt || optCAlt || optDAlt);
+            const optionsAlt: [string, string, string, string] | undefined = hasAlt
+              ? [optAAlt || optA, optBAlt || optB, optCAlt || optC, optDAlt || optD]
+              : undefined;
+            grp.questions.push({
+              id: `q_${grp.questions.length + 1}`,
+              topic,
+              questionType: 'single_mcq',
+              sectionName: section,
+              sectionOrder,
+              ...(sectionDurationMins > 0 ? { sectionDurationMins } : {}),
+              ...(sectionLockOneWay ? { sectionLockOneWay: true } : {}),
+              questionOrder,
+              ...(passageId ? { passageId } : {}),
+              prompt,
+              ...(promptAltLang ? { promptAltLang } : {}),
+              ...(tableData ? { tableData } : {}),
+              ...(imageUrl ? { imageUrl } : {}),
+              options: [optA, optB, optC, optD],
+              ...(optionsAlt ? { optionsAlt } : {}),
+              ...(hasAlt
+                ? {
+                    translations: {
+                      hi: {
+                        stem: promptAltLang || prompt,
+                        options: optionsAlt || [optA, optB, optC, optD],
+                      },
+                    },
+                  }
+                : {}),
+              correctIndex,
+              explanation: explanation || `Correct answer is Option ${['A', 'B', 'C', 'D'][correctIndex]}.`,
+              ...(shortcutTip ? { shortcutTip } : {}),
+            });
+          }
+        }
+        for (const [pKey, stats] of passageRowStats.entries()) {
+          if (stats.count === 1 && !stats.hasRef) {
+            healthWarnings.push({
+              severity: 'warning',
+              kind: 'broken_passage_id',
+              tabName: job.displayName,
+              rowNumber: stats.firstRow,
+              testId: stats.testId,
+              message: `passageId "${pKey.split('::')[1] || ''}" appears only once with no tableData or imageUrl.`,
+            });
+          }
+        }
+        if (tabSkipped > 0) {
+          const sum = tabSummaries.find((s) => s.tabName === job.displayName);
+          if (sum) sum.skippedRows = tabSkipped;
+        }
+      }
+
+      // Prepare writes for Firestore `upscTree` (preserving existing collections & rules)
+      const upsertDocs: Array<{ docId: string; data: Record<string, unknown> }> = [];
+      const newButtonIds: string[] = [];
+      for (const btn of hubButtonsMap.values()) {
+        newButtonIds.push(btn.id);
+        upsertDocs.push({
+          docId: btn.id,
+          data: {
+            id: btn.id,
+            nodeType: 'category',
+            parentId: 'hub_buttons_root',
+            title: btn.title,
+            shortCode: btn.title.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 16) || 'HUB',
+            description: btn.subtitle,
+            sectionTag: 'HUB_BUTTON',
+            isPublished: true,
+            sortOrder: btn.sortOrder,
+            mainsPrompts: [
+              {
+                kind: 'hub_button_v1',
+                targetType: btn.targetType,
+                iconKey: btn.treeMode === 'active_recall' ? 'brain' : 'target',
+                badgeText: '',
+                treeMode: btn.treeMode,
+                rootNodeId: btn.rootNodeId,
+                btnPublished: true,
+                source: 'google_sheet',
+              },
+            ],
+          },
+        });
+        if (btn.targetType === 'custom_tree') {
+          upsertDocs.push({
+            docId: btn.rootNodeId,
+            data: {
+              id: btn.rootNodeId,
+              nodeType: 'board',
+              parentId: '',
+              title: btn.title,
+              shortCode: btn.title.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 12) || 'TRK',
+              description: btn.subtitle,
+              isPublished: true,
+              sortOrder: btn.sortOrder,
+            },
+          });
+        }
+      }
+      generatedButtonsCount = newButtonIds.length;
+
+      for (const n of nodesMap.values()) {
+        upsertDocs.push({ docId: String(n.id), data: n });
+      }
+      for (const rn of recallNodesMap.values()) {
+        upsertDocs.push({ docId: String(rn.id), data: rn });
+      }
+
+      const newTestIds: string[] = [];
+      for (const grp of testsMap.values()) {
+        newTestIds.push(String(grp.id));
+        const sortedQs = [...grp.questions].sort((a, b) => {
+          const sa = Number(a.sectionOrder || 1);
+          const sb = Number(b.sectionOrder || 1);
+          if (sa !== sb) return sa - sb;
+          return Number(a.questionOrder || 1) - Number(b.questionOrder || 1);
+        });
+        const qs = sortedQs.slice(0, 150).map((q, idx) => ({ ...q, id: `q_${idx + 1}` }));
+        const secMap = new Map<string, { sectionKey: string; label: string; durationMinutes: number; questionCount: number }>();
+        for (const q of qs) {
+          const qr = q as Record<string, unknown>;
+          const label = String(qr.sectionName || qr.topic || 'General');
+          const key = makeServerSlug(label, 28);
+          const dur = Number(qr.sectionDurationMins || 0);
+          const cur = secMap.get(key);
+          if (!cur) {
+            secMap.set(key, { sectionKey: key, label, durationMinutes: dur, questionCount: 1 });
+          } else {
+            cur.questionCount += 1;
+            if (!cur.durationMinutes && dur > 0) cur.durationMinutes = dur;
+          }
+        }
+        const sectionalTimers = Array.from(secMap.values()).filter((s) => s.durationMinutes > 0);
+        const isOneWayLocked = Boolean(grp.sectionLockOneWay);
+        const marksPer = Number(grp.marksPerCorrect || 1);
+        const meta: Record<string, string> = { kind: 'test_meta_v1', syncedFromSheet: 'true' };
+        if (grp.unlockDate) meta.unlockDate = String(grp.unlockDate);
+        if (grp.difficulty) meta.difficulty = String(grp.difficulty);
+        if (grp.badgeText) meta.badgeText = String(grp.badgeText);
+        if (isOneWayLocked) meta.sectionLockOneWay = 'true';
+        upsertDocs.push({
+          docId: String(grp.id),
+          data: {
+            id: grp.id,
+            nodeType: 'test',
+            parentId: grp.parentId,
+            title: grp.title,
+            description: `${grp.title} (${qs.length} questions).`,
+            sectionTag: grp.sectionTag,
+            testStage: 'prelims_mcq',
+            durationMinutes: grp.durationMinutes,
+            totalMarks: Math.min(10000, Number((qs.length * marksPer).toFixed(2))),
+            marksPerCorrect: marksPer,
+            negativeMarks: grp.negativeMarks,
+            isFree: grp.isFree,
+            isPublished: grp.isPublished,
+            allowSectionSwitching: !isOneWayLocked,
+            sectionLockOneWay: isOneWayLocked,
+            ...(sectionalTimers.length > 0 ? { sectionalTimers } : {}),
+            sortOrder: grp.sortOrder,
+            questions: qs,
+            mainsPrompts: [meta],
+          },
+        });
+      }
+      savedTests = newTestIds.length;
+
+      const newRecallIds: string[] = [];
+      for (const rs of recallSheetsMap.values()) {
+        newRecallIds.push(rs.id);
+        let cards = [...rs.cards];
+        let payloadJson = JSON.stringify({ cards, deckTitle: rs.title });
+        while (payloadJson.length > 23500 && cards.length > 1) {
+          cards = cards.slice(0, Math.floor(cards.length * 0.85));
+          payloadJson = JSON.stringify({ cards, deckTitle: rs.title });
+        }
+        upsertDocs.push({
+          docId: rs.id,
+          data: {
+            id: rs.id,
+            nodeType: 'category',
+            parentId: 'active_recall_vault',
+            title: rs.title,
+            shortCode: rs.examId.replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 16) || 'AR',
+            description: `Active Recall sheet (${cards.length} cards).`,
+            sectionTag: 'ACTIVE_RECALL',
+            durationMinutes: Math.max(2, Math.min(45, Math.ceil(cards.length / 2))),
+            isFree: rs.isFree,
+            isPublished: true,
+            sortOrder: newRecallIds.length,
+            mainsPrompts: [
+              {
+                kind: 'active_recall_v1',
+                examId: rs.examId,
+                examTitle: rs.examTitle,
+                nodeId: rs.nodeId,
+                nodePathLabel: rs.nodePathLabel,
+                subject: rs.subject,
+                notesSummary: rs.notesSummary,
+                gameType: 'flashcards',
+                difficulty: 'moderate',
+                arPublished: rs.isPublished,
+                arIsFree: rs.isFree,
+                createdByBot: false,
+                botPrompt: '',
+                payloadJson,
+                syncedFromSheet: 'true',
+              },
+            ],
+          },
+        });
+      }
+      savedRecallSheets = newRecallIds.length;
+
+      // Compute dry-run diff (+added / ~edited / -removed) using test content fingerprints
+      const nextFingerprints: Record<string, string> = {};
+      const nextTestTitleMap = new Map<string, string>();
+      const newTestDocs: Array<{ docId: string; data: Record<string, unknown> }> = [];
+      for (const d of upsertDocs) {
+        if (d.data.nodeType === 'test') {
+          const fp = crypto
+            .createHash('sha256')
+            .update(JSON.stringify(d.data))
+            .digest('hex')
+            .slice(0, 16);
+          nextFingerprints[d.docId] = fp;
+          nextTestTitleMap.set(d.docId, String(d.data.title || d.docId));
+          newTestDocs.push({ docId: d.docId, data: d.data });
+        }
+      }
+
+      const prevFingerprints = sheetState.lastTestFingerprints || {};
+      const prevTestIdsSet = new Set(sheetState.syncedTestIds || []);
+      const newTestSet = new Set(newTestIds);
+      const newRecallSet = new Set(newRecallIds);
+
+      const addedTitles: string[] = [];
+      const editedTitles: string[] = [];
+      for (const id of newTestIds) {
+        const title = nextTestTitleMap.get(id) || id;
+        if (!prevTestIdsSet.has(id) && !(id in prevFingerprints)) {
+          addedTitles.push(title);
+        } else if (prevFingerprints[id] && prevFingerprints[id] !== nextFingerprints[id]) {
+          editedTitles.push(title);
+        }
+      }
+      // Never archive/remove tests when any content tab failed Header/Tab Lock!
+      const staleTestIds = hasAbortedContentTab
+        ? []
+        : sheetState.syncedTestIds.filter((id) => !newTestSet.has(id));
+      const staleRecallIds = hasAbortedContentTab
+        ? []
+        : sheetState.syncedRecallIds.filter((id) => !newRecallSet.has(id));
+      const removedTitles = staleTestIds.map((id) => {
+        const arch = sheetState.archivedTests.find((a) => a.id === id);
+        return arch?.title || id;
+      });
+      removedTests = staleTestIds.length;
+      removedRecallSheets = staleRecallIds.length;
+
+      diffSummary = {
+        added: addedTitles.length,
+        edited: editedTitles.length,
+        removed: staleTestIds.length,
+        addedTitles: addedTitles.slice(0, 12),
+        editedTitles: editedTitles.slice(0, 12),
+        removedTitles: removedTitles.slice(0, 12),
+        computedAt: new Date().toISOString(),
+      };
+
+      // Dry-run returns preview immediately without touching Firestore or persisted sync hashes
+      if (dryRun) {
+        return {
+          ok: true,
+          dryRun: true,
+          changed: addedTitles.length > 0 || editedTitles.length > 0 || staleTestIds.length > 0 || accessChanged,
+          diff: diffSummary,
+          skippedTabs,
+          updatedTabs,
+          generatedButtonsCount,
+          savedTests,
+          savedRecallSheets,
+          removedTests,
+          removedRecallSheets,
+          studentAccessCount: sheetState.studentAccessRows.length,
+          accessPassesCount: sheetState.accessPassRows.length,
+          skippedMalformedRows,
+          defaultsAppliedCount,
+          healthWarnings: healthWarnings.slice(0, 80),
+          headerLockErrors,
+          abortedTabs,
+          schemaWarnings: schemaWarnings.slice(0, 20),
+          lastSyncedAt: sheetState.config.lastSyncedAt || '',
+          tabSummaries,
+          note: hasAbortedContentTab
+            ? `Header lock skipped ${abortedTabs.length} tab(s); live tests protected.`
+            : `Dry-run preview: +${diffSummary.added} added, ~${diffSummary.edited} edited, -${diffSummary.removed} to archive.`,
+        };
+      }
+
+      // Save rolling rollback snapshot (max 3) before applying changes
+      if (newTestDocs.length > 0 && options.adminToken) {
+        const prevSnapshotTests =
+          sheetState.syncSnapshots[0]?.testsData || newTestDocs;
+        const snapId = `snap_${Date.now()}`;
+        const snapSummary = `+${diffSummary.added} / ~${diffSummary.edited} / -${diffSummary.removed} (${newTestDocs.length} tests)`;
+        sheetState.syncSnapshots = [
+          {
+            id: snapId,
+            createdAt: new Date().toISOString(),
+            summary: snapSummary,
+            testCount: prevSnapshotTests.length,
+            recallCount: savedRecallSheets,
+            testsData: newTestDocs.slice(0, 60),
+            archivedTestIds: sheetState.archivedTests.map((a) => a.id).slice(0, 200),
+          },
+          ...(sheetState.syncSnapshots || []),
+        ].slice(0, 3);
+      }
+
+      // SOFT-ARCHIVE removed tests (never hard-delete tests from UI/sync!)
+      const nowArchiveIso = new Date().toISOString();
+      const archivedDocsMap = new Map(sheetState.archivedTests.map((a) => [a.id, a]));
+      for (const id of newTestIds) {
+        // Test is back in the Sheet: un-archive unless manually archived
+        const existingArch = archivedDocsMap.get(id);
+        if (existingArch && existingArch.reason === 'removed_from_sheet') {
+          archivedDocsMap.delete(id);
+        }
+      }
+      for (const staleId of staleTestIds) {
+        const prevSnapMatch = sheetState.syncSnapshots
+          .flatMap((s) => s.testsData)
+          .find((t) => t.docId === staleId);
+        archivedDocsMap.set(staleId, {
+          id: staleId,
+          title: String(prevSnapMatch?.data?.title || archivedDocsMap.get(staleId)?.title || staleId),
+          sectionTag: String(prevSnapMatch?.data?.sectionTag || archivedDocsMap.get(staleId)?.sectionTag || 'Archived'),
+          parentId: String(prevSnapMatch?.data?.parentId || archivedDocsMap.get(staleId)?.parentId || ''),
+          archivedAt: nowArchiveIso,
+          reason: 'removed_from_sheet',
+          data: prevSnapMatch?.data,
+        });
+      }
+      sheetState.archivedTests = Array.from(archivedDocsMap.values()).slice(0, 200);
+
+      // Keep manually archived tests unpublished even if still present in Sheet
+      const manuallyArchivedSet = new Set(
+        sheetState.archivedTests.filter((a) => a.reason === 'manual').map((a) => a.id)
+      );
+      for (const d of upsertDocs) {
+        if (d.data.nodeType === 'test' && manuallyArchivedSet.has(d.docId)) {
+          d.data.isPublished = false;
+        }
+      }
+
+      const staleArchiveWrites = staleTestIds.map((delId) => ({
+        docId: delId,
+        patch: { isPublished: false },
+      }));
+
+      const adminDb = getSafeAdminFirestore();
+      let wroteViaAdmin = false;
+      if (adminDb && (upsertDocs.length > 0 || staleArchiveWrites.length > 0 || staleRecallIds.length > 0)) {
+        try {
+          const batch = adminDb.batch();
+          for (const d of upsertDocs) {
+            batch.set(adminDb.collection('upscTree').doc(d.docId), {
+              ...d.data,
+              createdAt: FieldValue.serverTimestamp(),
+              updatedAt: FieldValue.serverTimestamp(),
+            }, { merge: true });
+          }
+          for (const arch of staleArchiveWrites) {
+            batch.set(adminDb.collection('upscTree').doc(arch.docId), {
+              ...arch.patch,
+              updatedAt: FieldValue.serverTimestamp(),
+            }, { merge: true });
+          }
+          for (const recallId of staleRecallIds) {
+            batch.set(adminDb.collection('upscTree').doc(recallId), {
+              isPublished: false,
+              updatedAt: FieldValue.serverTimestamp(),
+            }, { merge: true });
+          }
+          await batch.commit();
+          wroteViaAdmin = true;
+        } catch {
+          note = 'Saved via verified admin caller token.';
+        }
+      }
+
+      if (!wroteViaAdmin && options.adminToken && (upsertDocs.length > 0 || staleArchiveWrites.length > 0 || staleRecallIds.length > 0)) {
+        for (let i = 0; i < upsertDocs.length; i += 40) {
+          const chunk = upsertDocs.slice(i, i + 40);
+          const existingList = await Promise.all(
+            chunk.map((d) => fetchRawFirestoreDocFieldsAsCaller('upscTree', d.docId, options.adminToken!))
+          );
+          const restWrites = chunk.map((d, idx) => {
+            const existingFields = existingList[idx];
+            const payloadObj = { ...d.data };
+            if (existingFields?.nodeType?.stringValue) {
+              payloadObj.nodeType = existingFields.nodeType.stringValue;
+            }
+            const encodedFields = encodeDocumentFields(payloadObj);
+            const fieldTransforms: Array<Record<string, string>> = [
+              { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+            ];
+            if (existingFields?.createdAt) {
+              encodedFields.createdAt = existingFields.createdAt;
+            } else {
+              fieldTransforms.push({ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' });
+            }
+            return {
+              update: {
+                name: getFirestoreDocResourceName(`upscTree/${d.docId}`),
+                fields: encodedFields,
+              },
+              updateTransforms: fieldTransforms,
+            };
+          });
+          await commitFirestoreWritesAsCaller(restWrites, options.adminToken);
+        }
+        const softUnpublishIds = Array.from(new Set([...staleTestIds, ...staleRecallIds]));
+        if (softUnpublishIds.length > 0) {
+          const patchWrites = softUnpublishIds.map((archId) => ({
+            update: {
+              name: getFirestoreDocResourceName(`upscTree/${archId}`),
+              fields: encodeDocumentFields({ isPublished: false }),
+            },
+            updateMask: { fieldPaths: ['isPublished'] },
+            updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+          }));
+          await commitFirestoreWritesAsCaller(patchWrites, options.adminToken);
+        }
+      }
+
+      sheetState.syncedTestIds = Array.from(new Set([...newTestIds, ...staleTestIds]));
+      sheetState.syncedRecallIds = Array.from(new Set([...newRecallIds, ...staleRecallIds]));
+      sheetState.syncedNodeIds = [
+        ...Array.from(nodesMap.keys()),
+        ...Array.from(recallNodesMap.keys()),
+      ];
+      sheetState.syncedButtonIds = newButtonIds;
+      sheetState.lastTestFingerprints = nextFingerprints;
+      sheetState.lastHealthWarnings = healthWarnings.slice(0, 80);
+      sheetState.lastDefaultsAppliedCount = defaultsAppliedCount;
+      sheetState.lastDiffSummary = diffSummary;
+    }
+
+    const nowIso = new Date().toISOString();
+    if (!dryRun) {
+      sheetState.lastHeaderLockErrors = headerLockErrors.slice(0, 30);
+      sheetState.config.sheetUrlOrId = rawUrl;
+      sheetState.config.tabs = contentTabs;
+      sheetState.config.examSources = examSources.map((src) => ({
+        ...src,
+        lastSyncedAt: nowIso,
+        lastSchemaWarnings: schemaWarnings
+          .filter((w) => w.startsWith(src.label || src.examKey))
+          .slice(0, 5),
+      }));
+      sheetState.config.studentAccessTab = studentAccessTab;
+      sheetState.config.accessPassesTab = accessPassesTab;
+      sheetState.config.lastSyncedAt = nowIso;
+      savePersistedSheetState();
+
+      if (options.adminToken) {
+        await saveSheetConfigToFirestore(options.adminToken).catch(() => {});
+      }
+    }
+
+    return {
+      ok: true,
+      dryRun,
+      changed: contentChanged || accessChanged,
+      diff: diffSummary || sheetState.lastDiffSummary,
+      skippedTabs,
+      updatedTabs,
+      generatedButtonsCount,
+      savedTests,
+      savedRecallSheets,
+      removedTests,
+      removedRecallSheets,
+      studentAccessCount: sheetState.studentAccessRows.length,
+      accessPassesCount: sheetState.accessPassRows.length,
+      skippedMalformedRows,
+      defaultsAppliedCount,
+      healthWarnings: healthWarnings.length > 0 ? healthWarnings.slice(0, 80) : sheetState.lastHealthWarnings,
+      headerLockErrors,
+      abortedTabs,
+      schemaWarnings: schemaWarnings.slice(0, 20),
+      lastSyncedAt: dryRun ? sheetState.config.lastSyncedAt || '' : nowIso,
+      tabSummaries,
+      note,
+    };
+  }
+
+  async function runExpiryRemindersJob(): Promise<{
+    ok: boolean;
+    sentCount: number;
+    skippedCount: number;
+    failedCount: number;
+    emailConfigured: boolean;
+    details: Array<{ email: string; scope: string; tag: string; status: 'sent' | 'skipped' | 'failed'; reason?: string }>;
+    note?: string;
+  }> {
+    const daysThresholds = Array.from(
+      new Set((sheetState.config.reminderDaysBefore || [7, 1, 0]).map((n) => Math.max(0, Math.floor(Number(n)))))
+    ).sort((a, b) => b - a);
+    const emailConfigured = isEmailChannelConfigured();
+    const details: Array<{
+      email: string;
+      scope: string;
+      tag: string;
+      status: 'sent' | 'skipped' | 'failed';
+      reason?: string;
+    }> = [];
+    let sentCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+
+    const nowMs = Date.now();
+    const activeRows = sortStudentAccessAsc(
+      sheetState.studentAccessRows.map(buildStudentAccessView)
+    ).filter((r) => r.isActive && r.expiresAtMs > 0);
+
+    for (const row of activeRows) {
+      const daysLeft = Math.floor((row.expiresAtMs - nowMs) / 86_400_000);
+      const matchedDay = daysThresholds.find((threshold) =>
+        threshold === 0 ? daysLeft <= 0 : daysLeft <= threshold && daysLeft > 0
+      );
+      if (matchedDay === undefined) continue;
+
+      const tag = matchedDay === 0 ? 'EXPIRED_SENT' : `${matchedDay}D_SENT`;
+      if (row.reminderSent.includes(tag)) {
+        skippedCount++;
+        details.push({ email: row.studentEmail, scope: row.scope, tag, status: 'skipped', reason: 'Already sent' });
+        continue;
+      }
+
+      if (!emailConfigured) {
+        skippedCount++;
+        details.push({
+          email: row.studentEmail,
+          scope: row.scope,
+          tag,
+          status: 'skipped',
+          reason: 'Email SMTP not configured — Apps Script trigger handles free Gmail delivery.',
+        });
+        continue;
+      }
+
+      const safeName = escapeHtmlServer(row.studentName || 'Student');
+      const safeScope = escapeHtmlServer(row.scope);
+      const safeExpiry = escapeHtmlServer(row.expiresAt || 'Soon');
+      const subject =
+        matchedDay === 0
+          ? `Your Score Vault access to ${row.scope} expires today`
+          : `Reminder: ${row.scope} expires in ${Math.max(1, daysLeft)} day(s) — Score Vault`;
+      const text = [
+        `Hi ${row.studentName || 'Student'},`,
+        '',
+        matchedDay === 0
+          ? `Your Score Vault access to "${row.scope}" reaches expiry on ${row.expiresAt}.`
+          : `Your Score Vault access to "${row.scope}" will expire in ${Math.max(1, daysLeft)} day(s) on ${row.expiresAt}.`,
+        'Renew anytime to keep your test series, analytics, and practice history active.',
+        '',
+        '— Score Vault Team',
+      ].join('\n');
+      const html = `
+        <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #0F172A; border: 1px solid #E2E8F0; border-radius: 12px;">
+          <h2 style="margin: 0 0 8px; color: #0F172A;">Score Vault Access Reminder</h2>
+          <p style="margin: 0 0 12px; font-size: 14px; color: #334155;">Hi <strong>${safeName}</strong>,</p>
+          <p style="margin: 0 0 16px; font-size: 14px; color: #334155;">
+            Your access to <strong>${safeScope}</strong> ${
+              matchedDay === 0 ? 'reaches its expiry date today' : `expires in <strong>${Math.max(1, daysLeft)} day(s)</strong>`
+            } (<strong>${safeExpiry}</strong>).
+          </p>
+          <p style="margin: 0; font-size: 12px; color: #64748B;">— Score Vault</p>
+        </div>
+      `;
+
+      const sendRes = await sendGenericEmail({ to: row.studentEmail, subject, text, html });
+      if (sendRes.sent) {
+        sentCount++;
+        const logKey = `${row.studentEmail.toLowerCase()}|${row.scope.toLowerCase()}|${row.expiresAt}`;
+        const prev = sheetState.sentReminderLog[logKey] || [];
+        sheetState.sentReminderLog[logKey] = Array.from(new Set([...prev, tag]));
+        const rawMatch = sheetState.studentAccessRows.find((r) => r.id === row.id);
+        if (rawMatch) {
+          rawMatch.reminderSent = Array.from(new Set([...(rawMatch.reminderSent || []), tag]));
+        }
+        void postAppsScriptWebhook({
+          action: 'mark_reminder_sent',
+          studentEmail: row.studentEmail,
+          scope: row.scope,
+          expiresAt: row.expiresAt,
+          tag,
+        });
+        details.push({ email: row.studentEmail, scope: row.scope, tag, status: 'sent' });
+      } else {
+        failedCount++;
+        details.push({ email: row.studentEmail, scope: row.scope, tag, status: 'failed', reason: sendRes.note });
+        if (emailConfigured) {
+          void recordServerMonitorEvent({
+            severity: 'WARNING',
+            category: 'Backend',
+            source: 'expiry_email',
+            errorCode: 'EXPIRY_EMAIL_SEND_FAIL',
+            summary: `Failed to send expiry reminder (${tag}) for scope "${row.scope}".`,
+            affected: { exam: row.scope },
+            role: 'System',
+            context: { extra: sendRes.note || 'Email provider failure' },
+          });
+        }
+      }
+    }
+
+    sheetState.config.lastEmailRunAt = new Date().toISOString();
+    savePersistedSheetState();
+
+    return {
+      ok: true,
+      sentCount,
+      skippedCount,
+      failedCount,
+      emailConfigured,
+      details,
+      note: emailConfigured
+        ? undefined
+        : 'Server SMTP is not configured; copy the free Google Apps Script expiry trigger from the Admin Panel to send emails automatically via Gmail.',
+    };
+  }
+
+  // Per-code mutex for strictly atomic Access_Passes redemption
+  const codeRedeemLocks = new Map<string, Promise<unknown>>();
+  async function withCodeLock<T>(code: string, fn: () => Promise<T>): Promise<T> {
+    const prev = codeRedeemLocks.get(code) || Promise.resolve();
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    codeRedeemLocks.set(code, prev.then(() => next));
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (codeRedeemLocks.get(code) === next) {
+        codeRedeemLocks.delete(code);
+      }
+    }
+  }
+
+  const redeemCodeRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 20,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    keyGenerator: buildRateLimitKey,
+    message: { error: 'Too many code redemption attempts. Please wait a few minutes.' },
+  });
+
+  // 1) Admin: Get/Save Master Google Sheet Single-Source-of-Truth Config
+  app.get('/api/admin/sheets/config', sheetsRateLimiter, async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions', 'manage_users']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin sign-in required.' });
+      return;
+    }
+    res.json({ ok: true, config: sheetState.config });
+  });
+
+  app.post('/api/admin/sheets/config', sheetsRateLimiter, async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions', 'manage_users']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin sign-in required.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    if (typeof body.sheetUrlOrId === 'string') {
+      const cleaned = body.sheetUrlOrId.trim();
+      if (cleaned && !parseAllowedGoogleSheetTarget(cleaned)) {
+        res.status(400).json({ error: 'Please enter a valid Google Sheet URL or Sheet ID.' });
+        return;
+      }
+      if (cleaned !== sheetState.config.sheetUrlOrId) {
+        sheetState.config.lastTabHashes = {};
+        sheetState.config.lastTabEtags = {};
+      }
+      sheetState.config.sheetUrlOrId = cleaned;
+    }
+    if (Array.isArray(body.tabs)) {
+      const nextTabs = Array.from(
+        new Set(body.tabs.map((t) => String(t ?? '').trim().slice(0, 60)).filter(Boolean))
+      ).slice(0, 15);
+      if (nextTabs.length > 0) sheetState.config.tabs = nextTabs;
+    }
+    if (typeof body.studentAccessTab === 'string' && body.studentAccessTab.trim()) {
+      sheetState.config.studentAccessTab = body.studentAccessTab.trim().slice(0, 60);
+    }
+    if (typeof body.accessPassesTab === 'string' && body.accessPassesTab.trim()) {
+      sheetState.config.accessPassesTab = body.accessPassesTab.trim().slice(0, 60);
+    }
+    if (typeof body.autoSyncEnabled === 'boolean') {
+      sheetState.config.autoSyncEnabled = body.autoSyncEnabled;
+    }
+    if (body.autoSyncIntervalSeconds !== undefined) {
+      sheetState.config.autoSyncIntervalSeconds = Math.max(
+        15,
+        Math.min(300, Math.floor(Number(body.autoSyncIntervalSeconds) || 20))
+      );
+    }
+    if (typeof body.appsScriptWebhookUrl === 'string') {
+      const wh = body.appsScriptWebhookUrl.trim();
+      if (wh && !isSafeAppsScriptWebhookUrl(wh)) {
+        res.status(400).json({
+          error: 'Apps Script Web App URL must match https://script.google.com/macros/s/.../exec',
+        });
+        return;
+      }
+      sheetState.config.appsScriptWebhookUrl = wh;
+    }
+    if (Array.isArray(body.reminderDaysBefore)) {
+      const days = Array.from(
+        new Set(
+          body.reminderDaysBefore
+            .map((d) => Math.floor(Number(d)))
+            .filter((n) => Number.isFinite(n) && n >= 0 && n <= 365)
+        )
+      )
+        .sort((a, b) => b - a)
+        .slice(0, 8);
+      if (days.length > 0) sheetState.config.reminderDaysBefore = days;
+    }
+    if (typeof body.autoEmailEnabled === 'boolean') {
+      sheetState.config.autoEmailEnabled = body.autoEmailEnabled;
+    }
+    if (body.emailCheckIntervalHours !== undefined) {
+      sheetState.config.emailCheckIntervalHours = Math.max(
+        1,
+        Math.min(168, Math.floor(Number(body.emailCheckIntervalHours) || 6))
+      );
+    }
+    if (Array.isArray(body.examSources)) {
+      const sanitizedSources: ServerExamSheetSource[] = [];
+      for (const rawSrc of body.examSources.slice(0, 30)) {
+        if (!rawSrc || typeof rawSrc !== 'object') continue;
+        const s = rawSrc as Record<string, unknown>;
+        const sheetRaw = String(s.sheetUrlOrId || '').trim();
+        if (!sheetRaw || !parseAllowedGoogleSheetTarget(sheetRaw)) continue;
+        const driveRaw = String(s.driveFolderUrlOrId || '').trim();
+        const driveId = driveRaw ? parseAllowedDriveFolderIdServer(driveRaw) : null;
+        if (driveRaw && !driveId) continue;
+        const examKey = sanitizeServerShortText(String(s.examKey || 'EXAM'), 40).replace(/[^a-zA-Z0-9_-]/g, '_');
+        const label = sanitizeServerShortText(String(s.label || examKey), 60) || examKey;
+        const tabNames = Array.isArray(s.tabNames)
+          ? s.tabNames.map((t) => String(t || '').trim().slice(0, 60)).filter(Boolean).slice(0, 8)
+          : [examKey];
+        sanitizedSources.push({
+          id: sanitizeServerShortText(String(s.id || `exam_${makeServerSlug(examKey, 28)}`), 56),
+          examKey,
+          label,
+          sheetUrlOrId: sheetRaw.slice(0, 400),
+          driveFolderUrlOrId: driveId ? `https://drive.google.com/drive/folders/${driveId}` : '',
+          tabNames: tabNames.length > 0 ? tabNames : [examKey],
+          lastSyncedAt: typeof s.lastSyncedAt === 'string' ? s.lastSyncedAt : undefined,
+        });
+      }
+      sheetState.config.examSources = sanitizedSources;
+      sheetState.config.lastTabHashes = {};
+      sheetState.config.lastTabEtags = {};
+    }
+    savePersistedSheetState();
+    await saveSheetConfigToFirestore(admin.rawToken).catch(() => {});
+    res.json({ ok: true, config: sheetState.config });
+  });
+
+  // 2) Admin: Fast Auto-Sync with ETag/SHA-256 Diffing, Dry-Run Preview & Force Sync
+  app.post('/api/admin/sheets/auto-sync', sheetsRateLimiter, async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions', 'manage_users']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin sign-in required.' });
+      return;
+    }
+    const body = (req.body || {}) as {
+      force?: boolean;
+      dryRun?: boolean;
+      sheetUrlOrId?: string;
+      tabs?: string[];
+      examSources?: ServerExamSheetSource[];
+      studentAccessTab?: string;
+      accessPassesTab?: string;
+    };
+    try {
+      const result = await runServerAutoSync({
+        force: Boolean(body.force),
+        dryRun: Boolean(body.dryRun),
+        adminToken: admin.rawToken,
+        sheetUrlOrId: body.sheetUrlOrId,
+        tabs: body.tabs,
+        examSources: body.examSources,
+        studentAccessTab: body.studentAccessTab,
+        accessPassesTab: body.accessPassesTab,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Google Sheet sync failed.' });
+    }
+  });
+
+  // 2a-1) Admin: Pause / Resume Auto-Sync with automatic resume timer
+  app.post('/api/admin/sheets/pause', sheetsRateLimiter, async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions', 'manage_users']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin sign-in required.' });
+      return;
+    }
+    const rawMins = Number((req.body as { pausedMinutes?: number } | undefined)?.pausedMinutes ?? 0);
+    const pausedMinutes = Number.isFinite(rawMins) ? Math.max(0, Math.min(1440, Math.floor(rawMins))) : 0;
+    if (pausedMinutes <= 0) {
+      sheetState.config.autoSyncPausedUntil = undefined;
+    } else {
+      sheetState.config.autoSyncPausedUntil = new Date(Date.now() + pausedMinutes * 60_000).toISOString();
+    }
+    savePersistedSheetState();
+    res.json({
+      ok: true,
+      autoSyncPausedUntil: sheetState.config.autoSyncPausedUntil || '',
+    });
+  });
+
+  // 2a-2) Admin: Read Sync Status Overview (snapshots, archived tests, health warnings, pause timer)
+  app.get('/api/admin/sheets/snapshots', sheetsRateLimiter, async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions', 'manage_users', 'view_overview']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin sign-in required.' });
+      return;
+    }
+    const pausedUntil = sheetState.config.autoSyncPausedUntil;
+    const activePause = pausedUntil && Date.parse(pausedUntil) > Date.now() ? pausedUntil : '';
+    res.json({
+      ok: true,
+      autoSyncPausedUntil: activePause,
+      autoSyncEnabled: sheetState.config.autoSyncEnabled,
+      lastSyncedAt: sheetState.config.lastSyncedAt || '',
+      lastDiff: sheetState.lastDiffSummary || null,
+      lastDefaultsAppliedCount: sheetState.lastDefaultsAppliedCount || 0,
+      lastHealthWarnings: (sheetState.lastHealthWarnings || []).slice(0, 80),
+      lastHeaderLockErrors: (sheetState.lastHeaderLockErrors || []).slice(0, 30),
+      examSources: (sheetState.config.examSources || []).map((s) => ({
+        id: s.id,
+        examKey: s.examKey,
+        label: s.label,
+        sheetUrlOrId: s.sheetUrlOrId,
+        driveFolderUrlOrId: s.driveFolderUrlOrId,
+        lastSyncedAt: s.lastSyncedAt,
+      })),
+      syncSnapshots: (sheetState.syncSnapshots || []).slice(0, 3).map((s) => ({
+        id: s.id,
+        createdAt: s.createdAt,
+        summary: s.summary,
+        testCount: s.testCount,
+        recallCount: s.recallCount,
+      })),
+      archivedTests: (sheetState.archivedTests || []).map((a) => ({
+        id: a.id,
+        title: a.title,
+        sectionTag: a.sectionTag,
+        archivedAt: a.archivedAt,
+        reason: a.reason,
+      })),
+    });
+  });
+
+  // 2a-3) Admin: One-click Rollback to one of the last 3 sync snapshots
+  app.post('/api/admin/sheets/rollback', sheetsRateLimiter, async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin sign-in required.' });
+      return;
+    }
+    const snapshotId = String((req.body as { snapshotId?: string } | undefined)?.snapshotId || '').trim();
+    const snap = (sheetState.syncSnapshots || []).find((s) => s.id === snapshotId);
+    if (!snap) {
+      res.status(404).json({ error: 'Snapshot not found or expired.' });
+      return;
+    }
+    try {
+      const adminDb = getSafeAdminFirestore();
+      let wroteViaAdmin = false;
+      if (adminDb && snap.testsData.length > 0) {
+        try {
+          const batch = adminDb.batch();
+          for (const d of snap.testsData) {
+            batch.set(
+              adminDb.collection('upscTree').doc(d.docId),
+              { ...d.data, updatedAt: FieldValue.serverTimestamp() },
+              { merge: true }
+            );
+          }
+          await batch.commit();
+          wroteViaAdmin = true;
+        } catch {
+          wroteViaAdmin = false;
+        }
+      }
+      if (!wroteViaAdmin && snap.testsData.length > 0) {
+        for (let i = 0; i < snap.testsData.length; i += 40) {
+          const chunk = snap.testsData.slice(i, i + 40);
+          const restWrites = chunk.map((d) => ({
+            update: {
+              name: getFirestoreDocResourceName(`upscTree/${d.docId}`),
+              fields: encodeDocumentFields(d.data),
+            },
+            updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+          }));
+          await commitFirestoreWritesAsCaller(restWrites, admin.rawToken);
+        }
+      }
+      const nextFps: Record<string, string> = {};
+      for (const d of snap.testsData) {
+        nextFps[d.docId] = crypto.createHash('sha256').update(JSON.stringify(d.data)).digest('hex').slice(0, 16);
+      }
+      sheetState.lastTestFingerprints = nextFps;
+      sheetState.config.autoSyncPausedUntil = new Date(Date.now() + 15 * 60_000).toISOString();
+      savePersistedSheetState();
+      res.json({
+        ok: true,
+        restoredCount: snap.testsData.length,
+        autoSyncPausedUntil: sheetState.config.autoSyncPausedUntil,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Rollback failed.';
+      void recordServerMonitorEvent({
+        severity: 'CRITICAL',
+        category: 'Backend',
+        source: 'admin_rollback',
+        errorCode: 'ROLLBACK_FAILED',
+        summary: `Admin rollback to snapshot ${snapshotId} failed: ${msg}`,
+        role: 'Admin',
+        context: { stack: err instanceof Error ? err.stack : undefined },
+      });
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  // 2a-4) Admin: Soft Archive / Restore test (never hard-deletes tests from UI)
+  app.post('/api/admin/sheets/archive-test', sheetsRateLimiter, async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin sign-in required.' });
+      return;
+    }
+    const body = (req.body || {}) as { testId?: string; title?: string; sectionTag?: string; action?: string };
+    const testId = String(body.testId || '').trim().slice(0, 120);
+    const action = body.action === 'restore' ? 'restore' : 'archive';
+    if (!testId || !/^[a-zA-Z0-9_-]+$/.test(testId)) {
+      res.status(400).json({ error: 'Valid testId is required.' });
+      return;
+    }
+    const nextPublished = action === 'restore';
+    try {
+      const adminDb = getSafeAdminFirestore();
+      let wroteViaAdmin = false;
+      if (adminDb) {
+        try {
+          await adminDb.collection('upscTree').doc(testId).set(
+            { isPublished: nextPublished, updatedAt: FieldValue.serverTimestamp() },
+            { merge: true }
+          );
+          wroteViaAdmin = true;
+        } catch {
+          wroteViaAdmin = false;
+        }
+      }
+      if (!wroteViaAdmin) {
+        await commitFirestoreWritesAsCaller(
+          [
+            {
+              update: {
+                name: getFirestoreDocResourceName(`upscTree/${testId}`),
+                fields: encodeDocumentFields({ isPublished: nextPublished }),
+              },
+              updateMask: { fieldPaths: ['isPublished'] },
+              updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+            },
+          ],
+          admin.rawToken
+        );
+      }
+      if (action === 'archive') {
+        const filtered = (sheetState.archivedTests || []).filter((a) => a.id !== testId);
+        sheetState.archivedTests = [
+          {
+            id: testId,
+            title: sanitizeServerShortText(body.title || testId, 120),
+            sectionTag: sanitizeServerShortText(body.sectionTag || 'Manual', 60),
+            archivedAt: new Date().toISOString(),
+            reason: 'manual' as const,
+          },
+          ...filtered,
+        ].slice(0, 200);
+      } else {
+        sheetState.archivedTests = (sheetState.archivedTests || []).filter((a) => a.id !== testId);
+      }
+      savePersistedSheetState();
+      res.json({ ok: true, testId, action, isPublished: nextPublished });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Could not update test visibility.' });
+    }
+  });
+
+  // 2b) Student: Server-side timestamp verification for queued offline CBT submissions
+  const verifiedAttemptIds = new Map<string, string>();
+  app.post('/api/cbt/verify-submit', sheetsRateLimiter, async (req: Request, res: Response) => {
+    const user = await verifyOptionalBearer(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign-in required to verify attempt submission.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const clientAttemptId = sanitizeServerShortText(String(body.clientAttemptId || ''), 96);
+    const testId = sanitizeServerShortText(String(body.testId || ''), 96);
+    if (!clientAttemptId || !testId) {
+      res.status(400).json({ error: 'Missing attempt identifier or testId.' });
+      return;
+    }
+    const key = `${user.uid}::${clientAttemptId}`;
+    const existingTs = verifiedAttemptIds.get(key);
+    const serverTimestamp = existingTs || new Date().toISOString();
+    if (!existingTs) {
+      verifiedAttemptIds.set(key, serverTimestamp);
+      if (verifiedAttemptIds.size > 5000) {
+        const firstKey = verifiedAttemptIds.keys().next().value;
+        if (firstKey) verifiedAttemptIds.delete(firstKey);
+      }
+    }
+    res.json({
+      ok: true,
+      verified: true,
+      duplicate: Boolean(existingTs),
+      serverTimestamp,
+      testId,
+      tabSwitchCount: Math.max(0, Math.min(999, Math.floor(Number(body.tabSwitchCount || 0)))),
+    });
+  });
+
+  // =========================================================================
+  // 2b) Automatic End-to-End Error, Runtime & Data-Health Monitoring (IST)
+  //     Zero-AI, zero-cost, deduplicated, cooldown-throttled escalation
+  // =========================================================================
+  const ERROR_FLAGS_STATE_FILE = path.resolve(__dirname, '.scorevault_error_flags.json');
+  const MAX_MONITOR_ALERTS = 300;
+  const BURST_WINDOW_MS = 10 * 60_000;
+  const BURST_THRESHOLD = 3;
+  const ALERT_COOLDOWN_MS = 30 * 60_000;
+
+  type ServerMonitorSeverity = 'CRITICAL' | 'WARNING' | 'INFO';
+  type ServerMonitorCategory = 'Frontend' | 'Network' | 'Backend' | 'Sheet' | 'User';
+  type ServerMonitorRole = 'Student' | 'Admin' | 'System';
+  type ServerMonitorStatus = 'open' | 'investigating' | 'resolved' | 'ignored';
+
+  interface ServerMonitorAlert {
+    id: string;
+    fingerprint: string;
+    severity: ServerMonitorSeverity;
+    category: ServerMonitorCategory;
+    source: string;
+    errorCode: string;
+    summary: string;
+    affected: {
+      exam?: string;
+      testId?: string;
+      questionNumber?: number;
+      rowNumber?: number;
+      tabName?: string;
+    };
+    role: ServerMonitorRole;
+    occurrenceCount: number;
+    firstSeenIST: string;
+    lastSeenIST: string;
+    firstSeenMs: number;
+    lastSeenMs: number;
+    status: ServerMonitorStatus;
+    note?: string;
+    context: {
+      stack?: string;
+      httpStatus?: number;
+      url?: string;
+      userAgent?: string;
+      online?: boolean;
+      extra?: string;
+    };
+    recentHitMs?: number[];
+    lastAlertedMs?: number;
+  }
+
+  function formatServerIstExact(ms = Date.now()): string {
+    const ist = new Date(ms + 5.5 * 60 * 60 * 1000);
+    const y = ist.getUTCFullYear();
+    const mo = String(ist.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(ist.getUTCDate()).padStart(2, '0');
+    const h = String(ist.getUTCHours()).padStart(2, '0');
+    const mi = String(ist.getUTCMinutes()).padStart(2, '0');
+    const s = String(ist.getUTCSeconds()).padStart(2, '0');
+    return `${y}-${mo}-${d} ${h}:${mi}:${s} IST`;
+  }
+
+  function sanitizeServerMonitorText(raw: unknown, maxLen = 320): string {
+    const s = String(raw ?? '').trim();
+    if (!s) return '';
+    return s
+      .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
+      .replace(/([?&](?:token|key|api_?key|secret|password|auth|access_token)=)[^&\s]+/gi, '$1[REDACTED]')
+      .replace(/(password|secret|apiKey|idToken|refreshToken)["']?\s*[:=]\s*["']?[^"'\s,}]+/gi, '$1=[REDACTED]')
+      .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, '[JWT_REDACTED]')
+      .slice(0, maxLen);
+  }
+
+  function loadMonitorAlertsFromDisk(): ServerMonitorAlert[] {
+    try {
+      if (fs.existsSync(ERROR_FLAGS_STATE_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(ERROR_FLAGS_STATE_FILE, 'utf8')) as unknown;
+        if (Array.isArray(parsed)) return parsed.slice(0, MAX_MONITOR_ALERTS) as ServerMonitorAlert[];
+      }
+    } catch {
+      // ignore corrupt file
+    }
+    return [];
+  }
+
+  const monitorAlerts: ServerMonitorAlert[] = loadMonitorAlertsFromDisk();
+  let mirrorDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let dirtyMirrorSet = new Set<string>();
+
+  function saveMonitorAlertsToDisk(): void {
+    try {
+      fs.writeFileSync(
+        ERROR_FLAGS_STATE_FILE,
+        JSON.stringify(monitorAlerts.slice(0, MAX_MONITOR_ALERTS), null, 2),
+        'utf8'
+      );
+    } catch {
+      // ignore disk errors
+    }
+  }
+
+  function formatAffectedLabel(a: ServerMonitorAlert['affected']): string {
+    return [a.tabName, a.exam, a.testId, a.questionNumber ? `Q${a.questionNumber}` : '', a.rowNumber ? `Row ${a.rowNumber}` : '']
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  function queueMirrorAlertsToSheet(fingerprints: string[]): void {
+    for (const fp of fingerprints) dirtyMirrorSet.add(fp);
+    if (mirrorDebounceTimer) return;
+    mirrorDebounceTimer = setTimeout(() => {
+      mirrorDebounceTimer = null;
+      const fps = Array.from(dirtyMirrorSet);
+      dirtyMirrorSet = new Set();
+      if (fps.length === 0) return;
+      const payloadAlerts = monitorAlerts
+        .filter((a) => fps.includes(a.fingerprint))
+        .slice(0, 40)
+        .map((a) => ({
+          fingerprint: a.fingerprint,
+          severity: a.severity,
+          category: a.category,
+          errorCode: a.errorCode,
+          summary: a.summary,
+          affectedLabel: formatAffectedLabel(a.affected),
+          role: a.role,
+          occurrenceCount: a.occurrenceCount,
+          firstSeenIST: a.firstSeenIST,
+          lastSeenIST: a.lastSeenIST,
+          status: a.status,
+        }));
+      if (payloadAlerts.length > 0) {
+        void postAppsScriptWebhook({ action: 'mirror_error_flags', alerts: payloadAlerts });
+      }
+    }, 5_000);
+  }
+
+  function sortMonitorAlerts(list: ServerMonitorAlert[]): ServerMonitorAlert[] {
+    const rank: Record<ServerMonitorSeverity, number> = { CRITICAL: 0, WARNING: 1, INFO: 2 };
+    return [...list].sort((a, b) => {
+      const r = rank[a.severity] - rank[b.severity];
+      if (r !== 0) return r;
+      return b.lastSeenMs - a.lastSeenMs;
+    });
+  }
+
+  async function recordServerMonitorEvent(input: {
+    fingerprint?: string;
+    severity: ServerMonitorSeverity;
+    category: ServerMonitorCategory;
+    source: string;
+    errorCode: string;
+    summary: string;
+    affected?: ServerMonitorAlert['affected'];
+    role?: ServerMonitorRole;
+    countDelta?: number;
+    context?: ServerMonitorAlert['context'];
+  }): Promise<ServerMonitorAlert> {
+    const nowMs = Date.now();
+    const nowIst = formatServerIstExact(nowMs);
+    const aff = input.affected || {};
+    const fingerprint = sanitizeServerMonitorText(
+      input.fingerprint ||
+        [
+          input.source.trim().toLowerCase(),
+          input.errorCode.trim().toLowerCase(),
+          (aff.exam || aff.tabName || '').trim().toLowerCase(),
+          (aff.testId || '').trim().toLowerCase(),
+          aff.questionNumber ? `q${aff.questionNumber}` : aff.rowNumber ? `r${aff.rowNumber}` : '',
+        ].join('|'),
+      180
+    );
+    const delta = Math.max(1, Math.min(50, Math.floor(Number(input.countDelta) || 1)));
+    const severity: ServerMonitorSeverity =
+      input.severity === 'CRITICAL' ? 'CRITICAL' : input.severity === 'WARNING' ? 'WARNING' : 'INFO';
+    const category: ServerMonitorCategory =
+      input.category === 'Frontend' ||
+      input.category === 'Network' ||
+      input.category === 'Backend' ||
+      input.category === 'Sheet' ||
+      input.category === 'User'
+        ? input.category
+        : 'Backend';
+    const role: ServerMonitorRole =
+      input.role === 'Admin' || input.role === 'System' ? input.role : 'Student';
+
+    const existing = monitorAlerts.find((a) => a.fingerprint === fingerprint);
+    let record: ServerMonitorAlert;
+    let isNewCritical = false;
+    let isBurst = false;
+
+    if (existing) {
+      const recent = (existing.recentHitMs || []).filter((t) => nowMs - t <= BURST_WINDOW_MS);
+      recent.push(nowMs);
+      existing.recentHitMs = recent.slice(-20);
+      existing.occurrenceCount += delta;
+      existing.lastSeenIST = nowIst;
+      existing.lastSeenMs = nowMs;
+      if (severity === 'CRITICAL') existing.severity = 'CRITICAL';
+      else if (severity === 'WARNING' && existing.severity === 'INFO') existing.severity = 'WARNING';
+      if (existing.status === 'resolved') existing.status = 'open';
+      existing.summary = sanitizeServerMonitorText(input.summary, 280) || existing.summary;
+      if (input.context) {
+        existing.context = {
+          ...existing.context,
+          ...(input.context.stack ? { stack: sanitizeServerMonitorText(input.context.stack, 1400) } : {}),
+          ...(input.context.httpStatus ? { httpStatus: Number(input.context.httpStatus) } : {}),
+          ...(input.context.extra ? { extra: sanitizeServerMonitorText(input.context.extra, 300) } : {}),
+          ...(input.context.online !== undefined ? { online: Boolean(input.context.online) } : {}),
+        };
+      }
+      isBurst = recent.length >= BURST_THRESHOLD;
+      record = existing;
+    } else {
+      record = {
+        id: `srv_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        fingerprint,
+        severity,
+        category,
+        source: sanitizeServerMonitorText(input.source, 64),
+        errorCode: sanitizeServerMonitorText(input.errorCode, 64),
+        summary: sanitizeServerMonitorText(input.summary, 280),
+        affected: {
+          exam: aff.exam ? sanitizeServerMonitorText(aff.exam, 80) : undefined,
+          testId: aff.testId ? sanitizeServerMonitorText(aff.testId, 80) : undefined,
+          questionNumber: aff.questionNumber ? Number(aff.questionNumber) : undefined,
+          rowNumber: aff.rowNumber ? Number(aff.rowNumber) : undefined,
+          tabName: aff.tabName ? sanitizeServerMonitorText(aff.tabName, 64) : undefined,
+        },
+        role,
+        occurrenceCount: delta,
+        firstSeenIST: nowIst,
+        lastSeenIST: nowIst,
+        firstSeenMs: nowMs,
+        lastSeenMs: nowMs,
+        status: 'open',
+        context: {
+          stack: input.context?.stack ? sanitizeServerMonitorText(input.context.stack, 1400) : undefined,
+          httpStatus: input.context?.httpStatus ? Number(input.context.httpStatus) : undefined,
+          url: input.context?.url ? sanitizeServerMonitorText(input.context.url, 220) : undefined,
+          userAgent: input.context?.userAgent ? sanitizeServerMonitorText(input.context.userAgent, 180) : undefined,
+          online: input.context?.online,
+          extra: input.context?.extra ? sanitizeServerMonitorText(input.context.extra, 300) : undefined,
+        },
+        recentHitMs: [nowMs],
+      };
+      monitorAlerts.unshift(record);
+      if (monitorAlerts.length > MAX_MONITOR_ALERTS) {
+        monitorAlerts.length = MAX_MONITOR_ALERTS;
+      }
+      isNewCritical = severity === 'CRITICAL';
+    }
+
+    saveMonitorAlertsToDisk();
+    queueMirrorAlertsToSheet([fingerprint]);
+
+    // Cooldown-throttled escalation: ONLY on NEW CRITICAL or burst >= 3 hits in 10 mins
+    const cooldownElapsed = !record.lastAlertedMs || nowMs - record.lastAlertedMs >= ALERT_COOLDOWN_MS;
+    if ((isNewCritical || isBurst) && cooldownElapsed && isEmailChannelConfigured()) {
+      const ownerEmail =
+        (process.env.OWNER_ALERT_EMAIL || process.env.GMAIL_USER || process.env.SMTP_USER || '').trim();
+      if (ownerEmail) {
+        record.lastAlertedMs = nowMs;
+        saveMonitorAlertsToDisk();
+        const affLabel = formatAffectedLabel(record.affected) || 'General';
+        const reasonTag = isNewCritical ? 'NEW CRITICAL' : `BURST (${record.occurrenceCount}x)`;
+        const subject = `[Score Vault ${reasonTag}] ${record.errorCode} — ${affLabel}`;
+        const text = [
+          `Time: ${nowIst}`,
+          `Severity: ${record.severity} | Category: ${record.category} | Role: ${record.role}`,
+          `Affected: ${affLabel}`,
+          `Count: ${record.occurrenceCount}`,
+          `Summary: ${record.summary}`,
+        ].join('\n');
+        const esc = (v: string) =>
+          String(v || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+        const html = `<div style="font-family:sans-serif;max-width:560px;padding:16px;border:1px solid #e2e8f0;border-radius:10px;">
+          <p style="margin:0 0 8px;font-weight:700;color:${record.severity === 'CRITICAL' ? '#dc2626' : '#d97706'};">[${esc(reasonTag)}] ${esc(record.errorCode)}</p>
+          <p style="margin:0 0 8px;font-size:14px;color:#0f172a;">${esc(record.summary)}</p>
+          <p style="margin:0;font-size:12px;color:#475569;">Affected: <strong>${esc(affLabel)}</strong> · Role: ${esc(record.role)} · Count: ${record.occurrenceCount} · ${esc(nowIst)}</p>
+        </div>`;
+        void sendGenericEmail({ to: ownerEmail, subject, text, html });
+      }
+    }
+
+    return record;
+  }
+
+  const monitorIngestLimiter = rateLimit({
+    windowMs: 60_000,
+    max: 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
+  app.post('/api/monitoring/ingest', monitorIngestLimiter, async (req: Request, res: Response) => {
+    const body = (req.body || {}) as { events?: Array<Record<string, unknown>> };
+    const events = Array.isArray(body.events) ? body.events.slice(0, 20) : [];
+    let ingested = 0;
+    for (const ev of events) {
+      if (!ev || typeof ev !== 'object') continue;
+      const summary = sanitizeServerMonitorText(ev.summary, 280);
+      if (!summary) continue;
+      const rawAffected = (ev.affected || {}) as Record<string, unknown>;
+      const rawCtx = (ev.context || {}) as Record<string, unknown>;
+      await recordServerMonitorEvent({
+        fingerprint: typeof ev.fingerprint === 'string' ? ev.fingerprint : undefined,
+        severity: (String(ev.severity || 'INFO').toUpperCase() as ServerMonitorSeverity),
+        category: (String(ev.category || 'Frontend') as ServerMonitorCategory),
+        source: String(ev.source || 'client'),
+        errorCode: String(ev.errorCode || 'CLIENT_EVENT'),
+        summary,
+        affected: {
+          exam: typeof rawAffected.exam === 'string' ? rawAffected.exam : undefined,
+          testId: typeof rawAffected.testId === 'string' ? rawAffected.testId : undefined,
+          questionNumber: Number(rawAffected.questionNumber) || undefined,
+          rowNumber: Number(rawAffected.rowNumber) || undefined,
+          tabName: typeof rawAffected.tabName === 'string' ? rawAffected.tabName : undefined,
+        },
+        role: (String(ev.role || 'Student') as ServerMonitorRole),
+        countDelta: Number(ev.countDelta) || 1,
+        context: {
+          stack: typeof rawCtx.stack === 'string' ? rawCtx.stack : undefined,
+          httpStatus: Number(rawCtx.httpStatus) || undefined,
+          url: typeof rawCtx.url === 'string' ? rawCtx.url : undefined,
+          userAgent: typeof rawCtx.userAgent === 'string' ? rawCtx.userAgent : undefined,
+          online: typeof rawCtx.online === 'boolean' ? rawCtx.online : undefined,
+          extra: typeof rawCtx.extra === 'string' ? rawCtx.extra : undefined,
+        },
+      });
+      ingested++;
+    }
+    res.json({ ok: true, ingested });
+  });
+
+  app.get('/api/admin/monitoring/flags', sheetsRateLimiter, async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions', 'manage_users', 'view_overview']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin sign-in required.' });
+      return;
+    }
+    const sorted = sortMonitorAlerts(monitorAlerts);
+    res.json({
+      ok: true,
+      serverNowIST: formatServerIstExact(),
+      alerts: sorted.slice(0, 200),
+      counts: {
+        total: sorted.length,
+        critical: sorted.filter((a) => a.severity === 'CRITICAL' && a.status !== 'resolved' && a.status !== 'ignored').length,
+        warning: sorted.filter((a) => a.severity === 'WARNING' && a.status !== 'resolved' && a.status !== 'ignored').length,
+        unresolved: sorted.filter((a) => a.status === 'open' || a.status === 'investigating').length,
+      },
+    });
+  });
+
+  app.post('/api/admin/monitoring/status', sheetsRateLimiter, async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions', 'manage_users', 'view_overview']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin sign-in required.' });
+      return;
+    }
+    const body = (req.body || {}) as { fingerprint?: string; status?: string; note?: string };
+    const fp = String(body.fingerprint || '').trim();
+    const st = String(body.status || '').trim().toLowerCase() as ServerMonitorStatus;
+    if (!fp || !['open', 'investigating', 'resolved', 'ignored'].includes(st)) {
+      res.status(400).json({ error: 'Valid fingerprint and status required.' });
+      return;
+    }
+    const match = monitorAlerts.find((a) => a.fingerprint === fp);
+    if (!match) {
+      res.status(404).json({ error: 'Alert fingerprint not found.' });
+      return;
+    }
+    match.status = st;
+    if (body.note !== undefined) {
+      match.note = sanitizeServerMonitorText(body.note, 220);
+    }
+    saveMonitorAlertsToDisk();
+    queueMirrorAlertsToSheet([fp]);
+    res.json({ ok: true, alert: match });
+  });
+
+  app.post('/api/admin/monitoring/audit-now', sheetsRateLimiter, async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions', 'manage_users', 'view_overview']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin sign-in required.' });
+      return;
+    }
+    let audited = 0;
+    for (const hl of sheetState.lastHeaderLockErrors || []) {
+      await recordServerMonitorEvent({
+        severity: 'CRITICAL',
+        category: 'Sheet',
+        source: 'header_lock',
+        errorCode: 'HEADER_LOCK_MISMATCH',
+        summary: `${hl.reason}${hl.missingHeaders.length ? ` [${hl.missingHeaders.join(', ')}]` : ''}`,
+        affected: { tabName: hl.tabName },
+        role: 'System',
+      });
+      audited++;
+    }
+    for (const w of (sheetState.lastHealthWarnings || []).slice(0, 60)) {
+      await recordServerMonitorEvent({
+        severity: w.severity === 'error' ? 'CRITICAL' : 'WARNING',
+        category: 'Sheet',
+        source: 'sheet_health_audit',
+        errorCode: w.kind.toUpperCase(),
+        summary: w.message,
+        affected: { tabName: w.tabName, testId: w.testId, rowNumber: w.rowNumber },
+        role: 'System',
+      });
+      audited++;
+    }
+    res.json({ ok: true, audited, auditedAtIST: formatServerIstExact() });
+  });
+
+  // 3) Student: Read own Google-Sheet-granted & redeemed access passes (ALWAYS sorted soonest expiry first)
+  app.get('/api/access/my-entitlements', async (req: Request, res: Response) => {
+    const user = await verifyOptionalBearer(req);
+    if (!user || !user.email) {
+      res.status(401).json({ error: 'Please sign in to view your course access.' });
+      return;
+    }
+    const emailLower = user.email.toLowerCase();
+    const fromSheet = sheetState.studentAccessRows
+      .filter((r) => r.studentEmail.toLowerCase() === emailLower)
+      .map(buildStudentAccessView);
+    const fromCodes = sheetState.localRedemptions
+      .filter((r) => r.userEmail.toLowerCase() === emailLower || r.userId === user.uid)
+      .map((r) =>
+        buildStudentAccessView({
+          id: makeServerDetId('rdm', `${r.code}_${r.userId}`),
+          studentEmail: r.userEmail,
+          studentName: r.userName,
+          scope: r.scope,
+          purchasedOn: r.redeemedAt.slice(0, 10),
+          expiresAt: r.expiresAt,
+          expiresAtMs: r.expiresAtMs,
+          isActive: true,
+          reminderSent: [],
+          source: 'access_pass_code',
+        })
+      );
+    const entitlements = sortStudentAccessAsc([...fromSheet, ...fromCodes]);
+    res.json({
+      ok: true,
+      entitlements,
+      lastSyncedAt: sheetState.config.lastSyncedAt,
+    });
+  });
+
+  // 4) Student: Atomic Access Pass / QR Deep-Link Code Redemption
+  app.post('/api/access/redeem-code', redeemCodeRateLimiter, async (req: Request, res: Response) => {
+    const user = await verifyOptionalBearer(req);
+    if (!user || !user.email) {
+      res.status(401).json({ error: 'Please sign in to redeem an access pass code.' });
+      return;
+    }
+    const rawCode = String((req.body as { code?: unknown })?.code || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '');
+    if (rawCode.length < 3 || rawCode.length > 64) {
+      res.status(400).json({ error: 'Please enter a valid access pass code.' });
+      return;
+    }
+
+    const result = await withCodeLock(rawCode, async () => {
+      const passRow = sheetState.accessPassRows.find((p) => p.code === rawCode);
+      if (!passRow) {
+        return { status: 404, body: { error: 'Access pass code not found. Please check and try again.' } };
+      }
+      if (!passRow.isActive) {
+        return { status: 403, body: { error: 'This access pass code has been deactivated.' } };
+      }
+      if (passRow.expiresAtMs > 0 && passRow.expiresAtMs < Date.now()) {
+        return { status: 403, body: { error: `This access pass code expired on ${passRow.expiresAt}.` } };
+      }
+
+      const emailLower = user.email!.toLowerCase();
+      const existingRedemption = sheetState.localRedemptions.find(
+        (r) => r.code === rawCode && (r.userId === user.uid || r.userEmail.toLowerCase() === emailLower)
+      );
+      if (existingRedemption) {
+        const entitlement = buildStudentAccessView({
+          id: makeServerDetId('rdm', `${rawCode}_${user.uid}`),
+          studentEmail: emailLower,
+          studentName: existingRedemption.userName,
+          scope: existingRedemption.scope,
+          purchasedOn: existingRedemption.redeemedAt.slice(0, 10),
+          expiresAt: existingRedemption.expiresAt,
+          expiresAtMs: existingRedemption.expiresAtMs,
+          isActive: true,
+          reminderSent: [],
+          source: 'access_pass_code',
+        });
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            alreadyRedeemed: true,
+            message: `You already redeemed ${rawCode} for ${passRow.scope}.`,
+            entitlement,
+          },
+        };
+      }
+
+      if (passRow.maxUses > 0 && passRow.usedCount >= passRow.maxUses) {
+        return {
+          status: 409,
+          body: { error: 'This access pass code has reached its maximum number of uses.' },
+        };
+      }
+
+      // Atomic increment
+      passRow.usedCount += 1;
+      const nowIso = new Date().toISOString();
+      const expIso = passRow.expiresAt || '';
+      const expMs = passRow.expiresAtMs || 0;
+      const userName = emailLower.split('@')[0];
+
+      sheetState.localRedemptions.push({
+        code: rawCode,
+        userId: user.uid,
+        userEmail: emailLower,
+        userName,
+        scope: passRow.scope,
+        redeemedAt: nowIso,
+        expiresAt: expIso,
+        expiresAtMs: expMs,
+      });
+      savePersistedSheetState();
+
+      // Best-effort two-way sync to Google Sheet via Apps Script webhook
+      void postAppsScriptWebhook({
+        action: 'increment_pass_use',
+        code: rawCode,
+        usedCount: passRow.usedCount,
+        studentEmail: emailLower,
+        scope: passRow.scope,
+        expiresAt: expIso,
+      });
+
+      const entitlement = buildStudentAccessView({
+        id: makeServerDetId('rdm', `${rawCode}_${user.uid}`),
+        studentEmail: emailLower,
+        studentName: userName,
+        scope: passRow.scope,
+        purchasedOn: nowIso.slice(0, 10),
+        expiresAt: expIso,
+        expiresAtMs: expMs,
+        isActive: true,
+        reminderSent: [],
+        source: 'access_pass_code',
+      });
+
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          message: `Unlocked ${passRow.scope}${expIso ? ` until ${expIso}` : ''}!`,
+          entitlement,
+        },
+      };
+    });
+
+    res.status(result.status).json(result.body);
+  });
+
+  // 5) Admin: Auto-Sorted Expiry Overview (Student_Access + Access_Passes)
+  app.get('/api/admin/access/overview', sheetsRateLimiter, async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_users', 'view_overview', 'manage_plans']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin sign-in required.' });
+      return;
+    }
+    const mergedStudents = sortStudentAccessAsc([
+      ...sheetState.studentAccessRows.map(buildStudentAccessView),
+      ...sheetState.localRedemptions.map((r) =>
+        buildStudentAccessView({
+          id: makeServerDetId('rdm', `${r.code}_${r.userId}`),
+          studentEmail: r.userEmail,
+          studentName: r.userName,
+          scope: r.scope,
+          purchasedOn: r.redeemedAt.slice(0, 10),
+          expiresAt: r.expiresAt,
+          expiresAtMs: r.expiresAtMs,
+          isActive: true,
+          reminderSent: [],
+          source: 'access_pass_code',
+        })
+      ),
+    ]);
+    const passes = sheetState.accessPassRows.map(buildAccessPassView);
+    res.json({
+      ok: true,
+      config: sheetState.config,
+      studentAccess: mergedStudents,
+      accessPasses: passes,
+      emailConfigured: isEmailChannelConfigured(),
+      lastEmailRunAt: sheetState.config.lastEmailRunAt,
+      lastSyncedAt: sheetState.config.lastSyncedAt,
+      stats: {
+        totalActive: mergedStudents.filter(
+          (r) => r.status === 'active' || r.status === 'expiring_soon' || r.status === 'expires_today'
+        ).length,
+        expiringWithin7Days: mergedStudents.filter(
+          (r) => r.status === 'expiring_soon' || r.status === 'expires_today'
+        ).length,
+        expiresToday: mergedStudents.filter((r) => r.status === 'expires_today').length,
+        expiredOrRevoked: mergedStudents.filter((r) => r.status === 'expired' || r.status === 'revoked').length,
+        activeCodes: passes.filter((p) => p.isActive).length,
+      },
+    });
+  });
+
+  // 6) Admin: Trigger Expiry Reminder Emails Now (respects configured frequency & dedupe flags)
+  app.post(
+    '/api/admin/access/send-expiry-reminders',
+    sheetsRateLimiter,
+    async (req: Request, res: Response) => {
+      const admin = await verifyAdminBearer(req, ['manage_users', 'view_overview']);
+      if (!admin) {
+        res.status(403).json({ error: 'Admin sign-in required.' });
+        return;
+      }
+      const out = await runExpiryRemindersJob();
+      res.json(out);
+    }
+  );
+
+  // Lightweight background expiry-reminder check (respects admin-configured emailCheckIntervalHours)
+  setInterval(() => {
+    if (!sheetState.config.autoEmailEnabled || !isEmailChannelConfigured()) return;
+    const lastMs = sheetState.config.lastEmailRunAt ? Date.parse(sheetState.config.lastEmailRunAt) || 0 : 0;
+    const intervalMs = Math.max(1, sheetState.config.emailCheckIntervalHours || 6) * 3_600_000;
+    if (Date.now() - lastMs >= intervalMs) {
+      void runExpiryRemindersJob();
+    }
+  }, 15 * 60 * 1000).unref();
+
   // JSON 404 for unknown API routes (never return HTML for mistyped /api/* calls)
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API endpoint not found.' });
