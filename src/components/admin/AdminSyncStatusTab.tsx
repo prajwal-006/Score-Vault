@@ -33,10 +33,16 @@ import {
 } from '../../lib/sheetAccessService';
 import { formatIstDateTime } from '../../lib/istTime';
 import { setSyncIndicatorState } from '../../lib/offlineCbtStore';
-import type { MockTest, UpscTreeNode } from '../../types/platform';
+import {
+  getEffectiveDriveAccessLevel,
+  type AdminAccessContext,
+  type MockTest,
+  type UpscTreeNode,
+} from '../../types/platform';
 import { GoogleSheetsSyncModal } from './GoogleSheetsSyncModal';
 
 interface AdminSyncStatusTabProps {
+  adminAccess?: AdminAccessContext;
   tests: MockTest[];
   upscNodes: UpscTreeNode[];
   onNotify: (message: string, tone?: 'success' | 'error') => void;
@@ -50,10 +56,16 @@ const PAUSE_DURATIONS = [
 ];
 
 export function AdminSyncStatusTab({
+  adminAccess,
   tests,
   upscNodes,
   onNotify,
 }: AdminSyncStatusTabProps) {
+  const driveAccessLevel = adminAccess
+    ? adminAccess.isRootOwner || adminAccess.level === 0
+      ? 'edit'
+      : getEffectiveDriveAccessLevel(adminAccess, false)
+    : 'edit';
   const [overview, setOverview] = useState<SyncStatusOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [previewing, setPreviewing] = useState(false);
@@ -719,6 +731,7 @@ export function AdminSyncStatusTab({
         onClose={() => setModalOpen(false)}
         onSynced={() => void loadOverview()}
         onNotify={onNotify}
+        driveAccessLevel={driveAccessLevel}
       />
     </div>
   );

@@ -28,15 +28,21 @@ import { OFFICIAL_EXAM_PATTERNS } from '../data/officialExamPatterns';
 import {
   ALL_ADMIN_PERMISSIONS,
   ALL_EXAM_CATEGORIES,
+  applyDriveAccessLevelToPermissions,
   BOOTSTRAP_ADMIN_EMAIL,
   BOOTSTRAP_CO_OWNER_EMAIL,
+  DRIVE_ACCESS_META,
+  DRIVE_ACCESS_RANK,
   getCouponScopeLabel,
+  getEffectiveDriveAccessLevel,
+  getMaxGrantableDriveAccessLevel,
   isCouponApplicableToPlan,
   LIMITS,
   type AdminAccessContext,
   type AdminAuditLog,
   type AdminHierarchyMember,
   type AdminPermission,
+  type DriveAccessLevel,
   type BannerAudience,
   type BannerCtaAction,
   type BannerSlot,
@@ -147,6 +153,7 @@ export function buildEmptyAdminContext(user?: User | null): AdminAccessContext {
     parentEmail: '',
     ancestorPath: [],
     permissions: [],
+    driveAccessLevel: 'none',
     member: null,
   };
 }
@@ -173,6 +180,7 @@ export function subscribeToMyAdminAccess(
       parentEmail: '',
       ancestorPath: [],
       permissions: [...ALL_ADMIN_PERMISSIONS],
+      driveAccessLevel: 'edit',
       member: null,
     };
     onData(rootCtx);
@@ -201,6 +209,7 @@ export function subscribeToMyAdminAccess(
           ? member.ancestorPath
           : [rootEmail],
       permissions: [...ALL_ADMIN_PERMISSIONS],
+      driveAccessLevel: 'edit',
       member,
     });
   };
@@ -244,6 +253,9 @@ export function subscribeToMyAdminAccess(
               : Array.isArray(m.permissions)
               ? m.permissions
               : [],
+            driveAccessLevel: isCoOwner
+              ? 'edit'
+              : getEffectiveDriveAccessLevel(m, false),
             member: m,
           });
           return;
@@ -3849,6 +3861,7 @@ export async function upsertAdminHierarchyMember(params: {
   roleTitle: string;
   targetLevel: 0 | 1 | 2 | 3;
   permissions: AdminPermission[];
+  driveAccessLevel?: DriveAccessLevel;
   isActive: boolean;
   existingMember?: AdminHierarchyMember | null;
   parentMember?: AdminHierarchyMember | null;
@@ -3885,16 +3898,39 @@ export async function upsertAdminHierarchyMember(params: {
     }
   }
 
+  // Enforce strict Drive & Sheets access ceiling (equal or lower than actor's own level)
+  const actorMaxDriveLevel = getMaxGrantableDriveAccessLevel(params.actor);
+  const requestedDriveLevel: DriveAccessLevel =
+    desiredLevel === 0
+      ? 'edit'
+      : params.driveAccessLevel ?? getEffectiveDriveAccessLevel({ permissions: params.permissions }, false);
+
+  if (
+    desiredLevel !== 0 &&
+    DRIVE_ACCESS_RANK[requestedDriveLevel] > DRIVE_ACCESS_RANK[actorMaxDriveLevel]
+  ) {
+    throw new Error(
+      `You can only grant Google Drive & Sheets access up to "${DRIVE_ACCESS_META[actorMaxDriveLevel].label}".`
+    );
+  }
+
   // Enforce strict subset delegation; Owners receive full permissions; Level 1 Admins cannot hold manage_team
   const actorPermSet = new Set(params.actor.permissions);
   let safePerms: AdminPermission[];
   if (desiredLevel === 0) {
     safePerms = [...ALL_ADMIN_PERMISSIONS];
   } else {
+    const normalizedWithDrive = applyDriveAccessLevelToPermissions(
+      params.permissions,
+      requestedDriveLevel
+    );
     safePerms = Array.from(
       new Set(
-        params.permissions.filter((p) => {
+        normalizedWithDrive.filter((p) => {
           if (desiredLevel === 3 && p === 'manage_team') return false;
+          if (p === 'drive_sheet_view' || p === 'drive_sheet_comment' || p === 'drive_sheet_edit') {
+            return true; // already clamped to requestedDriveLevel <= actorMaxDriveLevel
+          }
           return params.actor.isRootOwner || actorPermSet.has(p);
         })
       )
@@ -3957,6 +3993,7 @@ export async function upsertAdminHierarchyMember(params: {
       parentEmail,
       ancestorPath,
       permissions: safePerms,
+      driveAccessLevel: requestedDriveLevel,
       isActive: Boolean(params.isActive),
       createdBy: existingData?.createdBy || params.actor.email.toLowerCase(),
       createdAt: existingData?.createdAt ?? serverTimestamp(),
@@ -3976,7 +4013,7 @@ export async function upsertAdminHierarchyMember(params: {
       action: isUpdate ? `Updated ${tierName}` : `Appointed ${tierName}`,
       category: 'manage_team',
       targetLabel: `${params.displayName || targetEmail} (${targetEmail})`,
-      details: `${tierName} · ${params.roleTitle || defaultTitle} · ${safePerms.length} permission(s) · ${params.isActive ? 'Active' : 'Paused'}`,
+      details: `${tierName} · ${params.roleTitle || defaultTitle} · Drive: ${DRIVE_ACCESS_META[requestedDriveLevel].shortLabel} · ${safePerms.length} permission(s) · ${params.isActive ? 'Active' : 'Paused'}`,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `admin_hierarchy/${targetEmail}`);

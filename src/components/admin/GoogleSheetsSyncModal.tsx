@@ -42,6 +42,7 @@ import { WorkspaceDriveLinkerCard } from './WorkspaceDriveLinkerCard';
 import type {
   ActiveRecallGame,
   ActiveRecallTreeNode,
+  DriveAccessLevel,
   UpscTreeNode,
 } from '../../types/platform';
 
@@ -54,6 +55,7 @@ interface GoogleSheetsSyncModalProps {
   defaultSelectedTab?: string;
   onSynced?: (result: SheetAutoSyncResult) => void;
   onNotify: (message: string, tone?: 'success' | 'error') => void;
+  driveAccessLevel?: DriveAccessLevel;
 }
 
 const SYNC_INTERVAL_OPTIONS = [15, 20, 30, 60];
@@ -69,7 +71,10 @@ export function GoogleSheetsSyncModal({
   onClose,
   onSynced,
   onNotify,
+  driveAccessLevel = 'edit',
 }: GoogleSheetsSyncModalProps) {
+  const canEditDrive = driveAccessLevel === 'edit';
+  const canCopyLinks = driveAccessLevel === 'comment' || driveAccessLevel === 'edit';
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -416,6 +421,8 @@ export function GoogleSheetsSyncModal({
                 </div>
 
                 <WorkspaceDriveLinkerCard
+                  driveAccessLevel={driveAccessLevel}
+                  examSources={examSources}
                   onRegisterExamSource={handleRegisterWorkspaceSource}
                   onNotify={onNotify}
                 />
@@ -442,75 +449,83 @@ export function GoogleSheetsSyncModal({
                           </p>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => void handleCopyExamLinks(src)}
-                            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] bg-[#3B5BDB] hover:bg-[#2563EB] text-white text-[11px] font-semibold cursor-pointer"
-                          >
-                            {copiedExamId === src.id ? (
-                              <Check className="w-3 h-3" />
-                            ) : (
-                              <Copy className="w-3 h-3" />
-                            )}
-                            {copiedExamId === src.id ? 'Copied!' : 'Copy Sheet & Drive Links'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveExamSource(src.id)}
-                            aria-label={`Remove ${src.label}`}
-                            className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-rose-300 hover:text-rose-600 flex items-center justify-center text-slate-500 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {canCopyLinks && (
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyExamLinks(src)}
+                              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] bg-[#3B5BDB] hover:bg-[#2563EB] text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              {copiedExamId === src.id ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              {copiedExamId === src.id ? 'Copied!' : 'Copy Sheet & Drive Links'}
+                            </button>
+                          )}
+                          {canEditDrive && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveExamSource(src.id)}
+                              aria-label={`Remove ${src.label}`}
+                              className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-rose-300 hover:text-rose-600 flex items-center justify-center text-slate-500 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                  <input
-                    type="text"
-                    value={newExamKey}
-                    onChange={(e) => setNewExamKey(e.target.value)}
-                    placeholder="Exam Key (e.g. SBI_Clerk)"
-                    className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
-                  />
-                  <input
-                    type="text"
-                    value={newExamLabel}
-                    onChange={(e) => setNewExamLabel(e.target.value)}
-                    placeholder="Display Label (e.g. SBI Clerk)"
-                    className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
-                  />
-                  <input
-                    type="text"
-                    value={newExamSheetUrl}
-                    onChange={(e) => setNewExamSheetUrl(e.target.value)}
-                    placeholder="Exam Google Sheet URL / ID"
-                    className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
-                  />
-                  <input
-                    type="text"
-                    value={newExamDriveUrl}
-                    onChange={(e) => setNewExamDriveUrl(e.target.value)}
-                    placeholder="Drive Image Folder URL (optional)"
-                    className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
-                  />
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                    Name images <span className="font-mono">testId_Q#.png</span> or <span className="font-mono">passageId.png</span> inside the Drive folder.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleAddExamSource}
-                    className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Register Exam Source
-                  </button>
-                </div>
+                {canEditDrive && (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                      <input
+                        type="text"
+                        value={newExamKey}
+                        onChange={(e) => setNewExamKey(e.target.value)}
+                        placeholder="Exam Key (e.g. SBI_Clerk)"
+                        className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={newExamLabel}
+                        onChange={(e) => setNewExamLabel(e.target.value)}
+                        placeholder="Display Label (e.g. SBI Clerk)"
+                        className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={newExamSheetUrl}
+                        onChange={(e) => setNewExamSheetUrl(e.target.value)}
+                        placeholder="Exam Google Sheet URL / ID"
+                        className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={newExamDriveUrl}
+                        onChange={(e) => setNewExamDriveUrl(e.target.value)}
+                        placeholder="Drive Image Folder URL (optional)"
+                        className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                        Name images <span className="font-mono">testId_Q#.png</span> or <span className="font-mono">passageId.png</span> inside the Drive folder.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleAddExamSource}
+                        className="inline-flex items-center gap-1 h-8 px-3 rounded-[10px] bg-[#3B5BDB] hover:bg-[#2563EB] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Register Exam Source
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* 1. Master Sheet Connection */}
@@ -861,28 +876,32 @@ export function GoogleSheetsSyncModal({
             >
               Close
             </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleSaveSettings()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F172A] dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-            >
-              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-              Save Settings
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleForceSync()}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-50"
-            >
-              {syncing ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="w-3.5 h-3.5" />
-              )}
-              Force Sync Now
-            </button>
+            {canEditDrive && (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleSaveSettings()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] bg-[#0F172A] dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  Save Settings
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleForceSync()}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-[10px] bg-[#3B5BDB] hover:bg-[#2563EB] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {syncing ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  Force Sync Now
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

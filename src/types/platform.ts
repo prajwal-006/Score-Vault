@@ -111,7 +111,109 @@ export type AdminPermission =
   | 'manage_appearance'
   | 'manage_gamification'
   | 'view_user_locations'
+  | 'drive_sheet_view'
+  | 'drive_sheet_comment'
+  | 'drive_sheet_edit'
   | 'manage_team';
+
+export type DriveAccessLevel = 'none' | 'view' | 'comment' | 'edit';
+
+export const DRIVE_ACCESS_LEVELS: DriveAccessLevel[] = ['none', 'view', 'comment', 'edit'];
+
+export const DRIVE_ACCESS_RANK: Record<DriveAccessLevel, number> = {
+  none: 0,
+  view: 1,
+  comment: 2,
+  edit: 3,
+};
+
+export const DRIVE_ACCESS_META: Record<
+  DriveAccessLevel,
+  {
+    label: string;
+    shortLabel: string;
+    googleRole: 'reader' | 'commenter' | 'writer' | null;
+    description: string;
+  }
+> = {
+  none: {
+    label: 'No Access',
+    shortLabel: 'No Access',
+    googleRole: null,
+    description: 'Cannot browse, open, or modify linked Google Sheets & Drive folders.',
+  },
+  view: {
+    label: 'View Only',
+    shortLabel: 'View',
+    googleRole: 'reader',
+    description: 'Can browse and open linked Sheets & Drive image folders in read-only mode.',
+  },
+  comment: {
+    label: 'Comment',
+    shortLabel: 'Comment',
+    googleRole: 'commenter',
+    description: 'Includes View plus ability to copy Sheet/Drive links and leave review comments.',
+  },
+  edit: {
+    label: 'Edit & Create',
+    shortLabel: 'Edit',
+    googleRole: 'writer',
+    description: 'Full access to create new exam Sheets & folders, link existing files, and share with teammates.',
+  },
+};
+
+export const DRIVE_SHEET_PERMISSIONS: AdminPermission[] = [
+  'drive_sheet_view',
+  'drive_sheet_comment',
+  'drive_sheet_edit',
+];
+
+export function driveAccessPermissionsForLevel(level: DriveAccessLevel): AdminPermission[] {
+  if (level === 'edit') return ['drive_sheet_view', 'drive_sheet_comment', 'drive_sheet_edit'];
+  if (level === 'comment') return ['drive_sheet_view', 'drive_sheet_comment'];
+  if (level === 'view') return ['drive_sheet_view'];
+  return [];
+}
+
+export function normalizeDriveAccessLevel(raw: unknown): DriveAccessLevel {
+  if (raw === 'edit' || raw === 'comment' || raw === 'view' || raw === 'none') {
+    return raw;
+  }
+  return 'none';
+}
+
+export function getEffectiveDriveAccessLevel(
+  source?: { level?: number; driveAccessLevel?: DriveAccessLevel; permissions?: AdminPermission[] } | null,
+  isOwner = false
+): DriveAccessLevel {
+  if (isOwner || (source && source.level === 0)) return 'edit';
+  if (!source) return 'none';
+  if (source.driveAccessLevel) {
+    return normalizeDriveAccessLevel(source.driveAccessLevel);
+  }
+  const perms = new Set(source.permissions || []);
+  if (perms.has('drive_sheet_edit')) return 'edit';
+  if (perms.has('drive_sheet_comment')) return 'comment';
+  if (perms.has('drive_sheet_view')) return 'view';
+  return 'none';
+}
+
+export function getMaxGrantableDriveAccessLevel(
+  actor: { isRootOwner?: boolean; level?: number; driveAccessLevel?: DriveAccessLevel; permissions?: AdminPermission[] }
+): DriveAccessLevel {
+  if (actor.isRootOwner || actor.level === 0) return 'edit';
+  return getEffectiveDriveAccessLevel(actor, false);
+}
+
+export function applyDriveAccessLevelToPermissions(
+  permissions: AdminPermission[],
+  level: DriveAccessLevel
+): AdminPermission[] {
+  const withoutDrive = permissions.filter(
+    (p) => p !== 'drive_sheet_view' && p !== 'drive_sheet_comment' && p !== 'drive_sheet_edit'
+  );
+  return Array.from(new Set([...withoutDrive, ...driveAccessPermissionsForLevel(level)]));
+}
 
 export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
   'view_overview',
@@ -127,6 +229,9 @@ export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
   'manage_chatbot',
   'manage_appearance',
   'view_user_locations',
+  'drive_sheet_view',
+  'drive_sheet_comment',
+  'drive_sheet_edit',
   'manage_team',
 ];
 
@@ -271,6 +376,18 @@ export const ADMIN_PERMISSION_META: Record<
     label: 'User Locations & Live Map',
     description: 'View users’ entered locations and exact Google GPS locations (only active when enabled by an Owner).',
   },
+  drive_sheet_view: {
+    label: 'Drive & Sheets: View',
+    description: 'Browse and open linked Google Sheets & Drive image folders (read-only).',
+  },
+  drive_sheet_comment: {
+    label: 'Drive & Sheets: Comment',
+    description: 'Includes View plus copying links and commenting on linked Sheets & Drive files.',
+  },
+  drive_sheet_edit: {
+    label: 'Drive & Sheets: Edit & Create',
+    description: 'Full access to create new exam Sheets & folders, link files, and share with team members.',
+  },
   manage_team: {
     label: 'Delegate Admins & Hierarchy',
     description: 'Appoint and supervise lower-tier admins beneath their level with subset access.',
@@ -324,6 +441,7 @@ export interface AdminHierarchyMember {
   parentEmail: string; // immediate superior's email ('' for Level 0)
   ancestorPath: string[]; // ordered chain of superiors from Level 0 down to immediate parent
   permissions: AdminPermission[];
+  driveAccessLevel?: DriveAccessLevel;
   isActive: boolean;
   createdBy: string;
   createdAt?: Timestamp;
@@ -610,6 +728,7 @@ export interface AdminAccessContext {
   parentEmail: string;
   ancestorPath: string[];
   permissions: AdminPermission[];
+  driveAccessLevel?: DriveAccessLevel;
   member: AdminHierarchyMember | null;
 }
 

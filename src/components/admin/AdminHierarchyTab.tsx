@@ -27,15 +27,23 @@ import {
 import {
   ADMIN_PERMISSION_META,
   ALL_ADMIN_PERMISSIONS,
+  applyDriveAccessLevelToPermissions,
   BOOTSTRAP_ADMIN_EMAIL,
   BOOTSTRAP_CO_OWNER_EMAIL,
+  DRIVE_ACCESS_LEVELS,
+  DRIVE_ACCESS_META,
+  DRIVE_ACCESS_RANK,
+  DRIVE_SHEET_PERMISSIONS,
   GOVERNANCE_TIERS,
   formatDateShort,
+  getEffectiveDriveAccessLevel,
   getGovernanceTierMeta,
+  getMaxGrantableDriveAccessLevel,
   type AdminAccessContext,
   type AdminAuditLog,
   type AdminHierarchyMember,
   type AdminPermission,
+  type DriveAccessLevel,
   type GovernanceLevel,
 } from '../../types/platform';
 import { DoubleConfirmModal, type DoubleConfirmSpec } from './DoubleConfirmModal';
@@ -60,6 +68,7 @@ interface MemberDraft {
   roleTitle: string;
   targetLevel: GovernanceLevel;
   permissions: AdminPermission[];
+  driveAccessLevel: DriveAccessLevel;
   isActive: boolean;
 }
 
@@ -112,10 +121,15 @@ export function AdminHierarchyTab({
     allowedTargetLevels.length > 0 &&
     (adminAccess.isRootOwner || adminAccess.permissions.includes('manage_team'));
 
+  const myMaxDriveLevel = getMaxGrantableDriveAccessLevel(adminAccess);
+  const myMaxDriveRank = DRIVE_ACCESS_RANK[myMaxDriveLevel];
+
   const delegatablePermissions = useMemo(() => {
-    if (adminAccess.isRootOwner || myGovernanceLevel === 0) return ALL_ADMIN_PERMISSIONS;
+    const drivePermSet = new Set<AdminPermission>(DRIVE_SHEET_PERMISSIONS);
+    const pool = ALL_ADMIN_PERMISSIONS.filter((p) => !drivePermSet.has(p));
+    if (adminAccess.isRootOwner || myGovernanceLevel === 0) return pool;
     const mine = new Set(adminAccess.permissions);
-    return ALL_ADMIN_PERMISSIONS.filter((p) => mine.has(p));
+    return pool.filter((p) => mine.has(p));
   }, [adminAccess, myGovernanceLevel]);
 
   const isViewerPrimaryFounder = Boolean(adminAccess.isPrimaryFounder);
@@ -331,6 +345,7 @@ export function AdminHierarchyTab({
             .filter((p) => !(defaultLevel === 3 && p === 'manage_team'))
             .slice(0, 2);
 
+    const defaultDriveLevel: DriveAccessLevel = defaultLevel === 0 ? 'edit' : 'none';
     setDraft({
       existingMember: null,
       parentMember: resolvedParent,
@@ -339,6 +354,7 @@ export function AdminHierarchyTab({
       roleTitle: tierInfo.uniqueName,
       targetLevel: defaultLevel,
       permissions: starterPerms,
+      driveAccessLevel: defaultDriveLevel,
       isActive: true,
     });
     setSubView('tree');
@@ -348,6 +364,13 @@ export function AdminHierarchyTab({
     const lvl = (
       member.level <= 0 ? 0 : member.level === 1 ? 1 : member.level === 2 ? 2 : 3
     ) as GovernanceLevel;
+    const existingDrive = getEffectiveDriveAccessLevel(member, lvl === 0);
+    const clampedDrive: DriveAccessLevel =
+      lvl === 0
+        ? 'edit'
+        : DRIVE_ACCESS_RANK[existingDrive] > myMaxDriveRank
+        ? myMaxDriveLevel
+        : existingDrive;
     setDraft({
       existingMember: member,
       parentMember: member.parentEmail ? memberByEmail.get(member.parentEmail) ?? null : null,
@@ -361,6 +384,7 @@ export function AdminHierarchyTab({
           : member.permissions.filter(
               (p) => delegatablePermissions.includes(p) && !(lvl === 3 && p === 'manage_team')
             ),
+      driveAccessLevel: clampedDrive,
       isActive: member.isActive,
     });
     setSubView('tree');
@@ -384,6 +408,7 @@ export function AdminHierarchyTab({
         !draft.roleTitle.trim() || draft.roleTitle.trim() === prevTierDefault
           ? nextTierInfo.uniqueName
           : draft.roleTitle,
+      driveAccessLevel: nextLevel === 0 ? 'edit' : draft.driveAccessLevel,
       permissions:
         nextLevel === 0
           ? [...ALL_ADMIN_PERMISSIONS]
@@ -409,10 +434,18 @@ export function AdminHierarchyTab({
       nextPerms = delegatablePermissions.filter((p) => p !== 'manage_team');
     }
 
+    const nextDrive: DriveAccessLevel =
+      nextLevel === 0
+        ? 'edit'
+        : DRIVE_ACCESS_RANK[draft.driveAccessLevel] > myMaxDriveRank
+        ? myMaxDriveLevel
+        : draft.driveAccessLevel;
+
     setDraft({
       ...draft,
       targetLevel: nextLevel,
       roleTitle: shouldUpdateTitle ? nextTierInfo.uniqueName : draft.roleTitle,
+      driveAccessLevel: nextDrive,
       permissions: nextPerms,
     });
   };
@@ -432,12 +465,15 @@ export function AdminHierarchyTab({
     if (!draft) return;
     setSaving(true);
     try {
-      const finalPerms =
+      const effectiveDrive: DriveAccessLevel =
+        draft.targetLevel === 0 ? 'edit' : draft.driveAccessLevel;
+      const basePerms =
         draft.targetLevel === 0
           ? [...ALL_ADMIN_PERMISSIONS]
           : draft.targetLevel === 3
           ? draft.permissions.filter((p) => p !== 'manage_team')
           : draft.permissions;
+      const finalPerms = applyDriveAccessLevelToPermissions(basePerms, effectiveDrive);
 
       await upsertAdminHierarchyMember({
         actor: adminAccess,
@@ -446,6 +482,7 @@ export function AdminHierarchyTab({
         roleTitle: draft.roleTitle,
         targetLevel: draft.targetLevel,
         permissions: finalPerms,
+        driveAccessLevel: effectiveDrive,
         isActive: draft.isActive,
         existingMember: draft.existingMember,
         parentMember: draft.existingMember ? undefined : draft.parentMember,
@@ -578,8 +615,12 @@ export function AdminHierarchyTab({
           ]
         : [];
 
+      const nodeDriveLevel = getEffectiveDriveAccessLevel(member, member.level === 0);
       const meta: string[] = [
         member.level === 0 ? 'Full Control' : `${member.permissions.length} perms`,
+        nodeDriveLevel !== 'none'
+          ? `Drive: ${DRIVE_ACCESS_META[nodeDriveLevel].shortLabel}`
+          : 'Drive: Off',
         ...(rawChildren.length > 0
           ? [`${rawChildren.length} ${rawChildren.length === 1 ? 'report' : 'reports'}`]
           : []),
@@ -957,7 +998,62 @@ export function AdminHierarchyTab({
               </div>
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="space-y-4">
+              {/* Tiered Google Drive & Sheets Access Selector (enforced ceiling) */}
+              <div className="rounded-[12px] border border-[#3B5BDB]/20 dark:border-[#60A5FA]/30 bg-[#EEF2FF]/50 dark:bg-[#172554]/30 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-[#0F172A] dark:text-white">
+                      Google Drive &amp; Sheets Access Level
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                      Your ceiling:{' '}
+                      <span className="font-semibold text-[#3B5BDB] dark:text-[#93C5FD]">
+                        {DRIVE_ACCESS_META[myMaxDriveLevel].label}
+                      </span>{' '}
+                      (you can only grant equal or lower access).
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center rounded-full border border-[#3B5BDB]/30 bg-white dark:bg-slate-900 px-2.5 py-0.5 text-[11px] font-semibold text-[#3B5BDB] dark:text-[#93C5FD]">
+                    Selected: {DRIVE_ACCESS_META[draft.driveAccessLevel].shortLabel}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  {DRIVE_ACCESS_LEVELS.map((lvl) => {
+                    const meta = DRIVE_ACCESS_META[lvl];
+                    const exceedsMyCeiling = DRIVE_ACCESS_RANK[lvl] > myMaxDriveRank;
+                    const active = draft.driveAccessLevel === lvl;
+                    return (
+                      <button
+                        key={lvl}
+                        type="button"
+                        disabled={exceedsMyCeiling}
+                        onClick={() => setDraft({ ...draft, driveAccessLevel: lvl })}
+                        className={`text-left p-2.5 rounded-[10px] border transition-colors ${
+                          exceedsMyCeiling
+                            ? 'border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900/40 opacity-55 cursor-not-allowed'
+                            : active
+                            ? 'border-[#3B5BDB] bg-white dark:bg-slate-900 ring-1 ring-[#3B5BDB] cursor-pointer'
+                            : 'border-[#E5EAF2] dark:border-slate-700 bg-white/80 dark:bg-slate-900/70 hover:border-[#3B5BDB]/60 cursor-pointer'
+                        }`}
+                      >
+                        <p className="text-xs font-bold text-[#0F172A] dark:text-white flex items-center justify-between gap-1">
+                          <span>{meta.shortLabel}</span>
+                          {exceedsMyCeiling && (
+                            <span className="text-[10px] font-medium text-slate-500">Locked</span>
+                          )}
+                        </p>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                          {exceedsMyCeiling ? 'Exceeds your access' : meta.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-bold text-[#0F172A] dark:text-white">
                   Delegate Permissions (Strict Subset of Your Rights)
@@ -973,7 +1069,7 @@ export function AdminHierarchyTab({
                         ),
                       })
                     }
-                    className="font-bold text-amber-700 dark:text-[#FACC15] hover:underline cursor-pointer"
+                    className="font-bold text-[#3B5BDB] dark:text-[#60A5FA] hover:underline cursor-pointer"
                   >
                     Select All Allowed
                   </button>
@@ -996,12 +1092,12 @@ export function AdminHierarchyTab({
                   return (
                     <label
                       key={perm}
-                      className={`flex items-start gap-2.5 p-3 rounded-xl border transition-colors ${
+                      className={`flex items-start gap-2.5 p-3 rounded-[10px] border transition-colors ${
                         blockedAtLevel1
                           ? 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 opacity-60 cursor-not-allowed'
                           : checked
-                          ? 'border-[#EAB308] bg-[#FEFCE8] dark:bg-amber-950/30 cursor-pointer'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/50 hover:border-slate-300 cursor-pointer'
+                          ? 'border-[#3B5BDB] bg-[#EEF2FF]/60 dark:bg-[#172554]/40 cursor-pointer'
+                          : 'border-[#E5EAF2] dark:border-slate-800 bg-white dark:bg-slate-800/50 hover:border-slate-300 cursor-pointer'
                       }`}
                     >
                       <input
@@ -1009,7 +1105,7 @@ export function AdminHierarchyTab({
                         checked={checked}
                         disabled={blockedAtLevel1}
                         onChange={() => toggleDraftPermission(perm)}
-                        className="mt-0.5 accent-[#0F172A]"
+                        className="mt-0.5 accent-[#3B5BDB]"
                       />
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-[#0F172A] dark:text-white">
@@ -1027,6 +1123,7 @@ export function AdminHierarchyTab({
                     </label>
                   );
                 })}
+              </div>
               </div>
             </div>
           )}
@@ -1054,8 +1151,13 @@ export function AdminHierarchyTab({
               </button>
               <button
                 type="submit"
-                disabled={saving || (draft.targetLevel !== 0 && draft.permissions.length === 0)}
-                className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] disabled:opacity-50 rounded-xl cursor-pointer"
+                disabled={
+                  saving ||
+                  (draft.targetLevel !== 0 &&
+                    draft.permissions.length === 0 &&
+                    draft.driveAccessLevel === 'none')
+                }
+                className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-[#3B5BDB] hover:bg-[#2563EB] disabled:opacity-50 rounded-[10px] cursor-pointer"
               >
                 <Check className="w-3.5 h-3.5" />
                 {saving

@@ -937,6 +937,7 @@ export function AdminControlPanel({
               >
                 {activeTab === 'sync_status' && (
                   <AdminSyncStatusTab
+                    adminAccess={adminAccess}
                     tests={tests}
                     upscNodes={upscNodes}
                     onNotify={notify}

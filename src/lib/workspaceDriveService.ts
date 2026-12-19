@@ -255,6 +255,70 @@ async function grantAnyoneReadPermission(fileId: string): Promise<void> {
   });
 }
 
+export function extractDriveOrSheetId(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const sheetMatch = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+  if (sheetMatch?.[1]) return sheetMatch[1];
+  const folderMatch = trimmed.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+  if (folderMatch?.[1]) return folderMatch[1];
+  const openIdMatch = trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (openIdMatch?.[1]) return openIdMatch[1];
+  if (/^[a-zA-Z0-9_-]{16,}$/.test(trimmed)) return trimmed;
+  return '';
+}
+
+/**
+ * Grants a specific Google Drive / Sheets permission (reader / commenter / writer)
+ * to a teammate email. Must ONLY be invoked after explicit user confirmation in UI.
+ */
+export async function shareDriveFileWithEmail(params: {
+  fileId: string;
+  email: string;
+  accessLevel: 'view' | 'comment' | 'edit';
+  sendNotificationEmail?: boolean;
+}): Promise<{ role: 'reader' | 'commenter' | 'writer'; email: string }> {
+  const cleanId = extractDriveOrSheetId(params.fileId) || params.fileId.trim();
+  const cleanEmail = params.email.trim().toLowerCase();
+  if (!cleanId) {
+    throw new Error('Missing Google Drive file or Sheet ID to share.');
+  }
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new Error('Please enter a valid Google email address to share with.');
+  }
+  const role: 'reader' | 'commenter' | 'writer' =
+    params.accessLevel === 'edit'
+      ? 'writer'
+      : params.accessLevel === 'comment'
+      ? 'commenter'
+      : 'reader';
+
+  const sendFlag = params.sendNotificationEmail === false ? 'false' : 'true';
+  try {
+    await googleApiFetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(cleanId)}/permissions?sendNotificationEmail=${sendFlag}&supportsAllDrives=true`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'user',
+          role,
+          emailAddress: cleanEmail,
+        }),
+      }
+    );
+    return { role, email: cleanEmail };
+  } catch (err) {
+    if (err instanceof WorkspaceAuthExpiredError) throw err;
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('403') || /permission|insufficient|forbidden/i.test(msg)) {
+      throw new Error(
+        'Google Drive did not allow modifying sharing on this existing file. If it was created outside Score Vault, share it directly inside Google Drive.'
+      );
+    }
+    throw err;
+  }
+}
+
 function sanitizeTabName(raw: string): string {
   const cleaned = raw.replace(/[\\/?*[\]:]/g, '_').trim();
   return (cleaned || 'Questions').slice(0, 60);

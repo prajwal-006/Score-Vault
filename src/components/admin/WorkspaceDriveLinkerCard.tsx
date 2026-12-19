@@ -6,24 +6,35 @@ import {
   FolderPlus,
   Link2,
   Loader2,
+  Lock,
   LogOut,
   RefreshCw,
   Search,
+  Share2,
   Sheet,
 } from 'lucide-react';
 import {
   connectGoogleWorkspace,
   createExamSheetAndDriveBundle,
   disconnectGoogleWorkspace,
+  extractDriveOrSheetId,
   listDriveFolders,
   listDriveSpreadsheets,
+  shareDriveFileWithEmail,
   subscribeWorkspaceSession,
   WorkspaceAuthExpiredError,
   type CreatedExamWorkspaceBundle,
   type WorkspaceDriveFile,
 } from '../../lib/workspaceDriveService';
+import type { ExamSheetSource } from '../../lib/sheetAccessService';
+import {
+  DRIVE_ACCESS_META,
+  type DriveAccessLevel,
+} from '../../types/platform';
 
 interface WorkspaceDriveLinkerCardProps {
+  driveAccessLevel?: DriveAccessLevel;
+  examSources?: ExamSheetSource[];
   onRegisterExamSource: (source: {
     examKey: string;
     label: string;
@@ -35,16 +46,24 @@ interface WorkspaceDriveLinkerCardProps {
 }
 
 export function WorkspaceDriveLinkerCard({
+  driveAccessLevel = 'edit',
+  examSources = [],
   onRegisterExamSource,
   onNotify,
 }: WorkspaceDriveLinkerCardProps) {
+  const canView = driveAccessLevel === 'view' || driveAccessLevel === 'comment' || driveAccessLevel === 'edit';
+  const canComment = driveAccessLevel === 'comment' || driveAccessLevel === 'edit';
+  const canEdit = driveAccessLevel === 'edit';
+
   const [connected, setConnected] = useState(false);
   const [connectedEmail, setConnectedEmail] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   // Browse existing Drive files
-  const [mode, setMode] = useState<'create' | 'link'>('create');
+  const [mode, setMode] = useState<'create' | 'link' | 'share'>(() =>
+    canEdit ? 'create' : 'link'
+  );
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [filesError, setFilesError] = useState<string | null>(null);
   const [spreadsheets, setSpreadsheets] = useState<WorkspaceDriveFile[]>([]);
@@ -63,6 +82,19 @@ export function WorkspaceDriveLinkerCard({
   const [confirmCreateOpen, setConfirmCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [lastCreated, setLastCreated] = useState<CreatedExamWorkspaceBundle | null>(null);
+
+  // Share linked Sheet/Folder with a teammate (confirmation-gated)
+  const [shareTargetKey, setShareTargetKey] = useState('');
+  const [shareEmail, setShareEmail] = useState('');
+  const [shareRole, setShareRole] = useState<'view' | 'comment' | 'edit'>('view');
+  const [confirmShareOpen, setConfirmShareOpen] = useState(false);
+  const [sharing, setSharing] = useState(false);
+
+  useEffect(() => {
+    if (!canEdit && (mode === 'create' || mode === 'share')) {
+      setMode('link');
+    }
+  }, [canEdit, mode]);
 
   useEffect(() => {
     return subscribeWorkspaceSession((state) => {
@@ -223,16 +255,129 @@ export function WorkspaceDriveLinkerCard({
     }
   };
 
+  const shareCandidates = useMemo(() => {
+    const items: Array<{ key: string; label: string; sheetId: string; folderId: string }> = [];
+    for (const s of examSources) {
+      items.push({
+        key: s.id,
+        label: `${s.label} (${s.examKey})`,
+        sheetId: extractDriveOrSheetId(s.sheetUrlOrId),
+        folderId: s.driveFolderUrlOrId ? extractDriveOrSheetId(s.driveFolderUrlOrId) : '',
+      });
+    }
+    if (lastCreated && !items.some((i) => i.sheetId === lastCreated.sheetId)) {
+      items.unshift({
+        key: `last_${lastCreated.sheetId}`,
+        label: `${lastCreated.label} (${lastCreated.examKey})`,
+        sheetId: lastCreated.sheetId,
+        folderId: lastCreated.folderId,
+      });
+    }
+    return items;
+  }, [examSources, lastCreated]);
+
+  const selectedShareTarget = useMemo(
+    () => shareCandidates.find((c) => c.key === shareTargetKey) || shareCandidates[0] || null,
+    [shareCandidates, shareTargetKey]
+  );
+
+  const handleRequestShare = () => {
+    if (!canEdit) return;
+    if (!selectedShareTarget?.sheetId) {
+      onNotify('Link or create an exam Sheet before sharing it with a teammate.', 'error');
+      return;
+    }
+    const cleanedEmail = shareEmail.trim().toLowerCase();
+    if (!cleanedEmail || !cleanedEmail.includes('@')) {
+      onNotify('Enter a valid Google email address for the teammate.', 'error');
+      return;
+    }
+    setConfirmShareOpen(true);
+  };
+
+  const handleConfirmShare = async () => {
+    if (!selectedShareTarget || !canEdit) return;
+    setSharing(true);
+    setAuthError(null);
+    try {
+      const cleanedEmail = shareEmail.trim().toLowerCase();
+      await shareDriveFileWithEmail({
+        fileId: selectedShareTarget.sheetId,
+        email: cleanedEmail,
+        accessLevel: shareRole,
+      });
+      if (selectedShareTarget.folderId) {
+        await shareDriveFileWithEmail({
+          fileId: selectedShareTarget.folderId,
+          email: cleanedEmail,
+          accessLevel: shareRole,
+        });
+      }
+      onNotify(
+        `Shared "${selectedShareTarget.label}" with ${cleanedEmail} as ${DRIVE_ACCESS_META[shareRole].shortLabel}.`,
+        'success'
+      );
+      setConfirmShareOpen(false);
+      setShareEmail('');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not update Google Drive sharing.';
+      setAuthError(msg);
+      onNotify(msg, 'error');
+      setConfirmShareOpen(false);
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const badgeToneClass =
+    driveAccessLevel === 'edit'
+      ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200'
+      : driveAccessLevel === 'comment'
+      ? 'border-[#3B5BDB]/30 dark:border-[#60A5FA]/40 bg-white dark:bg-slate-900 text-[#3B5BDB] dark:text-[#93C5FD]'
+      : driveAccessLevel === 'view'
+      ? 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200'
+      : 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200';
+
+  if (!canView) {
+    return (
+      <div className="rounded-[12px] border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 p-4 flex items-start gap-3">
+        <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-bold text-[#0F172A] dark:text-white">
+              Google Drive &amp; Sheets Access Restricted
+            </p>
+            <span className="inline-flex items-center rounded-full border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 px-2.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
+              No Access
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+            Your current admin role does not include Google Drive or Sheets permission. Ask an Owner or higher-level admin to grant <strong>View</strong>, <strong>Comment</strong>, or <strong>Edit</strong> access inside the Admin Hierarchy tab.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="rounded-[12px] border border-[#3B5BDB]/25 dark:border-[#60A5FA]/30 bg-[#EEF2FF]/60 dark:bg-[#172554]/35 p-4 space-y-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-0.5">
-          <p className="text-xs font-bold text-[#0F172A] dark:text-white flex items-center gap-1.5">
-            <Sheet className="w-3.5 h-3.5 text-[#3B5BDB] dark:text-[#60A5FA]" />
-            Direct Google Drive &amp; Sheets Account Link
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-bold text-[#0F172A] dark:text-white flex items-center gap-1.5">
+              <Sheet className="w-3.5 h-3.5 text-[#3B5BDB] dark:text-[#60A5FA]" />
+              Direct Google Drive &amp; Sheets Account Link
+            </p>
+            <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${badgeToneClass}`}>
+              Access: {DRIVE_ACCESS_META[driveAccessLevel].shortLabel}
+            </span>
+          </div>
           <p className="text-[11px] text-slate-600 dark:text-slate-300">
-            Sign in with <span className="font-mono font-semibold">scorevault47@gmail.com</span> to create new exam Sheets &amp; Drive image folders in one click or link existing files directly.
+            {canEdit
+              ? 'Create new exam Sheets & Drive image folders in one click, link existing files, or share files with teammates.'
+              : canComment
+              ? 'You can browse linked Sheets & Drive folders, open files, and copy links for review comments.'
+              : 'Read-only access: browse and open linked Google Sheets & Drive image folders.'}
           </p>
         </div>
 
@@ -302,19 +447,21 @@ export function WorkspaceDriveLinkerCard({
       ) : (
         <div className="space-y-3">
           {/* Mode Switcher */}
-          <div className="inline-flex rounded-[10px] border border-[#E5EAF2] dark:border-slate-700 bg-white dark:bg-slate-900 p-1 gap-1">
-            <button
-              type="button"
-              onClick={() => setMode('create')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] text-[11px] font-semibold transition-colors cursor-pointer ${
-                mode === 'create'
-                  ? 'bg-[#3B5BDB] text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <FolderPlus className="w-3.5 h-3.5" />
-              Create New Exam Sheet &amp; Folder
-            </button>
+          <div className="inline-flex flex-wrap rounded-[10px] border border-[#E5EAF2] dark:border-slate-700 bg-white dark:bg-slate-900 p-1 gap-1">
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => setMode('create')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] text-[11px] font-semibold transition-colors cursor-pointer ${
+                  mode === 'create'
+                    ? 'bg-[#3B5BDB] text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                Create New Sheet &amp; Folder
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setMode('link')}
@@ -325,11 +472,25 @@ export function WorkspaceDriveLinkerCard({
               }`}
             >
               <Link2 className="w-3.5 h-3.5" />
-              Link Existing from Drive
+              {canEdit ? 'Link Existing from Drive' : 'Browse Linked Drive Files'}
             </button>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => setMode('share')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] text-[11px] font-semibold transition-colors cursor-pointer ${
+                  mode === 'share'
+                    ? 'bg-[#3B5BDB] text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                Share with Teammate
+              </button>
+            )}
           </div>
 
-          {mode === 'create' ? (
+          {mode === 'create' && canEdit ? (
             <div className="rounded-[10px] border border-[#E5EAF2] dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
@@ -439,6 +600,96 @@ export function WorkspaceDriveLinkerCard({
                 </div>
               )}
             </div>
+          ) : mode === 'share' && canEdit ? (
+            <div className="rounded-[10px] border border-[#E5EAF2] dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-3">
+              <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                Grant a teammate direct Google Drive access (<strong>View</strong>, <strong>Comment</strong>, or <strong>Edit</strong>) to a linked exam Sheet and its image folder.
+              </p>
+
+              {shareCandidates.length === 0 ? (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  No linked exam Sheets yet. Create or link one first to share it with teammates.
+                </p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <select
+                      value={selectedShareTarget?.key || ''}
+                      onChange={(e) => setShareTargetKey(e.target.value)}
+                      aria-label="Select exam Sheet to share"
+                      className="h-9 px-2.5 rounded-[10px] border border-[#E5EAF2] dark:border-slate-700 bg-[#F7F9FC] dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                    >
+                      {shareCandidates.map((c) => (
+                        <option key={c.key} value={c.key}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="email"
+                      value={shareEmail}
+                      onChange={(e) => setShareEmail(e.target.value)}
+                      placeholder="Teammate Google email"
+                      className="h-9 px-3 rounded-[10px] border border-[#E5EAF2] dark:border-slate-700 bg-[#F7F9FC] dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                    />
+                    <select
+                      value={shareRole}
+                      onChange={(e) => setShareRole(e.target.value as 'view' | 'comment' | 'edit')}
+                      aria-label="Select Drive sharing role"
+                      className="h-9 px-2.5 rounded-[10px] border border-[#E5EAF2] dark:border-slate-700 bg-[#F7F9FC] dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="view">View Only (Reader)</option>
+                      <option value="comment">Comment (Commenter)</option>
+                      <option value="edit">Edit (Writer)</option>
+                    </select>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={!shareEmail.trim() || sharing}
+                      onClick={handleRequestShare}
+                      className="inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] bg-[#3B5BDB] hover:bg-[#2563EB] disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      Share Access
+                    </button>
+                  </div>
+
+                  {confirmShareOpen && selectedShareTarget && (
+                    <div className="rounded-[10px] border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-3 space-y-2.5">
+                      <p className="text-xs font-semibold text-amber-950 dark:text-amber-100">
+                        Confirm sharing with {shareEmail.trim().toLowerCase()}?
+                      </p>
+                      <p className="text-[11px] text-amber-900 dark:text-amber-200">
+                        Grants <strong>{DRIVE_ACCESS_META[shareRole].label}</strong> access on{' '}
+                        <span className="font-mono font-semibold">{selectedShareTarget.label}</span>
+                        {selectedShareTarget.folderId ? ' and its linked Drive image folder' : ''}.
+                      </p>
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={sharing}
+                          onClick={() => setConfirmShareOpen(false)}
+                          className="h-8 px-3 rounded-[8px] border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={sharing}
+                          onClick={() => void handleConfirmShare()}
+                          className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[8px] bg-[#3B5BDB] hover:bg-[#2563EB] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                        >
+                          {sharing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          {sharing ? 'Sharing...' : 'Confirm & Share'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           ) : (
             <div className="rounded-[10px] border border-[#E5EAF2] dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -484,7 +735,7 @@ export function WorkspaceDriveLinkerCard({
                 </div>
               ) : spreadsheets.length === 0 && folders.length === 0 ? (
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 py-2">
-                  No matching spreadsheets or folders found in {connectedEmail}. Switch to <strong>Create New</strong> to generate one instantly.
+                  No matching spreadsheets or folders found in {connectedEmail}.{canEdit ? <> Switch to <strong>Create New</strong> to generate one instantly.</> : ''}
                 </p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -514,33 +765,65 @@ export function WorkspaceDriveLinkerCard({
                       </option>
                     ))}
                   </select>
-                  <input
-                    type="text"
-                    value={linkExamKey}
-                    onChange={(e) => setLinkExamKey(e.target.value)}
-                    placeholder="Exam Key (optional, auto-filled from Sheet name)"
-                    className="h-9 px-3 rounded-[10px] border border-[#E5EAF2] dark:border-slate-700 bg-[#F7F9FC] dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
-                  />
-                  <input
-                    type="text"
-                    value={linkExamLabel}
-                    onChange={(e) => setLinkExamLabel(e.target.value)}
-                    placeholder="Display Name (optional)"
-                    className="h-9 px-3 rounded-[10px] border border-[#E5EAF2] dark:border-slate-700 bg-[#F7F9FC] dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
-                  />
+                  {canEdit && (
+                    <>
+                      <input
+                        type="text"
+                        value={linkExamKey}
+                        onChange={(e) => setLinkExamKey(e.target.value)}
+                        placeholder="Exam Key (optional, auto-filled from Sheet name)"
+                        className="h-9 px-3 rounded-[10px] border border-[#E5EAF2] dark:border-slate-700 bg-[#F7F9FC] dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={linkExamLabel}
+                        onChange={(e) => setLinkExamLabel(e.target.value)}
+                        placeholder="Display Name (optional)"
+                        className="h-9 px-3 rounded-[10px] border border-[#E5EAF2] dark:border-slate-700 bg-[#F7F9FC] dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                    </>
+                  )}
                 </div>
               )}
 
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  disabled={!selectedSheetId || linking}
-                  onClick={() => void handleLinkExisting()}
-                  className="inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] bg-[#3B5BDB] hover:bg-[#2563EB] disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
-                >
-                  {linking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Link2 className="w-3.5 h-3.5" />}
-                  Link Selected Exam
-                </button>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {selectedSheetId && (
+                  <a
+                    href={
+                      spreadsheets.find((f) => f.id === selectedSheetId)?.webViewLink ||
+                      `https://docs.google.com/spreadsheets/d/${selectedSheetId}/view`
+                    }
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] border border-[#E5EAF2] dark:border-slate-700 bg-[#F7F9FC] dark:bg-slate-800 text-xs font-semibold text-[#3B5BDB] dark:text-[#93C5FD]"
+                  >
+                    Open Sheet <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+                {selectedFolderId && (
+                  <a
+                    href={
+                      folders.find((f) => f.id === selectedFolderId)?.webViewLink ||
+                      `https://drive.google.com/drive/folders/${selectedFolderId}`
+                    }
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] border border-[#E5EAF2] dark:border-slate-700 bg-[#F7F9FC] dark:bg-slate-800 text-xs font-semibold text-[#3B5BDB] dark:text-[#93C5FD]"
+                  >
+                    Open Folder <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+                {canEdit && (
+                  <button
+                    type="button"
+                    disabled={!selectedSheetId || linking}
+                    onClick={() => void handleLinkExisting()}
+                    className="inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] bg-[#3B5BDB] hover:bg-[#2563EB] disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    {linking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Link2 className="w-3.5 h-3.5" />}
+                    Link Selected Exam
+                  </button>
+                )}
               </div>
             </div>
           )}

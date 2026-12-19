@@ -731,7 +731,12 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function driveAccessRank(lvl) {
+      return lvl == 'edit' ? 3 : (lvl == 'comment' ? 2 : (lvl == 'view' ? 1 : 0));
+    }
+
     function isValidAdminHierarchyMember(data, memberEmail) {
+      let dl = ('driveAccessLevel' in data) ? data.driveAccessLevel : 'none';
       return data.keys().hasAll([
           'id', 'email', 'displayName', 'roleTitle', 'level',
           'parentEmail', 'ancestorPath', 'permissions', 'isActive',
@@ -739,8 +744,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'email', 'displayName', 'roleTitle', 'level',
-          'parentEmail', 'ancestorPath', 'permissions', 'isActive',
-          'createdBy', 'createdAt', 'updatedAt'
+          'parentEmail', 'ancestorPath', 'permissions', 'driveAccessLevel',
+          'isActive', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id == memberEmail && isValidEmailId(data.id) &&
         data.email is string && data.email == memberEmail &&
@@ -749,13 +754,19 @@ service cloud.firestore {
         intRng(data.level, 0, 3) &&
         data.parentEmail is string && (data.parentEmail == '' || isValidEmailId(data.parentEmail)) &&
         data.ancestorPath is list && data.ancestorPath.size() <= 10 &&
-        data.permissions is list && data.permissions.size() <= 16 &&
+        (!('driveAccessLevel' in data) || data.driveAccessLevel in ['none', 'view', 'comment', 'edit']) &&
+        data.permissions is list && data.permissions.size() <= 20 &&
         data.permissions.hasOnly([
           'view_overview', 'manage_curriculum', 'manage_questions', 'manage_calendar',
           'manage_plans', 'manage_coupons', 'manage_referrals', 'manage_users',
           'manage_banners', 'manage_push', 'manage_chatbot', 'manage_appearance',
-          'manage_gamification', 'view_user_locations', 'manage_team'
+          'manage_gamification', 'view_user_locations',
+          'drive_sheet_view', 'drive_sheet_comment', 'drive_sheet_edit',
+          'manage_team'
         ]) &&
+        (!('drive_sheet_edit' in data.permissions) || dl == 'edit') &&
+        (!('drive_sheet_comment' in data.permissions) || dl in ['comment', 'edit']) &&
+        (!('drive_sheet_view' in data.permissions) || dl in ['view', 'comment', 'edit']) &&
         data.isActive is bool &&
         data.createdBy is string && isValidEmailId(data.createdBy) &&
         data.createdAt is timestamp &&
@@ -2075,6 +2086,7 @@ service cloud.firestore {
             incoming().level <= 3 &&
             incoming().ancestorPath == myHierarchyDoc().ancestorPath.concat([callerEmail()]) &&
             incoming().permissions.hasOnly(myHierarchyDoc().permissions) &&
+            driveAccessRank(incoming().get('driveAccessLevel', 'none')) <= driveAccessRank(myHierarchyDoc().get('driveAccessLevel', 'none')) &&
             (incoming().level != 3 || !('manage_team' in incoming().permissions))
           )
         );
@@ -2117,6 +2129,7 @@ service cloud.firestore {
             incoming().ancestorPath == existing().ancestorPath &&
             incoming().createdBy == existing().createdBy &&
             incoming().permissions.hasOnly(myHierarchyDoc().permissions) &&
+            driveAccessRank(incoming().get('driveAccessLevel', 'none')) <= driveAccessRank(myHierarchyDoc().get('driveAccessLevel', 'none')) &&
             (incoming().level != 3 || !('manage_team' in incoming().permissions))
           )
         );
