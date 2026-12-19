@@ -87,10 +87,11 @@ function isDisposableEmailServer(email?: string): boolean {
 }
 
 function isAppCheckEnforced(): boolean {
-  return (
-    process.env.ENFORCE_APP_CHECK === 'true' ||
-    Boolean(process.env.VITE_RECAPTCHA_SITE_KEY?.trim())
-  );
+  return process.env.ENFORCE_APP_CHECK === 'true';
+}
+
+function getRecaptchaProvider(): 'enterprise' | 'v3' {
+  return process.env.VITE_RECAPTCHA_PROVIDER?.trim().toLowerCase() === 'v3' ? 'v3' : 'enterprise';
 }
 
 async function verifyAppCheckMiddleware(
@@ -655,7 +656,7 @@ const SERVER_BILLING_PLANS: Record<string, ServerBillingPlan> = {
   monthly_starter: {
     id: 'monthly_starter',
     name: 'Monthly Starter',
-    description: 'ScoreVault Monthly Starter Subscription (AutoPay)',
+    description: 'Score Vault Monthly Starter Subscription (AutoPay)',
     billingType: 'autopay',
     period: 'monthly',
     interval: 1,
@@ -667,7 +668,7 @@ const SERVER_BILLING_PLANS: Record<string, ServerBillingPlan> = {
   monthly_pro: {
     id: 'monthly_pro',
     name: 'Monthly Pro',
-    description: 'ScoreVault Monthly Pro All-Access Subscription (AutoPay)',
+    description: 'Score Vault Monthly Pro All-Access Subscription (AutoPay)',
     billingType: 'autopay',
     period: 'monthly',
     interval: 1,
@@ -679,7 +680,7 @@ const SERVER_BILLING_PLANS: Record<string, ServerBillingPlan> = {
   quarterly_pro: {
     id: 'quarterly_pro',
     name: 'Quarterly Pro',
-    description: 'ScoreVault Quarterly Pro All-Access Subscription (Every 3 Months)',
+    description: 'Score Vault Quarterly Pro All-Access Subscription (Every 3 Months)',
     billingType: 'autopay',
     period: 'monthly',
     interval: 3,
@@ -729,7 +730,7 @@ async function resolveOrCreateRazorpayPlanId(
     period: plan.period,
     interval: plan.interval,
     item: {
-      name: `ScoreVault ${plan.name}`,
+      name: `Score Vault ${plan.name}`,
       amount: plan.amountPaise,
       currency: 'INR',
       description: plan.description,
@@ -862,6 +863,12 @@ async function startServer() {
       domain: (process.env.PUBLIC_SITE_URL || 'https://scorevault.web.app').replace(/^https?:\/\//i, ''),
       razorpayConfigured: isRazorpayConfigured(),
       aiConfigured: Boolean(getGeminiClient()),
+      appCheckConfigured: Boolean(
+        process.env.VITE_RECAPTCHA_SITE_KEY?.trim() ||
+          (firebaseConfig as { recaptchaSiteKey?: string }).recaptchaSiteKey?.trim()
+      ),
+      appCheckEnforced: isAppCheckEnforced(),
+      recaptchaProvider: getRecaptchaProvider(),
       timestamp: new Date().toISOString(),
     });
   });
@@ -2595,7 +2602,7 @@ async function startServer() {
 
     const amountPaise = authoritativeAmountINR * 100;
     const safeItemId = sanitizeIdForFirestore(String(itemId || paymentType), paymentType);
-    const safeTitle = String(title || 'ScoreVault Unlock').trim().slice(0, 100);
+    const safeTitle = String(title || 'Score Vault Unlock').trim().slice(0, 100);
 
     try {
       const order = (await rzp.orders.create({
@@ -2724,7 +2731,7 @@ async function startServer() {
 
     const paymentType = pending?.paymentType || String(body.paymentType || 'exam_pass');
     const safeItemId = pending?.itemId || sanitizeIdForFirestore(String(body.itemId || paymentId), paymentType);
-    const safeTitle = pending?.title || String(body.title || 'ScoreVault Unlock').slice(0, 100);
+    const safeTitle = pending?.title || String(body.title || 'Score Vault Unlock').slice(0, 100);
     const nowIso = new Date().toISOString();
     const nowMs = Date.now();
 
@@ -3119,7 +3126,7 @@ async function startServer() {
     return {
       sent: false,
       channel: 'unconfigured',
-      note: 'Donation recorded! Add GMAIL_USER and GMAIL_APP_PASSWORD in server environment variables to dispatch live Gmail receipts.',
+      note: 'Donation recorded! Email receipts are disabled until SMTP or Resend is configured on the server.',
     };
   }
 
@@ -4971,14 +4978,14 @@ async function startServer() {
           aiBatches.push(uncachedIndices.slice(i, i + 35));
         }
 
-        const localizationInstruction = `You are a native ${langName} UX writer and competitive-exam localization specialist for ScoreVault, an Indian mock-test platform (UPSC, SSC, Banking, Defence).
+        const localizationInstruction = `You are a native ${langName} UX writer and competitive-exam localization specialist for Score Vault, an Indian mock-test platform (UPSC, SSC, Banking, Defence).
 Translate the given JSON array of English UI labels, buttons, motivational exam phrases, and questions into natural, idiomatic ${langName} written strictly in native ${langName} script.
 
 CRITICAL LOCALIZATION RULES:
 1. Translate by MEANING and USER INTENT — NEVER do awkward literal word-for-word translation. Every button or heading must sound completely natural, clear, and meaningful to a native ${langName} speaker taking competitive exams.
 2. For energizing / gamified competitive-exam phrases (e.g., "Are you ready for war?", "Enter the Arena", "Start Battle", "Battle Report", "Sparring Mode", "Fuel the Education Revolution"), transcreate them into inspiring, dignified, idiomatic ${langName} phrases that carry the exact competitive spirit without sounding strange or robotic.
 3. Keep button labels crisp and compact so they fit cleanly on UI buttons.
-4. Keep official exam acronyms, codes, handles, numbers, currency symbols (₹), and brand names intact (e.g., ScoreVault, UPSC, SSC, IBPS, SBI, RBI, OMR, CBT, QCAB, CSAT, GS, AI, UPI).
+4. Keep official exam acronyms, codes, handles, numbers, currency symbols (₹), and brand names intact (e.g., Score Vault, UPSC, SSC, IBPS, SBI, RBI, OMR, CBT, QCAB, CSAT, GS, AI, UPI).
 5. Never translate the exact words "Settings" or "Change Language" — return them unchanged if they appear.
 6. Return ONLY a JSON array of strings with the EXACT SAME LENGTH and order as the input array.`;
 
@@ -5760,22 +5767,22 @@ CRITICAL LOCALIZATION RULES:
 
     if (isPrivateNoIndexPath(lower)) {
       return {
-        title: 'ScoreVault Workspace',
-        description: 'Personal study and exam workspace on ScoreVault.',
+        title: 'Score Vault Workspace',
+        description: 'Personal study and exam workspace on Score Vault.',
         canonicalPath: cleanPath,
         noIndex: true,
-        heading: 'ScoreVault Study Workspace',
+        heading: 'Score Vault Study Workspace',
       };
     }
 
     if (lower === '/passes' || lower === '/pricing') {
       return {
-        title: 'Courses & Passes — Banking Exam Test Series Pricing | ScoreVault',
+        title: 'Courses & Passes — Banking Exam Test Series Pricing | Score Vault',
         description:
-          'ScoreVault exam passes in INR: SBI Clerk Pass (₹499), IBPS Clerk Pass (₹499), SBI PO & IBPS PO Pass (₹999), and Banking All-in-One Combo (₹1,499).',
+          'Score Vault exam passes in INR: SBI Clerk Pass (₹499), IBPS Clerk Pass (₹499), SBI PO & IBPS PO Pass (₹999), and Banking All-in-One Combo (₹1,499).',
         canonicalPath: lower,
         noIndex: false,
-        heading: 'ScoreVault Exam Passes & Pricing',
+        heading: 'Score Vault Exam Passes & Pricing',
       };
     }
 
@@ -5783,10 +5790,10 @@ CRITICAL LOCALIZATION RULES:
       return {
         title:
           lower === '/explore'
-            ? 'Explore Tracks — Test Series & Active Recall | ScoreVault'
-            : 'All Competitive Exams — Mock Tests & PYQs | ScoreVault',
+            ? 'Explore Tracks — Test Series & Active Recall | Score Vault'
+            : 'All Competitive Exams — Mock Tests & PYQs | Score Vault',
         description:
-          'Browse SBI Clerk, IBPS Clerk, SBI PO, IBPS PO, UPSC CSE & competitive exam mock tests, sectional drills, and PYQs on ScoreVault.',
+          'Browse SBI Clerk, IBPS Clerk, SBI PO, IBPS PO, UPSC CSE & competitive exam mock tests, sectional drills, and PYQs on Score Vault.',
         canonicalPath: lower,
         noIndex: false,
         heading: 'All Competitive Exam Mock Tests & PYQs',
@@ -5795,9 +5802,9 @@ CRITICAL LOCALIZATION RULES:
 
     if (lower === '/active-recall') {
       return {
-        title: 'Active Recall Practice | ScoreVault',
+        title: 'Active Recall Practice | Score Vault',
         description:
-          'Sharpen retention with rapid Active Recall practice sheets and drills across Indian competitive exams on ScoreVault.',
+          'Sharpen retention with rapid Active Recall practice sheets and drills across Indian competitive exams on Score Vault.',
         canonicalPath: '/active-recall',
         noIndex: false,
         heading: 'Active Recall Practice Drills',
@@ -5808,34 +5815,34 @@ CRITICAL LOCALIZATION RULES:
       const handle = lower.startsWith('/rivals/') ? cleanPath.slice('/rivals/'.length).replace(/^@+/, '') : '';
       return {
         title: handle
-          ? `@${handle} — Public Rival Profile | ScoreVault`
-          : 'Rivals & Public Aspirant Profiles | ScoreVault',
+          ? `@${handle} — Public Rival Profile | Score Vault`
+          : 'Rivals & Public Aspirant Profiles | Score Vault',
         description: handle
-          ? `View @${handle}'s public competitive exam rating, accuracy stats, and challenge scorecard on ScoreVault.`
-          : 'Search public aspirant profiles by @username, compare mock accuracy ratings, and connect with study rivals on ScoreVault.',
+          ? `View @${handle}'s public competitive exam rating, accuracy stats, and challenge scorecard on Score Vault.`
+          : 'Search public aspirant profiles by @username, compare mock accuracy ratings, and connect with study rivals on Score Vault.',
         canonicalPath: cleanPath,
         noIndex: false,
-        heading: handle ? `@${handle} — ScoreVault Rival Profile` : 'Rivals & Public Aspirant Profiles',
+        heading: handle ? `@${handle} — Score Vault Rival Profile` : 'Rivals & Public Aspirant Profiles',
       };
     }
 
     if (lower === '/planner') {
       return {
-        title: 'ScoreVault — Page Unavailable',
-        description: 'This page is no longer available on ScoreVault.',
+        title: 'Score Vault — Page Unavailable',
+        description: 'This page is no longer available on Score Vault.',
         canonicalPath: '/',
         noIndex: true,
-        heading: 'ScoreVault',
+        heading: 'Score Vault',
       };
     }
 
     if (lower === '/refer') {
       return {
-        title: 'Refer & Earn | ScoreVault',
-        description: 'Invite fellow banking and competitive exam aspirants to ScoreVault and earn referral wallet credits.',
+        title: 'Refer & Earn | Score Vault',
+        description: 'Invite fellow banking and competitive exam aspirants to Score Vault and earn referral wallet credits.',
         canonicalPath: '/refer',
         noIndex: false,
-        heading: 'Refer & Earn on ScoreVault',
+        heading: 'Refer & Earn on Score Vault',
       };
     }
 
@@ -5859,8 +5866,8 @@ CRITICAL LOCALIZATION RULES:
           )
           .join(' — ') || 'Competitive Exam';
       return {
-        title: `${label} Mock Tests & PYQs | ScoreVault`,
-        description: `Practice ${label} full-length mock tests, sectional drills, and previous year question papers (PYQs) on ScoreVault with real CBT/OMR simulation & analytics.`,
+        title: `${label} Mock Tests & PYQs | Score Vault`,
+        description: `Practice ${label} full-length mock tests, sectional drills, and previous year question papers (PYQs) on Score Vault with real CBT/OMR simulation & analytics.`,
         canonicalPath: cleanPath,
         noIndex: false,
         heading: `${label} Mock Tests & PYQs`,
@@ -5881,21 +5888,21 @@ CRITICAL LOCALIZATION RULES:
       };
       const label = labels[sec] || 'Legal & Policies';
       return {
-        title: `${label} | ScoreVault`,
-        description: `${label} for SCORE VAULT (Sole Proprietorship — Proprietor: Varijakshi K, Shivamogga, Karnataka).`,
+        title: `${label} | Score Vault`,
+        description: `${label} for Score Vault (Sole Proprietorship — Proprietor: Varijakshi K, Shivamogga, Karnataka).`,
         canonicalPath: cleanPath,
         noIndex: false,
-        heading: `ScoreVault — ${label}`,
+        heading: `Score Vault — ${label}`,
       };
     }
 
     return {
-      title: 'ScoreVault — Mock Tests, PYQs & Exam Prep',
+      title: 'Score Vault — Mock Tests, PYQs & Exam Prep',
       description:
-        'Attempt SBI Clerk, IBPS PO & UPSC mock tests, PYQs, TCS iON CBT & OMR papers with time-trap analytics & Mistake Vault on ScoreVault.',
+        'Attempt SBI Clerk, IBPS PO & UPSC mock tests, PYQs, TCS iON CBT & OMR papers with time-trap analytics & Mistake Vault on Score Vault.',
       canonicalPath: '/',
       noIndex: false,
-      heading: 'ScoreVault — Competitive Exam Mock Tests, PYQs & Performance Analytics',
+      heading: 'Score Vault — Competitive Exam Mock Tests, PYQs & Performance Analytics',
     };
   };
 
@@ -5999,7 +6006,7 @@ CRITICAL LOCALIZATION RULES:
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.send(
-      `# ScoreVault — Search & AI Crawler Access Policy\n${blocks}\n\nSitemap: ${origin}/sitemap.xml\n# LLMs Summary: ${origin}/llms.txt\n# Extended AI Reference: ${origin}/llms-full.txt\n`
+      `# Score Vault — Search & AI Crawler Access Policy\n${blocks}\n\nSitemap: ${origin}/sitemap.xml\n# LLMs Summary: ${origin}/llms.txt\n# Extended AI Reference: ${origin}/llms-full.txt\n`
     );
   });
 
@@ -6149,7 +6156,7 @@ CRITICAL LOCALIZATION RULES:
   });
 
   const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`ScoreVault full-stack server running on http://0.0.0.0:${PORT}`);
+    console.log(`Score Vault full-stack server running on http://0.0.0.0:${PORT}`);
   });
 
   // Tune HTTP keep-alive & timeouts above Cloud Run's 60s load-balancer idle timeout
@@ -6160,7 +6167,7 @@ CRITICAL LOCALIZATION RULES:
   server.maxHeadersCount = 100;
 
   server.on('error', (err: NodeJS.ErrnoException) => {
-    console.error('ScoreVault HTTP server error:', err);
+    console.error('Score Vault HTTP server error:', err);
     if (err.code === 'EADDRINUSE') {
       process.exit(1);
     }
@@ -6177,7 +6184,7 @@ CRITICAL LOCALIZATION RULES:
   });
 
   const shutdown = (signal: string) => {
-    console.log(`Received ${signal}, closing ScoreVault server cleanly...`);
+    console.log(`Received ${signal}, closing Score Vault server cleanly...`);
     server.close(() => {
       process.exit(0);
     });

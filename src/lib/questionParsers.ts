@@ -80,7 +80,7 @@ export const SAMPLE_QUESTIONS_JSON = JSON.stringify(
   {
     metadata: {
       schemaVersion: '2.0',
-      description: 'Comprehensive ScoreVault template. Supports 500+ questions safely via automatic chunked storage.',
+      description: 'Comprehensive Score Vault template. Supports 500+ questions safely via automatic chunked storage.',
       supportedQuestionTypes: ['single_mcq', 'multi_statement', 'assertion_reason', 'match_the_following'],
     },
     questions: [

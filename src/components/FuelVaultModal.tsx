@@ -241,7 +241,7 @@ export function FuelVaultModal({
                     </h3>
                     <p className="text-sm text-slate-600 dark:text-slate-300 max-w-md mx-auto">
                       Your ₹{celebrationResult.amountINR.toLocaleString('en-IN')} boost helps keep
-                      ScoreVault fast, calm, and packed with quality mocks.
+                      Score Vault fast, calm, and packed with quality mocks.
                     </p>
                   </div>
 
@@ -272,7 +272,7 @@ export function FuelVaultModal({
                       onClick={onClose}
                       className="px-6 py-2.5 rounded-xl bg-[#4A7C59] hover:bg-[#3d674a] text-white text-sm font-bold transition-colors cursor-pointer"
                     >
-                      Back to ScoreVault
+                      Back to Score Vault
                     </motion.button>
                   </div>
                 </div>

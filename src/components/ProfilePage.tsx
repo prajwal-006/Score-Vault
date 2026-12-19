@@ -873,7 +873,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                           </td>
                           <td className="px-5 py-3.5">
                             <p className="font-semibold text-slate-900 dark:text-white">
-                              {pay.title || pay.planTitle || 'ScoreVault Plan'}
+                              {pay.title || pay.planTitle || 'Score Vault Plan'}
                             </p>
                             <p className="text-[11px] text-slate-500 dark:text-slate-400">
                               {pay.billingType === 'autopay' ? 'AutoPay' : 'One-Time'}

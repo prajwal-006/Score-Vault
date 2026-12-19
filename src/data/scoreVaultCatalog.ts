@@ -6,7 +6,7 @@ import type { ExamCategory, PassPlan } from '../types/platform';
  * Used identically across Home, Passes, Checkout, Footer, About/Contact, and all Legal Policies.
  */
 export const SCORE_VAULT_BUSINESS = {
-  brandName: 'SCORE VAULT',
+  brandName: 'Score Vault',
   legalStructure: 'Sole Proprietorship',
   proprietor: 'Varijakshi K',
   legalEntityLine: 'Sole Proprietorship (Proprietor: Varijakshi K)',
@@ -21,9 +21,9 @@ export const SCORE_VAULT_BUSINESS = {
   supportHours: 'Mon–Sat, 9:00 AM – 7:00 PM IST',
   jurisdiction: 'Shivamogga, Karnataka, India',
   positioningStatement:
-    'SCORE VAULT is an independent Indian banking exam preparation, educational support, study material, and mock-test platform operated as a Sole Proprietorship by Varijakshi K (Udyam: UDYAM-KR-24-0085814, NIC 85500 - Educational support services).',
+    'Score Vault is an independent Indian banking exam preparation, educational support, study material, and mock-test platform operated as a Sole Proprietorship by Varijakshi K (Udyam: UDYAM-KR-24-0085814, NIC 85500 - Educational support services).',
   nonAffiliationStatement:
-    'SCORE VAULT is a private educational support and test-preparation platform. It is not affiliated with, endorsed by, or officially connected to SBI, IBPS, RBI, or any government department or recruitment agency. Mock tests and study materials are educational practice aids and do not guarantee examination selection or employment.',
+    'Score Vault is a private educational support and test-preparation platform. It is not affiliated with, endorsed by, or officially connected to SBI, IBPS, RBI, or any government department or recruitment agency. Mock tests and study materials are educational practice aids and do not guarantee examination selection or employment.',
 } as const;
 
 export type PassFilterCategory = 'single' | 'multiple' | 'combo';

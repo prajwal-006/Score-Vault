@@ -1,7 +1,7 @@
 {
   "metadata": {
     "schemaVersion": "2.0",
-    "description": "Comprehensive ScoreVault question bank template. Supports 500+ questions safely via automatic chunked storage.",
+    "description": "Comprehensive Score Vault question bank template. Supports 500+ questions safely via automatic chunked storage.",
     "supportedQuestionTypes": [
       "single_mcq",
       "multi_statement",

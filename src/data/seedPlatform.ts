@@ -12,7 +12,7 @@ export const DEFAULT_CHATBOT_FAQS: ChatbotFaqItem[] = [
     question: 'What free mock tests are available before buying a course?',
     keywords: ['free', 'sample', 'monthly', 'all-india', 'live', 'trial'],
     answer:
-      'SCORE VAULT offers two free educational options: (1) a permanent full-length Free Sample Mock Test per exam category so you can test our interface, timer, solutions, and analytics before enrolling, and (2) a Monthly Free All-India Live Mock Test with rank/percentile analysis and detailed solutions. Both are strictly educational with no cash prizes or lucky draws.',
+      'Score Vault offers two free educational options: (1) a permanent full-length Free Sample Mock Test per exam category so you can test our interface, timer, solutions, and analytics before enrolling, and (2) a Monthly Free All-India Live Mock Test with rank/percentile analysis and detailed solutions. Both are strictly educational with no cash prizes or lucky draws.',
     isActive: true,
   },
   {
@@ -41,7 +41,7 @@ export const DEFAULT_CHATBOT_FAQS: ChatbotFaqItem[] = [
   },
   {
     id: 'faq_refund_rules',
-    question: 'What is SCORE VAULT’s Refund and Cancellation Policy?',
+    question: 'What is Score Vault’s Refund and Cancellation Policy?',
     keywords: ['refund', 'cancel', 'cancellation', 'duplicate', 'return', 'days'],
     answer:
       'Duplicate charges, failed activations, or unused course enrollments cancelled within 48 hours (before attempting any paid mock test or downloading paid study PDFs) qualify for a full refund. Approved refunds are processed back to your original payment source within 5–7 business days. Write to scorevault47@gmail.com or submit a query via the corner button with your Payment ID.',
@@ -49,10 +49,10 @@ export const DEFAULT_CHATBOT_FAQS: ChatbotFaqItem[] = [
   },
   {
     id: 'faq_educational_positioning',
-    question: 'Is SCORE VAULT affiliated with SBI or IBPS, or does it guarantee selection?',
+    question: 'Is Score Vault affiliated with SBI or IBPS, or does it guarantee selection?',
     keywords: ['affiliated', 'sbi', 'ibps', 'government', 'guarantee', 'selection'],
     answer:
-      'No. SCORE VAULT (Sole Proprietorship — Proprietor: Varijakshi K, Udyam: UDYAM-KR-24-0085814) is an independent private educational support and mock-test platform. We are not affiliated with SBI, IBPS, or any government body, and our practice resources do not guarantee exam selection or employment.',
+      'No. Score Vault (Sole Proprietorship — Proprietor: Varijakshi K, Udyam: UDYAM-KR-24-0085814) is an independent private educational support and mock-test platform. We are not affiliated with SBI, IBPS, or any government body, and our practice resources do not guarantee exam selection or employment.',
     isActive: true,
   },
 ];
@@ -60,8 +60,8 @@ export const DEFAULT_CHATBOT_FAQS: ChatbotFaqItem[] = [
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteTitle: SCORE_VAULT_BUSINESS.brandName,
   domain: 'scorevault.web.app',
-  heroKicker: 'SCORE VAULT',
-  heroHeadline: 'SCORE VAULT',
+  heroKicker: 'Score Vault',
+  heroHeadline: 'Score Vault',
   heroSubtitle: 'Enter Sharp. Leave Unstoppable.',
   heroCtaLabel: 'Explore Exams',
   heroCtaNote: '',
@@ -109,7 +109,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   referralReferrerRewardInr: 30,
   referralFriendRewardInr: 20,
   referralShareMessage:
-    'Prepare for SBI & IBPS Clerk and PO exams on SCORE VAULT with realistic CBT mock tests and structured study notes.',
+    'Prepare for SBI & IBPS Clerk and PO exams on Score Vault with realistic CBT mock tests and structured study notes.',
   gamificationEnabled: true,
   trackMoverStyle: 'vault_cruiser',
   trackTitle: 'Banking Mastery Track',
@@ -130,7 +130,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   razorpayEnabled: true,
   manualQrModeEnabled: true,
   manualQrImageDataUrl: '',
-  manualQrPayeeName: 'SCORE VAULT · Varijakshi K',
+  manualQrPayeeName: 'Score Vault · Varijakshi K',
   manualQrUpiId: '',
   showSidebarFeedbackButton: true,
   mistakeVaultEnabled: true,

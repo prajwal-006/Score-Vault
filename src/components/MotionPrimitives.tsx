@@ -3,7 +3,7 @@ import { AnimatePresence, motion, type HTMLMotionProps } from 'motion/react';
 import { BellOff, BellRing, Check, Pause, Play, RotateCcw, Send, Volume2, VolumeX, X } from 'lucide-react';
 
 /**
- * Shared GPU-composited spring physics used across ScoreVault's
+ * Shared GPU-composited spring physics used across Score Vault's
  * sliding tab pills, tactile buttons, and lock/vault states.
  */
 export const TAB_SPRING = {
@@ -286,7 +286,7 @@ export function RouteProgressBar({ routeKey }: { routeKey: string }) {
 // 6. Calm Breathing Concentric Rings Loader (App Hydration & Suspense)
 // ---------------------------------------------------------------------------
 export function BreathingVaultLoader({
-  label = 'Preparing ScoreVault...',
+  label = 'Preparing Score Vault...',
   compact = false,
 }: {
   label?: string;

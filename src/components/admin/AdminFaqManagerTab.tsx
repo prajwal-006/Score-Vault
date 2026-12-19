@@ -143,7 +143,7 @@ export function AdminFaqManagerTab({ siteSettings, onNotify }: AdminFaqManagerTa
   };
 
   const handleRestoreDefaults = async () => {
-    await persistFaqs(DEFAULT_CHATBOT_FAQS, 'Restored official SCORE VAULT default FAQs.');
+    await persistFaqs(DEFAULT_CHATBOT_FAQS, 'Restored official Score Vault default FAQs.');
   };
 
   return (

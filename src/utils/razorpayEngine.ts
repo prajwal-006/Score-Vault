@@ -153,7 +153,7 @@ export const PATRON_TIERS: PatronTierConfig[] = [
     emoji: '⚡',
     badgeLabel: 'Server Booster',
     perkSummary: 'Unlocks Server Booster badge + soft sage avatar ring.',
-    perks: ['Server Booster badge on @username', 'Soft sage avatar ring across ScoreVault'],
+    perks: ['Server Booster badge on @username', 'Soft sage avatar ring across Score Vault'],
     rank: 2,
   },
   {
@@ -477,7 +477,7 @@ export async function launchScoreVaultCheckout(
         new CustomEvent('scorevault:require-auth', {
           detail: {
             returnPath: window.location.pathname + window.location.search,
-            reason: 'Sign in to complete your ScoreVault checkout.',
+            reason: 'Sign in to complete your Score Vault checkout.',
           },
         })
       );
@@ -495,7 +495,7 @@ export async function launchScoreVaultCheckout(
   }
   const cleanAmountINR = Math.min(100000, rawAmount);
   const amountPaise = Math.round(cleanAmountINR * 100);
-  const safeTitle = sanitizeCheckoutCopy(params.title || 'ScoreVault Unlock').slice(0, 100);
+  const safeTitle = sanitizeCheckoutCopy(params.title || 'Score Vault Unlock').slice(0, 100);
   const safeDescription = sanitizeCheckoutCopy(params.description || safeTitle);
   const safeItemId = sanitizeDocId(params.itemId, params.paymentType);
 
@@ -527,7 +527,7 @@ export async function launchScoreVaultCheckout(
   const resolvedDisplayName =
     params.profile?.displayName ||
     currentUser.displayName ||
-    (resolvedUsername ? `@${resolvedUsername}` : 'ScoreVault Learner');
+    (resolvedUsername ? `@${resolvedUsername}` : 'Score Vault Learner');
   const resolvedEmail = params.profile?.email || currentUser.email || '';
 
   // 4. Optional Server-Verified Order Flow (active whenever VITE_PAYMENT_VERIFY_ENDPOINT is set)
@@ -600,7 +600,7 @@ export async function launchScoreVaultCheckout(
     key: resolvedKeyId,
     amount: resolvedAmountPaise,
     currency: 'INR',
-    name: 'ScoreVault',
+    name: 'Score Vault',
     description: safeDescription,
     ...(serverOrderId ? { order_id: serverOrderId } : {}),
     prefill: {
@@ -1157,7 +1157,7 @@ export function subscribeToAllPaymentsAdmin(
             userEmail: data.userEmail || '',
             paymentType: inferredType,
             itemId: data.itemId || data.planId || d.id,
-            title: data.title || data.planTitle || 'ScoreVault Transaction',
+            title: data.title || data.planTitle || 'Score Vault Transaction',
             amountINR: Number(data.amountINR) || 0,
             currency: 'INR',
             provider: data.provider || 'razorpay',

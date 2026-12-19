@@ -28,7 +28,7 @@ export function PWAInstallBanner({
                 <Smartphone className="w-4 h-4 text-white" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-bold text-white truncate">Install ScoreVault App</p>
+                <p className="text-xs font-bold text-white truncate">Install Score Vault App</p>
                 <p className="text-[11px] text-slate-300 truncate">
                   {isIOS
                     ? 'Add to Home Screen for 1-tap practice'
@@ -64,7 +64,7 @@ export function PWAInstallBanner({
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-xl">
             <div className="flex items-center justify-between gap-3">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">Install ScoreVault on iPhone</h3>
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">Install Score Vault on iPhone</h3>
               <button
                 type="button"
                 onClick={onCloseIosGuide}
@@ -88,7 +88,7 @@ export function PWAInstallBanner({
                 <strong className="text-slate-900 dark:text-white">&ldquo;Add to Home Screen&rdquo;</strong>.
               </li>
               <li>
-                Tap <strong className="text-slate-900 dark:text-white">Add</strong> to launch ScoreVault like a
+                Tap <strong className="text-slate-900 dark:text-white">Add</strong> to launch Score Vault like a
                 native app.
               </li>
             </ol>

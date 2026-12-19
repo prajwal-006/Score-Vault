@@ -848,7 +848,7 @@ export const STARTER_PRICING_PLANS: Array<Omit<PricingPlan, 'updatedAt'>> = [
   {
     id: 'plan_mega_all_access',
     title: 'UPSC + Banking + SSC Mega Pass',
-    description: 'Complete All-Access ScoreVault Pass unlocking every current and future exam category for 365 days.',
+    description: 'Complete All-Access Score Vault Pass unlocking every current and future exam category for 365 days.',
     priceINR: 999,
     validityDays: 365,
     isActive: true,

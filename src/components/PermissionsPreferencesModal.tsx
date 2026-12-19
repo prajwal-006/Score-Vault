@@ -261,7 +261,7 @@ export function PermissionsPreferencesModal({
       void document.exitFullscreen().catch(() => undefined);
     }
     setHelperMsg({
-      text: 'Preference saved as Off — SCORE VAULT will not ask for this permission automatically.',
+      text: 'Preference saved as Off — Score Vault will not ask for this permission automatically.',
       tone: 'success',
     });
   };

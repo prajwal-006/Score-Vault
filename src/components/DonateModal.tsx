@@ -82,7 +82,7 @@ export function DonateModal({
               />
 
               <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-100 dark:border-slate-800 leading-relaxed">
-                Optional platform support for SCORE VAULT (Educational Support Services) — separate
+                Optional platform support for Score Vault (Educational Support Services) — separate
                 from course fees; not a charitable/NGO or tax-deductible contribution.
               </p>
             </div>

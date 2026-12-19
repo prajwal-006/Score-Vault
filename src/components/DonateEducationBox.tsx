@@ -57,7 +57,7 @@ export function DonateEducationBox({
     const started = await launchScoreVaultCheckout({
       paymentType: 'vault_fuel',
       itemId: `vault_support_${selected}`,
-      title: `Back the Vault — Support SCORE VAULT (₹${selected})`,
+      title: `Back the Vault — Support Score Vault (₹${selected})`,
       description: 'Voluntary educational platform & free mock-test hosting support',
       amountINR: selected,
       profile,
@@ -80,7 +80,7 @@ export function DonateEducationBox({
       onSuccess: (result) => {
         setBusy(false);
         setReceipt(result);
-        onSuccessToast?.(`Thank you for backing SCORE VAULT (₹${result.amountINR})!`);
+        onSuccessToast?.(`Thank you for backing Score Vault (₹${result.amountINR})!`);
       },
     });
 
@@ -101,7 +101,7 @@ export function DonateEducationBox({
         <div className="space-y-1">
           <div className="inline-flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
             <HeartHandshake className="w-4 h-4 text-[#4A7C59] dark:text-emerald-400" />
-            <span>Back the Vault — Support SCORE VAULT</span>
+            <span>Back the Vault — Support Score Vault</span>
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
             Optional platform support to keep Free Sample Mock Tests and Monthly Free All-India Mock
@@ -116,7 +116,7 @@ export function DonateEducationBox({
             <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
             <div>
               <p className="font-bold text-slate-900 dark:text-white">
-                Thank you for backing SCORE VAULT (₹{receipt.amountINR.toLocaleString('en-IN')})!
+                Thank you for backing Score Vault (₹{receipt.amountINR.toLocaleString('en-IN')})!
               </p>
               <p className="font-mono text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                 Receipt ID: {receipt.paymentId}
@@ -177,7 +177,7 @@ export function DonateEducationBox({
                   <span>Opening Checkout…</span>
                 </>
               ) : (
-                <span>{selected > 0 ? `Support ₹${selected}` : 'Support SCORE VAULT'}</span>
+                <span>{selected > 0 ? `Support ₹${selected}` : 'Support Score Vault'}</span>
               )}
             </button>
           </div>

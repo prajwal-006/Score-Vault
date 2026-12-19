@@ -1530,7 +1530,7 @@ export function ExamRunner({
           privacyVeilActive ? 'blur-xl pointer-events-none select-none' : ''
         }`}
       >
-      {/* Top Distraction-Free Locked Exam Bar (Calm ScoreVault UI or Official TCS iON / IBPS CBT Bar) */}
+      {/* Top Distraction-Free Locked Exam Bar (Calm Score Vault UI or Official TCS iON / IBPS CBT Bar) */}
       <header
         className={`sticky top-0 z-30 border-b ${
           isTcsCbt ? 'bg-[#1D4ED8] text-white border-[#1E40AF]' : surfaceBg
@@ -1560,7 +1560,7 @@ export function ExamRunner({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Dual-Theme Toggle: Calm ScoreVault UI vs Real Exam-Hall CBT (TCS iON / IBPS) */}
+            {/* Dual-Theme Toggle: Calm Score Vault UI vs Real Exam-Hall CBT (TCS iON / IBPS) */}
             <div
               className={`inline-flex items-center rounded-lg border overflow-hidden ${
                 isTcsCbt
@@ -1575,7 +1575,7 @@ export function ExamRunner({
               <button
                 type="button"
                 onClick={() => setRunnerTheme('calm')}
-                title="Calm ScoreVault Warm-Paper Interface"
+                title="Calm Score Vault Warm-Paper Interface"
                 className={`px-2.5 py-1.5 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
                   !isTcsCbt
                     ? 'bg-[#0F172A] text-[#FACC15] dark:bg-[#FACC15] dark:text-[#0F172A]'
@@ -2241,7 +2241,7 @@ export function ExamRunner({
                       Free Preview Limit Reached ({questions.length} of {effectiveTotalQuestions} Qs)
                     </p>
                     <h2 className="text-xl sm:text-2xl font-bold">
-                      Unlock All {effectiveTotalQuestions} Questions with ScoreVault Pass
+                      Unlock All {effectiveTotalQuestions} Questions with Score Vault Pass
                     </h2>
                     <p className="text-sm text-slate-300 leading-relaxed">
                       Questions {questions.length + 1} to {effectiveTotalQuestions} are locked until

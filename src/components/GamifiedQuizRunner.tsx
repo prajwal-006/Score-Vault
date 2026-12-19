@@ -161,11 +161,11 @@ export function GamifiedQuizRunner({
 
   const handleShareChallenge = async () => {
     const accuracy = questions.length > 0 ? Math.round((correctCount / questions.length) * 100) : 0;
-    const text = `I just scored ${correctCount}/${questions.length} (${accuracy}% accuracy, ${maxCombo}x combo, +${xpEarned} XP) in "${title}" on ScoreVault! Can you beat my speed?`;
+    const text = `I just scored ${correctCount}/${questions.length} (${accuracy}% accuracy, ${maxCombo}x combo, +${xpEarned} XP) in "${title}" on Score Vault! Can you beat my speed?`;
     try {
       if (typeof navigator !== 'undefined' && navigator.share) {
         await navigator.share({
-          title: `ScoreVault Speed Blitz — ${title}`,
+          title: `Score Vault Speed Blitz — ${title}`,
           text,
           url: window.location.origin,
         });

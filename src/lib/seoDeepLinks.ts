@@ -659,9 +659,9 @@ export function buildSeoMetaForState(params: {
         branchCrumbs.push({ name: testNode.title, path: canonicalPath });
         return {
           title: `${testNode.title} — ${examLabel}`,
-          description: `Attempt ${testNode.title} for ${examLabel} on SCORE VAULT with real exam timer, negative marking, instant score analysis, and detailed solutions.`,
+          description: `Attempt ${testNode.title} for ${examLabel} on Score Vault with real exam timer, negative marking, instant score analysis, and detailed solutions.`,
           canonicalPath,
-          keywords: `${testNode.title}, ${examLabel} mock test, ${examLabel} PYQ, SCORE VAULT`,
+          keywords: `${testNode.title}, ${examLabel} mock test, ${examLabel} PYQ, Score Vault`,
           structuredData: {
             '@context': 'https://schema.org',
             '@graph': [
@@ -682,9 +682,9 @@ export function buildSeoMetaForState(params: {
       if (leafNode && catNode) {
         return {
           title: `${leafNode.title} ${catNode.title}`,
-          description: `Practice ${leafNode.title} ${catNode.title} online on SCORE VAULT. Real exam interface, instant analytics, and detailed solutions.`,
+          description: `Practice ${leafNode.title} ${catNode.title} online on Score Vault. Real exam interface, instant analytics, and detailed solutions.`,
           canonicalPath,
-          keywords: `${leafNode.title}, ${leafNode.title} ${catNode.title}, ${leafNode.title} mock test, ${leafNode.title} PYQ, SCORE VAULT`,
+          keywords: `${leafNode.title}, ${leafNode.title} ${catNode.title}, ${leafNode.title} mock test, ${leafNode.title} PYQ, Score Vault`,
           structuredData: {
             '@context': 'https://schema.org',
             '@graph': [
@@ -694,7 +694,7 @@ export function buildSeoMetaForState(params: {
                 '@type': 'CollectionPage',
                 name: `${leafNode.title} ${catNode.title}`,
                 url: `${cleanOrigin}${canonicalPath}`,
-                isPartOf: { '@type': 'WebSite', name: 'SCORE VAULT', url: `${cleanOrigin}/` },
+                isPartOf: { '@type': 'WebSite', name: 'Score Vault', url: `${cleanOrigin}/` },
                 publisher: orgSchema,
               },
             ],
@@ -705,9 +705,9 @@ export function buildSeoMetaForState(params: {
       if (leafNode) {
         return {
           title: `${leafNode.title} Mock Tests & PYQs`,
-          description: `Direct access to ${leafNode.title} full-length mock tests, sectional tests, and previous year question papers (PYQ) on SCORE VAULT.`,
+          description: `Direct access to ${leafNode.title} full-length mock tests, sectional tests, and previous year question papers (PYQ) on Score Vault.`,
           canonicalPath,
-          keywords: `${leafNode.title} mock test, ${leafNode.title} PYQ, ${leafNode.title} test series, SCORE VAULT`,
+          keywords: `${leafNode.title} mock test, ${leafNode.title} PYQ, ${leafNode.title} test series, Score Vault`,
           structuredData: {
             '@context': 'https://schema.org',
             '@graph': [
@@ -716,7 +716,7 @@ export function buildSeoMetaForState(params: {
               {
                 '@type': 'Course',
                 name: `${leafNode.title} Test Series & PYQs`,
-                description: `Online mock test series and previous year question papers for ${leafNode.title} on SCORE VAULT.`,
+                description: `Online mock test series and previous year question papers for ${leafNode.title} on Score Vault.`,
                 url: `${cleanOrigin}${canonicalPath}`,
                 provider: orgSchema,
               },
@@ -728,19 +728,19 @@ export function buildSeoMetaForState(params: {
 
     if (explorerView === 'exams') {
       return {
-        title: 'SCORE VAULT — Explore Banking & UPSC Mock Tests, PYQs & Passes',
+        title: 'Score Vault — Explore Banking & UPSC Mock Tests, PYQs & Passes',
         rawTitle: true,
         description:
-          'Browse Banking (SBI Clerk, SBI CBO, SBI PO, IBPS Clerk, IBPS PO, RBI Grade B) and UPSC mock tests, sectional drills, and PYQs on SCORE VAULT.',
+          'Browse Banking (SBI Clerk, SBI CBO, SBI PO, IBPS Clerk, IBPS PO, RBI Grade B) and UPSC mock tests, sectional drills, and PYQs on Score Vault.',
         canonicalPath: '/',
         keywords:
-          'SBI Clerk mock test, IBPS PO mock test, UPSC CSE PYQ, competitive exam test series, SCORE VAULT',
+          'SBI Clerk mock test, IBPS PO mock test, UPSC CSE PYQ, competitive exam test series, Score Vault',
         structuredData: {
           '@context': 'https://schema.org',
           '@graph': [
             {
               '@type': 'WebSite',
-              name: 'SCORE VAULT',
+              name: 'Score Vault',
               url: `${cleanOrigin}/`,
               potentialAction: {
                 '@type': 'SearchAction',
@@ -751,7 +751,7 @@ export function buildSeoMetaForState(params: {
             orgSchema,
             {
               '@type': 'CollectionPage',
-              name: 'SCORE VAULT Explore Exams Directory',
+              name: 'Score Vault Explore Exams Directory',
               url: `${cleanOrigin}/`,
               publisher: orgSchema,
             },
@@ -764,9 +764,9 @@ export function buildSeoMetaForState(params: {
       return {
         title: 'Explore Tracks — Test Series & Active Recall',
         description:
-          'Choose your preparation track on SCORE VAULT: full-length mock tests, PYQs, and Active Recall drills.',
+          'Choose your preparation track on Score Vault: full-length mock tests, PYQs, and Active Recall drills.',
         canonicalPath: '/explore',
-        keywords: 'SCORE VAULT explore, mock tests, active recall, PYQs',
+        keywords: 'Score Vault explore, mock tests, active recall, PYQs',
         structuredData: {
           '@context': 'https://schema.org',
           '@graph': [
@@ -784,9 +784,9 @@ export function buildSeoMetaForState(params: {
       return {
         title: 'Active Recall Practice',
         description:
-          'Sharpen retention with rapid Active Recall practice sets across Indian competitive exams on SCORE VAULT.',
+          'Sharpen retention with rapid Active Recall practice sets across Indian competitive exams on Score Vault.',
         canonicalPath: '/active-recall',
-        keywords: 'Active Recall, exam revision, SCORE VAULT',
+        keywords: 'Active Recall, exam revision, Score Vault',
         structuredData: {
           '@context': 'https://schema.org',
           '@graph': [
@@ -801,20 +801,19 @@ export function buildSeoMetaForState(params: {
     }
 
     return {
-      title: 'ScoreVault — Mock Tests, PYQs & Exam Prep',
+      title: 'Score Vault — Mock Tests, PYQs & Exam Prep',
       rawTitle: true,
       description:
-        'Attempt SBI Clerk, IBPS PO & UPSC mock tests, PYQs, TCS iON CBT & OMR papers with time-trap analytics & Mistake Vault on ScoreVault.',
+        'Attempt SBI Clerk, IBPS PO & UPSC mock tests, PYQs, TCS iON CBT & OMR papers with time-trap analytics & Mistake Vault on Score Vault.',
       canonicalPath: '/',
       keywords:
-        'ScoreVault, SBI Clerk mock test, IBPS PO mock test, UPSC PYQ, Indian competitive exams, online test series, TCS iON CBT, Mistake Vault',
+        'Score Vault, SBI Clerk mock test, IBPS PO mock test, UPSC PYQ, Indian competitive exams, online test series, TCS iON CBT, Mistake Vault',
       structuredData: {
         '@context': 'https://schema.org',
         '@graph': [
           {
             '@type': 'WebSite',
-            name: 'SCORE VAULT',
-            alternateName: 'ScoreVault',
+            name: 'Score Vault',
             url: `${cleanOrigin}/`,
             potentialAction: {
               '@type': 'SearchAction',
@@ -824,7 +823,7 @@ export function buildSeoMetaForState(params: {
           },
           {
             '@type': 'WebApplication',
-            name: 'ScoreVault',
+            name: 'Score Vault',
             url: `${cleanOrigin}/`,
             applicationCategory: 'EducationalApplication',
             operatingSystem: 'Web, Android, iOS',
@@ -850,18 +849,18 @@ export function buildSeoMetaForState(params: {
             mainEntity: [
               {
                 '@type': 'Question',
-                "name": 'Which exams are available on ScoreVault?',
+                "name": 'Which exams are available on Score Vault?',
                 acceptedAnswer: {
                   '@type': 'Answer',
-                  text: 'ScoreVault provides full-length mock tests, sectional drills, and previous year question papers (PYQs) for SBI Clerk, IBPS Clerk, SBI PO, IBPS PO, UPSC CSE Prelims & Mains, and structured exam passes.',
+                  text: 'Score Vault provides full-length mock tests, sectional drills, and previous year question papers (PYQs) for SBI Clerk, IBPS Clerk, SBI PO, IBPS PO, UPSC CSE Prelims & Mains, and structured exam passes.',
                 },
               },
               {
                 '@type': 'Question',
-                name: 'What exam-hall features does ScoreVault offer during a mock test?',
+                name: 'What exam-hall features does Score Vault offer during a mock test?',
                 acceptedAnswer: {
                   '@type': 'Answer',
-                  text: 'ScoreVault includes dual CBT themes (TCS iON Exam-Hall CBT and Calm Warm-Paper), Prelims Digital OMR with Booklet Seal, strict sectional timers, option strike-through elimination, 3-level confidence tags (100% Sure, 50:50 Logic, Guess), calculator, rough scratchpad, bilingual EN/HI toggle, and continuous auto-save recovery.',
+                  text: 'Score Vault includes dual CBT themes (TCS iON Exam-Hall CBT and Calm Warm-Paper), Prelims Digital OMR with Booklet Seal, strict sectional timers, option strike-through elimination, 3-level confidence tags (100% Sure, 50:50 Logic, Guess), calculator, rough scratchpad, bilingual EN/HI toggle, and continuous auto-save recovery.',
                 },
               },
               {
@@ -869,7 +868,7 @@ export function buildSeoMetaForState(params: {
                 name: 'What post-test analytics and solution tools are included?',
                 acceptedAnswer: {
                   '@type': 'Answer',
-                  text: 'After submitting a test, ScoreVault generates a Performance Autopsy with cutoff comparison, Negative-Mark Leakage meter, 4-Quadrant Time-Trap vs Speed matrix, topper pace comparison, test leaderboard, filterable step-by-step solutions, personal notes, and 1-click Mistake Vault revision drills.',
+                  text: 'After submitting a test, Score Vault generates a Performance Autopsy with cutoff comparison, Negative-Mark Leakage meter, 4-Quadrant Time-Trap vs Speed matrix, topper pace comparison, test leaderboard, filterable step-by-step solutions, personal notes, and 1-click Mistake Vault revision drills.',
                 },
               },
             ],
@@ -940,10 +939,10 @@ export function buildSeoMetaForState(params: {
       return {
         title: 'Courses & Passes — Banking Exam Test Series Pricing',
         description:
-          'SCORE VAULT exam passes in INR: SBI Clerk Pass (₹499), IBPS Clerk Pass (₹499), SBI PO & IBPS PO Pass (₹999), and Banking All-in-One Combo (₹1,499).',
+          'Score Vault exam passes in INR: SBI Clerk Pass (₹499), IBPS Clerk Pass (₹499), SBI PO & IBPS PO Pass (₹999), and Banking All-in-One Combo (₹1,499).',
         canonicalPath: '/passes',
         keywords:
-          'SCORE VAULT passes, SBI Clerk Pass 499, IBPS Clerk Pass 499, SBI PO IBPS PO Pass 999, Banking All-in-One Combo 1499',
+          'Score Vault passes, SBI Clerk Pass 499, IBPS Clerk Pass 499, SBI PO IBPS PO Pass 999, Banking All-in-One Combo 1499',
         structuredData: {
           '@context': 'https://schema.org',
           '@graph': [
@@ -954,7 +953,7 @@ export function buildSeoMetaForState(params: {
             ]),
             {
               '@type': 'ItemList',
-              name: 'SCORE VAULT Exam Passes',
+              name: 'Score Vault Exam Passes',
               itemListElement: courseItems,
             },
           ],
@@ -964,28 +963,28 @@ export function buildSeoMetaForState(params: {
     case 'purchased_courses':
       return {
         title: 'My Unlocked Exams',
-        description: 'Access your unlocked exam passes, mock tests, and PYQs on SCORE VAULT.',
+        description: 'Access your unlocked exam passes, mock tests, and PYQs on Score Vault.',
         canonicalPath: '/courses',
         noIndex: true,
       };
     case 'revision':
       return {
         title: 'Mistake Vault',
-        description: 'Review and master your saved exam mistakes inside SCORE VAULT.',
+        description: 'Review and master your saved exam mistakes inside Score Vault.',
         canonicalPath: '/revision',
         noIndex: true,
       };
     case 'planner':
       return {
-        title: 'ScoreVault',
-        description: 'This page is no longer available on SCORE VAULT.',
+        title: 'Score Vault',
+        description: 'This page is no longer available on Score Vault.',
         canonicalPath: '/',
         noIndex: true,
       };
     case 'refer':
       return {
-        title: 'Refer & Earn — SCORE VAULT',
-        description: 'Invite fellow banking and competitive exam aspirants to SCORE VAULT.',
+        title: 'Refer & Earn — Score Vault',
+        description: 'Invite fellow banking and competitive exam aspirants to Score Vault.',
         canonicalPath: '/refer',
         structuredData: {
           '@context': 'https://schema.org',
@@ -1006,9 +1005,9 @@ export function buildSeoMetaForState(params: {
         title: `${examName} Mock Tests & PYQs`,
         description:
           exam?.description?.trim() ||
-          `Practice ${examName} full-length mock tests, sectional drills, and previous year question papers (PYQs) on ScoreVault.`,
+          `Practice ${examName} full-length mock tests, sectional drills, and previous year question papers (PYQs) on Score Vault.`,
         canonicalPath,
-        keywords: `${examName} mock test, ${examName} PYQ, ${examName} test series, ScoreVault`,
+        keywords: `${examName} mock test, ${examName} PYQ, ${examName} test series, Score Vault`,
         structuredData: {
           '@context': 'https://schema.org',
           '@graph': [
@@ -1023,7 +1022,7 @@ export function buildSeoMetaForState(params: {
               name: `${examName} Test Series & PYQs`,
               description:
                 exam?.description?.trim() ||
-                `Complete ${examName} mock test series and PYQs on ScoreVault.`,
+                `Complete ${examName} mock test series and PYQs on Score Vault.`,
               url: `${cleanOrigin}${canonicalPath}`,
               provider: orgSchema,
             },
@@ -1037,9 +1036,9 @@ export function buildSeoMetaForState(params: {
         const canonicalPath = `/rivals/${encodeURIComponent(cleanHandle)}`;
         return {
           title: `@${cleanHandle} — Public Rival Profile`,
-          description: `View @${cleanHandle}'s public competitive exam rating, tier, accuracy stats, and challenge scorecard on ScoreVault.`,
+          description: `View @${cleanHandle}'s public competitive exam rating, tier, accuracy stats, and challenge scorecard on Score Vault.`,
           canonicalPath,
-          keywords: `${cleanHandle}, ScoreVault rival profile, UPSC ranker profile, banking aspirant leaderboard`,
+          keywords: `${cleanHandle}, Score Vault rival profile, UPSC ranker profile, banking aspirant leaderboard`,
           ogType: 'profile',
           noIndex: false,
           structuredData: {
@@ -1053,7 +1052,7 @@ export function buildSeoMetaForState(params: {
               ]),
               {
                 '@type': 'ProfilePage',
-                name: `@${cleanHandle} — ScoreVault Rival Profile`,
+                name: `@${cleanHandle} — Score Vault Rival Profile`,
                 url: `${cleanOrigin}${canonicalPath}`,
                 mainEntity: {
                   '@type': 'Person',
@@ -1067,9 +1066,9 @@ export function buildSeoMetaForState(params: {
       return {
         title: 'Rivals & Public Aspirant Profiles',
         description:
-          'Search public aspirant profiles by @username, compare mock accuracy ratings, and connect with study rivals on ScoreVault.',
+          'Search public aspirant profiles by @username, compare mock accuracy ratings, and connect with study rivals on Score Vault.',
         canonicalPath: '/rivals',
-        keywords: 'ScoreVault rivals, study friends, aspirant leaderboard, public rival profiles',
+        keywords: 'Score Vault rivals, study friends, aspirant leaderboard, public rival profiles',
         noIndex: false,
         structuredData: {
           '@context': 'https://schema.org',
@@ -1081,7 +1080,7 @@ export function buildSeoMetaForState(params: {
             ]),
             {
               '@type': 'CollectionPage',
-              name: 'ScoreVault Public Rival Profiles',
+              name: 'Score Vault Public Rival Profiles',
               url: `${cleanOrigin}/rivals`,
               publisher: orgSchema,
             },
@@ -1098,8 +1097,8 @@ export function buildSeoMetaForState(params: {
     case 'blitz':
     case 'analysis':
       return {
-        title: 'SCORE VAULT Workspace',
-        description: 'Personal study workspace inside SCORE VAULT.',
+        title: 'Score Vault Workspace',
+        description: 'Personal study workspace inside Score Vault.',
         canonicalPath: `/${route.view}`,
         noIndex: true,
       };
@@ -1117,7 +1116,7 @@ export function buildSeoMetaForState(params: {
       const label = sectionTitles[sec] || 'Legal & Policies';
       return {
         title: label,
-        description: `${label} for SCORE VAULT (${SCORE_VAULT_BUSINESS.legalStructure}, Proprietor: ${SCORE_VAULT_BUSINESS.proprietor}, Shivamogga, Karnataka — ${SCORE_VAULT_BUSINESS.supportEmail}).`,
+        description: `${label} for Score Vault (${SCORE_VAULT_BUSINESS.legalStructure}, Proprietor: ${SCORE_VAULT_BUSINESS.proprietor}, Shivamogga, Karnataka — ${SCORE_VAULT_BUSINESS.supportEmail}).`,
         canonicalPath: `/legal/${sec}`,
         structuredData: {
           '@context': 'https://schema.org',
@@ -1134,16 +1133,16 @@ export function buildSeoMetaForState(params: {
     case 'admin':
       return {
         title: 'Admin Console',
-        description: 'SCORE VAULT administrative panel.',
+        description: 'Score Vault administrative panel.',
         canonicalPath: '/admin',
         noIndex: true,
       };
     default:
       return {
-        title: 'SCORE VAULT — Mock Tests, PYQs & Exam Prep',
+        title: 'Score Vault — Mock Tests, PYQs & Exam Prep',
         rawTitle: true,
         description:
-          'SCORE VAULT — Indian competitive exam mock tests, previous year papers (PYQs), and structured exam passes.',
+          'Score Vault — Indian competitive exam mock tests, previous year papers (PYQs), and structured exam passes.',
         canonicalPath: '/',
         structuredData: {
           '@context': 'https://schema.org',

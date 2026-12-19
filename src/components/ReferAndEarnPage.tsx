@@ -83,7 +83,7 @@ export function ReferAndEarnPage({
   const shareTemplate =
     siteSettings.referralShareMessage?.trim() ||
     DEFAULT_SITE_SETTINGS.referralShareMessage ||
-    `Join me on ${siteSettings.siteTitle || 'SCORE VAULT'}!`;
+    `Join me on ${siteSettings.siteTitle || 'Score Vault'}!`;
 
   useEffect(() => {
     if (initialPendingCode && !friendCodeInput) {
@@ -141,7 +141,7 @@ export function ReferAndEarnPage({
     if (typeof navigator !== 'undefined' && navigator.share) {
       try {
         await navigator.share({
-          title: `${siteSettings.siteTitle || 'SCORE VAULT'} — Refer & Earn`,
+          title: `${siteSettings.siteTitle || 'Score Vault'} — Refer & Earn`,
           text: `${shareTemplate} Use code ${myCode}`,
           url: shareUrl || undefined,
         });

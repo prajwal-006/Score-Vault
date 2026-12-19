@@ -1,5 +1,6 @@
 {
   "firestore": {
+    "database": "ai-studio-scorevault-ee68c95a-9451-40eb-80fc-067edcd99aa5",
     "rules": "firestore.rules"
   }
 }

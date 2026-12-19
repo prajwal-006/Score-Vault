@@ -627,14 +627,14 @@ export function UpscExplorerFlow({
     return Layers;
   };
 
-  // Resolve pure educational SCORE VAULT banking exam copy (while honoring custom Admin copy if explicitly set)
+  // Resolve pure educational Score Vault banking exam copy (while honoring custom Admin copy if explicitly set)
   const heroCopy = useMemo(() => {
     const rawKicker = siteSettings?.heroKicker?.trim() || '';
     const kicker =
       !rawKicker ||
       rawKicker === 'One Vault · Every Competitive Exam' ||
       rawKicker === 'Score Vault'
-        ? 'SCORE VAULT · Indian Banking Exam Prep'
+        ? 'Score Vault · Indian Banking Exam Prep'
         : rawKicker;
 
     const rawHeadline = siteSettings?.heroHeadline?.trim() || '';
@@ -900,7 +900,7 @@ export function UpscExplorerFlow({
 
             return (
               <VaultHeroStage
-                brandName={siteSettings?.businessBrandName?.trim() || 'SCORE VAULT'}
+                brandName={siteSettings?.businessBrandName?.trim() || 'Score Vault'}
                 tagline={catchyTagline}
                 ctaLabel={isSignedIn ? 'Explore Exams' : 'Sign In to Explore'}
                 onExploreExams={() => {

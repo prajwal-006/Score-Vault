@@ -1,4 +1,4 @@
-# ScoreVault — Crawler & AI Search Access Policy
+# Score Vault — Crawler & AI Search Access Policy
 # Public exam pages, mock test previews, pricing, rivals, and legal pages are open for search & AI indexing.
 # Private account, admin, test runner, and API endpoints are disallowed.
 

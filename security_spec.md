@@ -1,4 +1,4 @@
-# Prashna Firestore Security Specification
+# Score Vault Firestore Security Specification
 
 ## 1. Data Invariants
 1. **Identity & PII Isolation**: `/users/{userId}` documents contain user email and pass metadata and are readable/writable strictly by the owning verified user (`request.auth.uid == userId`) or a verified admin.

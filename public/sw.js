@@ -134,7 +134,7 @@ self.addEventListener('fetch', (event) => {
 // ---------------------------------------------------------------------------
 self.addEventListener('push', (event) => {
   let payload = {
-    title: 'ScoreVault Update',
+    title: 'Score Vault Update',
     body: 'New UPSC mock test update is ready.',
     url: '/',
     tag: 'scorevault-alert',

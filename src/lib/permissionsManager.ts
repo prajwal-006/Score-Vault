@@ -56,7 +56,7 @@ export const PERMISSION_POLICIES: PermissionPolicyDescriptor[] = [
     title: 'One-Tap Copy (Clipboard)',
     purpose: 'Copy your referral link, coupon codes, or study explanations in one tap.',
     whenRequested: 'Verified immediately when enabled and used only on Copy buttons.',
-    privacyNote: 'SCORE VAULT never reads your clipboard in the background.',
+    privacyNote: 'Score Vault never reads your clipboard in the background.',
   },
 ];
 
@@ -287,7 +287,7 @@ export async function requestNotificationPermission(
       savePermissionChoice('notifications', 'allowed', uid);
       if (showConfirmation) {
         try {
-          const n = new Notification('SCORE VAULT', {
+          const n = new Notification('Score Vault', {
             body: 'Study alerts and exam notifications are now active.',
             silent: true,
           });
@@ -353,7 +353,7 @@ export async function verifyClipboardPermission(
     };
   }
   try {
-    await navigator.clipboard.writeText('SCORE VAULT');
+    await navigator.clipboard.writeText('Score Vault');
     savePermissionChoice('clipboard', 'allowed', uid);
     return {
       ok: true,

@@ -167,7 +167,7 @@ export function subscribeToMyAdminAccess(
       isRootOwner: true,
       isPrimaryFounder: true,
       email: emailLower,
-      displayName: user.displayName?.trim() || 'ScoreVault Ultimate Owner',
+      displayName: user.displayName?.trim() || 'Score Vault Ultimate Owner',
       roleTitle: 'Ultimate Owner',
       level: 0,
       parentEmail: '',
@@ -404,7 +404,7 @@ async function ensureUserProfileInternal(user: User): Promise<UserProfile> {
       : 'google';
 
   if (!isPhoneAuth && user.email && isDisposableEmail(user.email)) {
-    throw new Error('Disposable or temporary email domains are blocked on ScoreVault.');
+    throw new Error('Disposable or temporary email domains are blocked on Score Vault.');
   }
   if (!isPhoneAuth && !user.emailVerified) {
     throw new Error('Please verify your email address before activating your student profile.');
@@ -853,9 +853,19 @@ export function subscribeToSiteSettings(
         const normalizedTitle =
           !rawTitle ||
           rawTitle.toLowerCase() === 'prashna' ||
-          rawTitle.toLowerCase() === 'scorevault'
+          rawTitle.toLowerCase() === 'scorevault' ||
+          rawTitle.toLowerCase() === 'score vault'
             ? 'Score Vault'
             : rawTitle;
+
+        const rawBrand = (raw.businessBrandName || '').trim();
+        const normalizedBrand =
+          !rawBrand ||
+          rawBrand.toLowerCase() === 'prashna' ||
+          rawBrand.toLowerCase() === 'scorevault' ||
+          rawBrand.toLowerCase() === 'score vault'
+            ? 'Score Vault'
+            : rawBrand;
 
         const rawKicker = (raw.heroKicker || '').trim();
         const normalizedKicker =
@@ -904,6 +914,7 @@ export function subscribeToSiteSettings(
           ...DEFAULT_SITE_SETTINGS,
           ...raw,
           siteTitle: normalizedTitle,
+          businessBrandName: normalizedBrand,
           heroKicker: normalizedKicker,
           heroHeadline: normalizedHeadline,
           heroSubtitle: normalizedSubtitle,
@@ -1993,7 +2004,7 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       businessBrandName: (
         settings.businessBrandName ??
         DEFAULT_SITE_SETTINGS.businessBrandName ??
-        'SCORE VAULT'
+        'Score Vault'
       )
         .trim()
         .slice(0, 80),
@@ -3365,7 +3376,7 @@ export async function ensureUserReferralCode(profile: UserProfile): Promise<stri
         await setDoc(codeRef, {
           code: existingCode,
           ownerUid: profile.uid,
-          ownerName: (profile.displayName || 'ScoreVault Learner').trim().slice(0, 100),
+          ownerName: (profile.displayName || 'Score Vault Learner').trim().slice(0, 100),
           ...(ownerUsername ? { ownerUsername } : {}),
           createdAt: serverTimestamp(),
         });
@@ -3390,7 +3401,7 @@ export async function ensureUserReferralCode(profile: UserProfile): Promise<stri
       await setDoc(finalRef, {
         code: candidate,
         ownerUid: profile.uid,
-        ownerName: (profile.displayName || 'ScoreVault Learner').trim().slice(0, 100),
+        ownerName: (profile.displayName || 'Score Vault Learner').trim().slice(0, 100),
         ...(ownerUsername ? { ownerUsername } : {}),
         createdAt: serverTimestamp(),
       });
@@ -3477,7 +3488,7 @@ export async function claimReferralCode(
     id: profile.uid,
     referralCode: normalized,
     referrerUid: entry.ownerUid,
-    referrerName: (entry.ownerName || 'ScoreVault Friend').slice(0, 100),
+    referrerName: (entry.ownerName || 'Score Vault Friend').slice(0, 100),
     ...(referrerUsername ? { referrerUsername } : {}),
     refereeUid: profile.uid,
     refereeName: (profile.displayName || profile.email.split('@')[0] || 'Learner').slice(0, 100),
@@ -3639,7 +3650,7 @@ export async function ensureRootHierarchyDoc(
         await setDoc(rootRef, {
           id: ultimateEmail,
           email: ultimateEmail,
-          displayName: (displayName || existingRoot?.displayName || 'ScoreVault Ultimate Owner')
+          displayName: (displayName || existingRoot?.displayName || 'Score Vault Ultimate Owner')
             .trim()
             .slice(0, 100),
           roleTitle: 'Ultimate Owner',
@@ -4110,7 +4121,7 @@ export const DEFAULT_BROADCAST_BANNERS: Array<
     id: 'banner_welcome_new_user',
     slot: 'welcome_ad',
     badgeText: 'WELCOME OFFER',
-    title: 'Welcome to ScoreVault! Claim 20% OFF Your First Pass',
+    title: 'Welcome to Score Vault! Claim 20% OFF Your First Pass',
     message:
       'Start with free preview mock tests across Bank, SBI & Clerk exams. Ready to unlock all full-length tests? Use code WELCOME20 at checkout!',
     ctaLabel: 'Unlock Pass Now',

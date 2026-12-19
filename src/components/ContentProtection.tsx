@@ -157,7 +157,7 @@ export function ContentProtection() {
           Developer Tools are disabled during active sessions
         </h2>
         <p className="text-xs text-slate-300 leading-relaxed">
-          To protect exam content integrity and fair testing on ScoreVault, browser inspection
+          To protect exam content integrity and fair testing on Score Vault, browser inspection
           panels are restricted. Close Developer Tools to immediately resume your session.
         </p>
       </div>

@@ -78,7 +78,7 @@ export function AdminManualQrTab({
   const [qrEnabled, setQrEnabled] = useState(Boolean(siteSettings.manualQrModeEnabled));
   const [qrImage, setQrImage] = useState(siteSettings.manualQrImageDataUrl || '');
   const [payeeName, setPayeeName] = useState(
-    siteSettings.manualQrPayeeName || 'SCORE VAULT · Varijakshi K'
+    siteSettings.manualQrPayeeName || 'Score Vault · Varijakshi K'
   );
   const [upiId, setUpiId] = useState(siteSettings.manualQrUpiId || '');
   const [savingConfig, setSavingConfig] = useState(false);
@@ -100,7 +100,7 @@ export function AdminManualQrTab({
   useEffect(() => {
     setQrEnabled(Boolean(siteSettings.manualQrModeEnabled));
     setQrImage(siteSettings.manualQrImageDataUrl || '');
-    setPayeeName(siteSettings.manualQrPayeeName || 'SCORE VAULT · Varijakshi K');
+    setPayeeName(siteSettings.manualQrPayeeName || 'Score Vault · Varijakshi K');
     setUpiId(siteSettings.manualQrUpiId || '');
   }, [
     siteSettings.manualQrModeEnabled,
@@ -118,7 +118,7 @@ export function AdminManualQrTab({
     let active = true;
     const params = new URLSearchParams({
       pa: cleanUpi,
-      pn: (payeeName.trim() || 'SCORE VAULT').slice(0, 48),
+      pn: (payeeName.trim() || 'Score Vault').slice(0, 48),
       cu: 'INR',
     });
     void QRCode.toDataURL(`upi://pay?${params.toString()}`, {
@@ -467,7 +467,7 @@ function formatAdminError(err: unknown, fallback: string): string {
                   maxLength={120}
                   value={payeeName}
                   onChange={(e) => setPayeeName(e.target.value)}
-                  placeholder="SCORE VAULT · Varijakshi K"
+                  placeholder="Score Vault · Varijakshi K"
                   className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
                 />
               </div>

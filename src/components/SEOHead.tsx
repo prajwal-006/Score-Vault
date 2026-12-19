@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
 
 export const CANONICAL_ORIGIN = 'https://scorevault.web.app';
-export const DEFAULT_BRAND_NAME = 'ScoreVault';
+export const DEFAULT_BRAND_NAME = 'Score Vault';
 export const DEFAULT_OG_IMAGE = `${CANONICAL_ORIGIN}/pwa-512x512.png`;
 export const DEFAULT_SEO_DESCRIPTION =
-  'Attempt SBI Clerk, IBPS PO & UPSC mock tests, PYQs, TCS iON CBT & OMR papers with time-trap analytics & Mistake Vault on ScoreVault.';
+  'Attempt SBI Clerk, IBPS PO & UPSC mock tests, PYQs, TCS iON CBT & OMR papers with time-trap analytics & Mistake Vault on Score Vault.';
 
 export interface SEOHeadProps {
   title: string;
@@ -14,7 +14,7 @@ export interface SEOHeadProps {
   ogType?: 'website' | 'article' | 'profile';
   ogImage?: string;
   noIndex?: boolean;
-  /** When true, uses `title` verbatim without appending `| ScoreVault`. */
+  /** When true, uses `title` verbatim without appending `| Score Vault`. */
   rawTitle?: boolean;
   /** Optional Schema.org JSON-LD object injected for rich search snippets. */
   structuredData?: Record<string, unknown> | null;
@@ -70,8 +70,8 @@ function normalizePath(path?: string): string {
 }
 
 /**
- * Dynamic SEO & OpenGraph head manager for ScoreVault.
- * Syncs page titles ("{Page Title} | ScoreVault"), meta descriptions,
+ * Dynamic SEO & OpenGraph head manager for Score Vault.
+ * Syncs page titles ("{Page Title} | Score Vault"), meta descriptions,
  * canonical URLs (https://scorevault.web.app{canonicalPath}), OpenGraph/Twitter
  * share cards, and Schema.org JSON-LD across all public pages.
  */

@@ -2238,7 +2238,7 @@ export default function App() {
           paymentType: 'single_unlock',
           itemId: descriptor.id,
           title: descriptor.title || 'Single Mock Test Unlock',
-          description: `Instant single-test unlock: ${descriptor.title || 'ScoreVault Mock Test'}`,
+          description: `Instant single-test unlock: ${descriptor.title || 'Score Vault Mock Test'}`,
           amountINR: descriptor.singlePriceINR,
           profile,
           metadata: {
@@ -2857,7 +2857,7 @@ export default function App() {
   useEffect(() => {
     const onQuotaExceeded = () => setGmpQuotaExceeded(true);
     const onRequireAuth = () => {
-      showNotice('Sign in to complete checkout on ScoreVault.', 'error');
+      showNotice('Sign in to complete checkout on Score Vault.', 'error');
       openAuthModal('login');
     };
     window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
@@ -3002,7 +3002,7 @@ export default function App() {
             onInstallApp={() => {
               void pwaInstall.promptInstall().then((outcome) => {
                 if (outcome === 'accepted') {
-                  showNotice('ScoreVault installed to your home screen!');
+                  showNotice('Score Vault installed to your home screen!');
                 }
               });
             }}
@@ -3117,7 +3117,7 @@ export default function App() {
             <Suspense
               fallback={
                 <div className="max-w-3xl mx-auto px-4 py-20 flex items-center justify-center">
-                  <BreathingVaultLoader label="Loading ScoreVault..." />
+                  <BreathingVaultLoader label="Loading Score Vault..." />
                 </div>
               }
             >
@@ -4298,7 +4298,7 @@ export default function App() {
               onInstall={() => {
                 void pwaInstall.promptInstall().then((outcome) => {
                   if (outcome === 'accepted') {
-                    showNotice('ScoreVault installed to your home screen!');
+                    showNotice('Score Vault installed to your home screen!');
                   }
                 });
               }}

@@ -1117,7 +1117,7 @@ export function ExamQuestTree({
                 <div>
                   <p className="font-mono text-[10px] font-bold tracking-widest text-[#FACC15] uppercase flex items-center gap-1">
                     <Sparkles className="w-3 h-3" />
-                    ScoreVault Exam Arena · 4-Tier Structured Series
+                    Score Vault Exam Arena · 4-Tier Structured Series
                   </p>
                   <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-white">
                     {activeLeafExam

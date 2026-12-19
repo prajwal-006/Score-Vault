@@ -164,7 +164,7 @@ export function subscribeToUserPayments(
             paymentType: data.paymentType || (data.razorpaySubscriptionId ? 'subscription' : 'exam_pass'),
             billingType: data.billingType || (data.razorpaySubscriptionId ? 'autopay' : 'one_time'),
             itemId: data.itemId || data.planId || d.id,
-            title: data.title || data.planTitle || 'ScoreVault Pass',
+            title: data.title || data.planTitle || 'Score Vault Pass',
             amountINR,
             amountPaise: Number(data.amountPaise) || Math.round(amountINR * 100),
             currency: 'INR',
@@ -297,14 +297,14 @@ export async function launchSubscriptionCheckout(params: {
     return false;
   }
 
-  const displayName = params.profile?.displayName || user.displayName || 'ScoreVault Student';
+  const displayName = params.profile?.displayName || user.displayName || 'Score Vault Student';
   const email = params.profile?.email || user.email || '';
   const keyId = serverSub.key_id || RAZORPAY_PUBLIC_KEY_ID;
   let settled = false;
 
   const checkoutOptions: RazorpaySubscriptionCheckoutOptions = {
     key: keyId,
-    name: 'ScoreVault',
+    name: 'Score Vault',
     description: `${params.plan.name} · AutoPay (${params.plan.interval === 'quarterly' ? 'Every 3 Months' : 'Monthly'})`,
     ...(serverSub.mode === 'razorpay_subscription'
       ? { subscription_id: serverSub.subscription_id }
@@ -552,7 +552,7 @@ export async function launchOneTimePlanCheckout(params: {
     return false;
   }
 
-  const displayName = params.profile?.displayName || user.displayName || 'ScoreVault Student';
+  const displayName = params.profile?.displayName || user.displayName || 'Score Vault Student';
   const email = params.profile?.email || user.email || '';
   let settled = false;
 
@@ -560,7 +560,7 @@ export async function launchOneTimePlanCheckout(params: {
     key: keyId,
     amount: amountPaise,
     currency: 'INR',
-    name: 'ScoreVault',
+    name: 'Score Vault',
     description: `${params.plan.title} · One-Time Exam Pack (${params.plan.validityDays}d)`,
     ...(orderId && orderId.startsWith('order_') ? { order_id: orderId } : {}),
     prefill: {

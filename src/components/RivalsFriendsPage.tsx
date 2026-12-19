@@ -388,9 +388,9 @@ export function RivalsFriendsPage({
       return (
         <SEOHead
           title={`${activeProfileRival.displayName} (@${activeProfileRival.usernameLower}) — Rival Profile`}
-          description={`${activeProfileRival.displayName} (@${activeProfileRival.usernameLower}) · ${activeProfileRival.tier} (${activeProfileRival.rating} rating) preparing for ${activeProfileRival.targetExam || 'Competitive Exams'} with ${activeProfileRival.stats?.overallAccuracy ?? 0}% mock accuracy on ScoreVault.`}
+          description={`${activeProfileRival.displayName} (@${activeProfileRival.usernameLower}) · ${activeProfileRival.tier} (${activeProfileRival.rating} rating) preparing for ${activeProfileRival.targetExam || 'Competitive Exams'} with ${activeProfileRival.stats?.overallAccuracy ?? 0}% mock accuracy on Score Vault.`}
           canonicalPath={canonicalPath}
-          keywords={`${activeProfileRival.displayName}, @${activeProfileRival.usernameLower}, ${activeProfileRival.targetExam || 'UPSC'}, ScoreVault rival profile`}
+          keywords={`${activeProfileRival.displayName}, @${activeProfileRival.usernameLower}, ${activeProfileRival.targetExam || 'UPSC'}, Score Vault rival profile`}
           ogType="profile"
         />
       );

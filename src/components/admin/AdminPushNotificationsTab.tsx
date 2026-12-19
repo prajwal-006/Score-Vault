@@ -48,7 +48,7 @@ const QUICK_TEMPLATES = [
   {
     label: 'Sunday All-India Test',
     title: 'Sunday All-India UPSC Mock Starting Soon',
-    body: 'Paper Hall Mode is ready with OMR bubble tracking. Open ScoreVault to join live before the window closes.',
+    body: 'Paper Hall Mode is ready with OMR bubble tracking. Open Score Vault to join live before the window closes.',
     actionUrl: '/',
     actionLabel: 'Join Live Mock',
     priority: 'urgent' as const,
@@ -64,7 +64,7 @@ const QUICK_TEMPLATES = [
   {
     label: 'Special Pass Offer',
     title: 'Unlimited Exam Pass Offer Active',
-    body: 'Unlock all Prelims + Mains mock series, Active Recall games, and Mistake Vault analytics with a ScoreVault Pass.',
+    body: 'Unlock all Prelims + Mains mock series, Active Recall games, and Mistake Vault analytics with a Score Vault Pass.',
     actionUrl: '/passes',
     actionLabel: 'View Passes',
     priority: 'normal' as const,

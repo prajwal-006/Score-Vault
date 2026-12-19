@@ -1,14 +1,14 @@
-# SCORE VAULT
+# Score Vault
 
 > Online competitive exam preparation platform for Indian banking and government exam aspirants, offering full-length mock tests, sectional drills, previous year question papers (PYQs), exam-hall CBT & Digital OMR simulators, Performance Autopsy analytics, and structured exam passes.
 
 ## Entity & Official Details
-- Brand Name: SCORE VAULT (ScoreVault)
+- Brand Name: Score Vault
 - Legal Structure: Sole Proprietorship (Proprietor: Varijakshi K)
 - Udyam Registration: UDYAM-KR-24-0085814 (NIC 85500 - Educational support services)
 - Registered Address: 677/A, Sri Laxminarayana Nilaya, Near Nagalingeshwara Temple, KHB Colony, 2nd Stage, Vinoba Nagar, Shivamogga - 577204, Karnataka, India
 - Support Email: scorevault47@gmail.com
-- Independence Notice: SCORE VAULT is an independent private educational preparation platform and is not affiliated with SBI, IBPS, UPSC, or any government body.
+- Independence Notice: Score Vault is an independent private educational preparation platform and is not affiliated with SBI, IBPS, UPSC, or any government body.
 - Extended AI Search Reference: [llms-full.txt](https://scorevault.web.app/llms-full.txt)
 
 ## Key Platform Capabilities
@@ -23,7 +23,7 @@
 - [Banking All-in-One Combo](https://scorevault.web.app/passes): ₹1,499 (Combo, 365 Days Validity) — Full access to SBI Clerk, IBPS Clerk, SBI PO & IBPS PO test series, all Prelims & Mains Full-Length, Sectional & PYQ papers, and 1-year validity.
 
 ## Public Indexable Routes
-- [Home](https://scorevault.web.app/): SCORE VAULT entry portal
+- [Home](https://scorevault.web.app/): Score Vault entry portal
 - [Explore Tracks](https://scorevault.web.app/explore): Exam tracks and practice modes
 - [All Competitive Exams](https://scorevault.web.app/exams): Directory of available exam test series and PYQs
 - [Active Recall Practice](https://scorevault.web.app/active-recall): Rapid active recall retention sheets & drills

@@ -138,7 +138,7 @@ const QUICK_STARTERS: Array<{
     label: 'Welcome Post',
     slot: 'welcome_ad',
     badgeText: 'Welcome',
-    title: 'Welcome to ScoreVault',
+    title: 'Welcome to Score Vault',
     message: 'Explore free preview mock tests and active recall sets across Banking and competitive exams.',
     ctaLabel: 'Explore Exams',
     ctaAction: 'exams',
@@ -755,7 +755,7 @@ export function AdminNotificationsHubTab({
                     onChange={(e) =>
                       setDraft((prev) => (prev ? { ...prev, title: e.target.value } : prev))
                     }
-                    placeholder="e.g. Welcome to ScoreVault — Free Mock Tests Live!"
+                    placeholder="e.g. Welcome to Score Vault — Free Mock Tests Live!"
                     className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-950 dark:text-white"
                   />
                 </label>

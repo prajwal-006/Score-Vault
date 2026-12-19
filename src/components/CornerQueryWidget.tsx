@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   CheckCircle2,
@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { SCORE_VAULT_BUSINESS } from '../data/scoreVaultCatalog';
+import { validateHumanFormSubmission } from '../lib/botGuard';
 import {
   submitSupportQuery,
   SUPPORT_QUERY_CATEGORY_LABELS,
@@ -46,10 +47,15 @@ export function CornerQueryWidget({
   const [error, setError] = useState<string | null>(null);
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [honeypot, setHoneypot] = useState('');
+  const formOpenedAtRef = useRef<number>(Date.now());
 
   const supportEmail = siteSettings.supportEmail?.trim() || SCORE_VAULT_BUSINESS.supportEmail;
 
   useEffect(() => {
+    if (isOpen) {
+      formOpenedAtRef.current = Date.now();
+    }
     if (isOpen && !contactInfo && (profile?.email || profile?.uid)) {
       setContactInfo(profile.email || profile.uid);
     }
@@ -60,11 +66,22 @@ export function CornerQueryWidget({
     setError(null);
     setSubmittedRef(null);
     setCopied(false);
+    setHoneypot('');
+    formOpenedAtRef.current = Date.now();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const botCheck = validateHumanFormSubmission({
+      honeypotValue: honeypot,
+      formOpenedAtMs: formOpenedAtRef.current,
+      minFillMs: 1200,
+    });
+    if (!botCheck.ok) {
+      setError(botCheck.reason || 'Please try again in a moment.');
+      return;
+    }
     if (message.trim().length < 5) {
       setError('Please enter at least 5 characters describing your query or issue.');
       return;
@@ -239,6 +256,19 @@ export function CornerQueryWidget({
                       onChange={(e) => setContactInfo(e.target.value)}
                       placeholder="yourname@email.com or User ID"
                       className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
+                    />
+                  </div>
+
+                  {/* Hidden honeypot field for automated bot submissions */}
+                  <div aria-hidden="true" className="hidden">
+                    <label htmlFor="corner-query-website">Website</label>
+                    <input
+                      id="corner-query-website"
+                      type="text"
+                      tabIndex={-1}
+                      autoComplete="off"
+                      value={honeypot}
+                      onChange={(e) => setHoneypot(e.target.value)}
                     />
                   </div>
 

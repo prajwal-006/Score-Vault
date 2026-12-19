@@ -26,7 +26,7 @@ export interface CivilServiceQuote {
 export const CIVIL_SERVICES_QUOTES: CivilServiceQuote[] = [
   {
     text: 'Discipline is quiet. Every uninterrupted hour today compounds into clarity on exam morning.',
-    author: 'ScoreVault Focus Philosophy',
+    author: 'Score Vault Focus Philosophy',
   },
   {
     text: 'Arise, awake, and stop not until the goal is reached.',

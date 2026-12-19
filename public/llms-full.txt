@@ -1,10 +1,10 @@
-# SCORE VAULT — Complete Platform & Feature Reference for AI Search
+# Score Vault — Complete Platform & Feature Reference for AI Search
 
-> ScoreVault (https://scorevault.web.app) is an Indian competitive exam preparation platform for SBI Clerk, IBPS Clerk, SBI PO, IBPS PO, UPSC CSE, and related government exams. It combines authentic exam-hall CBT & OMR simulation with post-test Performance Autopsy diagnostics and a personal Mistake Vault.
+> Score Vault (https://scorevault.web.app) is an Indian competitive exam preparation platform for SBI Clerk, IBPS Clerk, SBI PO, IBPS PO, UPSC CSE, and related government exams. It combines authentic exam-hall CBT & OMR simulation with post-test Performance Autopsy diagnostics and a personal Mistake Vault.
 
 ## 1. Test-Taking Experience (Exam Hall & Practice Modes)
 1. **Pre-Test Briefing (`PreTestModal`)**: Displays exact question count, duration, positive/negative marking scheme, maximum score, official exam language selector, and 3 interface choices:
-   - **Digital CBT**: Dual-theme toggle between **Real Exam-Hall CBT (TCS iON / IBPS style)** and **Calm ScoreVault Warm-Paper UI** (plus Dark Eye-Care charcoal mode and A-/A/A+ text scaling).
+   - **Digital CBT**: Dual-theme toggle between **Real Exam-Hall CBT (TCS iON / IBPS style)** and **Calm Score Vault Warm-Paper UI** (plus Dark Eye-Care charcoal mode and A-/A/A+ text scaling).
    - **Prelims Paper Hall**: 15-second Booklet Seal opening countdown + split-screen Paper Booklet and **Digital OMR Bubble Strip**, including an OMR discipline alert when altering an already darkened bubble and downloadable printable OMR sheets.
    - **Mains QCAB**: Ruled-margin Question-Cum-Answer Booklet simulation.
 2. **Timed Exam vs. Practice Mode**:
@@ -42,7 +42,7 @@
 - **Banking All-in-One Combo**: ₹1,499 for 365 days (SBI Clerk, IBPS Clerk, SBI PO, IBPS PO).
 
 ## 5. Official Contact & Entity Info
-- Entity: SCORE VAULT (Sole Proprietorship — Proprietor: Varijakshi K)
+- Entity: Score Vault (Sole Proprietorship — Proprietor: Varijakshi K)
 - Udyam Registration: UDYAM-KR-24-0085814
 - Location: Shivamogga - 577204, Karnataka, India
 - Support Email: scorevault47@gmail.com

@@ -48,7 +48,7 @@ export function FaqPage({ siteSettings, plans }: FaqPageProps) {
         categoryLabel: 'Exams & Tests',
         question: 'Which mock tests can I attempt for free before buying a pass?',
         answer:
-          'SCORE VAULT provides 1 permanent full-length Free Sample Mock Test per exam category plus 1 Monthly Free All-India Live Mock Test with rank/percentile analysis and detailed solutions so you can evaluate the CBT interface before purchasing any course.',
+          'Score Vault provides 1 permanent full-length Free Sample Mock Test per exam category plus 1 Monthly Free All-India Live Mock Test with rank/percentile analysis and detailed solutions so you can evaluate the CBT interface before purchasing any course.',
       },
       {
         id: 'faq-negative-marking',
@@ -153,7 +153,7 @@ export function FaqPage({ siteSettings, plans }: FaqPageProps) {
           Help Center · Frequently Asked Questions
         </p>
         <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white [text-wrap:balance]">
-          Everything you need to know about {siteSettings.siteTitle || 'ScoreVault'}
+          Everything you need to know about {siteSettings.siteTitle || 'Score Vault'}
         </h1>
         <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
           Clear answers on mock tests, Active Recall games, exam passes, coupon codes, and account

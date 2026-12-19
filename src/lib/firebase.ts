@@ -4,6 +4,7 @@ import {
   getToken as getAppCheckToken,
   initializeAppCheck,
   ReCaptchaEnterpriseProvider,
+  ReCaptchaV3Provider,
   type AppCheck,
 } from 'firebase/app-check';
 import {
@@ -31,9 +32,11 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-const configuredDatabaseId = (
+const rawDatabaseId = (
   firebaseConfig as { firestoreDatabaseId?: string }
 ).firestoreDatabaseId?.trim();
+const namedDatabaseId =
+  rawDatabaseId && rawDatabaseId !== '(default)' ? rawDatabaseId : undefined;
 
 function initOptimizedFirestore(): Firestore {
   try {
@@ -43,12 +46,12 @@ function initOptimizedFirestore(): Firestore {
       }),
       experimentalAutoDetectLongPolling: true,
     };
-    return configuredDatabaseId
-      ? initializeFirestore(app, settings, configuredDatabaseId)
+    return namedDatabaseId
+      ? initializeFirestore(app, settings, namedDatabaseId)
       : initializeFirestore(app, settings);
   } catch {
-    return configuredDatabaseId
-      ? getFirestore(app, configuredDatabaseId)
+    return namedDatabaseId
+      ? getFirestore(app, namedDatabaseId)
       : getFirestore(app);
   }
 }
@@ -87,10 +90,20 @@ const recaptchaSiteKey =
   (import.meta.env.VITE_RECAPTCHA_SITE_KEY as string | undefined)?.trim() ||
   ((firebaseConfig as { recaptchaSiteKey?: string }).recaptchaSiteKey?.trim() ?? '');
 
+const rawRecaptchaProvider = (
+  (import.meta.env.VITE_RECAPTCHA_PROVIDER as string | undefined)?.trim().toLowerCase() || ''
+);
+export const RECAPTCHA_PROVIDER: 'enterprise' | 'v3' =
+  rawRecaptchaProvider === 'v3' ? 'v3' : 'enterprise';
+export const isRecaptchaConfigured = Boolean(recaptchaSiteKey);
+
 if (typeof window !== 'undefined' && recaptchaSiteKey) {
   try {
     appCheckInstance = initializeAppCheck(app, {
-      provider: new ReCaptchaEnterpriseProvider(recaptchaSiteKey),
+      provider:
+        RECAPTCHA_PROVIDER === 'v3'
+          ? new ReCaptchaV3Provider(recaptchaSiteKey)
+          : new ReCaptchaEnterpriseProvider(recaptchaSiteKey),
       isTokenAutoRefreshEnabled: true,
     });
   } catch (err) {
@@ -120,7 +133,7 @@ export {
 };
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
-export const FIRESTORE_DATABASE_ID = configuredDatabaseId || '(default)';
+export const FIRESTORE_DATABASE_ID = namedDatabaseId || '(default)';
 
 export enum OperationType {
   CREATE = 'create',
@@ -178,8 +191,11 @@ async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'site_settings', 'global'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('the client is offline') || message.includes('does not exist')) {
+      console.warn(
+        `Firestore database "${FIRESTORE_DATABASE_ID}" in project "${FIREBASE_PROJECT_ID}" is unreachable. Create it at https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/firestore`
+      );
     }
   }
 }
@@ -188,6 +204,4 @@ if (typeof window !== 'undefined') {
   window.setTimeout(() => {
     void testConnection();
   }, 1500);
-} else {
-  void testConnection();
 }

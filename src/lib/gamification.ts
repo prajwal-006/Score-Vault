@@ -35,7 +35,7 @@ export interface MoverMeta {
 export const TRACK_MOVERS: MoverMeta[] = [
   {
     id: 'vault_cruiser',
-    name: 'ScoreVault Speed Cruiser',
+    name: 'Score Vault Speed Cruiser',
     tagline: 'Sleek indigo & gold racing coupe that zooms along the circuit',
     accentHex: '#4F46E5',
   },
@@ -77,7 +77,7 @@ export function resolveGamificationConfig(
   return {
     enabled: siteSettings?.gamificationEnabled !== false,
     trackMoverStyle,
-    trackTitle: siteSettings?.trackTitle?.trim() || 'ScoreVault Rank Circuit',
+    trackTitle: siteSettings?.trackTitle?.trim() || 'Score Vault Rank Circuit',
     pointsPerTestCompletion: Math.max(
       10,
       Math.min(500, Number(siteSettings?.pointsPerTestCompletion) || 60)

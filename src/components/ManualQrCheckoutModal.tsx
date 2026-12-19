@@ -185,7 +185,7 @@ export function ManualQrCheckoutModal({
   const finalAmountInr = Math.max(0, afterCoupon - walletUsedInr);
 
   const uploadedQrImage = siteSettings.manualQrImageDataUrl?.trim() || '';
-  const payeeName = siteSettings.manualQrPayeeName?.trim() || 'SCORE VAULT · Varijakshi K';
+  const payeeName = siteSettings.manualQrPayeeName?.trim() || 'Score Vault · Varijakshi K';
   const upiId = siteSettings.manualQrUpiId?.trim() || '';
 
   const upiDeepLink = useMemo(() => {
