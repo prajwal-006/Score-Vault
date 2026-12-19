@@ -1035,6 +1035,8 @@ export function AdminControlPanel({
                 {activeTab === 'upsc_tree' && (
                   <AdminUpscTreeTab
                     nodes={upscNodes}
+                    recallNodes={activeRecallNodes}
+                    recallGames={activeRecallGames}
                     hubButtons={hubButtons}
                     seeding={seeding}
                     onSeedUpscTree={onSeedUpscTree}

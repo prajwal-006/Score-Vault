@@ -13,7 +13,7 @@ import { getAuth } from 'firebase-admin/auth';
 import * as webPush from 'web-push';
 import nodemailer from 'nodemailer';
 import Razorpay from 'razorpay';
-import { getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -5696,6 +5696,731 @@ CRITICAL LOCALIZATION RULES:
       });
     }
   });
+
+  // ---------------------------------------------------------------------------
+  // 4.4 Google Sheets Live Sync & Backend Admin Bulk Write APIs
+  // ---------------------------------------------------------------------------
+  const sheetsRateLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 30,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    keyGenerator: buildRateLimitKey,
+    message: {
+      error: 'Too many Google Sheets sync requests. Please wait a moment and try again.',
+    },
+  });
+
+  const DEFAULT_MASTER_SHEET_TABS = [
+    'SBI_Clerk',
+    'IBPS_PO',
+    'UPSC_Prelims',
+    'SSC_CGL',
+    'Active_Recall',
+  ];
+
+  const VALID_NODE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+  const SAFE_SHEET_ID_RE = /^[a-zA-Z0-9_-]{20,80}$/;
+  const SAFE_PUB_ID_RE = /^[a-zA-Z0-9_-]{20,140}$/;
+
+  function parseAllowedGoogleSheetTarget(rawInput: string):
+    | { mode: 'sheet_id'; sheetId: string }
+    | { mode: 'published_csv'; pubId: string; gid?: string }
+    | null {
+    const trimmed = String(rawInput || '').trim();
+    if (!trimmed) return null;
+
+    if (SAFE_SHEET_ID_RE.test(trimmed)) {
+      return { mode: 'sheet_id', sheetId: trimmed };
+    }
+
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:') return null;
+      if (parsed.hostname.toLowerCase() !== 'docs.google.com') return null;
+
+      // Published to web link: /spreadsheets/d/e/{pubId}/pub
+      const pubMatch = parsed.pathname.match(/^\/spreadsheets\/d\/e\/([a-zA-Z0-9_-]{20,140})\/pub$/i);
+      if (pubMatch && SAFE_PUB_ID_RE.test(pubMatch[1])) {
+        const rawGid = parsed.searchParams.get('gid') || '';
+        const gid = /^\d{1,20}$/.test(rawGid) ? rawGid : undefined;
+        return { mode: 'published_csv', pubId: pubMatch[1], gid };
+      }
+
+      // Standard Sheet URL: /spreadsheets/d/{sheetId}/...
+      const idMatch = parsed.pathname.match(/^\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,80})(?:\/|$)/i);
+      if (idMatch && SAFE_SHEET_ID_RE.test(idMatch[1])) {
+        return { mode: 'sheet_id', sheetId: idMatch[1] };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  async function fetchRawFirestoreDocFieldsAsCaller(
+    collectionName: string,
+    docId: string,
+    idToken: string
+  ): Promise<Record<string, FirestoreRestValue> | null> {
+    const safeCollection = collectionName.replace(/[^a-zA-Z0-9_]/g, '');
+    if (!safeCollection || !VALID_NODE_ID_RE.test(docId)) return null;
+    const url = `${getFirestoreDocumentsBaseUrl()}/${safeCollection}/${encodeURIComponent(docId)}`;
+    try {
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!resp.ok) return null;
+      const json = (await resp.json()) as { fields?: Record<string, FirestoreRestValue> };
+      return json.fields || null;
+    } catch {
+      return null;
+    }
+  }
+
+  function sanitizeServerNodeId(raw: unknown, fallbackPrefix: string): string {
+    const cleaned = String(raw || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 128);
+    if (VALID_NODE_ID_RE.test(cleaned)) return cleaned;
+    return `${fallbackPrefix}_${crypto.randomBytes(6).toString('hex')}`;
+  }
+
+  function sanitizeServerShortText(raw: unknown, maxLen: number): string {
+    return String(raw ?? '')
+      .replace(/\r\n/g, '\n')
+      .replace(/\u00a0/g, ' ')
+      .trim()
+      .slice(0, maxLen);
+  }
+
+  function sanitizeServerQuestionsList(raw: unknown): Array<Record<string, unknown>> {
+    if (!Array.isArray(raw)) return [];
+    const out: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < raw.length; i++) {
+      const item = raw[i];
+      if (!item || typeof item !== 'object') continue;
+      const q = item as Record<string, unknown>;
+      const prompt = sanitizeServerShortText(q.prompt, 1950);
+      const optsRaw = Array.isArray(q.options) ? q.options : [];
+      const options = [0, 1, 2, 3].map((idx) => sanitizeServerShortText(optsRaw[idx], 480));
+      const correctIdx = Number(q.correctIndex);
+      if (!prompt || options.some((o) => !o) || ![0, 1, 2, 3].includes(correctIdx)) {
+        continue;
+      }
+      const topic = sanitizeServerShortText(q.topic, 80) || 'General';
+      const explanation =
+        sanitizeServerShortText(q.explanation, 1950) ||
+        `Correct answer is Option ${['A', 'B', 'C', 'D'][correctIdx]}.`;
+      const shortcutTip = sanitizeServerShortText(q.shortcutTip, 500);
+      const qid = sanitizeServerNodeId(q.id || `q_${i + 1}`, 'q').slice(0, 40);
+      const cleanQ: Record<string, unknown> = {
+        id: qid,
+        topic,
+        questionType:
+          q.questionType === 'multi_statement' ||
+          q.questionType === 'pair_matching' ||
+          q.questionType === 'assertion_reason'
+            ? q.questionType
+            : 'single_mcq',
+        prompt,
+        options,
+        correctIndex: correctIdx,
+        explanation,
+      };
+      if (shortcutTip) cleanQ.shortcutTip = shortcutTip;
+      out.push(cleanQ);
+    }
+    return out;
+  }
+
+  app.post(
+    '/api/admin/sheets/fetch',
+    sheetsRateLimiter,
+    verifyAppCheckMiddleware,
+    async (req: Request, res: Response) => {
+      const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions']);
+      if (!admin) {
+        res.status(403).json({
+          error: 'Admin sign-in with Curriculum or Questions permission is required.',
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as { sheetUrlOrId?: unknown; tabs?: unknown };
+      const target = parseAllowedGoogleSheetTarget(String(body.sheetUrlOrId || ''));
+      if (!target) {
+        res.status(400).json({
+          error:
+            'Please paste a valid Google Sheet URL (https://docs.google.com/spreadsheets/d/...) or Sheet ID.',
+        });
+        return;
+      }
+
+      const rawTabs = Array.isArray(body.tabs) ? body.tabs : DEFAULT_MASTER_SHEET_TABS;
+      const cleanTabs = Array.from(
+        new Set(
+          rawTabs
+            .map((t) => String(t ?? '').trim().slice(0, 60))
+            .filter((t) => t.length > 0 && !/[\r\n\t]/.test(t))
+        )
+      ).slice(0, 20);
+
+      if (target.mode === 'published_csv') {
+        const csvUrl = target.gid
+          ? `https://docs.google.com/spreadsheets/d/e/${encodeURIComponent(
+              target.pubId
+            )}/pub?output=csv&single=true&gid=${encodeURIComponent(target.gid)}`
+          : `https://docs.google.com/spreadsheets/d/e/${encodeURIComponent(
+              target.pubId
+            )}/pub?output=csv`;
+        try {
+          const resp = await fetch(csvUrl, {
+            method: 'GET',
+            redirect: 'follow',
+            signal: AbortSignal.timeout(12_000),
+            headers: { Accept: 'text/csv,text/plain;q=0.9,*/*;q=0.5' },
+          });
+          if (!resp.ok) {
+            res.status(400).json({
+              error: `Google Sheets returned HTTP ${resp.status}. Make sure the sheet is published to web as CSV.`,
+            });
+            return;
+          }
+          const text = await resp.text();
+          if (text.length > 4_000_000) {
+            res.status(413).json({ error: 'Published CSV exceeds 4 MB safety limit.' });
+            return;
+          }
+          if (/^\s*<!doctype html|^\s*<html/i.test(text)) {
+            res.status(400).json({
+              error:
+                'Sheet is not publicly viewable. Set Share → General access → Anyone with the link (Viewer), or File → Share → Publish to web.',
+            });
+            return;
+          }
+          const label = cleanTabs[0] || 'Published_Sheet';
+          const approxRows = Math.max(0, text.split(/\r?\n/).filter((l) => l.trim()).length - 1);
+          res.json({
+            ok: true,
+            sheetId: target.pubId,
+            mode: 'published_csv',
+            results: [{ tabName: label, ok: true, csv: text, approxRows }],
+          });
+        } catch (err) {
+          res.status(502).json({
+            error:
+              err instanceof Error
+                ? `Could not fetch Google Sheet CSV: ${err.message}`
+                : 'Could not reach Google Sheets.',
+          });
+        }
+        return;
+      }
+
+      const tabsToFetch = cleanTabs.length > 0 ? cleanTabs : DEFAULT_MASTER_SHEET_TABS;
+      const results = await Promise.all(
+        tabsToFetch.map(async (tabName) => {
+          const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+            target.sheetId
+          )}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
+          try {
+            const resp = await fetch(url, {
+              method: 'GET',
+              redirect: 'follow',
+              signal: AbortSignal.timeout(12_000),
+              headers: { Accept: 'text/csv,text/plain;q=0.9,*/*;q=0.5' },
+            });
+            if (!resp.ok) {
+              return {
+                tabName,
+                ok: false,
+                csv: '',
+                approxRows: 0,
+                error:
+                  resp.status === 404 || resp.status === 400
+                    ? `Tab "${tabName}" not found in this Sheet.`
+                    : `Could not read "${tabName}" (HTTP ${resp.status}). Ensure sharing is set to "Anyone with the link → Viewer".`,
+              };
+            }
+            const ct = (resp.headers.get('content-type') || '').toLowerCase();
+            const text = await resp.text();
+            if (text.length > 4_000_000) {
+              return {
+                tabName,
+                ok: false,
+                csv: '',
+                approxRows: 0,
+                error: `Tab "${tabName}" exceeds 4 MB safety limit.`,
+              };
+            }
+            if (ct.includes('text/html') || /^\s*<!doctype html|^\s*<html/i.test(text)) {
+              return {
+                tabName,
+                ok: false,
+                csv: '',
+                approxRows: 0,
+                error:
+                  'Sheet is private. Open Google Sheets → Share → Anyone with the link (Viewer), or File → Share → Publish to web.',
+              };
+            }
+            const approxRows = Math.max(0, text.split(/\r?\n/).filter((l) => l.trim()).length - 1);
+            return {
+              tabName,
+              ok: true,
+              csv: text,
+              approxRows,
+            };
+          } catch (err) {
+            return {
+              tabName,
+              ok: false,
+              csv: '',
+              approxRows: 0,
+              error: err instanceof Error ? err.message : 'Network error reading tab.',
+            };
+          }
+        })
+      );
+
+      res.json({
+        ok: true,
+        sheetId: target.sheetId,
+        mode: 'sheet_id',
+        results,
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/sheets/sync',
+    sheetsRateLimiter,
+    verifyAppCheckMiddleware,
+    async (req: Request, res: Response) => {
+      const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions']);
+      if (!admin) {
+        res.status(403).json({
+          error: 'Admin sign-in with Curriculum or Questions permission is required.',
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as {
+        nodes?: unknown;
+        tests?: unknown;
+        recallNodes?: unknown;
+        recallSheets?: unknown;
+        isPublished?: unknown;
+      };
+
+      const isPublished = body.isPublished !== false;
+      const rawNodes = Array.isArray(body.nodes) ? body.nodes : [];
+      const rawTests = Array.isArray(body.tests) ? body.tests : [];
+      const rawRecallNodes = Array.isArray(body.recallNodes) ? body.recallNodes : [];
+      const rawRecallSheets = Array.isArray(body.recallSheets) ? body.recallSheets : [];
+
+      if (
+        rawNodes.length + rawTests.length + rawRecallNodes.length + rawRecallSheets.length ===
+        0
+      ) {
+        res.status(400).json({ error: 'Sync payload is empty.' });
+        return;
+      }
+
+      if (rawNodes.length > 150 || rawTests.length > 40 || rawRecallNodes.length > 150 || rawRecallSheets.length > 40) {
+        res.status(400).json({
+          error: 'Sync batch too large. Please send smaller chunks (max 40 tests per batch).',
+        });
+        return;
+      }
+
+      type PreparedDocWrite = {
+        docId: string;
+        kind: 'node' | 'test' | 'recall_node' | 'recall_sheet';
+        data: Record<string, unknown>;
+        skipIfExists?: boolean;
+      };
+
+      const preparedWrites: PreparedDocWrite[] = [];
+
+      // 1. Validate hierarchy nodes (Test Series board / exam / sub_exam / category)
+      for (const item of rawNodes) {
+        if (!item || typeof item !== 'object') continue;
+        const n = item as Record<string, unknown>;
+        const docId = sanitizeServerNodeId(n.id, 'node');
+        const nodeType =
+          n.nodeType === 'board' ||
+          n.nodeType === 'exam' ||
+          n.nodeType === 'sub_exam' ||
+          n.nodeType === 'category'
+            ? n.nodeType
+            : 'exam';
+        const parentId =
+          nodeType === 'board'
+            ? ''
+            : sanitizeServerNodeId(n.parentId || 'upsc_board', 'upsc_board');
+        const rawTitle = sanitizeServerShortText(n.title, 120);
+        const title = rawTitle.length >= 2 ? rawTitle : 'General Section';
+        const sortOrder = Math.max(0, Math.min(10000, Math.floor(Number(n.sortOrder) || 0)));
+        const description = sanitizeServerShortText(n.description, 360);
+        const shortCode = sanitizeServerShortText(n.shortCode, 24).toUpperCase();
+
+        const docData: Record<string, unknown> = {
+          id: docId,
+          nodeType,
+          parentId,
+          title,
+          description,
+          isPublished: nodeType === 'board' ? true : n.isPublished !== false && isPublished,
+          sortOrder,
+        };
+        if (shortCode) docData.shortCode = shortCode;
+        if (nodeType === 'category') {
+          docData.categoryType =
+            n.categoryType === 'sectional' || n.categoryType === 'pyp' ? n.categoryType : 'full';
+        }
+        if (nodeType === 'exam' || nodeType === 'sub_exam') {
+          const dm = (n.defaultMarking || {}) as Record<string, unknown>;
+          const pos = Math.max(0.25, Math.min(20, Number(dm.positive) || (title.toLowerCase().includes('upsc') ? 2 : 1)));
+          const neg = Math.max(0, Math.min(10, Number.isFinite(Number(dm.negative)) ? Number(dm.negative) : 0.25));
+          docData.defaultMarking = { positive: pos, negative: neg };
+        }
+
+        preparedWrites.push({
+          docId,
+          kind: 'node',
+          data: docData,
+          skipIfExists: nodeType === 'board',
+        });
+      }
+
+      // 2. Validate & auto-chunk Test documents (max 150 questions per Firestore doc)
+      const SAFE_QUESTIONS_PER_DOC = 150;
+      let savedTestsCount = 0;
+      for (const item of rawTests) {
+        if (!item || typeof item !== 'object') continue;
+        const t = item as Record<string, unknown>;
+        const baseId = sanitizeServerNodeId(t.id, 'test');
+        const parentId = sanitizeServerNodeId(t.parentId || 'upsc_board', 'sec');
+        const rawTitle = sanitizeServerShortText(t.title, 120);
+        const baseTitle = rawTitle.length >= 2 ? rawTitle : 'Imported Mock Test';
+        const sectionTag = sanitizeServerShortText(t.sectionTag, 80) || 'Mock Test';
+        const durationMinutes = Math.max(1, Math.min(360, Math.round(Number(t.durationMinutes) || 60)));
+        const marksPerCorrect = Math.max(0.25, Math.min(20, Number(t.marksPerCorrect) || 1));
+        const negativeMarks = Math.max(
+          0,
+          Math.min(10, Number.isFinite(Number(t.negativeMarks)) ? Number(t.negativeMarks) : 0.25)
+        );
+        const isFree = t.isFree !== false;
+        const testIsPublished =
+          typeof t.isPublished === 'boolean' ? t.isPublished && isPublished : isPublished;
+        const rawUnlockDate = sanitizeServerShortText(t.unlockDate, 20);
+        const unlockDate = /^\d{4}-\d{2}-\d{2}$/.test(rawUnlockDate) ? rawUnlockDate : '';
+        const difficulty =
+          t.difficulty === 'Easy' || t.difficulty === 'Medium' || t.difficulty === 'Hard'
+            ? t.difficulty
+            : '';
+        const badgeText = sanitizeServerShortText(t.badgeText, 32);
+        const metaMarker: Record<string, string> = { kind: 'test_meta_v1' };
+        let hasMeta = false;
+        if (unlockDate) {
+          metaMarker.unlockDate = unlockDate;
+          hasMeta = true;
+        }
+        if (difficulty) {
+          metaMarker.difficulty = difficulty;
+          hasMeta = true;
+        }
+        if (badgeText) {
+          metaMarker.badgeText = badgeText;
+          hasMeta = true;
+        }
+        const baseSortOrder = Math.max(0, Math.min(10000, Math.floor(Number(t.sortOrder) || 1)));
+        const questions = sanitizeServerQuestionsList(t.questions);
+        if (questions.length === 0) continue;
+
+        const chunks: Array<Array<Record<string, unknown>>> = [];
+        for (let i = 0; i < questions.length; i += SAFE_QUESTIONS_PER_DOC) {
+          chunks.push(questions.slice(i, i + SAFE_QUESTIONS_PER_DOC));
+        }
+
+        chunks.forEach((chunk, idx) => {
+          const partId =
+            idx === 0 ? baseId : sanitizeServerNodeId(`${baseId}_p${idx + 1}`, 'test');
+          const partTitle =
+            chunks.length > 1 ? `${baseTitle} (Part ${idx + 1})`.slice(0, 140) : baseTitle;
+          const totalMarks = Math.min(10000, Number((chunk.length * marksPerCorrect).toFixed(2)));
+          const testDocData: Record<string, unknown> = {
+            id: partId,
+            nodeType: 'test',
+            parentId,
+            title: partTitle,
+            description: sanitizeServerShortText(
+              t.description || `${partTitle} (${chunk.length} questions).`,
+              360
+            ),
+            sectionTag,
+            testStage: 'prelims_mcq',
+            durationMinutes,
+            totalMarks,
+            marksPerCorrect,
+            negativeMarks,
+            isFree,
+            isPublished: testIsPublished,
+            sortOrder: Math.min(10000, baseSortOrder + idx),
+            questions: chunk,
+          };
+          if (hasMeta) {
+            testDocData.mainsPrompts = [metaMarker];
+          }
+          preparedWrites.push({
+            docId: partId,
+            kind: 'test',
+            data: testDocData,
+          });
+        });
+        savedTestsCount++;
+      }
+
+      // 3. Validate Active Recall tree nodes
+      for (const item of rawRecallNodes) {
+        if (!item || typeof item !== 'object') continue;
+        const n = item as Record<string, unknown>;
+        const docId = sanitizeServerNodeId(n.id, 'ar_node');
+        const nodeType =
+          n.nodeType === 'section'
+            ? 'category'
+            : n.nodeType === 'sub_exam'
+              ? 'sub_exam'
+              : 'exam';
+        const parentId = sanitizeServerNodeId(n.parentId || 'active_recall_root', 'ar_node');
+        const rawTitle = sanitizeServerShortText(n.title, 120);
+        const title = rawTitle.length >= 2 ? rawTitle : 'Recall Folder';
+        const shortCode = sanitizeServerShortText(n.shortCode || title.slice(0, 8), 24)
+          .replace(/[^a-zA-Z0-9_-]/g, '')
+          .toUpperCase()
+          .slice(0, 24);
+        preparedWrites.push({
+          docId,
+          kind: 'recall_node',
+          data: {
+            id: docId,
+            nodeType,
+            parentId,
+            title,
+            shortCode: shortCode || 'AR',
+            description: sanitizeServerShortText(n.description, 360),
+            sectionTag: 'ACTIVE_RECALL_NODE',
+            isPublished: true,
+            sortOrder: Math.max(0, Math.min(10000, Math.floor(Number(n.sortOrder) || 1))),
+            mainsPrompts: [
+              {
+                kind: 'active_recall_node_v1',
+                arNodePublished: n.isPublished !== false && isPublished,
+              },
+            ],
+          },
+        });
+      }
+
+      // 4. Validate Active Recall sheet documents
+      let savedRecallCount = 0;
+      for (const item of rawRecallSheets) {
+        if (!item || typeof item !== 'object') continue;
+        const g = item as Record<string, unknown>;
+        const docId = sanitizeServerNodeId(g.id, 'ar_sh');
+        const rawTitle = sanitizeServerShortText(g.title, 140);
+        const title = rawTitle.length >= 2 ? rawTitle : 'Active Recall Sheet';
+        const payloadStr =
+          typeof g.payloadJson === 'string' ? g.payloadJson : JSON.stringify(g.payloadJson || {});
+        if (payloadStr.length < 10 || payloadStr.length > 24000) continue;
+
+        const notesSummary = Array.isArray(g.notesSummary)
+          ? g.notesSummary
+              .map((s) => sanitizeServerShortText(s, 240))
+              .filter(Boolean)
+              .slice(0, 10)
+          : [];
+        const isFree = g.isFree !== false;
+        const examId = sanitizeServerNodeId(g.examId || 'ar', 'ar');
+        const examTitle = sanitizeServerShortText(g.examTitle || 'General', 100);
+        const nodeId = sanitizeServerNodeId(g.nodeId || 'active_recall_root', 'ar_node');
+        const nodePathLabel = sanitizeServerShortText(g.nodePathLabel || '', 220);
+        const subject = sanitizeServerShortText(g.subject || 'General', 80);
+
+        preparedWrites.push({
+          docId,
+          kind: 'recall_sheet',
+          data: {
+            id: docId,
+            nodeType: 'category',
+            parentId: 'active_recall_vault',
+            title,
+            shortCode: examId.replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 24) || 'AR',
+            description: sanitizeServerShortText(g.description, 400),
+            sectionTag: 'ACTIVE_RECALL',
+            durationMinutes: Math.max(1, Math.min(360, Math.round(Number(g.estimatedMinutes) || 5))),
+            isFree,
+            isPublished: true,
+            sortOrder: Math.max(0, Math.min(10000, Math.floor(Number(g.sortOrder) || 1))),
+            mainsPrompts: [
+              {
+                kind: 'active_recall_v1',
+                examId,
+                examTitle,
+                nodeId,
+                ...(nodePathLabel ? { nodePathLabel } : {}),
+                subject,
+                ...(notesSummary.length > 0 ? { notesSummary } : {}),
+                gameType: 'flashcards',
+                difficulty:
+                  g.difficulty === 'foundation' || g.difficulty === 'advanced'
+                    ? g.difficulty
+                    : 'moderate',
+                arPublished: g.isPublished !== false && isPublished,
+                arIsFree: isFree,
+                createdByBot: false,
+                botPrompt: '',
+                payloadJson: payloadStr,
+              },
+            ],
+          },
+        });
+        savedRecallCount++;
+      }
+
+      if (preparedWrites.length === 0) {
+        res.status(400).json({ error: 'No valid records found to sync.' });
+        return;
+      }
+
+      // Attempt 1: Firebase Admin SDK (preferred — zero browser permission errors once IAM role is granted)
+      let adminSdkNote: string | undefined;
+      const adminDb = getSafeAdminFirestore();
+      if (adminDb) {
+        try {
+          let createdDocs = 0;
+          let updatedDocs = 0;
+          const refs = preparedWrites.map((w) => adminDb.collection('upscTree').doc(w.docId));
+          const existingSnaps = await adminDb.getAll(...refs);
+          const batch = adminDb.batch();
+
+          preparedWrites.forEach((w, idx) => {
+            const snap = existingSnaps[idx];
+            if (snap.exists && w.skipIfExists) {
+              return;
+            }
+            const existingData = snap.exists ? (snap.data() as Record<string, unknown>) : null;
+            const finalPayload: Record<string, unknown> = {
+              ...w.data,
+              nodeType: existingData?.nodeType || w.data.nodeType,
+              createdAt: existingData?.createdAt ?? FieldValue.serverTimestamp(),
+              updatedAt: FieldValue.serverTimestamp(),
+            };
+            batch.set(refs[idx], finalPayload);
+            if (snap.exists) updatedDocs++;
+            else createdDocs++;
+          });
+
+          await batch.commit();
+          res.json({
+            ok: true,
+            writer: 'admin_sdk',
+            writtenDocs: createdDocs + updatedDocs,
+            createdDocs,
+            updatedDocs,
+            savedTests: savedTestsCount,
+            savedRecallSheets: savedRecallCount,
+          });
+          return;
+        } catch (adminErr) {
+          const msg = adminErr instanceof Error ? adminErr.message : String(adminErr);
+          const code = (adminErr as { code?: number | string })?.code;
+          const isIamOrCredError =
+            code === 7 ||
+            code === 'permission-denied' ||
+            /PERMISSION_DENIED|insufficient permissions|Missing or insufficient|Could not load the default credentials|UNAUTHENTICATED/i.test(
+              msg
+            );
+          if (!isIamOrCredError) {
+            console.error('Admin SDK sheets sync error:', msg);
+          } else {
+            adminSdkNote =
+              'Backend Admin SDK IAM role not granted yet; saved safely via verified admin caller token.';
+          }
+        }
+      }
+
+      // Attempt 2: Verified caller-token Firestore REST :commit fallback
+      try {
+        let createdDocs = 0;
+        let updatedDocs = 0;
+        const restWrites: Array<Record<string, unknown>> = [];
+
+        const existingResults = await Promise.all(
+          preparedWrites.map((w) => fetchRawFirestoreDocFieldsAsCaller('upscTree', w.docId, admin.rawToken))
+        );
+
+        preparedWrites.forEach((w, idx) => {
+          const existingFields = existingResults[idx];
+          if (existingFields && w.skipIfExists) {
+            return;
+          }
+          const payloadObj: Record<string, unknown> = { ...w.data };
+          const existingNodeType = existingFields?.nodeType?.stringValue;
+          if (existingNodeType) {
+            payloadObj.nodeType = existingNodeType;
+          }
+          const encodedFields = encodeDocumentFields(payloadObj);
+          const fieldTransforms: Array<Record<string, string>> = [
+            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+          ];
+          if (existingFields?.createdAt) {
+            encodedFields.createdAt = existingFields.createdAt;
+            updatedDocs++;
+          } else {
+            fieldTransforms.push({ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' });
+            createdDocs++;
+          }
+
+          restWrites.push({
+            update: {
+              name: getFirestoreDocResourceName(`upscTree/${w.docId}`),
+              fields: encodedFields,
+            },
+            updateTransforms: fieldTransforms,
+          });
+        });
+
+        const commitRes = await commitFirestoreWritesAsCaller(restWrites, admin.rawToken);
+        if (!commitRes.ok) {
+          res.status(403).json({
+            error:
+              commitRes.error ||
+              'Firestore rejected the write. Verify your signed-in account is an Admin with Curriculum/Questions permission.',
+          });
+          return;
+        }
+
+        res.json({
+          ok: true,
+          writer: 'caller_token_rest',
+          writtenDocs: createdDocs + updatedDocs,
+          createdDocs,
+          updatedDocs,
+          savedTests: savedTestsCount,
+          savedRecallSheets: savedRecallCount,
+          ...(adminSdkNote ? { adminSdkNote } : {}),
+        });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Backend sync failed.',
+        });
+      }
+    }
+  );
 
   // JSON 404 for unknown API routes (never return HTML for mistyped /api/* calls)
   app.use('/api', (_req: Request, res: Response) => {

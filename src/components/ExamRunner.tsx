@@ -164,21 +164,15 @@ export function ExamRunner({
     setExplanationOpen(false);
   }, [currentIndex]);
 
-  // UPSC Paper Hall Mode & Authentic Prelims/Mains Controls
+  // Clean CBT mode for all standard MCQ tests (Mains QCAB still uses its dedicated runner)
   const resolvedInitialHall: ExamHallStyle =
-    test.testStage === 'mains_qcab'
-      ? 'paper_mains'
-      : initialHallStyle ?? (userPrefs?.defaultPaperHallMode ? 'paper_prelims' : 'cbt');
+    test.testStage === 'mains_qcab' ? 'paper_mains' : 'cbt';
   const [hallStyle, setHallStyle] = useState<ExamHallStyle>(resolvedInitialHall);
-  const [sealOpen, setSealOpen] = useState<boolean>(
-    resolvedInitialHall === 'paper_prelims' && (userPrefs?.showBookletSeal ?? true)
-  );
-  const [sealCountdown, setSealCountdown] = useState<number>(15);
+  const [sealOpen, setSealOpen] = useState<boolean>(false);
   const [omrWarningMsg, setOmrWarningMsg] = useState<string | null>(null);
   const [printableOmrOpen, setPrintableOmrOpen] = useState(false);
 
-  // Modern exam-hall controls
-  const [focusMode, setFocusMode] = useState(false);
+  // Clean CBT controls
   const [nightExamMode, setNightExamMode] = useState(
     userPrefs?.paperSurface === 'charcoal' || userPrefs?.theme === 'dark'
   );
@@ -191,7 +185,34 @@ export function ExamRunner({
   const [calculatorOpen, setCalculatorOpen] = useState(false);
   const [scratchpadOpen, setScratchpadOpen] = useState(false);
   const [paperViewOpen, setPaperViewOpen] = useState(false);
-  const [autoAdvance, setAutoAdvance] = useState(Boolean(userPrefs?.autoAdvance));
+  const [toastNotice, setToastNotice] = useState<{
+    message: string;
+    tone: 'info' | 'warning' | 'success';
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const fiveMinToastShownRef = useRef(false);
+  const showToast = useCallback(
+    (message: string, tone: 'info' | 'warning' | 'success' = 'info', durationMs = 3200) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setToastNotice({ message, tone });
+      if (durationMs > 0) {
+        toastTimerRef.current = window.setTimeout(() => {
+          setToastNotice(null);
+          toastTimerRef.current = null;
+        }, durationMs);
+      }
+    },
+    []
+  );
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(
     () => typeof document !== 'undefined' && Boolean(document.fullscreenElement)
   );
@@ -261,7 +282,6 @@ export function ExamRunner({
     return groups;
   }, [questions, answers]);
 
-  const [runnerTheme, setRunnerTheme] = useState<'calm' | 'tcs_cbt'>('calm');
   const [manualStrictSectionLock, setManualStrictSectionLock] = useState(false);
 
   const strictSectionLock =
@@ -382,21 +402,6 @@ export function ExamRunner({
     });
   }, [questions.length, submitting, userId, test.id, test.title, mode]);
 
-  // Optional 15-second Booklet Seal cover countdown
-  useEffect(() => {
-    if (!sealOpen || loading || hallStyle !== 'paper_prelims') return;
-    const id = window.setInterval(() => {
-      setSealCountdown((prev) => {
-        if (prev <= 1) {
-          setSealOpen(false);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [sealOpen, loading, hallStyle]);
-
   const currentQuestion = questions[currentIndex];
 
   // Translate current question + prefetch next question when non-English allowed exam language is active
@@ -476,23 +481,34 @@ export function ExamRunner({
     }
   }, []);
 
-  const triggerSubmit = useCallback(() => {
-    if (submitting || autoSubmittedRef.current) return;
-    autoSubmittedRef.current = true;
-    setConfirmOpen(false);
-    setFullscreenLockBroken(false);
-    clearExamDraft(userId, test.id, mode);
-    releaseFullscreenAndKeyboard();
-    void onSubmit({
-      answers: latestRef.current.answers,
-      durationSeconds: Math.max(1, latestRef.current.elapsedSeconds),
-      questionTimes: latestRef.current.questionTimes,
-      bookmarkedIds: Array.from(latestRef.current.bookmarkedIds),
-      tabSwitches: latestRef.current.tabSwitches,
-      confidenceTags: latestRef.current.confidenceTags,
-      paperHallMode: latestRef.current.hallStyle,
-    });
-  }, [onSubmit, submitting, userId, test.id, mode, releaseFullscreenAndKeyboard]);
+  const triggerSubmit = useCallback(
+    (opts?: { autoSubmitted?: boolean }) => {
+      if (submitting || autoSubmittedRef.current) return;
+      autoSubmittedRef.current = true;
+      setConfirmOpen(false);
+      setFullscreenLockBroken(false);
+      clearExamDraft(userId, test.id, mode);
+      releaseFullscreenAndKeyboard();
+      const execute = () => {
+        void onSubmit({
+          answers: latestRef.current.answers,
+          durationSeconds: Math.max(1, latestRef.current.elapsedSeconds),
+          questionTimes: latestRef.current.questionTimes,
+          bookmarkedIds: Array.from(latestRef.current.bookmarkedIds),
+          tabSwitches: latestRef.current.tabSwitches,
+          confidenceTags: latestRef.current.confidenceTags,
+          paperHallMode: latestRef.current.hallStyle,
+        });
+      };
+      if (opts?.autoSubmitted) {
+        showToast('Time is up — auto-submitting your test now.', 'warning', 4000);
+        window.setTimeout(execute, 900);
+      } else {
+        execute();
+      }
+    },
+    [onSubmit, submitting, userId, test.id, mode, releaseFullscreenAndKeyboard, showToast]
+  );
 
   // Auto-recover saved session draft after force-close, tab kill, or device shutdown
   // Wall-clock deadline keeps running even while the browser/computer is closed!
@@ -532,10 +548,8 @@ export function ExamRunner({
       setEliminated(saved.eliminated || {});
       setQuestionTimes(saved.questionTimes || {});
       setElapsedSeconds(wallElapsed);
-      if (saved.hallStyle) {
-        setHallStyle(saved.hallStyle);
-        setSealOpen(false);
-      }
+      setHallStyle(test.testStage === 'mains_qcab' ? 'paper_mains' : 'cbt');
+      setSealOpen(false);
       if (saved.examLanguage) {
         const allowedCodes = languagePolicy.languages.map((l) => l.code);
         if (allowedCodes.includes(saved.examLanguage)) {
@@ -556,9 +570,9 @@ export function ExamRunner({
             bookmarkedIds: new Set(saved.bookmarkedIds || []),
             tabSwitches: saved.tabSwitches || 0,
             confidenceTags: saved.confidenceTags || {},
-            hallStyle: saved.hallStyle || latestRef.current.hallStyle,
+            hallStyle: 'cbt',
           };
-          window.setTimeout(() => triggerSubmit(), 120);
+          window.setTimeout(() => triggerSubmit({ autoSubmitted: true }), 120);
           return;
         }
       }
@@ -582,7 +596,7 @@ export function ExamRunner({
     persistCurrentDraft,
   ]);
 
-  // Instant auto-save on every answer / mark / navigation / language change
+  // Instant auto-save on every answer / mark / visit / elimination / navigation / language change
   useEffect(() => {
     if (loading || questions.length === 0 || submitting || !draftLoadedRef.current) return;
     persistCurrentDraft();
@@ -591,8 +605,10 @@ export function ExamRunner({
     questions.length,
     submitting,
     answers,
+    visitedIds,
     markedIds,
     bookmarkedIds,
+    eliminated,
     confidenceTags,
     currentIndex,
     examLanguage,
@@ -684,8 +700,12 @@ export function ExamRunner({
         setSecondsLeft(wallRem);
         if (wallRem <= 0) {
           window.clearInterval(interval);
-          triggerSubmit();
+          triggerSubmit({ autoSubmitted: true });
           return;
+        }
+        if (wallRem <= 300 && !fiveMinToastShownRef.current && totalLimitSeconds > 300) {
+          fiveMinToastShownRef.current = true;
+          showToast('5 minutes remaining. Review your marked questions before time runs out.', 'warning', 5000);
         }
         if (lastTimerAlertSecRef.current !== wallRem) {
           if (wallRem === 300 || wallRem === 120 || wallRem === 60 || wallRem === 30) {
@@ -746,6 +766,7 @@ export function ExamRunner({
     activeLockedSection?.name,
     advanceToNextLockedSection,
     audioMuted,
+    showToast,
   ]);
 
   const getQuestionStatus = useCallback(
@@ -875,14 +896,6 @@ export function ExamRunner({
           playIncorrectFeedback(audioMuted);
         }
       }
-      if (autoAdvance && (!targetQuestionId || targetQuestionId === currentQuestion?.id)) {
-        const nextIdx = getAdjacentIndex(currentIndex, 1);
-        if (nextIdx !== null) {
-          window.setTimeout(() => {
-            setCurrentIndex(nextIdx);
-          }, 220);
-        }
-      }
     },
     [
       currentQuestion,
@@ -893,9 +906,6 @@ export function ExamRunner({
       mode,
       practiceAnswerKey,
       audioMuted,
-      autoAdvance,
-      currentIndex,
-      getAdjacentIndex,
     ]
   );
 
@@ -973,6 +983,24 @@ export function ExamRunner({
     }
   }, [currentQuestion, currentIndex, getAdjacentIndex]);
 
+  const saveAndMarkForReview = useCallback(() => {
+    if (!currentQuestion) return;
+    if (answers[currentQuestion.id] === undefined) {
+      showToast('Select an option first to save & mark for review.', 'info', 2600);
+      return;
+    }
+    setMarkedIds((prev) => {
+      const next = new Set(prev);
+      next.add(currentQuestion.id);
+      return next;
+    });
+    showToast('Answer saved and marked for review.', 'success', 2200);
+    const nextIdx = getAdjacentIndex(currentIndex, 1);
+    if (nextIdx !== null) {
+      setCurrentIndex(nextIdx);
+    }
+  }, [currentQuestion, answers, currentIndex, getAdjacentIndex, showToast]);
+
   const markForReviewAndNext = useCallback(() => {
     if (!currentQuestion) return;
     setMarkedIds((prev) => {
@@ -1028,9 +1056,6 @@ export function ExamRunner({
       } else if (e.key.toLowerCase() === 'k') {
         e.preventDefault();
         toggleBookmark();
-      } else if (e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        setFocusMode((prev) => !prev);
       } else if (e.key.toLowerCase() === 'r') {
         e.preventDefault();
         setCalculatorOpen(false);
@@ -1128,128 +1153,8 @@ export function ExamRunner({
     );
   }
 
-  const isPrelimsPaper = hallStyle === 'paper_prelims';
-  const isCsatPaper = /csat|paper\s*ii|paper\s*2|aptitude/i.test(
-    `${test.title} ${test.sectionLabel}`
-  );
-  const paperCodeLabel = isCsatPaper ? 'CSAT · SERIES B' : 'GS PAPER I · SERIES A';
-  const maxPaperMarks = Number((effectiveTotalQuestions * test.positiveMarks).toFixed(2));
-
-  // Optional 15-second UPSC Prelims Booklet Seal & Instructions Cover Card
-  if (isPrelimsPaper && sealOpen) {
-    return (
-      <div
-        className={`min-h-screen flex items-center justify-center p-4 sm:p-6 ${
-          nightExamMode ? 'bg-[#0B1120] text-slate-100' : 'bg-[#FAF8F5] text-[#0F172A]'
-        }`}
-      >
-        <div
-          className={`max-w-2xl w-full rounded-2xl border-2 p-6 sm:p-9 shadow-xl space-y-6 ${
-            nightExamMode
-              ? 'bg-[#0F172A] border-[#FACC15]/70'
-              : 'bg-white border-[#0F172A]'
-          }`}
-        >
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b-2 border-current/20 pb-4">
-            <div>
-              <p className="font-mono text-xs font-extrabold uppercase tracking-[0.16em] text-amber-700 dark:text-[#FACC15]">
-                TEST BOOKLET SEAL · DO NOT OPEN UNTIL READY
-              </p>
-              <h1 className="font-display text-2xl sm:text-3xl font-extrabold mt-1">
-                {test.title}
-              </h1>
-            </div>
-            <span className="px-3 py-1.5 rounded-lg bg-[#0F172A] text-[#FACC15] dark:bg-[#FACC15] dark:text-[#0F172A] font-mono text-xs font-extrabold">
-              {paperCodeLabel}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3 text-center font-mono">
-            <div
-              className={`rounded-xl border p-3.5 ${
-                nightExamMode ? 'bg-slate-950 border-slate-800' : 'bg-[#FAF8F5] border-slate-200'
-              }`}
-            >
-              <p className="text-[11px] opacity-70">Maximum Marks</p>
-              <p className="text-lg font-extrabold mt-0.5 tabular-nums">{maxPaperMarks}</p>
-            </div>
-            <div
-              className={`rounded-xl border p-3.5 ${
-                nightExamMode ? 'bg-slate-950 border-slate-800' : 'bg-[#FAF8F5] border-slate-200'
-              }`}
-            >
-              <p className="text-[11px] opacity-70">Time Allowed</p>
-              <p className="text-lg font-extrabold mt-0.5 tabular-nums">
-                {test.durationMinutes} Mins
-              </p>
-            </div>
-            <div
-              className={`rounded-xl border p-3.5 ${
-                nightExamMode ? 'bg-slate-950 border-slate-800' : 'bg-[#FAF8F5] border-slate-200'
-              }`}
-            >
-              <p className="text-[11px] opacity-70">Negative Marking</p>
-              <p className="text-lg font-extrabold mt-0.5 text-red-600 dark:text-red-400 tabular-nums">
-                -{test.negativeMarks || (isCsatPaper ? 0.83 : 0.66)}
-              </p>
-            </div>
-          </div>
-
-          <div
-            className={`rounded-xl border p-4 text-xs leading-relaxed space-y-2 ${
-              nightExamMode
-                ? 'bg-slate-950/70 border-slate-800 text-slate-300'
-                : 'bg-[#FEFCE8] border-amber-300/80 text-slate-800'
-            }`}
-          >
-            <p className="font-bold uppercase tracking-wider text-[11px] text-amber-800 dark:text-[#FACC15]">
-              Official UPSC Prelims Marking &amp; OMR Discipline Rules
-            </p>
-            <ul className="list-disc pl-4 space-y-1">
-              <li>
-                <strong>1/3rd Penalty for Wrong Answers:</strong>{' '}
-                {isCsatPaper
-                  ? 'CSAT deducts -0.83 marks (+2.50 correct) for every wrong response.'
-                  : 'GS Paper I deducts -0.66 marks (+2.00 correct) for every wrong response.'}
-              </li>
-              <li>
-                <strong>Digital OMR Discipline:</strong> Darken bubbles carefully on the OMR strip;
-                modifying an already-marked bubble triggers an exam-hall discipline alert.
-              </li>
-              <li>
-                <strong>Confidence Tagging:</strong> Tag answers as <em>100% Sure</em>,{' '}
-                <em>50:50 Logic</em>, or <em>Guess</em> to calculate your Negative-Mark Leakage
-                after submission.
-              </li>
-            </ul>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-            <span className="font-mono text-xs opacity-75 tabular-nums">
-              Seal opens automatically in <strong>{sealCountdown}s</strong>
-            </span>
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={onExit}
-                className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => setSealOpen(false)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-sm font-extrabold cursor-pointer shadow-xs"
-              >
-                Break Seal &amp; Begin Paper
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const isPrelimsPaper = false;
+  const paperCodeLabel = 'CBT';
 
   const answeredCount = Object.keys(answers).length;
   const progressPct = questions.length > 0 ? (answeredCount / questions.length) * 100 : 0;
@@ -1274,31 +1179,22 @@ export function ExamRunner({
     activeTranslatedBundle?.shortcutTip ?? practiceExplanations?.[currentQuestion.id]?.shortcutTip;
   const hasPassagePane = Boolean(displayPassage?.trim());
 
-  // Theme tokens for Real Exam-Hall CBT (TCS iON / IBPS) vs Night Exam Mode vs Calm Warm-Paper
-  const isTcsCbt = runnerTheme === 'tcs_cbt';
-  const dark = !isTcsCbt && nightExamMode;
-  const pageBg = isTcsCbt
-    ? 'bg-[#EEF2F6] text-[#111827]'
-    : dark
+  // Unified calm, realistic CBT theme tokens
+  const isTcsCbt = false;
+  const dark = nightExamMode;
+  const pageBg = dark
     ? 'bg-[#0B1120] text-slate-100'
-    : isPrelimsPaper
-    ? 'bg-[#FAF8F5] text-[#0F172A]'
-    : 'bg-[#FFFDF7] text-[#0F172A]';
-  const surfaceBg = isTcsCbt
-    ? 'bg-white border-[#CBD5E1]'
-    : dark
+    : 'bg-[#F8FAFC] text-[#0F172A]';
+  const surfaceBg = dark
     ? 'bg-[#0F172A] border-slate-800'
-    : isPrelimsPaper
-    ? 'bg-[#FFFEFA] border-slate-300'
     : 'bg-white border-slate-200';
-  const mutedText = isTcsCbt ? 'text-slate-600' : dark ? 'text-slate-400' : 'text-slate-500';
-  const headingText = isTcsCbt ? 'text-[#0F172A]' : dark ? 'text-slate-100' : 'text-[#0F172A]';
-  const dividerCls = isTcsCbt ? 'border-[#CBD5E1]' : dark ? 'border-slate-800' : 'border-slate-200/80';
-  const toolBtnCls = isTcsCbt
-    ? 'text-white/95 hover:bg-white/15 border-white/25'
-    : dark
-    ? 'text-slate-300 hover:bg-slate-800 border-slate-700'
-    : 'text-slate-700 hover:bg-amber-50/70 border-slate-200';
+  const mutedText = dark ? 'text-slate-400' : 'text-slate-500';
+  const headingText = dark ? 'text-slate-100' : 'text-[#0F172A]';
+  const dividerCls = dark ? 'border-slate-800' : 'border-slate-200';
+  const toolBtnCls = dark
+    ? 'text-slate-200 hover:bg-slate-800 border-slate-700'
+    : 'text-slate-700 hover:bg-slate-100 border-slate-200';
+  const isTimerUrgent = mode === 'timed' && secondsLeft > 0 && secondsLeft <= 300;
 
   const promptTextSize =
     fontScale === 'sm'
@@ -1318,67 +1214,9 @@ export function ExamRunner({
   const hasHindiOption = languagePolicy.languages.some((l) => l.code === 'hi');
 
   const renderPaletteBody = () => (
-    <div className="space-y-5">
-      {/* Authentic 5-State TCS-iON / NTA / IBPS Legend Counters */}
-      <div className="grid grid-cols-2 gap-2 text-[11px]">
-        <div className={`flex items-center gap-2 ${dark ? 'text-slate-300' : 'text-slate-700'}`}>
-          <span
-            className={`w-6 h-5 bg-[#16A34A] text-white font-mono text-[11px] font-bold flex items-center justify-center tabular-nums shrink-0 ${
-              isTcsCbt ? 'rounded-t-[10px] rounded-b-[2px]' : 'rounded-md bg-[#059669]'
-            }`}
-          >
-            {stats.answered}
-          </span>
-          <span>Answered</span>
-        </div>
-        <div className={`flex items-center gap-2 ${dark ? 'text-slate-300' : 'text-slate-700'}`}>
-          <span
-            className={`w-6 h-5 bg-[#EA580C] text-white font-mono text-[11px] font-bold flex items-center justify-center tabular-nums shrink-0 ${
-              isTcsCbt ? 'rounded-b-[10px] rounded-t-[2px]' : 'rounded-md bg-[#DC2626]'
-            }`}
-          >
-            {stats.notAnswered}
-          </span>
-          <span>Not Answered</span>
-        </div>
-        <div className={`flex items-center gap-2 ${dark ? 'text-slate-300' : 'text-slate-700'}`}>
-          <span
-            className={`w-6 h-6 bg-[#7C3AED] text-white font-mono text-[11px] font-bold flex items-center justify-center tabular-nums shrink-0 ${
-              isTcsCbt ? 'rounded-full' : 'rounded-md w-5 h-5'
-            }`}
-          >
-            {stats.marked}
-          </span>
-          <span>Marked for Review</span>
-        </div>
-        <div className={`flex items-center gap-2 ${dark ? 'text-slate-300' : 'text-slate-700'}`}>
-          <span
-            className={`w-6 h-5 font-mono text-[11px] font-bold flex items-center justify-center tabular-nums shrink-0 ${
-              isTcsCbt
-                ? 'rounded-[3px] bg-[#E5E7EB] border border-slate-400 text-slate-800'
-                : dark
-                ? 'rounded-md bg-slate-800 text-slate-300'
-                : 'rounded-md bg-slate-200 text-slate-700'
-            }`}
-          >
-            {stats.notVisited}
-          </span>
-          <span>Not Visited</span>
-        </div>
-        <div className={`col-span-2 flex items-center gap-2 ${dark ? 'text-slate-300' : 'text-slate-700'}`}>
-          <span
-            className={`relative w-6 h-6 bg-[#7C3AED] text-white font-mono text-[11px] font-bold flex items-center justify-center tabular-nums shrink-0 ${
-              isTcsCbt ? 'rounded-full' : 'rounded-md w-5 h-5'
-            }`}
-          >
-            {stats.answeredMarked}
-            <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#16A34A] border border-white" />
-          </span>
-          <span>Answered &amp; Marked for Review (Evaluated)</span>
-        </div>
-      </div>
-
-      <div className={`border-t pt-4 ${dark ? 'border-slate-800' : 'border-slate-200'}`}>
+    <div className="space-y-4">
+      {/* Question Number Grid */}
+      <div>
         <div className="flex items-center justify-between mb-3">
           <p className={`text-xs font-semibold ${mutedText}`}>
             {strictSectionLock && activeLockedSection
@@ -1386,7 +1224,7 @@ export function ExamRunner({
               : 'Jump to Question'}
           </p>
           {strictSectionLock && (
-            <span className="text-[10px] font-semibold text-amber-700 inline-flex items-center gap-1">
+            <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 inline-flex items-center gap-1">
               <Lock className="w-3 h-3" /> Section Locked
             </span>
           )}
@@ -1398,69 +1236,72 @@ export function ExamRunner({
             const isCurrent = idx === currentIndex;
             const isBookmarked = bookmarkedIds.has(q.id);
 
-            let bgClass = isTcsCbt
-              ? 'bg-[#E5E7EB] text-slate-800 border-slate-400 hover:bg-slate-300 rounded-[3px]'
-              : dark
-              ? 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
-              : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200';
+            let stateCls = dark
+              ? 'rounded-md bg-slate-800/80 text-slate-300 border border-slate-600 hover:bg-slate-700'
+              : 'rounded-md bg-slate-100 text-slate-700 border border-slate-300 hover:bg-slate-200';
+            let stateLabel = 'Not Visited';
+
             if (st === 'answered') {
-              bgClass = isTcsCbt
-                ? 'bg-[#16A34A] text-white border-[#15803D] rounded-t-[10px] rounded-b-[2px]'
-                : 'bg-[#059669] text-white border-[#059669]';
-            } else if (st === 'answered_marked' || st === 'marked') {
-              bgClass = isTcsCbt
-                ? 'bg-[#7C3AED] text-white border-[#6D28D9] rounded-full'
-                : 'bg-[#7C3AED] text-white border-[#7C3AED]';
+              stateCls = dark
+                ? 'rounded-full bg-[#059669] text-white border border-[#10B981] hover:bg-[#047857]'
+                : 'rounded-full bg-[#15803D] text-white border border-[#166534] hover:bg-[#166534]';
+              stateLabel = 'Answered & Saved';
+            } else if (st === 'answered_marked') {
+              stateCls = dark
+                ? 'rounded-full bg-[#059669] text-white border border-[#10B981] hover:bg-[#047857]'
+                : 'rounded-full bg-[#15803D] text-white border border-[#166534] hover:bg-[#166534]';
+              stateLabel = 'Answered & Marked for Review';
+            } else if (st === 'marked') {
+              stateCls = dark
+                ? 'rounded-full bg-indigo-950/60 text-indigo-200 border-2 border-indigo-400 hover:bg-indigo-900/60'
+                : 'rounded-full bg-indigo-50 text-[#4338CA] border-2 border-[#6366F1] hover:bg-indigo-100';
+              stateLabel = 'Marked for Review';
             } else if (st === 'not_answered') {
-              bgClass = isTcsCbt
-                ? 'bg-[#EA580C] text-white border-[#C2410C] rounded-b-[10px] rounded-t-[2px]'
-                : 'bg-[#DC2626] text-white border-[#DC2626]';
+              stateCls = dark
+                ? 'rounded-md bg-amber-950/45 text-amber-200 border border-amber-500/75 hover:bg-amber-900/50'
+                : 'rounded-md bg-amber-50 text-amber-900 border border-amber-400 hover:bg-amber-100';
+              stateLabel = 'Not Answered / Visited';
             }
 
             return (
-              <motion.button
-                key={`${q.id}_${st}`}
+              <button
+                key={q.id}
                 type="button"
                 disabled={!inActiveSec}
-                initial={false}
-                animate={
-                  st !== 'not_visited'
-                    ? { rotateY: [0, 18, 0], scale: [1, 1.09, 1] }
-                    : { rotateY: 0, scale: 1 }
-                }
-                whileHover={inActiveSec ? TACTILE_HOVER : undefined}
-                whileTap={inActiveSec ? TACTILE_TAP : undefined}
-                transition={{ duration: 0.34, ease: SOFT_EASE }}
-                style={{ perspective: 400 }}
                 onClick={() => {
                   if (!inActiveSec) return;
                   setLockedPaywallOpen(false);
                   setCurrentIndex(idx);
                   setMobilePaletteOpen(false);
                 }}
-                title={!inActiveSec ? 'Locked until current section timer finishes' : `Question ${idx + 1}`}
-                className={`relative h-10 rounded-lg border font-mono text-xs font-semibold tabular-nums transition-colors will-change-transform ${
+                aria-label={`Question ${idx + 1} — ${stateLabel}${isCurrent ? ' (Current)' : ''}`}
+                title={!inActiveSec ? 'Locked until current section timer finishes' : `Q${idx + 1}: ${stateLabel}`}
+                className={`relative h-10 w-full font-mono text-xs font-semibold tabular-nums transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 dark:focus-visible:ring-slate-100 ${
                   inActiveSec ? 'cursor-pointer' : 'opacity-35 cursor-not-allowed'
-                } ${bgClass} ${
+                } ${stateCls} ${
                   isCurrent && !lockedPaywallOpen
-                    ? `ring-2 ring-offset-2 ring-[#EAB308] ${dark ? 'ring-offset-slate-900' : ''}`
+                    ? `ring-2 ring-offset-2 ring-[#0F172A] dark:ring-slate-100 ${
+                        dark ? 'ring-offset-[#0F172A]' : 'ring-offset-white'
+                      }`
                     : ''
                 }`}
               >
                 {idx + 1}
                 {st === 'answered_marked' && (
                   <span
-                    title="Answered & Marked for Review (Will be evaluated)"
-                    className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#10B981] border border-white"
+                    aria-hidden="true"
+                    className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-[#6366F1] border-2 ${
+                      dark ? 'border-[#0F172A]' : 'border-white'
+                    }`}
                   />
                 )}
-                {isBookmarked && (
+                {isBookmarked && st !== 'answered_marked' && (
                   <span
-                    title="Bookmarked"
-                    className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[#FACC15] border border-[#0F172A]"
+                    aria-hidden="true"
+                    className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border border-slate-900"
                   />
                 )}
-              </motion.button>
+              </button>
             );
           })}
           {lockedQuestionsCount > 0 &&
@@ -1475,10 +1316,10 @@ export function ExamRunner({
                     setMobilePaletteOpen(false);
                   }}
                   title={`Question ${qNum} — Locked (Pass required)`}
-                  className={`relative h-10 rounded-lg border font-mono text-[11px] font-semibold tabular-nums flex items-center justify-center gap-0.5 transition-all cursor-pointer ${
+                  className={`relative h-10 rounded-md border font-mono text-[11px] font-semibold tabular-nums flex items-center justify-center gap-0.5 transition-colors cursor-pointer ${
                     dark
                       ? 'bg-slate-950 text-amber-400/80 border-amber-900/60 hover:border-amber-600'
-                      : 'bg-amber-50/70 text-[#B45309] border-amber-200 hover:bg-amber-100'
+                      : 'bg-amber-50/70 text-amber-800 border-amber-200 hover:bg-amber-100'
                   }`}
                 >
                   <Lock className="w-2.5 h-2.5 shrink-0" />
@@ -1501,7 +1342,7 @@ export function ExamRunner({
             <button
               type="button"
               onClick={() => onUnlockPass?.()}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-md cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-700 rounded-md cursor-pointer"
             >
               <Unlock className="w-3.5 h-3.5" />
               Unlock All {effectiveTotalQuestions} Questions
@@ -1510,10 +1351,67 @@ export function ExamRunner({
         )}
       </div>
 
-      {/* Exam Hall Quick Tips */}
-      <div className={`border-t pt-4 text-[11px] space-y-1 ${dark ? 'border-slate-800 text-slate-400' : 'border-slate-200 text-slate-500'}`}>
-        <p>Right-click any option (or click strike icon) to eliminate distractors.</p>
-        <p>Press <kbd className="font-mono font-semibold">?</kbd> anytime for keyboard shortcuts.</p>
+      {/* Compact Live Legend & Counters */}
+      <div className={`border-t pt-4 space-y-2.5 ${dividerCls}`}>
+        <div className="grid grid-cols-1 gap-2 text-xs">
+          <div className={`flex items-center justify-between gap-2 ${dark ? 'text-slate-200' : 'text-slate-700'}`}>
+            <span className="inline-flex items-center gap-2.5">
+              <span className={`w-6 h-6 rounded-full flex items-center justify-center border font-mono text-[11px] font-bold tabular-nums shrink-0 ${dark ? 'bg-[#059669] border-[#10B981] text-white' : 'bg-[#15803D] border-[#166534] text-white'}`}>
+                {stats.answered}
+              </span>
+              <span>Attempted</span>
+            </span>
+            <span className={`font-mono text-[11px] tabular-nums ${mutedText}`}>Saved</span>
+          </div>
+
+          <div className={`flex items-center justify-between gap-2 ${dark ? 'text-slate-200' : 'text-slate-700'}`}>
+            <span className="inline-flex items-center gap-2.5">
+              <span className={`w-6 h-6 rounded-md flex items-center justify-center border font-mono text-[11px] font-bold tabular-nums shrink-0 ${dark ? 'bg-amber-950/45 border-amber-500/75 text-amber-200' : 'bg-amber-50 border-amber-400 text-amber-900'}`}>
+                {stats.notAnswered}
+              </span>
+              <span>Not Answered / Left</span>
+            </span>
+            <span className={`font-mono text-[11px] tabular-nums ${mutedText}`}>Visited</span>
+          </div>
+
+          <div className={`flex items-center justify-between gap-2 ${dark ? 'text-slate-200' : 'text-slate-700'}`}>
+            <span className="inline-flex items-center gap-2.5">
+              <span className={`w-6 h-6 rounded-full flex items-center justify-center border-2 font-mono text-[11px] font-bold tabular-nums shrink-0 ${dark ? 'bg-indigo-950/60 border-indigo-400 text-indigo-200' : 'bg-indigo-50 border-[#6366F1] text-[#4338CA]'}`}>
+                {stats.marked}
+              </span>
+              <span>Marked for Review</span>
+            </span>
+            <span className={`font-mono text-[11px] tabular-nums ${mutedText}`}>No answer</span>
+          </div>
+
+          <div className={`flex items-center justify-between gap-2 ${dark ? 'text-slate-200' : 'text-slate-700'}`}>
+            <span className="inline-flex items-center gap-2.5">
+              <span className={`relative w-6 h-6 rounded-full flex items-center justify-center border font-mono text-[11px] font-bold tabular-nums shrink-0 ${dark ? 'bg-[#059669] border-[#10B981] text-white' : 'bg-[#15803D] border-[#166534] text-white'}`}>
+                {stats.answeredMarked}
+                <span
+                  aria-hidden="true"
+                  className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#6366F1] border ${dark ? 'border-[#0F172A]' : 'border-white'}`}
+                />
+              </span>
+              <span>Answered &amp; Marked</span>
+            </span>
+            <span className={`font-mono text-[11px] tabular-nums ${mutedText}`}>Evaluated</span>
+          </div>
+
+          <div className={`flex items-center justify-between gap-2 ${dark ? 'text-slate-200' : 'text-slate-700'}`}>
+            <span className="inline-flex items-center gap-2.5">
+              <span className={`w-6 h-6 rounded-md flex items-center justify-center border font-mono text-[11px] font-bold tabular-nums shrink-0 ${dark ? 'bg-slate-800/80 border-slate-600 text-slate-300' : 'bg-slate-100 border-slate-300 text-slate-700'}`}>
+                {stats.notVisited}
+              </span>
+              <span>Not Visited</span>
+            </span>
+            <span className={`font-mono text-[11px] tabular-nums ${mutedText}`}>Unseen</span>
+          </div>
+        </div>
+
+        <p className={`pt-2 border-t text-[11px] ${dividerCls} ${mutedText}`}>
+          Answers auto-save locally. Press <kbd className="font-mono font-semibold">?</kbd> for shortcuts.
+        </p>
       </div>
     </div>
   );
@@ -1530,95 +1428,31 @@ export function ExamRunner({
           privacyVeilActive ? 'blur-xl pointer-events-none select-none' : ''
         }`}
       >
-      {/* Top Distraction-Free Locked Exam Bar (Calm Score Vault UI or Official TCS iON / IBPS CBT Bar) */}
-      <header
-        className={`sticky top-0 z-30 border-b ${
-          isTcsCbt ? 'bg-[#1D4ED8] text-white border-[#1E40AF]' : surfaceBg
-        }`}
-      >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2.5">
+      {/* Clean Realistic CBT Top Bar */}
+      <header className={`sticky top-0 z-30 border-b ${surfaceBg}`}>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span
-              title="Full-screen locked exam session — answers auto-save continuously until you submit"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold shrink-0 ${
-                isTcsCbt
-                  ? 'border-white/30 bg-white/15 text-white'
-                  : dark
-                  ? 'border-amber-500/40 bg-amber-500/10 text-[#FACC15]'
-                  : 'border-amber-300 bg-amber-50 text-[#92400E]'
-              }`}
-            >
-              <Lock className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{isTcsCbt ? 'CBT Hall' : 'Exam Locked'}</span>
-            </span>
             <div className="min-w-0">
-              <p className={`text-xs truncate ${isTcsCbt ? 'text-blue-100' : mutedText}`}>{examName}</p>
-              <h1 className={`text-sm sm:text-base font-bold truncate ${isTcsCbt ? 'text-white' : headingText}`}>
+              <p className={`text-xs truncate ${mutedText}`}>
+                {examName} · {mode === 'timed' ? 'Timed Mode' : 'Untimed Mode'}
+              </p>
+              <h1 className={`text-sm sm:text-base font-bold truncate ${headingText}`}>
                 {test.title}
               </h1>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Dual-Theme Toggle: Calm Score Vault UI vs Real Exam-Hall CBT (TCS iON / IBPS) */}
-            <div
-              className={`inline-flex items-center rounded-lg border overflow-hidden ${
-                isTcsCbt
-                  ? 'border-white/30 bg-[#1E40AF]'
-                  : dark
-                  ? 'border-slate-700 bg-slate-800/70'
-                  : 'border-slate-200 bg-slate-50'
-              }`}
-              role="group"
-              aria-label="Test runner interface theme"
-            >
-              <button
-                type="button"
-                onClick={() => setRunnerTheme('calm')}
-                title="Calm Score Vault Warm-Paper Interface"
-                className={`px-2.5 py-1.5 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                  !isTcsCbt
-                    ? 'bg-[#0F172A] text-[#FACC15] dark:bg-[#FACC15] dark:text-[#0F172A]'
-                    : 'text-blue-100 hover:bg-white/10'
-                }`}
-              >
-                Calm UI
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setRunnerTheme('tcs_cbt');
-                  setHallStyle('cbt');
-                }}
-                title="Real Exam-Hall TCS iON / IBPS CBT Interface"
-                className={`px-2.5 py-1.5 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                  isTcsCbt
-                    ? 'bg-white text-[#1E3A8A]'
-                    : dark
-                    ? 'text-slate-300 hover:bg-slate-700'
-                    : 'text-slate-700 hover:bg-slate-200/70'
-                }`}
-              >
-                Exam-Hall CBT
-              </button>
-            </div>
-
-            {/* Instant 1-Click Bilingual Toggle (EN / हिं) + Full Language Switcher */}
+            {/* Instant Bilingual Toggle (EN / हिं) */}
             {hasHindiOption && (
               <button
                 type="button"
                 onClick={() => setExamLanguage((prev) => (prev === 'hi' ? 'en' : 'hi'))}
-                title="Instant Bilingual Switch (English / Hindi) — preserves answers & timers"
-                className={`notranslate inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                title="Switch English / Hindi — preserves answers & timer"
+                className={`notranslate inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   examLanguage === 'hi'
-                    ? isTcsCbt
-                      ? 'bg-[#FACC15] text-[#0F172A] border-[#FACC15]'
-                      : 'bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A]'
-                    : isTcsCbt
-                    ? 'bg-white/10 text-white border-white/30 hover:bg-white/20'
-                    : dark
-                    ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
-                    : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
+                    : toolBtnCls
                 }`}
                 translate="no"
               >
@@ -1627,15 +1461,9 @@ export function ExamRunner({
               </button>
             )}
 
-            {languagePolicy.languages.length > 2 ? (
+            {languagePolicy.languages.length > 2 && (
               <div
-                className={`notranslate hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold ${
-                  isTcsCbt
-                    ? 'bg-white/10 border-white/25 text-white'
-                    : dark
-                    ? 'bg-slate-800 border-slate-700 text-slate-100'
-                    : 'bg-slate-50 border-slate-200 text-slate-900'
-                }`}
+                className={`notranslate hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium ${toolBtnCls}`}
                 translate="no"
                 title={languagePolicy.policyLabel}
               >
@@ -1644,7 +1472,7 @@ export function ExamRunner({
                   aria-label="Exam paper language"
                   value={examLanguage}
                   onChange={(e) => setExamLanguage(e.target.value)}
-                  className="bg-transparent text-xs font-bold focus:outline-none cursor-pointer max-w-[105px]"
+                  className="bg-transparent text-xs font-semibold focus:outline-none cursor-pointer max-w-[105px]"
                 >
                   {languagePolicy.languages.map((lang) => (
                     <option
@@ -1657,53 +1485,43 @@ export function ExamRunner({
                   ))}
                 </select>
               </div>
-            ) : !hasHindiOption ? (
-              <span
-                title={languagePolicy.policyLabel}
-                className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold ${
-                  isTcsCbt
-                    ? 'bg-white/10 border-white/25 text-blue-100'
-                    : dark
-                    ? 'bg-slate-800/80 border-slate-700 text-slate-300'
-                    : 'bg-slate-50 border-slate-200 text-slate-600'
-                }`}
-              >
-                <Globe className="w-3 h-3 shrink-0" />
-                <span>EN Only</span>
-              </span>
-            ) : null}
-            {/* Master Timer — visual pulsing urgency animation when < 2 minutes remain */}
+            )}
+
+            {/* Realistic CBT Countdown Clock (Red + gentle pulse at <= 5:00 remaining) */}
             <div
               role="timer"
-              aria-live={mode === 'timed' && secondsLeft > 0 && secondsLeft < 120 ? 'polite' : 'off'}
+              aria-live={isTimerUrgent ? 'polite' : 'off'}
+              title={
+                mode === 'timed'
+                  ? isTimerUrgent
+                    ? 'Less than 5 minutes remaining'
+                    : 'Time remaining'
+                  : 'Elapsed practice time (Untimed Mode)'
+              }
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-mono text-sm font-semibold tabular-nums transition-colors ${
-                mode === 'timed' && secondsLeft > 0 && secondsLeft < 120
-                  ? 'bg-red-50 dark:bg-red-950/70 border-red-400 dark:border-red-500 text-[#DC2626] dark:text-red-300 font-bold sv-timer-urgent'
+                isTimerUrgent
+                  ? 'bg-red-50 dark:bg-red-950/70 border-red-400 dark:border-red-500 text-red-700 dark:text-red-300 font-bold sv-timer-urgent'
                   : dark
                   ? 'bg-slate-800 border-slate-700 text-slate-100'
                   : 'bg-slate-50 border-slate-200 text-slate-900'
               }`}
             >
               <Clock
-                className={`w-4 h-4 ${
-                  mode === 'timed' && secondsLeft > 0 && secondsLeft < 120
-                    ? 'text-[#DC2626] dark:text-red-400 animate-pulse'
-                    : ''
+                className={`w-4 h-4 shrink-0 ${
+                  isTimerUrgent ? 'text-red-600 dark:text-red-400' : ''
                 }`}
               />
-              {mode === 'timed' ? formatClock(secondsLeft) : formatClock(elapsedSeconds)}
+              <span>{mode === 'timed' ? formatClock(secondsLeft) : formatClock(elapsedSeconds)}</span>
               <span
-                className={`text-[11px] font-sans font-normal hidden xl:inline ${
-                  mode === 'timed' && secondsLeft > 0 && secondsLeft < 120
-                    ? 'text-[#DC2626] dark:text-red-300 font-semibold'
-                    : mutedText
+                className={`text-[11px] font-sans font-medium hidden xl:inline ${
+                  isTimerUrgent ? 'text-red-700 dark:text-red-300' : mutedText
                 }`}
               >
-                {mode === 'timed' ? 'left' : paused ? 'paused' : 'elapsed'}
+                {mode === 'timed' ? (isTimerUrgent ? 'left!' : 'left') : paused ? 'paused' : 'elapsed'}
               </span>
             </div>
 
-            {/* Subtle Answer & Timer Audio Feedback Toggle (all modes) */}
+            {/* Audio Mute Toggle */}
             <button
               type="button"
               onClick={() => {
@@ -1713,34 +1531,27 @@ export function ExamRunner({
                   return next;
                 });
               }}
-              title={
-                audioMuted
-                  ? 'Unmute audio feedback (chimes & timer alerts)'
-                  : 'Mute audio feedback (chimes & timer alerts)'
-              }
-              aria-label={
-                audioMuted
-                  ? 'Unmute audio feedback (chimes & timer alerts)'
-                  : 'Mute audio feedback (chimes & timer alerts)'
-              }
-              className={`p-2 rounded-lg border transition-colors cursor-pointer ${toolBtnCls}`}
+              title={audioMuted ? 'Unmute timer alerts' : 'Mute timer alerts'}
+              aria-label={audioMuted ? 'Unmute timer alerts' : 'Mute timer alerts'}
+              className={`hidden sm:inline-flex p-2 rounded-lg border transition-colors cursor-pointer ${toolBtnCls}`}
             >
               {audioMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </button>
 
-            {/* Pause/Resume in Practice Mode */}
+            {/* Pause/Resume in Untimed Mode */}
             {mode === 'practice' && (
               <button
                 type="button"
                 onClick={() => setPaused((p) => !p)}
                 title={paused ? 'Resume Practice Timer' : 'Pause Practice Timer'}
+                aria-label={paused ? 'Resume practice timer' : 'Pause practice timer'}
                 className={`p-2 rounded-lg border transition-colors cursor-pointer ${toolBtnCls}`}
               >
                 {paused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
               </button>
             )}
 
-            {/* Calculator Toggle */}
+            {/* Calculator */}
             <button
               type="button"
               onClick={() => {
@@ -1750,7 +1561,7 @@ export function ExamRunner({
               title="Toggle Quick Calculator"
               className={`hidden sm:inline-flex p-2 rounded-lg border transition-colors cursor-pointer ${
                 calculatorOpen
-                  ? 'bg-[#FACC15] text-[#0F172A] border-[#EAB308]'
+                  ? 'bg-slate-900 text-white border-slate-900 dark:bg-emerald-600 dark:border-emerald-500'
                   : toolBtnCls
               }`}
               aria-label="Toggle calculator"
@@ -1758,7 +1569,7 @@ export function ExamRunner({
               <Calculator className="w-4 h-4" />
             </button>
 
-            {/* Rough Sheet / Scratchpad Toggle */}
+            {/* Rough Sheet */}
             <button
               type="button"
               onClick={() => {
@@ -1768,7 +1579,7 @@ export function ExamRunner({
               title="Toggle Digital Rough Sheet (R)"
               className={`hidden sm:inline-flex p-2 rounded-lg border transition-colors cursor-pointer ${
                 scratchpadOpen
-                  ? 'bg-[#FACC15] text-[#0F172A] border-[#EAB308]'
+                  ? 'bg-slate-900 text-white border-slate-900 dark:bg-emerald-600 dark:border-emerald-500'
                   : toolBtnCls
               }`}
               aria-label="Toggle rough sheet scratchpad"
@@ -1776,108 +1587,18 @@ export function ExamRunner({
               <PenTool className="w-4 h-4" />
             </button>
 
-            {/* Full Question Paper Overview */}
-            <button
-              type="button"
-              onClick={() => setPaperViewOpen(true)}
-              title="Full Question Paper View (P)"
-              className={`hidden md:inline-flex p-2 rounded-lg border transition-colors cursor-pointer ${toolBtnCls}`}
-              aria-label="View full question paper"
-            >
-              <FileText className="w-4 h-4" />
-            </button>
-
-            {/* Instructions & Marking Legend */}
+            {/* Instructions & Palette Legend */}
             <button
               type="button"
               onClick={() => setInstructionsOpen(true)}
-              title="Exam Instructions & Marking Legend"
+              title="Exam Instructions & Palette Key"
               className={`hidden md:inline-flex p-2 rounded-lg border transition-colors cursor-pointer ${toolBtnCls}`}
               aria-label="Exam instructions and marking scheme"
             >
               <Info className="w-4 h-4" />
             </button>
 
-            {/* Auto-Advance Speed Toggle */}
-            <button
-              type="button"
-              onClick={() => setAutoAdvance((p) => !p)}
-              title={
-                autoAdvance
-                  ? 'Auto-Advance ON (jumps to next question on option select)'
-                  : 'Enable Auto-Advance for rapid speed drills'
-              }
-              className={`hidden xl:inline-flex p-2 rounded-lg border transition-colors cursor-pointer ${
-                autoAdvance
-                  ? 'bg-[#059669] text-white border-[#059669]'
-                  : toolBtnCls
-              }`}
-              aria-label="Toggle auto-advance"
-            >
-              <FastForward className="w-4 h-4" />
-            </button>
-
-            {/* Paper Hall Mode Toggle (CBT | Prelims Paper | Mains QCAB) */}
-            <div
-              className={`hidden sm:inline-flex items-center rounded-lg border overflow-hidden ${
-                dark ? 'border-slate-700 bg-slate-800/60' : 'border-slate-200 bg-slate-50'
-              }`}
-              role="group"
-              aria-label="Paper Hall Mode toggle"
-            >
-              {(
-                [
-                  { id: 'cbt' as ExamHallStyle, label: 'CBT' },
-                  { id: 'paper_prelims' as ExamHallStyle, label: 'Paper' },
-                  { id: 'paper_mains' as ExamHallStyle, label: 'QCAB' },
-                ]
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setHallStyle(item.id);
-                    if (item.id === 'paper_prelims') {
-                      setSealOpen(false);
-                    }
-                  }}
-                  title={
-                    item.id === 'cbt'
-                      ? 'Standard Digital CBT View'
-                      : item.id === 'paper_prelims'
-                      ? 'UPSC Prelims Paper Booklet + Digital OMR'
-                      : 'UPSC Mains QCAB Answer Writing Mode'
-                  }
-                  className={`px-2 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
-                    hallStyle === item.id
-                      ? 'bg-[#0F172A] text-[#FACC15] dark:bg-[#FACC15] dark:text-[#0F172A]'
-                      : dark
-                      ? 'text-slate-300 hover:bg-slate-700'
-                      : 'text-slate-600 hover:bg-slate-200/70'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-
-            {isPrelimsPaper && (
-              <button
-                type="button"
-                onClick={() => setPrintableOmrOpen(true)}
-                title="Download Printable UPSC OMR Sheet"
-                className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-lg border transition-colors cursor-pointer ${
-                  dark
-                    ? 'border-[#FACC15]/40 bg-amber-500/15 text-[#FACC15] hover:bg-amber-500/25'
-                    : 'border-amber-300 bg-[#FEF9C3] text-[#0F172A] hover:bg-[#FACC15]'
-                }`}
-              >
-                <FileDown className="w-3.5 h-3.5" />
-                <span>OMR</span>
-              </button>
-            )}
-
-            {/* Explicit A- / A / A+ Text Zoom Controls */}
+            {/* Text Size A- / A / A+ */}
             <div
               className={`hidden md:inline-flex items-center rounded-lg border overflow-hidden ${
                 dark ? 'border-slate-700 bg-slate-800/60' : 'border-slate-200 bg-slate-50'
@@ -1899,7 +1620,7 @@ export function ExamRunner({
                   title={`Text size: ${item.label}`}
                   className={`px-2 py-1.5 text-[11px] font-mono font-bold transition-colors cursor-pointer ${
                     fontScale === item.id
-                      ? 'bg-[#FACC15] text-[#0F172A]'
+                      ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                       : dark
                       ? 'text-slate-300 hover:bg-slate-700'
                       : 'text-slate-600 hover:bg-slate-200/70'
@@ -1910,97 +1631,49 @@ export function ExamRunner({
               ))}
             </div>
 
-            {/* Dark Eye-Care Mode Toggle */}
+            {/* Light / Dark Eye-Care Toggle */}
             <button
               type="button"
               onClick={() => setNightExamMode((p) => !p)}
-              title={dark ? 'Switch to Warm Paper Sheet' : 'Switch to Dark Charcoal Mode'}
-              className={`inline-flex p-2 rounded-lg border transition-colors cursor-pointer ${toolBtnCls}`}
-              aria-label="Toggle paper dark mode"
+              title={dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              className={`hidden sm:inline-flex p-2 rounded-lg border transition-colors cursor-pointer ${toolBtnCls}`}
+              aria-label="Toggle dark mode"
             >
               {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
-            {/* Browser Fullscreen Re-Lock Button (only enters fullscreen, never exits/minimizes) */}
-            {!isFullscreen && !fullscreenUnsupported && (
-              <button
-                type="button"
-                onClick={() => void enterLockedFullscreen()}
-                title="Enter Full-Screen Exam Lock"
-                className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A] text-xs font-bold transition-colors cursor-pointer"
-                aria-label="Enter full-screen exam lock"
-              >
-                <Expand className="w-3.5 h-3.5" />
-              </button>
-            )}
-
-            {/* Shortcuts Guide */}
-            <button
-              type="button"
-              onClick={() => setShortcutsOpen(true)}
-              title="Keyboard Shortcuts (?)"
-              className={`hidden md:inline-flex p-2 rounded-lg border transition-colors cursor-pointer ${toolBtnCls}`}
-              aria-label="Keyboard shortcuts"
-            >
-              <HelpCircle className="w-4 h-4" />
-            </button>
-
-            {/* Focus Mode Toggle */}
-            <button
-              type="button"
-              onClick={() => setFocusMode((prev) => !prev)}
-              title="Toggle Focus Mode (F)"
-              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded-lg transition-colors whitespace-nowrap cursor-pointer ${toolBtnCls}`}
-            >
-              {focusMode ? (
-                <>
-                  <Minimize2 className="w-3.5 h-3.5" />
-                  Palette
-                </>
-              ) : (
-                <>
-                  <Maximize2 className="w-3.5 h-3.5" />
-                  Focus
-                </>
-              )}
-            </button>
-
-            {/* Phone & Tablet Exam Tools Drawer Toggle (exposes all tools hidden below xl) */}
+            {/* Mobile Exam Tools Drawer */}
             <button
               type="button"
               onClick={() => setMobileToolsOpen(true)}
-              className={`xl:hidden relative inline-flex items-center gap-1 px-2.5 py-2 border rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                calculatorOpen || scratchpadOpen || autoAdvance || isFullscreen
-                  ? 'bg-[#FACC15] text-[#0F172A] border-[#EAB308]'
-                  : toolBtnCls
-              }`}
+              className={`sm:hidden p-2 border rounded-lg cursor-pointer transition-colors ${toolBtnCls}`}
               aria-label="Open exam tools"
-              title="All Exam Tools (Calculator, Rough Sheet, Paper View, Mode, Zoom & More)"
+              title="Exam Tools"
             >
               <SlidersHorizontal className="w-4 h-4" />
-              <span className="hidden sm:inline">Tools</span>
             </button>
 
-            {/* Mobile Palette Toggle */}
+            {/* Mobile Question Palette Toggle */}
             <button
               type="button"
               onClick={() => setMobilePaletteOpen(true)}
-              className={`lg:hidden p-2 border rounded-lg cursor-pointer ${toolBtnCls}`}
+              className={`lg:hidden inline-flex items-center gap-1.5 px-2.5 py-2 border rounded-lg text-xs font-semibold cursor-pointer ${toolBtnCls}`}
               aria-label="Open question palette"
             >
               <LayoutGrid className="w-4 h-4" />
+              <span className="hidden sm:inline">Palette</span>
             </button>
 
             <button
               type="button"
               disabled={submitting}
               onClick={() => setConfirmOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer shadow-xs"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
               {submitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span className="hidden sm:inline">Grading...</span>
+                  <span className="hidden sm:inline">Submitting...</span>
                 </>
               ) : (
                 <>
@@ -2013,34 +1686,43 @@ export function ExamRunner({
           </div>
         </div>
 
-        {/* Official TCS iON / IBPS Candidate Sub-Header Strip when Exam-Hall CBT is Active */}
-        {isTcsCbt && (
-          <div className="bg-[#0F2C6B] border-t border-blue-800/80 text-blue-100">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
-              <span>
-                CBT INTERFACE · {examName} · Marking: +{test.positiveMarks} / -{test.negativeMarks}
-              </span>
-              <span>
-                Answered: {stats.answered}/{questions.length} · Marked: {stats.marked + stats.answeredMarked} · Question Timer: {currentQSeconds}s
-              </span>
-            </div>
-          </div>
-        )}
-
-        {/* Live Progress Track */}
-        <div
-          className={`h-1 w-full overflow-hidden ${
-            isTcsCbt ? 'bg-blue-950' : dark ? 'bg-slate-800' : 'bg-amber-100/70'
-          }`}
-        >
+        {/* Quiet Progress Bar */}
+        <div className={`h-0.5 w-full overflow-hidden ${dark ? 'bg-slate-800' : 'bg-slate-200'}`}>
           <div
-            className={`h-full transition-transform duration-200 origin-left ${
-              isTcsCbt ? 'bg-[#38BDF8]' : 'bg-[#EAB308]'
-            }`}
-            style={{ transform: `scaleX(${Math.max(0.02, progressPct / 100)})` }}
+            className="h-full bg-[#15803D] dark:bg-[#10B981] transition-transform duration-200 origin-left"
+            style={{ transform: `scaleX(${Math.max(0.01, progressPct / 100)})` }}
           />
         </div>
       </header>
+
+      {/* Non-Blocking Confirmation & Timer Toast */}
+      <AnimatePresence>
+        {toastNotice && (
+          <motion.div
+            key="cbt-toast"
+            role="status"
+            aria-live="polite"
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            transition={{ duration: 0.18 }}
+            className={`fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl border shadow-lg text-xs sm:text-sm font-semibold flex items-center gap-2 max-w-[92vw] ${
+              toastNotice.tone === 'warning'
+                ? 'bg-red-50 border-red-300 text-red-800 dark:bg-red-950 dark:border-red-700 dark:text-red-200'
+                : toastNotice.tone === 'success'
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-950 dark:border-emerald-700 dark:text-emerald-200'
+                : 'bg-white border-slate-300 text-slate-900 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100'
+            }`}
+          >
+            {toastNotice.tone === 'warning' ? (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            )}
+            <span>{toastNotice.message}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Free Preview Mode Notice Strip */}
       {lockedQuestionsCount > 0 && (
@@ -2196,15 +1878,11 @@ export function ExamRunner({
         </div>
       )}
 
-      {/* Main Split Exam Workspace */}
-      <div
-        className={`flex-1 w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 pb-24 md:pb-8 ${
-          focusMode ? 'max-w-3xl' : 'max-w-7xl'
-        }`}
-      >
-        <div className={`grid grid-cols-1 gap-6 items-start ${focusMode ? '' : 'lg:grid-cols-12'}`}>
+      {/* Main Split CBT Workspace */}
+      <div className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 pb-24 md:pb-8">
+        <div className="grid grid-cols-1 gap-6 items-start lg:grid-cols-12">
           {/* Question Stage */}
-          <div className={focusMode ? '' : 'lg:col-span-8'}>
+          <div className="lg:col-span-8">
             <div
               data-protected-question="true"
               className={`relative border rounded-xl p-6 sm:p-8 space-y-6 sv-protected-question ${surfaceBg}`}
@@ -2637,195 +2315,132 @@ export function ExamRunner({
                 </motion.div>
               </AnimatePresence>
 
-              {/* Action Controls Bar */}
-              <div className={`pt-4 border-t flex flex-wrap items-center justify-between gap-3 ${dividerCls}`}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={prevQuestionIdx === null}
-                    onClick={() => {
-                      if (prevQuestionIdx !== null) setCurrentIndex(prevQuestionIdx);
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium disabled:opacity-40 border rounded-lg cursor-pointer ${toolBtnCls}`}
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    Previous
-                  </button>
+              {/* Spacious, Uncrowded CBT Action Controls Bar */}
+              <div className={`pt-5 border-t space-y-3 ${dividerCls}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={prevQuestionIdx === null}
+                      onClick={() => {
+                        if (prevQuestionIdx !== null) setCurrentIndex(prevQuestionIdx);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold disabled:opacity-40 border rounded-lg transition-colors whitespace-nowrap cursor-pointer ${toolBtnCls}`}
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Previous</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={clearResponse}
-                    disabled={selectedForCurrent === undefined}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium disabled:opacity-40 border rounded-lg cursor-pointer ${toolBtnCls}`}
-                  >
-                    <Eraser className="w-3.5 h-3.5" />
-                    Clear
-                  </button>
+                    <button
+                      type="button"
+                      onClick={clearResponse}
+                      disabled={selectedForCurrent === undefined}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold disabled:opacity-40 border rounded-lg transition-colors whitespace-nowrap cursor-pointer ${toolBtnCls}`}
+                    >
+                      <Eraser className="w-3.5 h-3.5" />
+                      <span>Clear Response</span>
+                    </button>
+                  </div>
 
-                  <button
-                    type="button"
-                    onClick={markForReviewAndNext}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border rounded-lg cursor-pointer ${
-                      dark
-                        ? 'text-purple-200 bg-purple-950/60 hover:bg-purple-950 border-purple-700'
-                        : 'text-[#6D28D9] bg-purple-50 hover:bg-purple-100 border-purple-200'
-                    }`}
-                  >
-                    <Flag className="w-3.5 h-3.5" />
-                    Mark &amp; Next
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={markForReviewAndNext}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                        dark
+                          ? 'text-indigo-200 bg-indigo-950/55 hover:bg-indigo-900/60 border-indigo-500/60'
+                          : 'text-[#4338CA] bg-indigo-50 hover:bg-indigo-100 border-indigo-300'
+                      }`}
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                      <span>Mark for Review &amp; Next</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={saveAndMarkForReview}
+                      disabled={selectedForCurrent === undefined}
+                      title={
+                        selectedForCurrent === undefined
+                          ? 'Select an option first to save & mark for review'
+                          : 'Keep answer saved and flag for review'
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold disabled:opacity-45 border rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                        dark
+                          ? 'text-emerald-200 bg-emerald-950/55 hover:bg-emerald-900/60 border-indigo-400/70'
+                          : 'text-[#166534] bg-emerald-50 hover:bg-emerald-100 border-indigo-300'
+                      }`}
+                    >
+                      <Bookmark className="w-3.5 h-3.5 text-[#6366F1]" />
+                      <span>Save &amp; Mark for Review</span>
+                    </button>
+                  </div>
                 </div>
 
-                {nextQuestionIdx !== null ? (
-                  <button
-                    type="button"
-                    onClick={saveAndNext}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-lg transition-colors whitespace-nowrap cursor-pointer shadow-xs"
-                  >
-                    Save &amp; Next
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                ) : strictSectionLock && lockedSectionIndex + 1 < sectionGroups.length ? (
-                  <button
-                    type="button"
-                    onClick={advanceToNextLockedSection}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-bold text-white bg-[#0F172A] hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    Submit Section &amp; Continue
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                ) : lockedQuestionsCount > 0 ? (
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-200/60 dark:border-slate-800/80">
+                  {strictSectionLock && lockedSectionIndex + 1 < sectionGroups.length && nextQuestionIdx === null ? (
+                    <button
+                      type="button"
+                      onClick={advanceToNextLockedSection}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <span>Submit Section &amp; Continue</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  ) : nextQuestionIdx !== null ? (
+                    <button
+                      type="button"
+                      onClick={saveAndNext}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#15803D] hover:bg-[#166534] dark:bg-[#059669] dark:hover:bg-[#047857] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <span>Save &amp; Next</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  ) : lockedQuestionsCount > 0 ? (
                     <button
                       type="button"
                       onClick={() => setLockedPaywallOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                     >
                       <Lock className="w-3.5 h-3.5" />
-                      Unlock Remaining ({lockedQuestionsCount})
+                      <span>Unlock Remaining ({lockedQuestionsCount})</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#059669] hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-                    >
-                      Submit Preview
-                      <Send className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ) : (
+                  ) : (
+                    <span className={`text-xs ${mutedText}`}>
+                      Last question — review palette or submit your test.
+                    </span>
+                  )}
+
                   <button
                     type="button"
+                    disabled={submitting}
                     onClick={() => setConfirmOpen(true)}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#059669] hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                   >
-                    Review &amp; Submit
-                    <Send className="w-4 h-4" />
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Submit Test</span>
                   </button>
-                )}
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Right-Side Question Palette or Digital OMR Bubble Strip (Desktop) */}
-          {!focusMode && (
-            <aside className={`hidden lg:block lg:col-span-4 border rounded-xl p-5 sticky top-24 ${surfaceBg}`}>
-              {isPrelimsPaper ? (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-2 pb-3 border-b border-current/10">
-                    <div>
-                      <h3 className={`text-sm font-extrabold tracking-tight ${headingText}`}>
-                        Digital OMR Bubble Strip
-                      </h3>
-                      <p className={`text-[11px] font-mono ${mutedText}`}>{paperCodeLabel}</p>
-                    </div>
-                    <span className={`font-mono text-xs font-bold tabular-nums ${headingText}`}>
-                      {answeredCount}/{questions.length}
-                    </span>
-                  </div>
-
-                  <div className="max-h-[52vh] overflow-y-auto pr-1 space-y-1.5">
-                    {questions.map((q, idx) => {
-                      const markedOpt = answers[q.id];
-                      const isCur = idx === currentIndex;
-                      return (
-                        <div
-                          key={q.id}
-                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border transition-colors ${
-                            isCur
-                              ? dark
-                                ? 'border-[#FACC15] bg-amber-500/10'
-                                : 'border-[#0F172A] bg-[#FEF9C3]/70'
-                              : dark
-                              ? 'border-slate-800/80 bg-slate-950/40'
-                              : 'border-slate-200/70 bg-white'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setCurrentIndex(idx)}
-                            className={`font-mono text-xs font-bold tabular-nums w-8 text-left cursor-pointer ${headingText}`}
-                          >
-                            {String(idx + 1).padStart(2, '0')}
-                          </button>
-                          <div className="flex items-center gap-2">
-                            {OPTION_LETTERS.map((ltr, optIdx) => {
-                              const filled = markedOpt === optIdx;
-                              return (
-                                <button
-                                  key={ltr}
-                                  type="button"
-                                  onClick={() => {
-                                    setCurrentIndex(idx);
-                                    selectOption(optIdx, q.id);
-                                  }}
-                                  aria-label={`Q${idx + 1} option ${ltr}`}
-                                  className={`w-6 h-6 rounded-full border-2 text-[10px] font-mono font-extrabold flex items-center justify-center transition-all cursor-pointer ${
-                                    filled
-                                      ? 'bg-[#0F172A] border-[#0F172A] text-[#FACC15] dark:bg-[#FACC15] dark:border-[#FACC15] dark:text-[#0F172A] scale-105'
-                                      : dark
-                                      ? 'border-slate-600 text-slate-400 hover:border-[#FACC15]'
-                                      : 'border-slate-400 text-slate-600 hover:border-[#0F172A]'
-                                  }`}
-                                >
-                                  {ltr}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setPrintableOmrOpen(true)}
-                    className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold transition-colors cursor-pointer"
-                  >
-                    <FileDown className="w-3.5 h-3.5" />
-                    Download Printable OMR Sheet
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className={`text-sm font-bold ${headingText}`}>Question Palette</h3>
-                    <span className={`font-mono text-xs tabular-nums ${mutedText}`}>
-                      {answeredCount}/{questions.length} answered
-                    </span>
-                  </div>
-                  {renderPaletteBody()}
-                </>
-              )}
-            </aside>
-          )}
+          {/* Right-Side Question Palette (Desktop) */}
+          <aside className={`hidden lg:block lg:col-span-4 border rounded-xl p-5 sticky top-20 ${surfaceBg}`}>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className={`text-sm font-bold ${headingText}`}>Question Palette</h3>
+              <span className={`font-mono text-xs font-medium tabular-nums ${mutedText}`}>
+                {answeredCount}/{questions.length} Attempted
+              </span>
+            </div>
+            {renderPaletteBody()}
+          </aside>
         </div>
       </div>
 
-      {/* Sticky Bottom Mobile Action Bar (Previous | Mark | Save & Next) */}
+      {/* Sticky Bottom Mobile Action Bar */}
       <div
-        className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t px-3 py-2.5 flex items-center justify-between gap-2 ${
+        className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t px-3 py-2.5 pb-safe flex items-center justify-between gap-2 ${
           dark ? 'bg-slate-900/95 border-slate-800' : 'bg-white/95 border-slate-200'
         } backdrop-blur-sm`}
       >
@@ -2838,7 +2453,7 @@ export function ExamRunner({
           className={`flex-1 inline-flex items-center justify-center gap-1 py-2.5 text-xs font-semibold rounded-lg border disabled:opacity-40 cursor-pointer ${toolBtnCls}`}
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          Previous
+          <span>Previous</span>
         </button>
 
         <button
@@ -2846,39 +2461,30 @@ export function ExamRunner({
           onClick={markForReviewAndNext}
           className={`flex-1 inline-flex items-center justify-center gap-1 py-2.5 text-xs font-semibold rounded-lg border cursor-pointer ${
             dark
-              ? 'text-purple-200 bg-purple-950/60 border-purple-700'
-              : 'text-[#6D28D9] bg-purple-50 border-purple-200'
+              ? 'text-indigo-200 bg-indigo-950/60 border-indigo-500/60'
+              : 'text-[#4338CA] bg-indigo-50 border-indigo-300'
           }`}
         >
           <Flag className="w-3.5 h-3.5" />
-          Mark
+          <span>Review</span>
         </button>
 
         {nextQuestionIdx !== null ? (
           <button
             type="button"
             onClick={saveAndNext}
-            className="flex-[1.35] inline-flex items-center justify-center gap-1 py-2.5 text-xs font-bold text-[#0F172A] bg-[#FACC15] rounded-lg cursor-pointer"
+            className="flex-[1.35] inline-flex items-center justify-center gap-1 py-2.5 text-xs font-semibold text-white bg-[#15803D] rounded-lg cursor-pointer"
           >
-            Save &amp; Next
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        ) : strictSectionLock && lockedSectionIndex + 1 < sectionGroups.length ? (
-          <button
-            type="button"
-            onClick={advanceToNextLockedSection}
-            className="flex-[1.35] inline-flex items-center justify-center gap-1 py-2.5 text-xs font-bold text-white bg-[#0F172A] rounded-lg cursor-pointer"
-          >
-            Next Section
+            <span>Save &amp; Next</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         ) : (
           <button
             type="button"
             onClick={() => setConfirmOpen(true)}
-            className="flex-[1.35] inline-flex items-center justify-center gap-1 py-2.5 text-xs font-semibold text-white bg-[#059669] rounded-lg cursor-pointer"
+            className="flex-[1.35] inline-flex items-center justify-center gap-1 py-2.5 text-xs font-semibold text-white bg-slate-900 dark:bg-emerald-600 rounded-lg cursor-pointer"
           >
-            Submit
+            <span>Submit Test</span>
             <Send className="w-3.5 h-3.5" />
           </button>
         )}
@@ -3129,56 +2735,6 @@ export function ExamRunner({
               </button>
             </div>
 
-            {/* Paper Hall Mode */}
-            <div className="space-y-2">
-              <p className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
-                Paper Mode
-              </p>
-              <div className="grid grid-cols-3 gap-2">
-                {(
-                  [
-                    { id: 'cbt' as ExamHallStyle, label: 'CBT Screen' },
-                    { id: 'paper_prelims' as ExamHallStyle, label: 'Prelims Paper' },
-                    { id: 'paper_mains' as ExamHallStyle, label: 'Mains QCAB' },
-                  ]
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setHallStyle(item.id);
-                      if (item.id === 'paper_prelims') setSealOpen(false);
-                      setMobileToolsOpen(false);
-                    }}
-                    className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                      hallStyle === item.id
-                        ? 'bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A] dark:border-[#FACC15]'
-                        : toolBtnCls
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-              {isPrelimsPaper && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileToolsOpen(false);
-                    setPrintableOmrOpen(true);
-                  }}
-                  className={`w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-bold rounded-xl border cursor-pointer ${
-                    dark
-                      ? 'border-[#FACC15]/40 bg-amber-500/15 text-[#FACC15]'
-                      : 'border-amber-300 bg-[#FEF9C3] text-[#0F172A]'
-                  }`}
-                >
-                  <FileDown className="w-4 h-4" />
-                  Download Printable OMR Sheet
-                </button>
-              )}
-            </div>
-
             {/* Text Zoom */}
             <div className="space-y-2">
               <p className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
@@ -3274,44 +2830,26 @@ export function ExamRunner({
 
                 <button
                   type="button"
-                  onClick={() => setAutoAdvance((p) => !p)}
-                  className={`min-h-[46px] flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs font-semibold text-left cursor-pointer ${
-                    autoAdvance
-                      ? 'bg-[#059669] text-white border-[#059669]'
-                      : toolBtnCls
-                  }`}
-                >
-                  <FastForward className="w-4 h-4 shrink-0" />
-                  <span>Auto-Advance: {autoAdvance ? 'ON' : 'OFF'}</span>
-                </button>
-
-                <button
-                  type="button"
                   onClick={() => setNightExamMode((p) => !p)}
                   className={`min-h-[46px] flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs font-semibold text-left cursor-pointer ${toolBtnCls}`}
                 >
                   {dark ? <Sun className="w-4 h-4 shrink-0" /> : <Moon className="w-4 h-4 shrink-0" />}
-                  <span>{dark ? 'Light Paper' : 'Dark Eye-Care'}</span>
+                  <span>{dark ? 'Light Mode' : 'Dark Mode'}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => {
-                    setFocusMode((p) => !p);
-                    setMobileToolsOpen(false);
+                    setAudioMuted((prev) => {
+                      const next = !prev;
+                      setQuizAudioMuted(next);
+                      return next;
+                    });
                   }}
-                  className={`min-h-[46px] flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs font-semibold text-left cursor-pointer ${
-                    focusMode
-                      ? 'bg-[#0F172A] text-[#FACC15] border-[#0F172A] dark:bg-[#FACC15] dark:text-[#0F172A]'
-                      : toolBtnCls
-                  }`}
+                  className={`min-h-[46px] flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs font-semibold text-left cursor-pointer ${toolBtnCls}`}
                 >
-                  {focusMode ? (
-                    <Minimize2 className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <Maximize2 className="w-4 h-4 shrink-0" />
-                  )}
-                  <span>{focusMode ? 'Exit Focus' : 'Focus Mode'}</span>
+                  {audioMuted ? <VolumeX className="w-4 h-4 shrink-0" /> : <Volume2 className="w-4 h-4 shrink-0" />}
+                  <span>{audioMuted ? 'Unmute Alerts' : 'Mute Alerts'}</span>
                 </button>
 
                 {!isFullscreen && !fullscreenUnsupported && (
@@ -3383,13 +2921,13 @@ export function ExamRunner({
                 )}
               </div>
               <div className="space-y-1.5">
-                <p className={`font-semibold ${headingText}`}>TCS-iON / NTA Palette Color Key:</p>
+                <p className={`font-semibold ${headingText}`}>Question Palette Key:</p>
                 <ul className="space-y-1">
-                  <li><strong className="text-[#059669]">Green (Answered):</strong> Saved and counted for scoring.</li>
-                  <li><strong className="text-[#DC2626]">Red (Not Answered):</strong> Visited without selecting an option.</li>
-                  <li><strong className="text-[#7C3AED]">Purple (Marked for Review):</strong> Flagged for revisit; not evaluated unless answered.</li>
-                  <li><strong className="text-[#7C3AED]">Purple + Green Dot (Answered &amp; Marked):</strong> Flagged AND considered for evaluation if left saved.</li>
-                  <li><strong>Grey (Not Visited):</strong> Not yet opened.</li>
+                  <li><strong className="text-[#15803D] dark:text-emerald-400">Green Circle (Attempted):</strong> Answered and saved for evaluation.</li>
+                  <li><strong className="text-amber-700 dark:text-amber-300">Amber Box (Not Answered / Left):</strong> Visited without saving an answer.</li>
+                  <li><strong className="text-[#4338CA] dark:text-indigo-300">Indigo Ring (Marked for Review):</strong> Flagged for revisit with no saved answer.</li>
+                  <li><strong className="text-[#15803D] dark:text-emerald-400">Green Circle + Indigo Dot (Answered &amp; Marked):</strong> Saved AND flagged; will be evaluated.</li>
+                  <li><strong>Gray Box (Not Visited):</strong> Not yet opened.</li>
                 </ul>
               </div>
             </div>
@@ -3434,7 +2972,6 @@ export function ExamRunner({
                 ['K', 'Bookmark current question for revision'],
                 ['R', 'Open/close Digital Rough Sheet scratchpad'],
                 ['P', 'Open Full Question Paper overview'],
-                ['F', 'Toggle Focus Mode (hide/show palette)'],
                 ['← / →', 'Jump to previous / next question'],
               ].map(([keyLabel, desc]) => (
                 <div key={keyLabel} className="pt-2 flex items-center justify-between gap-4">
@@ -3484,9 +3021,9 @@ export function ExamRunner({
               </div>
               <div className="p-1.5">
                 <p className={`text-[10px] font-semibold uppercase tracking-wide ${mutedText}`}>
-                  Answered
+                  Attempted
                 </p>
-                <p className="font-mono text-lg font-extrabold text-[#059669] tabular-nums mt-0.5">
+                <p className="font-mono text-lg font-extrabold text-[#15803D] dark:text-emerald-400 tabular-nums mt-0.5">
                   {answeredCount}
                 </p>
               </div>
@@ -3494,7 +3031,7 @@ export function ExamRunner({
                 <p className={`text-[10px] font-semibold uppercase tracking-wide ${mutedText}`}>
                   Not Answered
                 </p>
-                <p className="font-mono text-lg font-extrabold text-[#DC2626] tabular-nums mt-0.5">
+                <p className="font-mono text-lg font-extrabold text-amber-700 dark:text-amber-300 tabular-nums mt-0.5">
                   {stats.notAnswered}
                 </p>
               </div>
@@ -3502,7 +3039,7 @@ export function ExamRunner({
                 <p className={`text-[10px] font-semibold uppercase tracking-wide ${mutedText}`}>
                   Marked
                 </p>
-                <p className="font-mono text-lg font-extrabold text-[#7C3AED] tabular-nums mt-0.5">
+                <p className="font-mono text-lg font-extrabold text-[#4338CA] dark:text-indigo-300 tabular-nums mt-0.5">
                   {stats.marked + stats.answeredMarked}
                 </p>
               </div>
@@ -3535,8 +3072,8 @@ export function ExamRunner({
               <button
                 type="button"
                 disabled={submitting}
-                onClick={triggerSubmit}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer shadow-xs"
+                onClick={() => triggerSubmit()}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-700 rounded-xl cursor-pointer"
               >
                 Confirm &amp; Submit
               </button>

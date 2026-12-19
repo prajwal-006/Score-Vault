@@ -17,6 +17,7 @@ import {
   Loader2,
   Lock,
   Plus,
+  Sheet,
   Shield,
   Table2,
   Trash2,
@@ -55,6 +56,8 @@ import {
   toggleUpscTestFree,
 } from '../../lib/upscTreeService';
 import type {
+  ActiveRecallGame,
+  ActiveRecallTreeNode,
   HubButtonConfig,
   QuestionType,
   UpscCategoryType,
@@ -66,9 +69,17 @@ import {
   type VisualTreeAction,
   type VisualTreeNode,
 } from './VisualDataTree';
+import { ExcelBulkImportModal } from './ExcelBulkImportModal';
+import { GoogleSheetsSyncModal } from './GoogleSheetsSyncModal';
+import {
+  downloadSampleExcelTemplate,
+  parseExcelWorkbookForTestsAsync,
+} from '../../lib/excelBulkImporter';
 
 interface AdminUpscTreeTabProps {
   nodes: UpscTreeNode[];
+  recallNodes?: ActiveRecallTreeNode[];
+  recallGames?: ActiveRecallGame[];
   hubButtons?: HubButtonConfig[];
   seeding: boolean;
   onSeedUpscTree: () => void;
@@ -84,7 +95,7 @@ type ModalScreen =
   | { type: 'import_test'; parentCategoryId: string }
   | { type: 'insert_level'; parentId: string; parentTitle: string };
 
-type QuestionCreatorMode = 'csv' | 'json' | 'smart_text' | 'sheets' | 'manual';
+type QuestionCreatorMode = 'excel' | 'smart_text' | 'manual' | 'csv' | 'json' | 'sheets';
 
 function formatTreeError(err: unknown, fallback: string): string {
   if (!(err instanceof Error)) return fallback;
@@ -104,6 +115,8 @@ function formatTreeError(err: unknown, fallback: string): string {
 
 export function AdminUpscTreeTab({
   nodes,
+  recallNodes = [],
+  recallGames = [],
   hubButtons = [],
   seeding,
   onSeedUpscTree,
@@ -157,7 +170,12 @@ export function AdminUpscTreeTab({
   const [insertDesc, setInsertDesc] = useState('');
   const [insertSelectedChildIds, setInsertSelectedChildIds] = useState<string[]>([]);
   const [insertPublished, setInsertPublished] = useState(true);
-  const [questionMode, setQuestionMode] = useState<QuestionCreatorMode>('csv');
+  const [questionMode, setQuestionMode] = useState<QuestionCreatorMode>('excel');
+  const [excelImportOpen, setExcelImportOpen] = useState(false);
+  const [sheetsSyncOpen, setSheetsSyncOpen] = useState(false);
+  const [showLegacyModes, setShowLegacyModes] = useState(false);
+  const [excelInlineBusy, setExcelInlineBusy] = useState(false);
+  const excelInlineInputRef = useRef<HTMLInputElement | null>(null);
   const [csvImportSummary, setCsvImportSummary] = useState<string | null>(null);
   const csvFileInputRef = useRef<HTMLInputElement | null>(null);
   const jsonFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -504,7 +522,8 @@ export function AdminUpscTreeTab({
     setTestLiveResultsReleaseAt(toLocalInput(editing?.liveWindow?.resultsReleaseAt));
     setTestPublished(editing?.isPublished !== false);
     setTestQuestions(Array.isArray(editing?.questions) ? [...editing.questions] : []);
-    setQuestionMode('csv');
+    setQuestionMode('excel');
+    setShowLegacyModes(false);
     setCsvImportSummary(null);
     setJsonPasteText('');
     setSmartPasteText('');
@@ -553,6 +572,41 @@ export function AdminUpscTreeTab({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadSampleExcel = () => {
+    downloadSampleExcelTemplate('tests');
+    onNotify('Downloaded Sample Excel (.xlsx) template.', 'success');
+  };
+
+  const handleInlineExcelUpload = async (file: File | null) => {
+    if (!file) return;
+    setExcelInlineBusy(true);
+    try {
+      const plan = await parseExcelWorkbookForTestsAsync([file], nodes, {});
+      const allQs = plan.tests.flatMap((t) => t.questions);
+      if (allQs.length === 0) {
+        const msg =
+          plan.invalidRowCount > 0
+            ? `No valid rows found (${plan.invalidRowCount} invalid). Make sure correctIndex is A, B, C, or D.`
+            : 'No valid questions found in this Excel sheet.';
+        setCreatorStatus({ tone: 'error', text: msg });
+        onNotify(msg, 'error');
+        return;
+      }
+      setTestQuestions((prev) => [...prev, ...allQs]);
+      const summary = `Imported ${allQs.length} question${allQs.length === 1 ? '' : 's'} from ${file.name}${plan.invalidRowCount > 0 ? ` (${plan.invalidRowCount} invalid row${plan.invalidRowCount === 1 ? '' : 's'} skipped)` : ''}.`;
+      setCsvImportSummary(summary);
+      setCreatorStatus({ tone: 'success', text: summary });
+      onNotify(summary, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not read Excel file.';
+      setCreatorStatus({ tone: 'error', text: msg });
+      onNotify(msg, 'error');
+    } finally {
+      setExcelInlineBusy(false);
+      if (excelInlineInputRef.current) excelInlineInputRef.current.value = '';
+    }
   };
 
   const handleDownloadSampleCsv = () => {
@@ -1252,11 +1306,11 @@ export function AdminUpscTreeTab({
           actions: [
             {
               id: `import-test-${node.id}`,
-              label: 'Import Test (CSV / JSON)',
+              label: 'Import Excel (.xlsx)',
               tone: 'primary',
-              icon: <Upload className="w-3 h-3" />,
-              onClick: () => openTestImportModal(node.id),
-              title: `Upload a CSV or JSON question file directly into ${node.title}`,
+              icon: <FileSpreadsheet className="w-3 h-3" />,
+              onClick: () => setExcelImportOpen(true),
+              title: `Upload an Excel (.xlsx / .xls) workbook — auto-creates missing folders and merges into ${node.title}`,
             },
             {
               id: `add-test-${node.id}`,
@@ -1530,16 +1584,23 @@ export function AdminUpscTreeTab({
             </button>
           )}
 
-          {(categoryNodes.length > 0 || allExamBranchNodes.length > 0) && (
-            <button
-              type="button"
-              onClick={() => openTestImportModal(categoryNodes[0]?.id || allExamBranchNodes[0]?.id || '')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Upload className="w-4 h-4" />
-              <span>Import Test (CSV / JSON)</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setSheetsSyncOpen(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-[#FACC15] border border-slate-700 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Sheet className="w-4 h-4" />
+            <span>Google Sheets Sync</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setExcelImportOpen(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>Import Excel (.xlsx / .xls)</span>
+          </button>
 
           {allExamBranchNodes.length > 0 && (
             <button
@@ -1703,7 +1764,7 @@ export function AdminUpscTreeTab({
                         : modal.type === 'insert_level'
                         ? `Insert Level inside "${modal.parentTitle}"`
                         : modal.type === 'import_test'
-                        ? 'Import Test (CSV / JSON)'
+                        ? 'Legacy Import (CSV / JSON)'
                         : `${modal.editing ? 'Edit' : 'Add'} ${
                             modal.type === 'exam'
                               ? rootBoardIdSet.has(examParentId)
@@ -2262,21 +2323,12 @@ export function AdminUpscTreeTab({
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={handleDownloadSampleCsv}
-                            title="Download Sample CSV Template"
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-[11px] font-bold text-[#0F172A] dark:text-white cursor-pointer whitespace-nowrap"
+                            onClick={handleDownloadSampleExcel}
+                            title="Download Sample Excel (.xlsx) Template"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 hover:border-emerald-600 text-[11px] font-bold text-[#0F172A] dark:text-white cursor-pointer whitespace-nowrap"
                           >
-                            <Download className="w-3 h-3 text-[#CA8A04]" />
-                            Sample CSV
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleDownloadSampleJson}
-                            title="Download Sample JSON Template"
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-[11px] font-bold text-[#0F172A] dark:text-white cursor-pointer whitespace-nowrap"
-                          >
-                            <Download className="w-3 h-3 text-[#CA8A04]" />
-                            Sample JSON
+                            <Download className="w-3 h-3 text-emerald-600" />
+                            Sample Excel (.xlsx)
                           </button>
                         </div>
                       </div>
@@ -2288,11 +2340,16 @@ export function AdminUpscTreeTab({
                       >
                         {(
                           [
-                            { id: 'csv', label: 'CSV', icon: FileSpreadsheet },
-                            { id: 'json', label: 'JSON', icon: Code2 },
+                            { id: 'excel', label: 'Excel (.xlsx)', icon: FileSpreadsheet },
                             { id: 'smart_text', label: 'Paste Text', icon: FileText },
-                            { id: 'sheets', label: 'Excel/Sheets', icon: Table2 },
                             { id: 'manual', label: 'Manual', icon: Plus },
+                            ...(showLegacyModes
+                              ? ([
+                                  { id: 'csv', label: 'CSV', icon: FileSpreadsheet },
+                                  { id: 'json', label: 'JSON', icon: Code2 },
+                                  { id: 'sheets', label: 'TSV Paste', icon: Table2 },
+                                ] as const)
+                              : []),
                           ] as const
                         ).map((opt) => {
                           const Icon = opt.icon;
@@ -2315,6 +2372,13 @@ export function AdminUpscTreeTab({
                             </button>
                           );
                         })}
+                        <button
+                          type="button"
+                          onClick={() => setShowLegacyModes((v) => !v)}
+                          className="px-2 py-1 text-[10px] font-semibold text-slate-500 hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-white cursor-pointer"
+                        >
+                          {showLegacyModes ? 'Hide CSV/JSON' : 'More'}
+                        </button>
                       </div>
                     </div>
 
@@ -2344,7 +2408,59 @@ export function AdminUpscTreeTab({
                       </div>
                     )}
 
-                    {/* MODE 2: CSV UPLOAD + SAMPLE CSV */}
+                    {/* PRIMARY MODE: EXCEL (.XLSX / .XLS) UPLOAD */}
+                    {questionMode === 'excel' && (
+                      <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/40 dark:bg-emerald-950/20 p-4 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-extrabold text-[#0F172A] dark:text-white">
+                              Append Questions from Excel (.xlsx / .xls)
+                            </p>
+                            <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                              Reads <span className="font-mono font-bold">Questions_Import</span> automatically (ignores <span className="font-mono">Summary</span>). Validates A/B/C/D keys and required columns.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleDownloadSampleExcel}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-emerald-600 text-xs font-bold text-[#0F172A] dark:text-white cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <Download className="w-3.5 h-3.5 text-emerald-600" />
+                            Sample Excel (.xlsx)
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <input
+                            ref={excelInlineInputRef}
+                            type="file"
+                            accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+                            onChange={(e) => void handleInlineExcelUpload(e.target.files?.[0] || null)}
+                            className="hidden"
+                          />
+                          <button
+                            type="button"
+                            disabled={excelInlineBusy}
+                            onClick={() => excelInlineInputRef.current?.click()}
+                            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                          >
+                            {excelInlineBusy ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Upload className="w-3.5 h-3.5" />
+                            )}
+                            Choose Excel File (.xlsx / .xls)
+                          </button>
+                          {csvImportSummary && (
+                            <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1.5">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              {csvImportSummary}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* LEGACY MODE: CSV UPLOAD + SAMPLE CSV */}
                     {questionMode === 'csv' && (
                       <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 p-4 space-y-3">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -3236,6 +3352,26 @@ export function AdminUpscTreeTab({
           </motion.div>
         )}
       </AnimatePresence>
+
+      <ExcelBulkImportModal
+        mode="tests"
+        isOpen={excelImportOpen}
+        onClose={() => setExcelImportOpen(false)}
+        existingUpscNodes={nodes}
+        onNotify={onNotify}
+        onLegacyFallback={() =>
+          openTestImportModal(categoryNodes[0]?.id || allExamBranchNodes[0]?.id || '')
+        }
+      />
+
+      <GoogleSheetsSyncModal
+        isOpen={sheetsSyncOpen}
+        onClose={() => setSheetsSyncOpen(false)}
+        existingUpscNodes={nodes}
+        existingRecallNodes={recallNodes}
+        existingRecallGames={recallGames}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

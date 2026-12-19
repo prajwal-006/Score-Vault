@@ -13,6 +13,7 @@ import {
   Loader2,
   Lock,
   Plus,
+  Sheet,
   Trash2,
   Unlock,
   Upload,
@@ -50,6 +51,9 @@ import type {
   UpscTreeNode,
 } from '../../types/platform';
 import { VisualDataTree, type VisualTreeNode } from './VisualDataTree';
+import { ExcelBulkImportModal } from './ExcelBulkImportModal';
+import { GoogleSheetsSyncModal } from './GoogleSheetsSyncModal';
+import { downloadSampleExcelTemplate } from '../../lib/excelBulkImporter';
 
 interface AdminActiveRecallTabProps {
   games: ActiveRecallGame[];
@@ -77,6 +81,7 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
   games,
   treeNodes = [],
   hubButtons = [],
+  upscNodes,
   onNotify,
 }) => {
   const effectiveButtons = useMemo(() => {
@@ -129,6 +134,8 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
   const [modal, setModal] = useState<ActiveModal>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
+  const [excelImportOpen, setExcelImportOpen] = useState(false);
+  const [sheetsSyncOpen, setSheetsSyncOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [togglingSheetId, setTogglingSheetId] = useState<string | null>(null);
 
@@ -628,10 +635,10 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
             : []),
           {
             id: 'import-sheet',
-            label: 'Import Active Recall Sheet (CSV / JSON)',
+            label: 'Import Excel (.xlsx)',
             tone: 'primary' as const,
-            icon: <Upload className="w-3 h-3" />,
-            onClick: () => openImportSheetModal(node.id),
+            icon: <FileSpreadsheet className="w-3 h-3" />,
+            onClick: () => setExcelImportOpen(true),
           },
         ],
         inlineConfirm:
@@ -778,20 +785,26 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
             Active Recall Tree &amp; Sheet Importer
           </h2>
           <p className="text-xs text-slate-300">
-            Organize exams and sections, or import Active Recall flashcard sheets directly from CSV or JSON files.
+            Upload Excel (.xlsx / .xls) workbooks to auto-create folders and merge Active Recall sheets without wiping existing data.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {effectiveNodes.length > 0 && (
-            <button
-              type="button"
-              onClick={() => openImportSheetModal(effectiveNodes.find((n) => n.nodeType === 'section')?.id || effectiveNodes[0].id)}
-              className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0F172A] text-xs font-extrabold cursor-pointer whitespace-nowrap"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              Import Active Recall Sheet (CSV / JSON)
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setSheetsSyncOpen(true)}
+            className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-white/10 hover:bg-white/20 text-[#FACC15] border border-amber-400/30 text-xs font-extrabold cursor-pointer whitespace-nowrap"
+          >
+            <Sheet className="w-3.5 h-3.5" />
+            Google Sheets Sync
+          </button>
+          <button
+            type="button"
+            onClick={() => setExcelImportOpen(true)}
+            className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0F172A] text-xs font-extrabold cursor-pointer whitespace-nowrap"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            Import Excel (.xlsx / .xls)
+          </button>
           <button
             type="button"
             onClick={() => openHubButtonModal()}
@@ -824,7 +837,7 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
           { label: 'Section', colorClass: 'bg-emerald-500' },
           { label: 'Active Recall Sheet', colorClass: 'bg-indigo-500' },
         ]}
-        legendHint="Click Import Active Recall Sheet (CSV / JSON) on any node · Use Free/Paid toggle to control access"
+        legendHint="Click Import Excel (.xlsx / .xls) to auto-create folders & sheets · Use Free/Paid toggle to control access"
       />
 
       {/* MODAL 1: Add / Edit Page 2 Active Recall Button */}
@@ -1007,7 +1020,7 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
                   <h3 className="text-base font-extrabold">
                     {modal.editingGame
                       ? `Edit / Replace "${modal.editingGame.title}"`
-                      : 'Import Active Recall Sheet (CSV / JSON)'}
+                      : 'Legacy Active Recall Import (CSV / JSON)'}
                   </h3>
                 </div>
               </div>
@@ -1130,19 +1143,28 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={handleDownloadSampleRecallCsv}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-xs font-bold text-[#0F172A] dark:text-white cursor-pointer"
+                      onClick={() => {
+                        downloadSampleExcelTemplate('active_recall');
+                        onNotify('Downloaded Sample Active Recall Excel (.xlsx).', 'success');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 hover:border-emerald-600 text-xs font-bold text-[#0F172A] dark:text-white cursor-pointer"
                     >
-                      <Download className="w-3.5 h-3.5 text-[#CA8A04]" />
-                      Sample CSV
+                      <Download className="w-3.5 h-3.5 text-emerald-600" />
+                      Sample Excel (.xlsx)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadSampleRecallCsv}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                    >
+                      Legacy CSV
                     </button>
                     <button
                       type="button"
                       onClick={handleDownloadSampleRecallJson}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-[#0F172A] dark:hover:border-[#FACC15] text-xs font-bold text-[#0F172A] dark:text-white cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
                     >
-                      <Download className="w-3.5 h-3.5 text-[#CA8A04]" />
-                      Sample JSON
+                      Legacy JSON
                     </button>
                   </div>
                 </div>
@@ -1283,6 +1305,30 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
           </div>
         </div>
       )}
+
+      <ExcelBulkImportModal
+        mode="active_recall"
+        isOpen={excelImportOpen}
+        onClose={() => setExcelImportOpen(false)}
+        existingRecallNodes={effectiveNodes}
+        existingRecallGames={games}
+        onNotify={onNotify}
+        onLegacyFallback={() =>
+          openImportSheetModal(
+            effectiveNodes.find((n) => n.nodeType === 'section')?.id || effectiveNodes[0]?.id || ''
+          )
+        }
+      />
+
+      <GoogleSheetsSyncModal
+        isOpen={sheetsSyncOpen}
+        onClose={() => setSheetsSyncOpen(false)}
+        existingUpscNodes={upscNodes}
+        existingRecallNodes={effectiveNodes}
+        existingRecallGames={games}
+        defaultSelectedTab="Active_Recall"
+        onNotify={onNotify}
+      />
     </div>
   );
 };

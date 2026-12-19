@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -21,6 +22,7 @@ import type {
   UpscTreeNode,
   UpscTreeQuestion,
 } from '../types/platform';
+import { extractTestExtendedMeta, isTestMetaMarker } from './testDisplayState';
 
 export const UPSC_BOARD_ID = 'upsc_board';
 
@@ -70,27 +72,29 @@ export function subscribeToUpscTree(
 
 export async function saveUpscBoardNode(input?: Partial<UpscTreeNode>): Promise<string> {
   const id = UPSC_BOARD_ID;
-  await setDoc(
-    doc(db, 'upscTree', id),
-    {
-      id,
-      nodeType: 'board',
-      parentId: '',
-      title: (input?.title || 'UPSC').trim().slice(0, 100),
-      shortCode: (input?.shortCode || 'UPSC').trim().slice(0, 24),
-      description: (
-        input?.description ||
-        'Union Public Service Commission — Full-Length Mocks, Sectional Drills & PYQ Archives.'
-      )
-        .trim()
-        .slice(0, 360),
-      isPublished: true,
-      sortOrder: 0,
-      createdAt: input?.createdAt ?? serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
+  const ref = doc(db, 'upscTree', id);
+  const existingSnap = await getDoc(ref);
+  if (existingSnap.exists()) {
+    // Preserve immutable createdAt/nodeType — no need to overwrite existing board node
+    return id;
+  }
+  await setDoc(ref, {
+    id,
+    nodeType: 'board',
+    parentId: '',
+    title: (input?.title || 'Test Series').trim().slice(0, 100),
+    shortCode: (input?.shortCode || 'TEST').trim().slice(0, 24),
+    description: (
+      input?.description ||
+      'Structured mock tests, sectional drills, and previous year question papers.'
+    )
+      .trim()
+      .slice(0, 360),
+    isPublished: true,
+    sortOrder: 0,
+    createdAt: input?.createdAt ?? serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
   return id;
 }
 
@@ -112,9 +116,12 @@ export async function saveUpscExamNode(input: {
     input.nodeType ?? (resolvedParentId === UPSC_BOARD_ID ? 'exam' : 'sub_exam');
   const prefix = resolvedNodeType === 'sub_exam' ? 'subexam' : 'exam';
   const id = input.id?.trim() || makeUpscNodeId(prefix, input.shortCode || input.title);
-  await setDoc(doc(db, 'upscTree', id), {
+  const ref = doc(db, 'upscTree', id);
+  const existingSnap = await getDoc(ref);
+  const existingData = existingSnap.exists() ? (existingSnap.data() as Partial<UpscTreeNode>) : null;
+  await setDoc(ref, {
     id,
-    nodeType: resolvedNodeType,
+    nodeType: existingData?.nodeType || resolvedNodeType,
     parentId: resolvedParentId,
     title: input.title.trim().slice(0, 120),
     shortCode: input.shortCode.trim().toUpperCase().slice(0, 24),
@@ -125,7 +132,7 @@ export async function saveUpscExamNode(input: {
     },
     isPublished: input.isPublished !== false,
     sortOrder: Math.max(0, Math.floor(Number(input.sortOrder) || 0)),
-    createdAt: input.existingCreatedAt ?? serverTimestamp(),
+    createdAt: existingData?.createdAt ?? input.existingCreatedAt ?? serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
   return id;
@@ -142,16 +149,19 @@ export async function saveUpscCategoryNode(input: {
   existingCreatedAt?: UpscTreeNode['createdAt'];
 }): Promise<string> {
   const id = input.id?.trim() || makeUpscNodeId('cat', `${input.categoryType}_${input.title}`);
-  await setDoc(doc(db, 'upscTree', id), {
+  const ref = doc(db, 'upscTree', id);
+  const existingSnap = await getDoc(ref);
+  const existingData = existingSnap.exists() ? (existingSnap.data() as Partial<UpscTreeNode>) : null;
+  await setDoc(ref, {
     id,
-    nodeType: 'category',
+    nodeType: existingData?.nodeType || 'category',
     parentId: input.parentId.trim(),
     title: input.title.trim().slice(0, 120),
     categoryType: input.categoryType,
     description: input.description.trim().slice(0, 360),
     isPublished: input.isPublished !== false,
     sortOrder: Math.max(0, Math.floor(Number(input.sortOrder) || 0)),
-    createdAt: input.existingCreatedAt ?? serverTimestamp(),
+    createdAt: existingData?.createdAt ?? input.existingCreatedAt ?? serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
   return id;
@@ -278,12 +288,15 @@ export async function saveUpscTestNode(input: {
   const safeTotalMarks = Math.max(0, Math.min(10000, Number.isFinite(totalMarks) ? totalMarks : 0));
 
   try {
-    await setDoc(doc(db, 'upscTree', id), {
+    const ref = doc(db, 'upscTree', id);
+    const existingSnap = await getDoc(ref);
+    const existingData = existingSnap.exists() ? (existingSnap.data() as Partial<UpscTreeNode>) : null;
+    await setDoc(ref, {
       id,
-      nodeType: 'test',
+      nodeType: existingData?.nodeType || 'test',
       parentId: safeParentId,
       title: safeTitle,
-      description: (input.description || 'UPSC CBT Mock Test with detailed explanations.')
+      description: (input.description || 'Score Vault CBT Mock Test with detailed explanations.')
         .trim()
         .slice(0, 400),
       sectionTag: (input.sectionTag || 'General Studies').trim().slice(0, 80),
@@ -302,7 +315,7 @@ export async function saveUpscTestNode(input: {
       sortOrder: safeSortOrder,
       questions: cleanedQuestions,
       ...(cleanedMainsPrompts.length > 0 ? { mainsPrompts: cleanedMainsPrompts } : {}),
-      createdAt: input.existingCreatedAt ?? serverTimestamp(),
+      createdAt: existingData?.createdAt ?? input.existingCreatedAt ?? serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -394,9 +407,15 @@ export async function saveUpscTestNodeChunked(
     let savedId: string | null = null;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
+        const basePartId = input.id?.trim();
+        const partId = basePartId
+          ? i === 0
+            ? basePartId
+            : `${basePartId.slice(0, 118)}_p${i + 1}`
+          : undefined;
         savedId = await saveUpscTestNode({
           ...input,
-          id: i === 0 ? input.id : undefined,
+          id: partId,
           title: partTitle,
           description: `${(input.description || 'Practice test').trim().slice(0, 320)} (Part ${i + 1} of ${chunks.length})`,
           durationMinutes: partDuration,
@@ -634,10 +653,13 @@ export function adaptUpscTestNodeToMockTest(
   const examNodeId = nearestExamNode?.id || UPSC_BOARD_ID;
   const categoryTitle = categoryNode?.title || 'Mock Tests';
 
-  const positiveMarks = testNode.marksPerCorrect ?? nearestExamNode?.defaultMarking?.positive ?? 2;
-  const negativeMarks = testNode.negativeMarks ?? nearestExamNode?.defaultMarking?.negative ?? 0.66;
+  const positiveMarks = testNode.marksPerCorrect ?? nearestExamNode?.defaultMarking?.positive ?? 1;
+  const negativeMarks = testNode.negativeMarks ?? nearestExamNode?.defaultMarking?.negative ?? 0.25;
   const rawQuestions = Array.isArray(testNode.questions) ? testNode.questions : [];
-  const rawMainsPrompts = Array.isArray(testNode.mainsPrompts) ? testNode.mainsPrompts : [];
+  const rawMainsPrompts = Array.isArray(testNode.mainsPrompts)
+    ? testNode.mainsPrompts.filter((p) => !isTestMetaMarker(p))
+    : [];
+  const extendedMeta = extractTestExtendedMeta(testNode);
   const testStage =
     testNode.testStage === 'mains_qcab' || (rawQuestions.length === 0 && rawMainsPrompts.length > 0)
       ? 'mains_qcab'
@@ -673,6 +695,9 @@ export function adaptUpscTestNodeToMockTest(
       ? { singlePriceINR: Math.round(testNode.singlePriceINR) }
       : {}),
     isPublished: testNode.isPublished !== false,
+    ...(extendedMeta.unlockDate ? { unlockDate: extendedMeta.unlockDate } : {}),
+    ...(extendedMeta.difficulty ? { difficulty: extendedMeta.difficulty } : {}),
+    ...(extendedMeta.badgeText ? { badgeText: extendedMeta.badgeText } : {}),
     allowSectionSwitching: true,
     expectedCutoff: Math.round(maxScore * 0.52 * 100) / 100,
     benchmarkAvgScore: Math.round(maxScore * 0.46 * 100) / 100,

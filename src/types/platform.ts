@@ -646,6 +646,9 @@ export interface MockTest {
   freePreviewCount?: number; // 0 = full lock unless isFreeSample; N > 0 = first N questions free, rest locked until payment
   isDailyDose?: boolean;
   isPublished: boolean;
+  unlockDate?: string; // YYYY-MM-DD (blank = unlocked immediately)
+  difficulty?: 'Easy' | 'Medium' | 'Hard';
+  badgeText?: string;
   testStage?: 'prelims_mcq' | 'mains_qcab';
   mainsPrompts?: MainsPromptItem[];
   isLiveWindow?: boolean;
@@ -770,6 +773,9 @@ export interface UpscTreeNode {
   isFree?: boolean;
   singlePriceINR?: number;
   isPublished?: boolean;
+  unlockDate?: string; // YYYY-MM-DD
+  difficulty?: 'Easy' | 'Medium' | 'Hard';
+  badgeText?: string;
   sortOrder: number;
   questions?: UpscTreeQuestion[];
   mainsPrompts?: MainsPromptItem[];

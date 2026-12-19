@@ -42,6 +42,12 @@ import {
 } from '../lib/accessControl';
 import { DEFAULT_HUB_BUTTONS } from '../lib/hubButtonsService';
 import { UPSC_BOARD_ID } from '../lib/upscTreeService';
+import {
+  extractTestExtendedMeta,
+  getDifficultyBadgeClasses,
+  isTestMetaMarker,
+  resolveTestDisplayState,
+} from '../lib/testDisplayState';
 import { listActiveExamDrafts, type ExamSessionDraft } from '../lib/studyVault';
 import {
   type ActiveRecallGame,
@@ -663,7 +669,8 @@ export function UpscExplorerFlow({
   }, [siteSettings]);
 
   const renderTestRows = (tests: UpscTreeNode[], emptyLabel: string) => {
-    if (tests.length === 0) {
+    const visibleTests = isAdmin ? tests : tests.filter((t) => t.isPublished !== false);
+    if (visibleTests.length === 0) {
       return (
         <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md p-8 sm:p-10 text-center">
           <p className="text-sm font-medium text-slate-600 dark:text-slate-400">{emptyLabel}</p>
@@ -673,24 +680,31 @@ export function UpscExplorerFlow({
 
     return (
       <div className="space-y-3">
-        {tests.map((testNode, idx) => {
+        {visibleTests.map((testNode, idx) => {
+          const realMainsPrompts = Array.isArray(testNode.mainsPrompts)
+            ? testNode.mainsPrompts.filter((p) => !isTestMetaMarker(p))
+            : [];
           const isMainsTest =
             testNode.testStage === 'mains_qcab' ||
             ((!Array.isArray(testNode.questions) || testNode.questions.length === 0) &&
-              Array.isArray(testNode.mainsPrompts) &&
-              testNode.mainsPrompts.length > 0);
+              realMainsPrompts.length > 0);
           const qCount = isMainsTest
-            ? Array.isArray(testNode.mainsPrompts)
-              ? testNode.mainsPrompts.length
-              : 0
+            ? realMainsPrompts.length
             : Array.isArray(testNode.questions)
             ? testNode.questions.length
             : 0;
+          const extendedMeta = extractTestExtendedMeta(testNode);
+          const displayStatus = resolveTestDisplayState({
+            isPublished: testNode.isPublished,
+            unlockDate: extendedMeta.unlockDate,
+          });
+          const isHiddenDraft = displayStatus.state === 'hidden';
+          const isComingSoon = displayStatus.state === 'coming_soon';
           const nowMs = Date.now();
           const lwStart = testNode.liveWindow?.startsAt ? Date.parse(testNode.liveWindow.startsAt) : NaN;
           const lwEnd = testNode.liveWindow?.endsAt ? Date.parse(testNode.liveWindow.endsAt) : NaN;
           const hasLiveWindow = Number.isFinite(lwStart) && Number.isFinite(lwEnd);
-          const isLiveNow = hasLiveWindow && nowMs >= lwStart && nowMs <= lwEnd;
+          const isLiveNow = !isComingSoon && hasLiveWindow && nowMs >= lwStart && nowMs <= lwEnd;
           const isLiveUpcoming = hasLiveWindow && nowMs < lwStart;
           const isFree = testNode.isFree !== false || isLiveNow;
           const nodeDescriptor: TestAccessDescriptor = buildUpscTestAccessDescriptor(
@@ -746,18 +760,43 @@ export function UpscExplorerFlow({
                     <h3 className="text-base sm:text-[17px] font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
                       {testNode.title}
                     </h3>
+                    {isHiddenDraft && isAdmin && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-bold">
+                        Hidden (Draft)
+                      </span>
+                    )}
+                    {isComingSoon && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[10px] font-extrabold">
+                        <Timer className="w-3 h-3" />
+                        Coming Soon
+                      </span>
+                    )}
+                    {extendedMeta.badgeText && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-[10px] font-extrabold">
+                        {extendedMeta.badgeText}
+                      </span>
+                    )}
+                    {extendedMeta.difficulty && (
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-bold ${getDifficultyBadgeClasses(
+                          extendedMeta.difficulty
+                        )}`}
+                      >
+                        {extendedMeta.difficulty}
+                      </span>
+                    )}
                     {isLiveNow && (
                       <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-red-600 dark:text-red-400">
                         <Radio className="w-3 h-3" />
                         Live
                       </span>
                     )}
-                    {!isLiveNow && isFree && (
+                    {!isLiveNow && !isComingSoon && isFree && (
                       <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
                         Free
                       </span>
                     )}
-                    {unlockedByPass && (
+                    {unlockedByPass && !isComingSoon && (
                       <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
                         <CheckCircle2 className="w-3 h-3" />
                         Unlocked
@@ -807,7 +846,16 @@ export function UpscExplorerFlow({
               </div>
 
               <div className="shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-2">
-                {isLiveUpcoming && !isAdmin ? (
+                {isComingSoon ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-xs whitespace-nowrap cursor-not-allowed opacity-90"
+                  >
+                    <Timer className="w-3.5 h-3.5 text-indigo-500" />
+                    <span>Unlocks on {displayStatus.unlockDateFormatted}</span>
+                  </button>
+                ) : isLiveUpcoming && !isAdmin ? (
                   <span className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold text-xs whitespace-nowrap">
                     <Timer className="w-3.5 h-3.5" />
                     Upcoming

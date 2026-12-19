@@ -2325,9 +2325,7 @@ export default function App() {
 
       const sessionKey = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
       const resolvedHallStyle: ExamHallStyle =
-        test.testStage === 'mains_qcab'
-          ? 'paper_mains'
-          : hallStyle ?? (userPrefs.defaultPaperHallMode ? 'paper_prelims' : 'cbt');
+        test.testStage === 'mains_qcab' ? 'paper_mains' : 'cbt';
       const upscNode = upscNodes.find((n) => n.id === test.id && n.nodeType === 'test');
       const directBundle = upscNode
         ? adaptUpscTestNodeToMockTest(upscNode, upscNodes)
@@ -3330,7 +3328,7 @@ export default function App() {
                   }
                   mode={route.mode}
                   initialHallStyle={
-                    route.hallStyle ?? (userPrefs.defaultPaperHallMode ? 'paper_prelims' : 'cbt')
+                    runnerTest.testStage === 'mains_qcab' ? 'paper_mains' : 'cbt'
                   }
                   initialExamLanguage={route.examLanguage || 'en'}
                   userPrefs={userPrefs}
@@ -3910,7 +3908,7 @@ export default function App() {
               examCategory={
                 preTestTarget.category || examsById.get(preTestTarget.examId)?.category
               }
-              defaultHallStyle={userPrefs.defaultPaperHallMode ? 'paper_prelims' : 'cbt'}
+              defaultHallStyle="cbt"
               onClose={() => setPreTestTarget(null)}
               onBegin={(t, mode, hallStyle, examLanguage) =>
                 void handleBeginTest(t, mode, false, hallStyle, examLanguage)
