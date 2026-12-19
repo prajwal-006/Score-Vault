@@ -4,7 +4,6 @@ import { AlertTriangle, CheckCircle2, Loader2, MessageSquare, XCircle } from 'lu
 import type { AdminTabId } from './components/AdminControlPanel';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { ContentProtection } from './components/ContentProtection';
-import { CornerQueryWidget } from './components/CornerQueryWidget';
 import { EdTechSidebar } from './components/EdTechSidebar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import type { ExamSubmissionPayload } from './components/ExamRunner';
@@ -305,6 +304,9 @@ const QuickSubExamSearch = lazyWithRetry(() =>
 );
 const FeedbackPage = lazyWithRetry(() =>
   import('./components/FeedbackPage').then((m) => ({ default: m.FeedbackPage }))
+);
+const CornerQueryWidget = lazyWithRetry(() =>
+  import('./components/CornerQueryWidget').then((m) => ({ default: m.CornerQueryWidget }))
 );
 
 const FALLBACK_DAILY_SPRINT_QUESTIONS: TestQuestion[] = [
@@ -1243,6 +1245,36 @@ export default function App() {
       setRoute({ view: 'refer' });
       window.history.replaceState({}, '', '/refer');
     }
+  }, []);
+
+  // Silently prefetch primary exam chunks during browser idle time on healthy networks
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const nav = navigator as Navigator & {
+      connection?: { saveData?: boolean; effectiveType?: string };
+    };
+    const eff = nav.connection?.effectiveType || '';
+    if (nav.connection?.saveData || eff === 'slow-2g' || eff === '2g') return;
+
+    const prefetchCore = () => {
+      void import('./components/ExamDashboard');
+      void import('./components/PreTestModal');
+      void import('./components/ExamRunner');
+      void import('./components/ResultAnalysisDashboard');
+    };
+
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(prefetchCore, { timeout: 4000 });
+      return () => {
+        win.cancelIdleCallback?.(id);
+      };
+    }
+    const timer = window.setTimeout(prefetchCore, 2600);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const canSeeInactivePlans =
@@ -4396,18 +4428,20 @@ export default function App() {
           !isMaintenanceBlocked && (
             <>
               {Boolean(user) && siteSettings.queryWidgetEnabled !== false && (
-                <CornerQueryWidget
-                  isOpen={cornerQueryOpen}
-                  onToggle={setCornerQueryOpen}
-                  onOpenFaqDrawer={() => {
-                    setCornerQueryOpen(false);
-                    if (siteSettings.faqDrawerEnabled !== false) {
-                      navigate({ view: 'faq' });
-                    }
-                  }}
-                  profile={profile}
-                  siteSettings={siteSettings}
-                />
+                <Suspense fallback={null}>
+                  <CornerQueryWidget
+                    isOpen={cornerQueryOpen}
+                    onToggle={setCornerQueryOpen}
+                    onOpenFaqDrawer={() => {
+                      setCornerQueryOpen(false);
+                      if (siteSettings.faqDrawerEnabled !== false) {
+                        navigate({ view: 'faq' });
+                      }
+                    }}
+                    profile={profile}
+                    siteSettings={siteSettings}
+                  />
+                </Suspense>
               )}
             </>
           )}

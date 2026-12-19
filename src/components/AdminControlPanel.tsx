@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bell,
@@ -65,27 +65,85 @@ import {
   UserProfile,
   type UserSubscriptionRecord,
 } from '../types/platform';
-import { AdminActiveRecallTab } from './admin/AdminActiveRecallTab';
-import { AdminAppearanceTab } from './admin/AdminAppearanceTab';
-import { AdminNotificationsHubTab } from './admin/AdminNotificationsHubTab';
-import { AdminCommentsTab } from './admin/AdminCommentsTab';
-import { AdminCouponsTab } from './admin/AdminCouponsTab';
-import { AdminErrorFlagsTab } from './admin/AdminErrorFlagsTab';
-import { AdminFaqManagerTab } from './admin/AdminFaqManagerTab';
-import { AdminFeatureSwitchesTab } from './admin/AdminFeatureSwitchesTab';
-import { AdminFreeMocksTab } from './admin/AdminFreeMocksTab';
-import { AdminHierarchyTab } from './admin/AdminHierarchyTab';
-import { AdminHubButtonsTab } from './admin/AdminHubButtonsTab';
-import { AdminLocationsTab } from './admin/AdminLocationsTab';
-import { AdminOverviewTab } from './admin/AdminOverviewTab';
-import { AdminPassPlansTab } from './admin/AdminPassPlansTab';
-import { AdminPaymentsHubTab } from './admin/AdminPaymentsHubTab';
-import { AdminQueriesInboxTab } from './admin/AdminQueriesInboxTab';
-import { AdminReferralsTab } from './admin/AdminReferralsTab';
-import { AdminSheetAccessPanel } from './admin/AdminSheetAccessPanel';
-import { AdminSyncStatusTab } from './admin/AdminSyncStatusTab';
-import { AdminUpscTreeTab } from './admin/AdminUpscTreeTab';
-import { AdminUsersTab } from './admin/AdminUsersTab';
+import { lazyWithRetry } from '../lib/lazyWithRetry';
+
+const AdminActiveRecallTab = lazyWithRetry(() =>
+  import('./admin/AdminActiveRecallTab').then((m) => ({ default: m.AdminActiveRecallTab }))
+);
+const AdminAppearanceTab = lazyWithRetry(() =>
+  import('./admin/AdminAppearanceTab').then((m) => ({ default: m.AdminAppearanceTab }))
+);
+const AdminNotificationsHubTab = lazyWithRetry(() =>
+  import('./admin/AdminNotificationsHubTab').then((m) => ({ default: m.AdminNotificationsHubTab }))
+);
+const AdminCommentsTab = lazyWithRetry(() =>
+  import('./admin/AdminCommentsTab').then((m) => ({ default: m.AdminCommentsTab }))
+);
+const AdminCouponsTab = lazyWithRetry(() =>
+  import('./admin/AdminCouponsTab').then((m) => ({ default: m.AdminCouponsTab }))
+);
+const AdminErrorFlagsTab = lazyWithRetry(() =>
+  import('./admin/AdminErrorFlagsTab').then((m) => ({ default: m.AdminErrorFlagsTab }))
+);
+const AdminFaqManagerTab = lazyWithRetry(() =>
+  import('./admin/AdminFaqManagerTab').then((m) => ({ default: m.AdminFaqManagerTab }))
+);
+const AdminFeatureSwitchesTab = lazyWithRetry(() =>
+  import('./admin/AdminFeatureSwitchesTab').then((m) => ({ default: m.AdminFeatureSwitchesTab }))
+);
+const AdminFreeMocksTab = lazyWithRetry(() =>
+  import('./admin/AdminFreeMocksTab').then((m) => ({ default: m.AdminFreeMocksTab }))
+);
+const AdminHierarchyTab = lazyWithRetry(() =>
+  import('./admin/AdminHierarchyTab').then((m) => ({ default: m.AdminHierarchyTab }))
+);
+const AdminHubButtonsTab = lazyWithRetry(() =>
+  import('./admin/AdminHubButtonsTab').then((m) => ({ default: m.AdminHubButtonsTab }))
+);
+const AdminLocationsTab = lazyWithRetry(() =>
+  import('./admin/AdminLocationsTab').then((m) => ({ default: m.AdminLocationsTab }))
+);
+const AdminOverviewTab = lazyWithRetry(() =>
+  import('./admin/AdminOverviewTab').then((m) => ({ default: m.AdminOverviewTab }))
+);
+const AdminPassPlansTab = lazyWithRetry(() =>
+  import('./admin/AdminPassPlansTab').then((m) => ({ default: m.AdminPassPlansTab }))
+);
+const AdminPaymentsHubTab = lazyWithRetry(() =>
+  import('./admin/AdminPaymentsHubTab').then((m) => ({ default: m.AdminPaymentsHubTab }))
+);
+const AdminQueriesInboxTab = lazyWithRetry(() =>
+  import('./admin/AdminQueriesInboxTab').then((m) => ({ default: m.AdminQueriesInboxTab }))
+);
+const AdminReferralsTab = lazyWithRetry(() =>
+  import('./admin/AdminReferralsTab').then((m) => ({ default: m.AdminReferralsTab }))
+);
+const AdminSheetAccessPanel = lazyWithRetry(() =>
+  import('./admin/AdminSheetAccessPanel').then((m) => ({ default: m.AdminSheetAccessPanel }))
+);
+const AdminSyncStatusTab = lazyWithRetry(() =>
+  import('./admin/AdminSyncStatusTab').then((m) => ({ default: m.AdminSyncStatusTab }))
+);
+const AdminUpscTreeTab = lazyWithRetry(() =>
+  import('./admin/AdminUpscTreeTab').then((m) => ({ default: m.AdminUpscTreeTab }))
+);
+const AdminUsersTab = lazyWithRetry(() =>
+  import('./admin/AdminUsersTab').then((m) => ({ default: m.AdminUsersTab }))
+);
+
+function AdminTabSkeleton() {
+  return (
+    <div className="space-y-4" aria-busy="true" aria-label="Loading section">
+      <div className="h-8 w-56 rounded-[10px] sv-shimmer" />
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="h-24 rounded-[12px] sv-shimmer" />
+        <div className="h-24 rounded-[12px] sv-shimmer" />
+        <div className="h-24 rounded-[12px] sv-shimmer" />
+      </div>
+      <div className="h-64 rounded-[12px] sv-shimmer" />
+    </div>
+  );
+}
 
 export type AdminTabId =
   | 'sync_status'
@@ -927,14 +985,13 @@ export function AdminControlPanel({
           className="sv-scroll-pane flex-1 min-h-0 overflow-y-auto overscroll-contain"
         >
           <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={activeTab}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.14 }}
-              >
+            <motion.div
+              key={activeTab}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.12, ease: [0.16, 1, 0.3, 1] }}
+            >
+              <Suspense fallback={<AdminTabSkeleton />}>
                 {activeTab === 'sync_status' && (
                   <AdminSyncStatusTab
                     adminAccess={adminAccess}
@@ -1271,8 +1328,8 @@ export function AdminControlPanel({
                     onNotify={notify}
                   />
                 )}
-              </motion.div>
-            </AnimatePresence>
+              </Suspense>
+            </motion.div>
           </div>
         </div>
       </main>

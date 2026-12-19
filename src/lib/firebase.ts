@@ -1,4 +1,4 @@
-import { getAnalytics, isSupported, type Analytics } from 'firebase/analytics';
+import type { Analytics } from 'firebase/analytics';
 import { initializeApp } from 'firebase/app';
 import {
   getToken as getAppCheckToken,
@@ -62,15 +62,25 @@ auth.useDeviceLanguage();
 
 export let analytics: Analytics | null = null;
 if (typeof window !== 'undefined' && firebaseConfig.measurementId) {
-  void isSupported()
-    .then((supported) => {
-      if (supported) {
-        analytics = getAnalytics(app);
-      }
-    })
-    .catch(() => {
-      analytics = null;
-    });
+  const initIdleAnalytics = () => {
+    void import('firebase/analytics')
+      .then(async ({ getAnalytics, isSupported }) => {
+        if (await isSupported()) {
+          analytics = getAnalytics(app);
+        }
+      })
+      .catch(() => {
+        analytics = null;
+      });
+  };
+  const win = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+  };
+  if (typeof win.requestIdleCallback === 'function') {
+    win.requestIdleCallback(initIdleAnalytics, { timeout: 3500 });
+  } else {
+    window.setTimeout(initIdleAnalytics, 2200);
+  }
 }
 
 // Resilient persistence chain so iOS Safari private mode & strict mobile WebViews still sign in cleanly
@@ -201,7 +211,15 @@ async function testConnection() {
 }
 
 if (typeof window !== 'undefined') {
-  window.setTimeout(() => {
+  const scheduleCheck = () => {
     void testConnection();
-  }, 1500);
+  };
+  const win = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+  };
+  if (typeof win.requestIdleCallback === 'function') {
+    win.requestIdleCallback(scheduleCheck, { timeout: 4500 });
+  } else {
+    window.setTimeout(scheduleCheck, 3000);
+  }
 }

@@ -84,11 +84,23 @@ export default defineConfig(({ mode }) => {
             ) {
               return 'vendor-charts';
             }
-            if (id.includes('/node_modules/motion/') || id.includes('/node_modules/framer-motion/')) {
+            if (
+              id.includes('/node_modules/motion/') ||
+              id.includes('/node_modules/framer-motion/')
+            ) {
               return 'vendor-motion';
             }
             if (id.includes('/node_modules/lucide-react/')) {
               return 'vendor-icons';
+            }
+            if (id.includes('/node_modules/xlsx/')) {
+              return 'vendor-xlsx';
+            }
+            if (id.includes('/node_modules/qrcode/')) {
+              return 'vendor-qrcode';
+            }
+            if (id.includes('/node_modules/@vis.gl/react-google-maps/')) {
+              return 'vendor-maps';
             }
             return undefined;
           },

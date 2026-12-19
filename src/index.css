@@ -955,3 +955,23 @@ font[style] {
   box-shadow: none !important;
 }
 
+/* Smooth GPU-composited scrolling & below-the-fold rendering optimization */
+.sv-scroll-pane {
+  -webkit-overflow-scrolling: touch;
+  scroll-behavior: auto;
+  contain: layout style;
+}
+
+.sv-cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sv-ambient-drift,
+  .sv-ambient-drift-2 {
+    will-change: transform;
+    transform: translateZ(0);
+  }
+}
+

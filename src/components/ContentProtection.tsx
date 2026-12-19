@@ -120,13 +120,29 @@ export function ContentProtection() {
       setDevToolsOpen(detected);
     };
 
+    let rafId: number | null = null;
+    const scheduleCheck = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        checkDevTools();
+      });
+    };
+
     document.addEventListener('contextmenu', handleContextMenu);
     window.addEventListener('keydown', handleKeyDown, true);
     document.addEventListener('copy', handleClipboardBlock);
     document.addEventListener('cut', handleClipboardBlock);
     document.addEventListener('dragstart', handleDragStart);
-    window.addEventListener('resize', checkDevTools);
-    const intervalId = window.setInterval(checkDevTools, 1200);
+    window.addEventListener('resize', scheduleCheck, { passive: true });
+    document.addEventListener('visibilitychange', scheduleCheck);
+    const intervalId = isTopLevelDesktop()
+      ? window.setInterval(() => {
+          if (document.visibilityState === 'visible') {
+            checkDevTools();
+          }
+        }, 3500)
+      : null;
     checkDevTools();
 
     return () => {
@@ -135,8 +151,10 @@ export function ContentProtection() {
       document.removeEventListener('copy', handleClipboardBlock);
       document.removeEventListener('cut', handleClipboardBlock);
       document.removeEventListener('dragstart', handleDragStart);
-      window.removeEventListener('resize', checkDevTools);
-      window.clearInterval(intervalId);
+      window.removeEventListener('resize', scheduleCheck);
+      document.removeEventListener('visibilitychange', scheduleCheck);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (intervalId !== null) window.clearInterval(intervalId);
     };
   }, [isProd]);
 
