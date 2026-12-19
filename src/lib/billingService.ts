@@ -258,6 +258,9 @@ export async function createRazorpaySubscriptionApi(
   return data as CreateSubscriptionResponse;
 }
 
+let activeSubscriptionCheckout = false;
+let activeOneTimeCheckout = false;
+
 export async function launchSubscriptionCheckout(params: {
   plan: SubscriptionPlanConfig;
   profile?: UserProfile | null;
@@ -276,11 +279,16 @@ export async function launchSubscriptionCheckout(params: {
     params.onRequireAuth?.();
     return false;
   }
+  if (activeSubscriptionCheckout) {
+    return false;
+  }
+  activeSubscriptionCheckout = true;
 
   let serverSub: CreateSubscriptionResponse;
   try {
     serverSub = await createRazorpaySubscriptionApi(params.plan.id);
   } catch (err) {
+    activeSubscriptionCheckout = false;
     params.onFailure?.(
       err instanceof Error ? err.message : 'Unable to start Razorpay subscription.'
     );
@@ -291,6 +299,7 @@ export async function launchSubscriptionCheckout(params: {
   try {
     RazorpayCtor = await loadRazorpayCheckoutScript();
   } catch (err) {
+    activeSubscriptionCheckout = false;
     params.onFailure?.(
       err instanceof Error ? err.message : 'Unable to load Razorpay Checkout.'
     );
@@ -326,13 +335,16 @@ export async function launchSubscriptionCheckout(params: {
     },
     modal: {
       ondismiss: () => {
+        activeSubscriptionCheckout = false;
         if (!settled) params.onDismiss?.();
       },
     },
     handler: (response) => {
+      if (settled) return;
       settled = true;
+      const isLiveSub = serverSub.mode === 'razorpay_subscription';
       const paymentId =
-        response.razorpay_payment_id || `pay_sub_${Date.now()}`;
+        response.razorpay_payment_id || (isLiveSub ? '' : `pay_sub_${Date.now()}`);
       const subId = response.razorpay_subscription_id || serverSub.subscription_id;
 
       void finalizeSubscriptionClientAndServer({
@@ -343,9 +355,11 @@ export async function launchSubscriptionCheckout(params: {
         subscriptionId: subId,
         paymentId,
         signature: response.razorpay_signature,
+        isLiveSubscription: isLiveSub,
         profile: params.profile,
       })
         .then((periodEnd) => {
+          activeSubscriptionCheckout = false;
           params.onSuccess?.({
             subscriptionId: subId,
             paymentId,
@@ -354,10 +368,11 @@ export async function launchSubscriptionCheckout(params: {
           });
         })
         .catch((err) => {
+          activeSubscriptionCheckout = false;
           params.onFailure?.(
             err instanceof Error
               ? err.message
-              : 'Payment succeeded, but activating your subscription failed. Please refresh.'
+              : 'Payment could not be verified. If deducted, please refresh or contact support.'
           );
         });
     },
@@ -366,6 +381,7 @@ export async function launchSubscriptionCheckout(params: {
   const rzp = new RazorpayCtor(checkoutOptions as unknown as RazorpayCheckoutOptions);
   rzp.on('payment.failed', (failureResp: RazorpayFailureResponse) => {
     settled = true;
+    activeSubscriptionCheckout = false;
     params.onFailure?.(
       failureResp?.error?.description ||
         failureResp?.error?.reason ||
@@ -384,15 +400,21 @@ async function finalizeSubscriptionClientAndServer(input: {
   subscriptionId: string;
   paymentId: string;
   signature?: string;
+  isLiveSubscription: boolean;
   profile?: UserProfile | null;
 }): Promise<number> {
   const nowMs = Date.now();
   const periodEndMs = nowMs + input.plan.validityDays * 24 * 60 * 60 * 1000;
 
-  // Verify cryptographically on backend if signature & secret are present
+  if (input.isLiveSubscription && (!input.paymentId || !input.signature)) {
+    throw new Error('Missing Razorpay payment confirmation signature.');
+  }
+
+  // Always verify on the backend first; fail-closed for live Razorpay subscriptions
+  const headers = await getAuthHeaders();
+  let verifyResp: Response;
   try {
-    const headers = await getAuthHeaders();
-    const verifyResp = await fetch('/api/billing/verify-subscription', {
+    verifyResp = await fetch('/api/billing/verify-subscription', {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -402,16 +424,27 @@ async function finalizeSubscriptionClientAndServer(input: {
         razorpaySignature: input.signature || '',
       }),
     });
-    if (verifyResp.ok) {
-      const json = (await verifyResp.json().catch(() => ({}))) as {
-        currentPeriodEnd?: number;
-      };
-      if (json.currentPeriodEnd && json.currentPeriodEnd > nowMs) {
-        return json.currentPeriodEnd;
-      }
-    }
   } catch {
-    // Fall back to atomic client Firestore write (rules-validated for owner)
+    if (input.isLiveSubscription) {
+      throw new Error('Unable to reach verification server. Please retry in a moment.');
+    }
+    verifyResp = new Response(null, { status: 503 });
+  }
+
+  if (verifyResp.ok) {
+    const json = (await verifyResp.json().catch(() => ({}))) as {
+      verified?: boolean;
+      currentPeriodEnd?: number;
+    };
+    if (json.verified === true && json.currentPeriodEnd && json.currentPeriodEnd > nowMs) {
+      return json.currentPeriodEnd;
+    }
+    if (input.isLiveSubscription) {
+      throw new Error('Subscription verification returned an invalid response.');
+    }
+  } else if (input.isLiveSubscription) {
+    const errBody = (await verifyResp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || 'Subscription payment verification failed.');
   }
 
   const safeSubId = input.subscriptionId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
@@ -466,7 +499,7 @@ async function finalizeSubscriptionClientAndServer(input: {
     amountPaise: input.plan.amountPaise,
     currency: 'INR',
     provider: 'razorpay',
-    status: 'captured',
+    status: input.isLiveSubscription ? 'captured' : 'test_captured',
     webhookEventId: '',
     createdAt: serverTimestamp(),
   });
@@ -515,11 +548,16 @@ export async function launchOneTimePlanCheckout(params: {
     params.onRequireAuth?.();
     return false;
   }
+  if (activeOneTimeCheckout) {
+    return false;
+  }
+  activeOneTimeCheckout = true;
 
-  // Request backend Razorpay Order ID (falls back seamlessly to direct test checkout if key secret unset)
+  // Request backend Razorpay Order ID (falls back cleanly to direct test checkout if key secret unset)
   let orderId = '';
+  let isLiveOrder = false;
   let keyId = RAZORPAY_PUBLIC_KEY_ID;
-  const amountPaise = Math.max(100, Math.round(params.plan.priceINR * 100));
+  let amountPaise = Math.max(100, Math.round(params.plan.priceINR * 100));
 
   try {
     const headers = await getAuthHeaders();
@@ -534,18 +572,35 @@ export async function launchOneTimePlanCheckout(params: {
       }),
     });
     if (resp.ok) {
-      const json = (await resp.json()) as { order_id?: string; key_id?: string };
-      if (json.order_id) orderId = json.order_id;
+      const json = (await resp.json()) as {
+        order_id?: string;
+        key_id?: string;
+        amountPaise?: number;
+        mode?: string;
+      };
+      if (json.order_id && json.order_id.startsWith('order_')) {
+        orderId = json.order_id;
+        isLiveOrder = json.mode === 'razorpay_order';
+      }
       if (json.key_id) keyId = json.key_id;
+      if (typeof json.amountPaise === 'number' && json.amountPaise >= 1000) {
+        amountPaise = Math.round(json.amountPaise);
+      }
+    } else if (resp.status >= 400 && resp.status < 500) {
+      const errBody = (await resp.json().catch(() => ({}))) as { error?: string };
+      activeOneTimeCheckout = false;
+      params.onFailure?.(errBody.error || 'Could not initialize exam pack checkout.');
+      return false;
     }
   } catch {
-    // Proceed with direct public-key test checkout
+    // Proceed with direct public-key test checkout only when server order API is unavailable
   }
 
   let RazorpayCtor;
   try {
     RazorpayCtor = await loadRazorpayCheckoutScript();
   } catch (err) {
+    activeOneTimeCheckout = false;
     params.onFailure?.(
       err instanceof Error ? err.message : 'Unable to load Razorpay Checkout.'
     );
@@ -576,15 +631,77 @@ export async function launchOneTimePlanCheckout(params: {
     },
     modal: {
       ondismiss: () => {
+        activeOneTimeCheckout = false;
         if (!settled) params.onDismiss?.();
       },
     },
     handler: (response: RazorpaySuccessResponse) => {
+      if (settled) return;
       settled = true;
-      const paymentId = (response.razorpay_payment_id || `pay_pack_${Date.now()}`)
+      const rawPaymentId = (response.razorpay_payment_id || '').trim();
+      const rawOrderId = (response.razorpay_order_id || orderId || '').trim();
+      const rawSignature = (response.razorpay_signature || '').trim();
+
+      if (isLiveOrder) {
+        if (!rawOrderId || !rawPaymentId || !rawSignature) {
+          activeOneTimeCheckout = false;
+          params.onFailure?.('Missing Razorpay payment confirmation signature.');
+          return;
+        }
+        void (async () => {
+          try {
+            const headers = await getAuthHeaders();
+            const verifyResp = await fetch('/api/verify-razorpay-payment', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                razorpay_order_id: rawOrderId,
+                razorpay_payment_id: rawPaymentId,
+                razorpay_signature: rawSignature,
+                username: (params.profile?.usernameLower || params.profile?.username || '').slice(0, 40),
+                displayName,
+                userEmail: email,
+                paymentType: 'exam_pass',
+                itemId: params.plan.id,
+                title: params.plan.title,
+                amountINR: params.plan.priceINR,
+                passConfig: {
+                  planId: params.plan.id,
+                  planTitle: params.plan.title,
+                  validityDays: params.plan.validityDays,
+                  accessScope: params.plan.accessScope,
+                },
+              }),
+            });
+            const json = (await verifyResp.json().catch(() => ({}))) as {
+              verified?: boolean;
+              error?: string;
+            };
+            if (!verifyResp.ok || json.verified !== true) {
+              throw new Error(json.error || 'Payment signature verification failed.');
+            }
+            activeOneTimeCheckout = false;
+            params.onSuccess?.({
+              paymentId: rawPaymentId,
+              planId: params.plan.id,
+              planTitle: params.plan.title,
+            });
+          } catch (err) {
+            activeOneTimeCheckout = false;
+            params.onFailure?.(
+              err instanceof Error
+                ? err.message
+                : 'Payment could not be verified. If deducted, please contact support.'
+            );
+          }
+        })();
+        return;
+      }
+
+      const paymentId = (rawPaymentId || `pay_pack_${Date.now()}`)
         .replace(/[^a-zA-Z0-9_-]/g, '_')
         .slice(0, 120);
-      const safeOrderId = (response.razorpay_order_id || orderId || `ord_${paymentId}`)
+      const safeOrderId = (rawOrderId || `ord_${paymentId}`)
         .replace(/[^a-zA-Z0-9_-]/g, '_')
         .slice(0, 120);
       const nowMs = Date.now();
@@ -616,7 +733,7 @@ export async function launchOneTimePlanCheckout(params: {
         amountPaise,
         currency: 'INR',
         provider: 'razorpay',
-        status: 'captured',
+        status: 'test_captured',
         accessScope: params.plan.accessScope,
         createdAt: serverTimestamp(),
       });
@@ -648,6 +765,7 @@ export async function launchOneTimePlanCheckout(params: {
       void batch
         .commit()
         .then(() => {
+          activeOneTimeCheckout = false;
           params.onSuccess?.({
             paymentId,
             planId: params.plan.id,
@@ -655,6 +773,7 @@ export async function launchOneTimePlanCheckout(params: {
           });
         })
         .catch((err) => {
+          activeOneTimeCheckout = false;
           params.onFailure?.(
             err instanceof Error ? err.message : 'Payment captured but activation failed.'
           );
@@ -664,6 +783,7 @@ export async function launchOneTimePlanCheckout(params: {
 
   rzp.on('payment.failed', (failureResp: RazorpayFailureResponse) => {
     settled = true;
+    activeOneTimeCheckout = false;
     params.onFailure?.(
       failureResp?.error?.description ||
         failureResp?.error?.reason ||

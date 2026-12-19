@@ -252,11 +252,31 @@ function isRazorpayConfigured(): boolean {
 }
 
 function timingSafeHexEqual(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
+  const normA = typeof a === 'string' ? a.trim().toLowerCase() : '';
+  const normB = typeof b === 'string' ? b.trim().toLowerCase() : '';
+  if (
+    !normA ||
+    !normB ||
+    normA.length !== normB.length ||
+    normA.length % 2 !== 0 ||
+    !/^[0-9a-f]+$/.test(normA) ||
+    !/^[0-9a-f]+$/.test(normB)
+  ) {
+    return false;
+  }
+  const bufA = Buffer.from(normA, 'hex');
+  const bufB = Buffer.from(normB, 'hex');
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
 }
+
+function hasLiveRazorpaySecret(): boolean {
+  return Boolean(process.env.RAZORPAY_KEY_SECRET?.trim());
+}
+
+const RZP_SUB_ID_RE = /^sub_[a-zA-Z0-9_-]{4,120}$/;
+const RZP_PAY_ID_RE = /^pay_[a-zA-Z0-9_-]{4,120}$/;
+const RZP_ORDER_ID_RE = /^order_[a-zA-Z0-9_-]{4,120}$/;
 
 type FirestoreRestValue = {
   stringValue?: string;
@@ -693,7 +713,47 @@ const SERVER_BILLING_PLANS: Record<string, ServerBillingPlan> = {
 
 const cachedRazorpayPlanIds = new Map<string, string>();
 const processedWebhookEventIds = new Map<string, number>();
+const pendingUnifiedOrders = new Map<
+  string,
+  {
+    orderId: string;
+    uid: string;
+    paymentType: string;
+    itemId: string;
+    planId?: string;
+    title: string;
+    amountINR: number;
+    amountPaise: number;
+    createdAt: number;
+  }
+>();
+const recentlyVerifiedPaymentIds = new Map<
+  string,
+  {
+    uid: string;
+    orderId: string;
+    periodEndMs?: number;
+    verifiedAt: number;
+  }
+>();
 const GRACE_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+
+function prunePaymentCaches(nowMs: number): void {
+  if (recentlyVerifiedPaymentIds.size > 2000) {
+    for (const [k, v] of recentlyVerifiedPaymentIds.entries()) {
+      if (nowMs - v.verifiedAt > 24 * 60 * 60 * 1000) {
+        recentlyVerifiedPaymentIds.delete(k);
+      }
+    }
+  }
+  if (pendingUnifiedOrders.size > 1000) {
+    for (const [k, v] of pendingUnifiedOrders.entries()) {
+      if (nowMs - v.createdAt > 2 * 60 * 60 * 1000) {
+        pendingUnifiedOrders.delete(k);
+      }
+    }
+  }
+}
 
 let cachedRazorpayClient: Razorpay | null = null;
 function getRazorpayClient(): Razorpay | null {
@@ -1318,59 +1378,168 @@ async function startServer() {
         return;
       }
 
-      const {
-        planId,
-        razorpaySubscriptionId,
-        razorpayPaymentId,
-        razorpaySignature,
-      } = req.body as {
-        planId?: string;
-        razorpaySubscriptionId?: string;
-        razorpayPaymentId?: string;
-        razorpaySignature?: string;
-      };
+      const rawPlanId = typeof req.body?.planId === 'string' ? req.body.planId.trim() : '';
+      const rawSubId =
+        typeof req.body?.razorpaySubscriptionId === 'string'
+          ? req.body.razorpaySubscriptionId.trim()
+          : '';
+      const rawPayId =
+        typeof req.body?.razorpayPaymentId === 'string' ? req.body.razorpayPaymentId.trim() : '';
+      const rawSig =
+        typeof req.body?.razorpaySignature === 'string' ? req.body.razorpaySignature.trim() : '';
 
-      const plan = typeof planId === 'string' ? SERVER_BILLING_PLANS[planId.trim()] : undefined;
-      if (!plan || !razorpaySubscriptionId || !razorpayPaymentId) {
+      const plan = SERVER_BILLING_PLANS[rawPlanId];
+      if (!plan || !rawSubId || !rawPayId) {
         res.status(400).json({ error: 'Missing required subscription verification fields.' });
         return;
       }
 
-      // Cryptographically verify Razorpay Subscription Checkout signature when secret is configured
-      const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
-      if (keySecret && razorpaySignature && !razorpaySubscriptionId.startsWith('sub_test_')) {
+      const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim() || '';
+      const isLiveMode = Boolean(keySecret);
+      const isTestSubId = rawSubId.startsWith('sub_test_');
+
+      if (isLiveMode) {
+        // Fail-closed in live mode: never allow synthetic sub_test_ IDs or unsigned requests
+        if (isTestSubId || !RZP_SUB_ID_RE.test(rawSubId)) {
+          res.status(400).json({ error: 'Invalid live Razorpay subscription ID.' });
+          return;
+        }
+        if (!RZP_PAY_ID_RE.test(rawPayId)) {
+          res.status(400).json({ error: 'Invalid Razorpay payment ID format.' });
+          return;
+        }
+        if (!rawSig) {
+          res.status(401).json({ error: 'Missing Razorpay subscription signature.' });
+          return;
+        }
         const expected = crypto
           .createHmac('sha256', keySecret)
-          .update(`${razorpayPaymentId}|${razorpaySubscriptionId}`)
+          .update(`${rawPayId}|${rawSubId}`)
           .digest('hex');
-        if (!timingSafeHexEqual(expected, razorpaySignature)) {
+        if (!timingSafeHexEqual(expected, rawSig)) {
           res.status(401).json({ error: 'Invalid Razorpay subscription signature.' });
+          return;
+        }
+      } else {
+        // Preview/test mode (no live secret configured): accept only server-shaped test subscriptions
+        if (!isTestSubId || rawSubId.length > 128 || !/^[a-zA-Z0-9_-]{4,120}$/.test(rawPayId)) {
+          res.status(400).json({ error: 'Invalid test subscription verification payload.' });
           return;
         }
       }
 
       const nowMs = Date.now();
-      const existingUser = await fetchFirestoreDocAsCaller('users', user.uid, user.rawToken);
-      const existingValidMs = existingUser?.validUntil
-        ? Date.parse(String(existingUser.validUntil)) || 0
-        : 0;
+      prunePaymentCaches(nowMs);
+      const safeSubId = sanitizeIdForFirestore(rawSubId, 'sub');
+      const safePayId = sanitizeIdForFirestore(rawPayId, 'pay');
+
+      // Fast-path in-memory idempotency check (0ms replay guard)
+      const cachedPay = recentlyVerifiedPaymentIds.get(safePayId);
+      if (cachedPay) {
+        if (cachedPay.uid !== user.uid) {
+          res.status(403).json({ error: 'Payment does not belong to this account.' });
+          return;
+        }
+        res.json({
+          verified: true,
+          alreadyProcessed: true,
+          subscriptionId: rawSubId,
+          paymentId: rawPayId,
+          currentPeriodEnd: cachedPay.periodEndMs || nowMs + plan.validityDays * 24 * 60 * 60 * 1000,
+        });
+        return;
+      }
+
+      const adminDb = getSafeAdminFirestore();
+
+      // Parallelize ownership + idempotency + current expiry lookups into a single round-trip
+      let existingUser: Record<string, unknown> | null = null;
+      let existingSub: Record<string, unknown> | null = null;
+      let existingPayment: Record<string, unknown> | null = null;
+
+      if (adminDb) {
+        const [uSnap, sSnap, pSnap] = await Promise.all([
+          adminDb.doc(`users/${user.uid}`).get().catch(() => null),
+          adminDb.doc(`subscriptions/${safeSubId}`).get().catch(() => null),
+          adminDb.doc(`payments/${safePayId}`).get().catch(() => null),
+        ]);
+        existingUser = uSnap?.exists ? (uSnap.data() as Record<string, unknown>) : null;
+        existingSub = sSnap?.exists ? (sSnap.data() as Record<string, unknown>) : null;
+        existingPayment = pSnap?.exists ? (pSnap.data() as Record<string, unknown>) : null;
+      } else {
+        [existingUser, existingSub, existingPayment] = await Promise.all([
+          fetchFirestoreDocAsCaller('users', user.uid, user.rawToken),
+          fetchFirestoreDocAsCaller('subscriptions', safeSubId, user.rawToken),
+          fetchFirestoreDocAsCaller('payments', safePayId, user.rawToken),
+        ]);
+      }
+
+      const existingSubOwner = String(existingSub?.userId || existingSub?.uid || '');
+      if (existingSub && existingSubOwner && existingSubOwner !== user.uid) {
+        res.status(403).json({ error: 'Subscription does not belong to this account.' });
+        return;
+      }
+
+      const existingPayOwner = String(existingPayment?.uid || existingPayment?.userId || '');
+      if (existingPayment && existingPayOwner && existingPayOwner !== user.uid) {
+        res.status(403).json({ error: 'Payment does not belong to this account.' });
+        return;
+      }
+
+      // Durable idempotency check: never double-extend validUntil for an already-captured payment
+      const existingPayStatus = String(existingPayment?.status || '').toLowerCase();
+      if (
+        existingPayment &&
+        (existingPayStatus === 'captured' || existingPayStatus === 'success' || existingPayStatus === 'paid')
+      ) {
+        const recordedEnd =
+          Number(existingSub?.currentPeriodEnd) ||
+          (existingUser?.validUntil &&
+          typeof (existingUser.validUntil as { toMillis?: () => number }).toMillis === 'function'
+            ? (existingUser.validUntil as { toMillis: () => number }).toMillis()
+            : existingUser?.validUntil
+              ? Date.parse(String(existingUser.validUntil)) || 0
+              : nowMs + plan.validityDays * 24 * 60 * 60 * 1000);
+        recentlyVerifiedPaymentIds.set(safePayId, {
+          uid: user.uid,
+          orderId: safeSubId,
+          periodEndMs: recordedEnd,
+          verifiedAt: nowMs,
+        });
+        res.json({
+          verified: true,
+          alreadyProcessed: true,
+          subscriptionId: rawSubId,
+          paymentId: rawPayId,
+          currentPeriodEnd: recordedEnd,
+        });
+        return;
+      }
+
+      const existingValidRaw = existingUser?.validUntil;
+      const existingValidMs =
+        existingValidRaw &&
+        typeof (existingValidRaw as { toMillis?: () => number }).toMillis === 'function'
+          ? (existingValidRaw as { toMillis: () => number }).toMillis()
+          : existingValidRaw
+            ? Date.parse(String(existingValidRaw)) || 0
+            : 0;
       const baseMs = existingValidMs > nowMs ? existingValidMs : nowMs;
       const periodEndMs = baseMs + plan.validityDays * 24 * 60 * 60 * 1000;
       const expiresIso = new Date(periodEndMs).toISOString();
-      const safeSubId = sanitizeIdForFirestore(razorpaySubscriptionId, 'sub');
-      const safePayId = sanitizeIdForFirestore(razorpayPaymentId, 'pay');
 
-      const writes: Array<Record<string, unknown>> = [
-        {
-          update: {
-            name: getFirestoreDocResourceName(`subscriptions/${safeSubId}`),
-            fields: encodeDocumentFields({
+      if (adminDb) {
+        try {
+          const batch = adminDb.batch();
+          batch.set(
+            adminDb.doc(`subscriptions/${safeSubId}`),
+            {
               id: safeSubId,
               userId: user.uid,
               uid: user.uid,
               userEmail: (user.email || '').slice(0, 200),
-              razorpaySubscriptionId,
-              razorpayPaymentId,
+              razorpaySubscriptionId: rawSubId,
+              razorpayPaymentId: rawPayId,
               planId: plan.id,
               planName: plan.name,
               billingType: 'autopay',
@@ -1383,105 +1552,196 @@ async function startServer() {
               interval: plan.interval === 3 ? 'quarterly' : 'monthly',
               webhookEventId: '',
               updatedAt: nowMs,
-            }),
+            },
+            { merge: true }
+          );
+          batch.set(adminDb.doc(`payments/${safePayId}`), {
+            id: safePayId,
+            paymentId: safePayId,
+            razorpayPaymentId: rawPayId,
+            razorpaySubscriptionId: rawSubId,
+            orderId: safeSubId,
+            uid: user.uid,
+            userId: user.uid,
+            userEmail: (user.email || '').slice(0, 200),
+            paymentType: 'subscription',
+            billingType: 'autopay',
+            itemId: plan.id,
+            planId: plan.id,
+            planTitle: plan.name,
+            title: `${plan.name} (AutoPay)`,
+            amountINR: plan.amountINR,
+            amountPaise: plan.amountPaise,
+            currency: 'INR',
+            provider: 'razorpay',
+            status: isLiveMode ? 'captured' : 'test_captured',
+            webhookEventId: '',
+            createdAt: nowMs,
+          });
+          batch.set(adminDb.doc(`users/${user.uid}/active_passes/${safePayId}`), {
+            id: safePayId,
+            paymentId: safePayId,
+            orderId: safeSubId,
+            planId: plan.id,
+            planTitle: plan.name,
+            accessScope: {
+              isAllAccess: true,
+              allowedCategories: [],
+              allowedExams: [],
+            },
+            amountINR: plan.amountINR,
+            purchasedAt: new Date(nowMs),
+            expiresAt: new Date(expiresIso),
+            status: 'active',
+          });
+          batch.set(
+            adminDb.doc(`users/${user.uid}`),
+            {
+              activePassPlanId: plan.id,
+              activePassName: plan.name,
+              validUntil: new Date(expiresIso),
+              lastPassId: safePayId,
+              hasAllAccessPass: true,
+              updatedAt: new Date(nowMs),
+            },
+            { merge: true }
+          );
+          await batch.commit();
+        } catch {
+          res.status(500).json({ error: 'Could not persist verified subscription.' });
+          return;
+        }
+      } else {
+        const writes: Array<Record<string, unknown>> = [
+          {
+            update: {
+              name: getFirestoreDocResourceName(`subscriptions/${safeSubId}`),
+              fields: encodeDocumentFields({
+                id: safeSubId,
+                userId: user.uid,
+                uid: user.uid,
+                userEmail: (user.email || '').slice(0, 200),
+                razorpaySubscriptionId: rawSubId,
+                razorpayPaymentId: rawPayId,
+                planId: plan.id,
+                planName: plan.name,
+                billingType: 'autopay',
+                status: 'active',
+                currentPeriodEnd: periodEndMs,
+                graceUntil: null,
+                cancelAtCycleEnd: false,
+                amountPaise: plan.amountPaise,
+                amountINR: plan.amountINR,
+                interval: plan.interval === 3 ? 'quarterly' : 'monthly',
+                webhookEventId: '',
+                updatedAt: nowMs,
+              }),
+            },
           },
-        },
-        {
-          update: {
-            name: getFirestoreDocResourceName(`payments/${safePayId}`),
-            fields: encodeDocumentFields({
-              id: safePayId,
-              paymentId: safePayId,
-              razorpayPaymentId,
-              razorpaySubscriptionId,
-              orderId: safeSubId,
-              uid: user.uid,
-              userId: user.uid,
-              userEmail: (user.email || '').slice(0, 200),
-              paymentType: 'subscription',
-              billingType: 'autopay',
-              itemId: plan.id,
-              planId: plan.id,
-              planTitle: plan.name,
-              title: `${plan.name} (AutoPay)`,
-              amountINR: plan.amountINR,
-              amountPaise: plan.amountPaise,
-              currency: 'INR',
-              provider: 'razorpay',
-              status: 'captured',
-              webhookEventId: '',
-              createdAt: nowMs,
-            }),
-          },
-        },
-        {
-          update: {
-            name: getFirestoreDocResourceName(`users/${user.uid}/active_passes/${safePayId}`),
-            fields: {
-              ...encodeDocumentFields({
+          {
+            update: {
+              name: getFirestoreDocResourceName(`payments/${safePayId}`),
+              fields: encodeDocumentFields({
                 id: safePayId,
                 paymentId: safePayId,
+                razorpayPaymentId: rawPayId,
+                razorpaySubscriptionId: rawSubId,
                 orderId: safeSubId,
+                uid: user.uid,
+                userId: user.uid,
+                userEmail: (user.email || '').slice(0, 200),
+                paymentType: 'subscription',
+                billingType: 'autopay',
+                itemId: plan.id,
                 planId: plan.id,
                 planTitle: plan.name,
-                accessScope: {
-                  isAllAccess: true,
-                  allowedCategories: [],
-                  allowedExams: [],
-                },
+                title: `${plan.name} (AutoPay)`,
                 amountINR: plan.amountINR,
-                status: 'active',
+                amountPaise: plan.amountPaise,
+                currency: 'INR',
+                provider: 'razorpay',
+                status: isLiveMode ? 'captured' : 'test_captured',
+                webhookEventId: '',
+                createdAt: nowMs,
               }),
-              expiresAt: { timestampValue: expiresIso },
             },
           },
-          updateTransforms: [
-            { fieldPath: 'purchasedAt', setToServerValue: 'REQUEST_TIME' },
-          ],
-        },
-      ];
-
-      if (existingUser) {
-        writes.push({
-          update: {
-            name: getFirestoreDocResourceName(`users/${user.uid}`),
-            fields: {
-              ...encodeDocumentFields({
-                activePassPlanId: plan.id,
-                activePassName: plan.name,
-                lastPassId: safePayId,
-                hasAllAccessPass: true,
-              }),
-              validUntil: { timestampValue: expiresIso },
+          {
+            update: {
+              name: getFirestoreDocResourceName(`users/${user.uid}/active_passes/${safePayId}`),
+              fields: {
+                ...encodeDocumentFields({
+                  id: safePayId,
+                  paymentId: safePayId,
+                  orderId: safeSubId,
+                  planId: plan.id,
+                  planTitle: plan.name,
+                  accessScope: {
+                    isAllAccess: true,
+                    allowedCategories: [],
+                    allowedExams: [],
+                  },
+                  amountINR: plan.amountINR,
+                  status: 'active',
+                }),
+                expiresAt: { timestampValue: expiresIso },
+              },
             },
-          },
-          updateMask: {
-            fieldPaths: [
-              'activePassPlanId',
-              'activePassName',
-              'validUntil',
-              'lastPassId',
-              'hasAllAccessPass',
-              'updatedAt',
+            updateTransforms: [
+              { fieldPath: 'purchasedAt', setToServerValue: 'REQUEST_TIME' },
             ],
           },
-          updateTransforms: [
-            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-          ],
-        });
+        ];
+
+        if (existingUser) {
+          writes.push({
+            update: {
+              name: getFirestoreDocResourceName(`users/${user.uid}`),
+              fields: {
+                ...encodeDocumentFields({
+                  activePassPlanId: plan.id,
+                  activePassName: plan.name,
+                  lastPassId: safePayId,
+                  hasAllAccessPass: true,
+                }),
+                validUntil: { timestampValue: expiresIso },
+              },
+            },
+            updateMask: {
+              fieldPaths: [
+                'activePassPlanId',
+                'activePassName',
+                'validUntil',
+                'lastPassId',
+                'hasAllAccessPass',
+                'updatedAt',
+              ],
+            },
+            updateTransforms: [
+              { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+            ],
+          });
+        }
+
+        const commitResult = await commitFirestoreWritesAsCaller(writes, user.rawToken);
+        if (!commitResult.ok) {
+          res.status(500).json({ error: 'Could not persist verified subscription.' });
+          return;
+        }
       }
 
-      const commitResult = await commitFirestoreWritesAsCaller(writes, user.rawToken);
-
-      if (!commitResult.ok) {
-        res.status(500).json({ error: commitResult.error || 'Could not persist verified subscription.' });
-        return;
-      }
+      recentlyVerifiedPaymentIds.set(safePayId, {
+        uid: user.uid,
+        orderId: safeSubId,
+        periodEndMs,
+        verifiedAt: nowMs,
+      });
 
       res.json({
         verified: true,
-        subscriptionId: razorpaySubscriptionId,
-        paymentId: razorpayPaymentId,
+        alreadyProcessed: false,
+        subscriptionId: rawSubId,
+        paymentId: rawPayId,
         currentPeriodEnd: periodEndMs,
       });
     }
@@ -1496,13 +1756,38 @@ async function startServer() {
         res.status(401).json({ error: 'Please sign in to purchase an exam pack.' });
         return;
       }
-      const { planId, planTitle, amountINR } = req.body as {
-        planId?: string;
-        planTitle?: string;
-        amountINR?: number;
-      };
-      const cleanAmountINR = Math.max(1, Math.min(250000, Math.round(Number(amountINR) || 0)));
-      if (!planId || cleanAmountINR <= 0) {
+      const rawPlanId = typeof req.body?.planId === 'string' ? req.body.planId.trim() : '';
+      const rawPlanTitle =
+        typeof req.body?.planTitle === 'string' ? req.body.planTitle.trim() : 'Exam Pack';
+      if (!rawPlanId || rawPlanId.length > 120) {
+        res.status(400).json({ error: 'Invalid exam pack or amount.' });
+        return;
+      }
+
+      const cleanPlanId = sanitizeIdForFirestore(rawPlanId, 'plan');
+      let authoritativeAmountINR = Math.round(Number(req.body?.amountINR) || 0);
+      let resolvedTitle = rawPlanTitle.slice(0, 80);
+
+      // Prefer server-side plan catalog pricing (parallel lookup for speed)
+      const serverBillingPlan = SERVER_BILLING_PLANS[rawPlanId];
+      if (serverBillingPlan) {
+        authoritativeAmountINR = serverBillingPlan.amountINR;
+        resolvedTitle = serverBillingPlan.name;
+      } else {
+        const [pricingDoc, legacyPassDoc] = await Promise.all([
+          fetchFirestoreDocAsCaller('pricing_plans', cleanPlanId, user.rawToken),
+          fetchFirestoreDocAsCaller('pass_plans', cleanPlanId, user.rawToken),
+        ]);
+        const catalogPrice = Number(pricingDoc?.priceINR ?? legacyPassDoc?.priceInr ?? 0);
+        if (Number.isFinite(catalogPrice) && catalogPrice >= 10) {
+          authoritativeAmountINR = Math.round(catalogPrice);
+          const catalogTitle = String(pricingDoc?.title || legacyPassDoc?.name || '').trim();
+          if (catalogTitle) resolvedTitle = catalogTitle.slice(0, 80);
+        }
+      }
+
+      const cleanAmountINR = Math.max(10, Math.min(250000, authoritativeAmountINR));
+      if (!Number.isFinite(authoritativeAmountINR) || authoritativeAmountINR < 10) {
         res.status(400).json({ error: 'Invalid exam pack or amount.' });
         return;
       }
@@ -1519,14 +1804,32 @@ async function startServer() {
             receipt: `sv_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
             notes: {
               userId: user.uid,
-              planId: String(planId).slice(0, 80),
-              planTitle: String(planTitle || 'Exam Pack').slice(0, 80),
+              planId: cleanPlanId,
+              planTitle: resolvedTitle,
               billingType: 'one_time',
             },
           });
+          const createdOrderId = String((order as { id?: string })?.id || '');
+          if (!createdOrderId) {
+            throw new Error('Razorpay did not return an order ID.');
+          }
+          const nowMs = Date.now();
+          pendingUnifiedOrders.set(createdOrderId, {
+            orderId: createdOrderId,
+            uid: user.uid,
+            paymentType: 'exam_pass',
+            itemId: cleanPlanId,
+            planId: cleanPlanId,
+            title: resolvedTitle,
+            amountINR: cleanAmountINR,
+            amountPaise,
+            createdAt: nowMs,
+          });
+          prunePaymentCaches(nowMs);
           res.json({
-            order_id: String((order as { id?: string })?.id || ''),
+            order_id: createdOrderId,
             key_id: keyId,
+            amountINR: cleanAmountINR,
             amountPaise,
             currency: 'INR',
             mode: 'razorpay_order',
@@ -1537,13 +1840,14 @@ async function startServer() {
         res.json({
           order_id: '',
           key_id: keyId,
+          amountINR: cleanAmountINR,
           amountPaise,
           currency: 'INR',
           mode: 'razorpay_test_direct',
         });
-      } catch (err) {
+      } catch {
         res.status(502).json({
-          error: err instanceof Error ? err.message : 'Unable to create Razorpay order.',
+          error: 'Unable to create Razorpay order.',
         });
       }
     }
@@ -2447,7 +2751,7 @@ async function startServer() {
     }
 
     if (mode === 'demo') {
-      if (isRazorpayConfigured()) {
+      if (isRazorpayConfigured() || hasLiveRazorpaySecret()) {
         res.status(403).json({ error: 'Demo checkout is disabled when live Razorpay is active.' });
         return;
       }
@@ -2465,32 +2769,49 @@ async function startServer() {
       return;
     }
 
-    if (
-      !isRazorpayConfigured() ||
-      typeof paymentId !== 'string' ||
-      typeof signature !== 'string'
-    ) {
-      res.status(400).json({ error: 'Missing Razorpay verification parameters.' });
+    const cleanPayId = typeof paymentId === 'string' ? paymentId.trim() : '';
+    const cleanSig = typeof signature === 'string' ? signature.trim() : '';
+    const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim() || '';
+
+    if (!keySecret || !RZP_ORDER_ID_RE.test(orderId) || !RZP_PAY_ID_RE.test(cleanPayId)) {
+      res.status(400).json({ error: 'Invalid or missing Razorpay verification parameters.' });
+      return;
+    }
+    if (!cleanSig) {
+      res.status(401).json({ error: 'Missing Razorpay payment signature.' });
       return;
     }
 
-    const keySecret = process.env.RAZORPAY_KEY_SECRET!.trim();
     const expectedSig = crypto
       .createHmac('sha256', keySecret)
-      .update(`${orderId}|${paymentId}`)
+      .update(`${orderId}|${cleanPayId}`)
       .digest('hex');
 
-    if (!timingSafeHexEqual(expectedSig, signature)) {
-      res.status(400).json({ error: 'Payment signature verification failed.' });
+    if (!timingSafeHexEqual(expectedSig, cleanSig)) {
+      res.status(401).json({ error: 'Payment signature verification failed.' });
+      return;
+    }
+
+    const nowMs = Date.now();
+    prunePaymentCaches(nowMs);
+    const cached = recentlyVerifiedPaymentIds.get(cleanPayId);
+    if (cached && cached.uid !== user.uid) {
+      res.status(403).json({ error: 'Payment does not belong to the authenticated account.' });
       return;
     }
 
     pendingPaymentOrders.delete(orderId);
+    recentlyVerifiedPaymentIds.set(cleanPayId, {
+      uid: user.uid,
+      orderId,
+      verifiedAt: nowMs,
+    });
     res.json({
       verified: true,
+      alreadyProcessed: Boolean(cached),
       provider: 'razorpay',
       orderId,
-      paymentId,
+      paymentId: cleanPayId,
       webhookConfirmed: verifiedWebhookPayments.has(orderId),
     });
   });
@@ -2500,20 +2821,6 @@ async function startServer() {
   //     (/api/create-razorpay-order & /api/verify-razorpay-payment)
   // ---------------------------------------------------------------------------
   const unifiedOrderCooldowns = new Map<string, number[]>();
-  const pendingUnifiedOrders = new Map<
-    string,
-    {
-      orderId: string;
-      uid: string;
-      paymentType: string;
-      itemId: string;
-      planId?: string;
-      title: string;
-      amountINR: number;
-      amountPaise: number;
-      createdAt: number;
-    }
-  >();
 
   app.post('/api/create-razorpay-order', async (req: Request, res: Response) => {
     const caller = await verifyOptionalBearer(req);
@@ -2701,7 +3008,11 @@ async function startServer() {
       res.status(400).json({ error: 'Missing razorpay_order_id, razorpay_payment_id, or signature.' });
       return;
     }
-    if (!/^pay_[a-zA-Z0-9_-]{4,120}$/.test(paymentId)) {
+    if (!RZP_ORDER_ID_RE.test(orderId)) {
+      res.status(400).json({ error: 'Invalid Razorpay order ID format.' });
+      return;
+    }
+    if (!RZP_PAY_ID_RE.test(paymentId)) {
       res.status(400).json({ error: 'Invalid Razorpay payment ID format.' });
       return;
     }
@@ -2719,7 +3030,30 @@ async function startServer() {
       .digest('hex');
 
     if (!timingSafeHexEqual(expectedSig, signature)) {
-      res.status(400).json({ error: 'Invalid Razorpay payment signature.' });
+      res.status(401).json({ error: 'Invalid Razorpay payment signature.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    prunePaymentCaches(nowMs);
+
+    // Fast in-memory idempotency guard
+    const cachedPay = recentlyVerifiedPaymentIds.get(paymentId);
+    if (cachedPay) {
+      if (cachedPay.uid !== caller.uid) {
+        res.status(403).json({ error: 'Payment ownership mismatch.' });
+        return;
+      }
+      pendingUnifiedOrders.delete(orderId);
+      res.json({
+        verified: true,
+        alreadyProcessed: true,
+        paymentId,
+        orderId,
+        amountINR: pending?.amountINR ?? Math.max(10, Math.round(Number(body.amountINR) || 0)),
+        status: 'captured',
+      });
       return;
     }
 
@@ -2732,8 +3066,6 @@ async function startServer() {
     const paymentType = pending?.paymentType || String(body.paymentType || 'exam_pass');
     const safeItemId = pending?.itemId || sanitizeIdForFirestore(String(body.itemId || paymentId), paymentType);
     const safeTitle = pending?.title || String(body.title || 'Score Vault Unlock').slice(0, 100);
-    const nowIso = new Date().toISOString();
-    const nowMs = Date.now();
 
     const paymentPayload: Record<string, unknown> = {
       id: paymentId,
@@ -2759,18 +3091,83 @@ async function startServer() {
     const adminDb = getSafeAdminFirestore();
 
     try {
-      if (paymentType === 'exam_pass' && body.passConfig?.planId) {
-        const cleanPlanId = sanitizeIdForFirestore(body.passConfig.planId, 'plan');
-        const cleanPlanTitle = String(body.passConfig.planTitle || safeTitle).slice(0, 100);
-        const validityDays = Math.max(1, Math.min(3650, Math.floor(Number(body.passConfig.validityDays) || 180)));
-        const expiresMs = nowMs + validityDays * 24 * 60 * 60 * 1000;
+      // Parallel fetch for durable idempotency + existing expiry in one round-trip
+      let existingPaymentDoc: Record<string, unknown> | null = null;
+      let existingUserDoc: Record<string, unknown> | null = null;
+      let existingUserValidMs = 0;
+
+      if (adminDb) {
+        const [paySnap, userSnap] = await Promise.all([
+          adminDb.doc(`payments/${paymentId}`).get().catch(() => null),
+          paymentType === 'exam_pass'
+            ? adminDb.doc(`users/${caller.uid}`).get().catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        existingPaymentDoc = paySnap?.exists ? (paySnap.data() as Record<string, unknown>) : null;
+        existingUserDoc = userSnap?.exists ? (userSnap.data() as Record<string, unknown>) : null;
+        const rawValid = existingUserDoc?.validUntil as { toMillis?: () => number } | string | undefined;
+        existingUserValidMs =
+          rawValid && typeof rawValid === 'object' && typeof rawValid.toMillis === 'function'
+            ? rawValid.toMillis()
+            : rawValid
+              ? Date.parse(String(rawValid)) || 0
+              : 0;
+      } else {
+        const [payDoc, uDoc] = await Promise.all([
+          fetchFirestoreDocAsCaller('payments', paymentId, caller.rawToken),
+          paymentType === 'exam_pass'
+            ? fetchFirestoreDocAsCaller('users', caller.uid, caller.rawToken)
+            : Promise.resolve(null),
+        ]);
+        existingPaymentDoc = payDoc;
+        existingUserDoc = uDoc;
+        existingUserValidMs = existingUserDoc?.validUntil
+          ? Date.parse(String(existingUserDoc.validUntil)) || 0
+          : 0;
+      }
+
+      if (existingPaymentDoc) {
+        const existingOwner = String(existingPaymentDoc.uid || existingPaymentDoc.userId || '');
+        if (existingOwner && existingOwner !== caller.uid) {
+          res.status(403).json({ error: 'Payment ownership mismatch.' });
+          return;
+        }
+        recentlyVerifiedPaymentIds.set(paymentId, {
+          uid: caller.uid,
+          orderId,
+          verifiedAt: nowMs,
+        });
+        pendingUnifiedOrders.delete(orderId);
+        res.json({
+          verified: true,
+          alreadyProcessed: true,
+          paymentId,
+          orderId,
+          amountINR: Number(existingPaymentDoc.amountINR) || amountINR,
+          status: 'captured',
+        });
+        return;
+      }
+
+      const adminBatch = adminDb ? adminDb.batch() : null;
+
+      if (paymentType === 'exam_pass' && (pending?.planId || body.passConfig?.planId)) {
+        const cleanPlanId = sanitizeIdForFirestore(pending?.planId || body.passConfig!.planId!, 'plan');
+        const cleanPlanTitle = String(body.passConfig?.planTitle || safeTitle).slice(0, 100);
+        const serverPlan = SERVER_BILLING_PLANS[cleanPlanId];
+        const validityDays = serverPlan
+          ? serverPlan.validityDays
+          : Math.max(1, Math.min(3650, Math.floor(Number(body.passConfig?.validityDays) || 180)));
+        const isPrevActive = existingUserValidMs > nowMs;
+        const baseMs = isPrevActive ? existingUserValidMs : nowMs;
+        const expiresMs = baseMs + validityDays * 24 * 60 * 60 * 1000;
         const expiresIso = new Date(expiresMs).toISOString();
-        const scope = body.passConfig.accessScope?.isAllAccess
+        const scope = body.passConfig?.accessScope?.isAllAccess
           ? { isAllAccess: true, allowedCategories: [], allowedExams: [] }
           : {
               isAllAccess: false,
-              allowedCategories: (body.passConfig.accessScope?.allowedCategories || []).slice(0, 12),
-              allowedExams: (body.passConfig.accessScope?.allowedExams || []).slice(0, 50),
+              allowedCategories: (body.passConfig?.accessScope?.allowedCategories || []).slice(0, 12),
+              allowedExams: (body.passConfig?.accessScope?.allowedExams || []).slice(0, 50),
             };
         paymentPayload.planId = cleanPlanId;
         paymentPayload.planTitle = cleanPlanTitle;
@@ -2786,24 +3183,21 @@ async function startServer() {
           amountINR,
           status: 'active',
         };
-        if (adminDb) {
-          await adminDb.doc(`users/${caller.uid}/active_passes/${paymentId}`).set({
+        const nextHasAllAccess =
+          scope.isAllAccess || Boolean(isPrevActive && existingUserDoc?.hasAllAccessPass === true);
+
+        if (adminDb && adminBatch) {
+          adminBatch.set(adminDb.doc(`users/${caller.uid}/active_passes/${paymentId}`), {
             ...passDoc,
             purchasedAt: new Date(nowMs),
             expiresAt: new Date(expiresIso),
           });
-          const userSnap = await adminDb.doc(`users/${caller.uid}`).get().catch(() => null);
-          const existingData = userSnap?.exists ? userSnap.data() : null;
-          const prevExpiry = existingData?.validUntil?.toMillis ? existingData.validUntil.toMillis() : 0;
-          const isPrevActive = prevExpiry > nowMs;
-          const nextValidUntilMs = prevExpiry > expiresMs ? prevExpiry : expiresMs;
-          const nextHasAllAccess =
-            scope.isAllAccess || Boolean(isPrevActive && existingData?.hasAllAccessPass === true);
-          await adminDb.doc(`users/${caller.uid}`).set(
+          adminBatch.set(
+            adminDb.doc(`users/${caller.uid}`),
             {
               activePassPlanId: cleanPlanId,
               activePassName: cleanPlanTitle,
-              validUntil: new Date(nextValidUntilMs),
+              validUntil: new Date(expiresMs),
               lastPassId: paymentId,
               hasAllAccessPass: nextHasAllAccess,
               updatedAt: new Date(nowMs),
@@ -2823,18 +3217,7 @@ async function startServer() {
               { fieldPath: 'purchasedAt', setToServerValue: 'REQUEST_TIME' },
             ],
           });
-
-          const existingUser = await fetchFirestoreDocAsCaller('users', caller.uid, caller.rawToken);
-          if (existingUser) {
-            const existingValidMs = existingUser.validUntil
-              ? Date.parse(String(existingUser.validUntil)) || 0
-              : 0;
-            const isExistingActive = existingValidMs > nowMs;
-            const extendedValidIso = new Date(
-              (isExistingActive ? existingValidMs : nowMs) + validityDays * 24 * 60 * 60 * 1000
-            ).toISOString();
-            const nextHasAllAccess =
-              scope.isAllAccess || Boolean(isExistingActive && existingUser.hasAllAccessPass === true);
+          if (existingUserDoc) {
             restWrites.push({
               update: {
                 name: getFirestoreDocResourceName(`users/${caller.uid}`),
@@ -2845,7 +3228,7 @@ async function startServer() {
                     lastPassId: paymentId,
                     hasAllAccessPass: nextHasAllAccess,
                   }),
-                  validUntil: { timestampValue: extendedValidIso },
+                  validUntil: { timestampValue: expiresIso },
                 },
               },
               updateMask: {
@@ -2873,8 +3256,8 @@ async function startServer() {
           amountINR,
           itemType: 'single_unlock',
         };
-        if (adminDb) {
-          await adminDb.doc(`users/${caller.uid}/unlocked_items/${safeItemId}`).set({
+        if (adminDb && adminBatch) {
+          adminBatch.set(adminDb.doc(`users/${caller.uid}/unlocked_items/${safeItemId}`), {
             ...unlockDoc,
             unlockedAt: new Date(nowMs),
           });
@@ -2891,11 +3274,12 @@ async function startServer() {
         }
       }
 
-      if (adminDb) {
-        await adminDb.doc(`payments/${paymentId}`).set({
+      if (adminDb && adminBatch) {
+        adminBatch.set(adminDb.doc(`payments/${paymentId}`), {
           ...paymentPayload,
           createdAt: new Date(nowIso),
         });
+        await adminBatch.commit();
       } else {
         restWrites.push({
           update: {
@@ -2912,18 +3296,23 @@ async function startServer() {
         }
       }
 
+      recentlyVerifiedPaymentIds.set(paymentId, {
+        uid: caller.uid,
+        orderId,
+        verifiedAt: nowMs,
+      });
       pendingUnifiedOrders.delete(orderId);
       res.json({
         verified: true,
+        alreadyProcessed: false,
         paymentId,
         orderId,
         amountINR,
         status: 'captured',
       });
-    } catch (err) {
-      console.error('verify-razorpay-payment write error:', err);
+    } catch {
       res.status(500).json({
-        error: err instanceof Error ? err.message : 'Verified signature, but failed to persist pass.',
+        error: 'Verified signature, but failed to persist pass.',
       });
     }
   });
