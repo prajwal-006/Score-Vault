@@ -25,6 +25,8 @@ import {
   DEFAULT_SITE_SETTINGS,
 } from '../data/seedPlatform';
 import { OFFICIAL_EXAM_PATTERNS } from '../data/officialExamPatterns';
+import { LOCAL_CLOUD_KEYS, saveLocalSnapshot } from './localCloudCache';
+import { cacheTestBundle, getCachedTestBundle } from './offlineCbtStore';
 import {
   ALL_ADMIN_PERMISSIONS,
   ALL_EXAM_CATEGORIES,
@@ -922,7 +924,7 @@ export function subscribeToSiteSettings(
             ? DEFAULT_SITE_SETTINGS.footerDisclaimer
             : rawDisclaimer;
 
-        onData({
+        const normalizedSettings: SiteSettings = {
           ...DEFAULT_SITE_SETTINGS,
           ...raw,
           siteTitle: normalizedTitle,
@@ -933,7 +935,9 @@ export function subscribeToSiteSettings(
           heroCtaLabel: normalizedCta,
           heroCtaNote: normalizedCtaNote,
           footerDisclaimer: normalizedDisclaimer,
-        });
+        };
+        saveLocalSnapshot(LOCAL_CLOUD_KEYS.SITE_SETTINGS, normalizedSettings);
+        onData(normalizedSettings);
       } else {
         onData(DEFAULT_SITE_SETTINGS);
       }
@@ -1379,7 +1383,14 @@ export async function fetchQuestionsForTest(
   previewLimitOnly?: number
 ): Promise<TestQuestion[]> {
   const path = `tests/${test.id}/questions`;
-  try {
+  const scopeKey = isBootAdmin
+    ? 'full'
+    : typeof previewLimitOnly === 'number' && previewLimitOnly > 0
+    ? `p${Math.min(100, Math.max(1, Math.floor(previewLimitOnly)))}`
+    : 'pub';
+  const cacheKey = `qpack_${test.id}_${scopeKey}`;
+
+  const fetchFromCloud = async (): Promise<TestQuestion[]> => {
     const safeLimit =
       typeof previewLimitOnly === 'number' && previewLimitOnly > 0
         ? Math.min(100, Math.max(1, Math.floor(previewLimitOnly)))
@@ -1406,10 +1417,29 @@ export async function fetchQuestionsForTest(
     const sorted = snap.docs
       .map((d) => d.data() as TestQuestion)
       .sort((a, b) => a.orderIndex - b.orderIndex);
-    if (!isBootAdmin && typeof previewLimitOnly === 'number' && previewLimitOnly > 0) {
-      return sorted.slice(0, previewLimitOnly);
+    const finalItems =
+      !isBootAdmin && typeof previewLimitOnly === 'number' && previewLimitOnly > 0
+        ? sorted.slice(0, previewLimitOnly)
+        : sorted;
+    if (finalItems.length > 0) {
+      void cacheTestBundle(cacheKey, finalItems);
     }
-    return sorted;
+    return finalItems;
+  };
+
+  // Local-first: return cached test questions from IndexedDB in ~2ms, then silently refresh
+  const cached = await getCachedTestBundle<TestQuestion[]>(cacheKey);
+  if (Array.isArray(cached) && cached.length > 0) {
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      void fetchFromCloud().catch(() => {
+        // Keep local cached copy on background refresh errors
+      });
+    }
+    return cached;
+  }
+
+  try {
+    return await fetchFromCloud();
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }

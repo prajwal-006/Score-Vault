@@ -23,6 +23,13 @@ import type {
   UpscTreeQuestion,
 } from '../types/platform';
 import { extractTestExtendedMeta, isTestMetaMarker } from './testDisplayState';
+import {
+  compactCatalogNodes,
+  LOCAL_CLOUD_IDB_KEYS,
+  LOCAL_CLOUD_KEYS,
+  saveLocalSnapshot,
+} from './localCloudCache';
+import { cacheTestBundle } from './offlineCbtStore';
 
 export const UPSC_BOARD_ID = 'upsc_board';
 
@@ -62,6 +69,13 @@ export function subscribeToUpscTree(
             (includeUnpublished || node.isPublished !== false)
         )
         .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title));
+      if (!includeUnpublished && list.length > 0) {
+        saveLocalSnapshot(
+          LOCAL_CLOUD_KEYS.UPSC_TREE_META_PUB,
+          compactCatalogNodes(list as unknown as Array<Record<string, unknown>>)
+        );
+        void cacheTestBundle(LOCAL_CLOUD_IDB_KEYS.UPSC_TREE_FULL_PUB, list);
+      }
       onData(list);
     },
     (err) => {

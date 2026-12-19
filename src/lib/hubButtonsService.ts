@@ -19,6 +19,7 @@ import type {
   HubButtonTargetType,
 } from '../types/platform';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { LOCAL_CLOUD_KEYS, saveLocalSnapshot } from './localCloudCache';
 
 export const HUB_BUTTONS_COLLECTION = 'upscTree';
 export const HUB_BUTTONS_PARENT_ID = 'hub_buttons_root';
@@ -215,7 +216,11 @@ export function subscribeToHubButtons(
         return;
       }
 
-      onData(includeHidden ? decoded : decoded.filter((b) => b.isPublished));
+      const resolved = includeHidden ? decoded : decoded.filter((b) => b.isPublished);
+      if (!includeHidden && resolved.length > 0) {
+        saveLocalSnapshot(LOCAL_CLOUD_KEYS.HUB_BUTTONS_PUB, resolved);
+      }
+      onData(resolved);
     },
     (error) => {
       try {

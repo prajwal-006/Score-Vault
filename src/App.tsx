@@ -41,6 +41,12 @@ import {
 import { auth } from './lib/firebase';
 import { lazyWithRetry } from './lib/lazyWithRetry';
 import {
+  LOCAL_CLOUD_IDB_KEYS,
+  LOCAL_CLOUD_KEYS,
+  loadLocalSnapshot,
+} from './lib/localCloudCache';
+import { getCachedTestBundle } from './lib/offlineCbtStore';
+import {
   subscribeToPricingPlans,
   subscribeToUserActivePasses,
 } from './lib/pricingService';
@@ -649,19 +655,30 @@ export default function App() {
   const isAdmin = adminAccess.isAdmin;
   const [authLoading, setAuthLoading] = useState(true);
 
-  // Live Database Content
-  const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
+  // Live Database Content (hydrated synchronously from local device cache for 0ms first paint)
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>(() => {
+    const cached = loadLocalSnapshot<SiteSettings>(LOCAL_CLOUD_KEYS.SITE_SETTINGS);
+    return cached ? { ...DEFAULT_SITE_SETTINGS, ...cached } : DEFAULT_SITE_SETTINGS;
+  });
   const [passPlans, setPassPlans] = useState<PassPlan[]>([]);
   const [coupons, setCoupons] = useState<CouponCode[]>([]);
   const [broadcastBanners, setBroadcastBanners] = useState<BroadcastBanner[]>([]);
   const [exams, setExams] = useState<Exam[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [tests, setTests] = useState<MockTest[]>([]);
-  const [upscNodes, setUpscNodes] = useState<UpscTreeNode[]>([]);
-  const [hubButtons, setHubButtons] = useState<HubButtonConfig[]>([]);
+  const [upscNodes, setUpscNodes] = useState<UpscTreeNode[]>(
+    () => loadLocalSnapshot<UpscTreeNode[]>(LOCAL_CLOUD_KEYS.UPSC_TREE_META_PUB) || []
+  );
+  const [hubButtons, setHubButtons] = useState<HubButtonConfig[]>(
+    () => loadLocalSnapshot<HubButtonConfig[]>(LOCAL_CLOUD_KEYS.HUB_BUTTONS_PUB) || []
+  );
   const [activeRecallNodes, setActiveRecallNodes] = useState<ActiveRecallTreeNode[]>([]);
   const [activeRecallGames, setActiveRecallGames] = useState<ActiveRecallGame[]>([]);
-  const [upscLoaded, setUpscLoaded] = useState(false);
+  const [upscLoaded, setUpscLoaded] = useState<boolean>(() => {
+    const cached = loadLocalSnapshot<UpscTreeNode[]>(LOCAL_CLOUD_KEYS.UPSC_TREE_META_PUB);
+    return Boolean(cached && cached.length > 0);
+  });
+  const upscLiveReceivedRef = useRef(false);
   const [activeUpscBundle, setActiveUpscBundle] = useState<{
     mockTest: MockTest;
     questions: TestQuestion[];
@@ -1310,14 +1327,28 @@ export default function App() {
   );
 
   // Essential live subscriptions: site settings, Exam Tree & Hub Buttons
+  // Hydrates full question-bearing tree from local IndexedDB immediately while Firestore syncs silently
   useEffect(() => {
+    let cancelled = false;
+    void getCachedTestBundle<UpscTreeNode[]>(LOCAL_CLOUD_IDB_KEYS.UPSC_TREE_FULL_PUB).then(
+      (cachedTree) => {
+        if (cancelled || upscLiveReceivedRef.current) return;
+        if (Array.isArray(cachedTree) && cachedTree.length > 0) {
+          setUpscNodes(cachedTree);
+          setUpscLoaded(true);
+        }
+      }
+    );
+
     const unsubSettings = subscribeToSiteSettings(setSiteSettings);
     const unsubUpscTree = subscribeToUpscTree(canSeeDraftCurriculum, (list) => {
+      upscLiveReceivedRef.current = true;
       setUpscNodes(list);
       setUpscLoaded(true);
     });
     const unsubHubButtons = subscribeToHubButtons(canSeeDraftCurriculum, setHubButtons);
     return () => {
+      cancelled = true;
       unsubSettings();
       unsubUpscTree();
       unsubHubButtons();
@@ -2462,10 +2493,25 @@ export default function App() {
           activeExamId: bundle.mockTest.examId,
         });
         try {
-          const prepared = await prepareServerExamSession(bundle.mockTest, bundle.questions);
+          let resolvedQuestions = bundle.questions;
+          if (resolvedQuestions.length === 0 && !isMains) {
+            const cachedTree = await getCachedTestBundle<UpscTreeNode[]>(
+              LOCAL_CLOUD_IDB_KEYS.UPSC_TREE_FULL_PUB
+            );
+            const matchedNode = cachedTree?.find(
+              (n) => n.id === bundle.mockTest.id && n.nodeType === 'test'
+            );
+            if (matchedNode) {
+              resolvedQuestions = adaptUpscTestNodeToMockTest(
+                matchedNode,
+                cachedTree || upscNodes
+              ).questions;
+            }
+          }
+          const prepared = await prepareServerExamSession(bundle.mockTest, resolvedQuestions);
           setActiveSessionId(prepared.sessionId);
           setRunnerQuestions(prepared.questions);
-          setRunnerFallbackRaw(bundle.questions);
+          setRunnerFallbackRaw(resolvedQuestions);
         } catch (err) {
           showNotice(
             err instanceof Error ? err.message : 'Unable to start UPSC exam session.',
