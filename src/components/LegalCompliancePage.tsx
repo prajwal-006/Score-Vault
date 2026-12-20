@@ -3,9 +3,12 @@ import {
   ArrowLeft,
   Building2,
   CreditCard,
+  ExternalLink,
   FileText,
+  Globe,
   Lock,
   Mail,
+  Phone,
 } from 'lucide-react';
 import {
   FIXED_BANKING_COURSES,
@@ -15,6 +18,7 @@ import type { LegalSectionId, SiteSettings } from '../types/platform';
 
 interface LegalCompliancePageProps {
   siteSettings: SiteSettings;
+  isSignedIn?: boolean;
   initialSection?: LegalSectionId;
   onBack: () => void;
 }
@@ -40,8 +44,20 @@ function normalizeTab(sec: LegalSectionId): VisibleLegalTab {
  * Keeps only essential, clear points covering entity details, fixed INR pricing,
  * free mock-test terms, essential rules, privacy/deletion, and 5–7 business days refund policy.
  */
+function safeHttpHref(raw?: string): string {
+  const cleaned = (raw || '').trim();
+  if (!cleaned) return '';
+  try {
+    const parsed = new URL(cleaned);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
 export function LegalCompliancePage({
   siteSettings,
+  isSignedIn = false,
   initialSection = 'about',
   onBack,
 }: LegalCompliancePageProps) {
@@ -52,8 +68,24 @@ export function LegalCompliancePage({
   }, [initialSection]);
 
   const brandName = siteSettings.businessBrandName?.trim() || SCORE_VAULT_BUSINESS.brandName;
-  const supportEmail = siteSettings.supportEmail?.trim() || SCORE_VAULT_BUSINESS.supportEmail;
-  const supportHours = siteSettings.supportHours?.trim() || SCORE_VAULT_BUSINESS.supportHours;
+  const showContact = siteSettings.showPublicContactInfo !== false;
+  const supportEmail = showContact ? (siteSettings.supportEmail?.trim() || '') : '';
+  const supportPhone = showContact ? (siteSettings.supportPhone?.trim() || '') : '';
+  const supportHours = showContact
+    ? (siteSettings.supportHours?.trim() || SCORE_VAULT_BUSINESS.supportHours)
+    : '';
+  const websiteUrl = showContact ? safeHttpHref(siteSettings.publicWebsiteUrl) : '';
+  const socialLinks = showContact
+    ? [
+        { label: 'Instagram', href: safeHttpHref(siteSettings.socialInstagramUrl) },
+        { label: 'Telegram', href: safeHttpHref(siteSettings.socialTelegramUrl) },
+        { label: 'Facebook', href: safeHttpHref(siteSettings.socialFacebookUrl) },
+        { label: 'YouTube', href: safeHttpHref(siteSettings.socialYouTubeUrl) },
+        { label: 'WhatsApp', href: safeHttpHref(siteSettings.socialWhatsappUrl) },
+        { label: 'X (Twitter)', href: safeHttpHref(siteSettings.socialTwitterUrl) },
+        { label: 'LinkedIn', href: safeHttpHref(siteSettings.socialLinkedInUrl) },
+      ].filter((item) => Boolean(item.href))
+    : [];
 
   return (
     <div className="sv-container max-w-3xl py-10 space-y-6">
@@ -109,18 +141,22 @@ export function LegalCompliancePage({
                 competitive exam preparation platform offering structured mock tests, sectional
                 drills, previous year papers, and performance analytics.
               </li>
-              <li>
-                <strong>Platform Support Email:</strong>{' '}
-                <a
-                  href={`mailto:${supportEmail}`}
-                  className="font-mono font-semibold text-[#3B5BDB] dark:text-[#60A5FA] hover:underline"
-                >
-                  {supportEmail}
-                </a>
-              </li>
-              <li>
-                <strong>Support Hours:</strong> {supportHours}
-              </li>
+              {supportEmail && (
+                <li>
+                  <strong>Platform Support Email:</strong>{' '}
+                  <a
+                    href={`mailto:${supportEmail}`}
+                    className="font-mono font-semibold text-[#3B5BDB] dark:text-[#60A5FA] hover:underline"
+                  >
+                    {supportEmail}
+                  </a>
+                </li>
+              )}
+              {supportHours && (
+                <li>
+                  <strong>Support Hours:</strong> {supportHours}
+                </li>
+              )}
               <li>
                 <strong>Strict Educational Standards:</strong> No gambling, betting, lotteries, cash
                 prizes, or guaranteed selection claims. Independent platform not affiliated with
@@ -128,21 +164,23 @@ export function LegalCompliancePage({
               </li>
             </ul>
 
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-              <h3 className="text-sm font-bold text-slate-950 dark:text-white">
-                Fixed Pass Pricing (INR ₹ — No Hidden Fees)
-              </h3>
-              <ul className="list-disc pl-5 space-y-1.5">
-                {FIXED_BANKING_COURSES.map((course) => (
-                  <li key={course.id}>
-                    <strong>{course.title}</strong> ({course.badgeText}) —{' '}
-                    <span className="font-mono font-bold text-slate-950 dark:text-white">
-                      {course.formattedPrice}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            {isSignedIn && (
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                <h3 className="text-sm font-bold text-slate-950 dark:text-white">
+                  Fixed Pass Pricing (INR ₹ — No Hidden Fees)
+                </h3>
+                <ul className="list-disc pl-5 space-y-1.5">
+                  {FIXED_BANKING_COURSES.map((course) => (
+                    <li key={course.id}>
+                      <strong>{course.title}</strong> ({course.badgeText}) —{' '}
+                      <span className="font-mono font-bold text-slate-950 dark:text-white">
+                        {course.formattedPrice}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </>
         )}
 
@@ -156,25 +194,74 @@ export function LegalCompliancePage({
                 <strong>Platform:</strong> {brandName} — Online Exam Preparation &amp; Mock Test
                 Platform (India)
               </li>
-              <li>
-                <strong>Official Support &amp; Grievance Email:</strong>{' '}
-                <a
-                  href={`mailto:${supportEmail}`}
-                  className="font-mono font-semibold text-[#3B5BDB] dark:text-[#60A5FA] hover:underline"
-                >
-                  {supportEmail}
-                </a>{' '}
-                (typical reply within 24–48 business hours)
-              </li>
-              <li>
-                <strong>Support Hours:</strong> {supportHours}
-              </li>
+              {supportEmail && (
+                <li>
+                  <strong>Official Support &amp; Grievance Email:</strong>{' '}
+                  <a
+                    href={`mailto:${supportEmail}`}
+                    className="font-mono font-semibold text-[#3B5BDB] dark:text-[#60A5FA] hover:underline"
+                  >
+                    {supportEmail}
+                  </a>{' '}
+                  (typical reply within 24–48 business hours)
+                </li>
+              )}
+              {supportPhone && (
+                <li>
+                  <strong className="inline-flex items-center gap-1">
+                    <Phone className="w-3.5 h-3.5" />
+                    Support Phone / WhatsApp:
+                  </strong>{' '}
+                  <span className="font-mono font-semibold">{supportPhone}</span>
+                </li>
+              )}
+              {websiteUrl && (
+                <li>
+                  <strong className="inline-flex items-center gap-1">
+                    <Globe className="w-3.5 h-3.5" />
+                    Official Website:
+                  </strong>{' '}
+                  <a
+                    href={websiteUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-[#3B5BDB] dark:text-[#60A5FA] hover:underline"
+                  >
+                    {websiteUrl}
+                  </a>
+                </li>
+              )}
+              {supportHours && (
+                <li>
+                  <strong>Support Hours:</strong> {supportHours}
+                </li>
+              )}
               <li>
                 <strong>Quick In-Site Help:</strong> Check common answers on the{' '}
                 <strong>FAQ</strong> page, or use the in-app support option to log a tracked
                 request with a Reference ID.
               </li>
             </ul>
+
+            {socialLinks.length > 0 && (
+              <div className="pt-4 border-t border-[var(--sv-border)] space-y-3">
+                <h3 className="text-sm font-bold text-[var(--sv-ink)]">Official Channels</h3>
+                <div className="flex flex-wrap gap-2.5">
+                  {socialLinks.map((item) => (
+                    <a
+                      key={item.label}
+                      href={item.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] hover:border-[#0F766E] dark:hover:border-[#FACC15] text-xs font-bold text-[var(--sv-ink)] transition-colors"
+                    >
+                      <span>{item.label}</span>
+                      <ExternalLink className="w-3 h-3 text-[var(--sv-ink-muted)]" />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
           </>
         )}
 
@@ -200,8 +287,10 @@ export function LegalCompliancePage({
                 affiliated with SBI, IBPS, RBI, UPSC, or any government recruitment body.
               </li>
               <li>
-                <strong>Fixed Pricing &amp; Free Mocks:</strong> Paid courses carry exact one-time
-                fixed INR prices (₹499, ₹999, ₹1,499) with zero hidden fees and no auto-renewal.
+                <strong>Fixed Pricing &amp; Free Mocks:</strong>{' '}
+                {isSignedIn
+                  ? 'Paid courses carry exact one-time fixed INR prices (₹499, ₹999, ₹1,499) with zero hidden fees and no auto-renewal. '
+                  : 'Paid courses carry transparent one-time prepaid pricing shown after sign-in, with zero hidden fees and no auto-renewal. '}
                 Free Sample and Monthly Free All-India Mock Tests are strictly educational.
               </li>
               <li>
@@ -252,15 +341,23 @@ export function LegalCompliancePage({
                 information to third parties.
               </li>
               <li>
-                <strong>Access &amp; Deletion:</strong> Email{' '}
-                <a
-                  href={`mailto:${supportEmail}`}
-                  className="font-mono font-semibold text-[#3B5BDB] dark:text-[#60A5FA] hover:underline"
-                >
-                  {supportEmail}
-                </a>{' '}
-                from your registered email to request data correction or permanent account deletion
-                (processed within 7 business days).
+                <strong>Access &amp; Deletion:</strong>{' '}
+                {supportEmail ? (
+                  <>
+                    Email{' '}
+                    <a
+                      href={`mailto:${supportEmail}`}
+                      className="font-mono font-semibold text-[#3B5BDB] dark:text-[#60A5FA] hover:underline"
+                    >
+                      {supportEmail}
+                    </a>{' '}
+                    from your registered email
+                  </>
+                ) : (
+                  'Submit a tracked request via the bottom-corner Query / Report button from your registered account'
+                )}{' '}
+                to request data correction or permanent account deletion (processed within 7 business
+                days).
               </li>
             </ul>
 
@@ -299,15 +396,22 @@ export function LegalCompliancePage({
                 original payment method and reflect within <strong>5–7 business days</strong>.
               </li>
               <li>
-                <strong>How to Request:</strong> Email{' '}
-                <a
-                  href={`mailto:${supportEmail}`}
-                  className="font-mono font-semibold text-[#3B5BDB] dark:text-[#60A5FA] hover:underline"
-                >
-                  {supportEmail}
-                </a>{' '}
-                or submit a tracked ticket via the bottom-corner Query button with your registered
-                email, course name, and Razorpay Payment ID.
+                <strong>How to Request:</strong>{' '}
+                {supportEmail ? (
+                  <>
+                    Email{' '}
+                    <a
+                      href={`mailto:${supportEmail}`}
+                      className="font-mono font-semibold text-[#3B5BDB] dark:text-[#60A5FA] hover:underline"
+                    >
+                      {supportEmail}
+                    </a>{' '}
+                    or submit a tracked ticket via the bottom-corner Query button
+                  </>
+                ) : (
+                  'Submit a tracked ticket via the bottom-corner Query / Report button'
+                )}{' '}
+                with your registered email, course name, and Razorpay Payment ID.
               </li>
             </ul>
 

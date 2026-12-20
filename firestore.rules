@@ -249,7 +249,7 @@ service cloud.firestore {
         get(/databases/$(database)/documents/site_settings/global).data.pointsPerCashUnit is int &&
         get(/databases/$(database)/documents/site_settings/global).data.pointsPerCashUnit >= 10)
         ? get(/databases/$(database)/documents/site_settings/global).data.pointsPerCashUnit
-        : 100;
+        : 10;
     }
 
     function expectedRupeesPerCashUnit() {
@@ -258,7 +258,7 @@ service cloud.firestore {
         get(/databases/$(database)/documents/site_settings/global).data.rupeesPerCashUnit is int &&
         get(/databases/$(database)/documents/site_settings/global).data.rupeesPerCashUnit >= 1)
         ? get(/databases/$(database)/documents/site_settings/global).data.rupeesPerCashUnit
-        : 10;
+        : 1;
     }
 
     function expectedMinPointsToConvert() {
@@ -267,7 +267,7 @@ service cloud.firestore {
         get(/databases/$(database)/documents/site_settings/global).data.minPointsToConvert is int &&
         get(/databases/$(database)/documents/site_settings/global).data.minPointsToConvert >= 10)
         ? get(/databases/$(database)/documents/site_settings/global).data.minPointsToConvert
-        : 100;
+        : 10;
     }
 
     function expectedMaxCashoutCapInr() {
@@ -289,14 +289,14 @@ service cloud.firestore {
       return (exists(/databases/$(database)/documents/site_settings/global) &&
         'referralReferrerRewardInr' in get(/databases/$(database)/documents/site_settings/global).data)
         ? get(/databases/$(database)/documents/site_settings/global).data.referralReferrerRewardInr
-        : 30;
+        : 25;
     }
 
     function expectedFriendReward() {
       return (exists(/databases/$(database)/documents/site_settings/global) &&
         'referralFriendRewardInr' in get(/databases/$(database)/documents/site_settings/global).data)
         ? get(/databases/$(database)/documents/site_settings/global).data.referralFriendRewardInr
-        : 20;
+        : 25;
     }
 
     function rawPercentDiscount(c, price) {
@@ -345,7 +345,7 @@ service cloud.firestore {
           'dailyQuizEnabled', 'dailyQuizTestId', 'dailyQuizTitle', 'dailyQuizSubtitle',
           'calendarEnabled', 'leaderboardEnabled', 'passesEnabled', 'doubtSolverEnabled',
           'chatbotEnabled', 'chatbotWelcome', 'supportPhone', 'supportEmail', 'supportHours', 'chatbotFaqs',
-          'referralEnabled', 'referralReferrerRewardInr', 'referralFriendRewardInr', 'referralShareMessage',
+          'referralEnabled', 'referralRewardPoints', 'referralReferrerRewardInr', 'referralFriendRewardInr', 'referralShareMessage',
           'gamificationEnabled', 'trackMoverStyle', 'trackTitle',
           'pointsPerTestCompletion', 'pointsPassBonus', 'pointsPerCorrectAnswer',
           'minPassPercentage', 'advanceWithoutPassing', 'pointsPerLevel', 'totalTrackLevels',
@@ -375,6 +375,7 @@ service cloud.firestore {
         (!('razorpayEnabled' in data) || data.razorpayEnabled is bool) &&
         (!('manualQrModeEnabled' in data) || data.manualQrModeEnabled is bool) &&
         (!('chatbotFaqs' in data) || (data.chatbotFaqs is list && data.chatbotFaqs.size() <= 40)) &&
+        optInt(data, 'referralRewardPoints', 0, 100000) &&
         optInt(data, 'referralReferrerRewardInr', 0, 5000) &&
         optInt(data, 'referralFriendRewardInr', 0, 5000) &&
         optInt(data, 'pointsPerTestCompletion', 0, 2000) &&
@@ -715,7 +716,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'referralCode', 'referrerUid', 'referrerName', 'referrerUsername',
           'refereeUid', 'refereeName', 'refereeUsername',
-          'referrerRewardInr', 'refereeRewardInr', 'createdAt'
+          'referrerRewardInr', 'refereeRewardInr', 'referrerPoints', 'refereePoints', 'createdAt'
         ]) &&
         data.id is string && data.id == refId && isValidId(data.id) &&
         strRng(data.referralCode, 4, 32) &&
@@ -728,6 +729,8 @@ service cloud.firestore {
         data.referrerUid != data.refereeUid &&
         intRng(data.referrerRewardInr, 0, 5000) &&
         intRng(data.refereeRewardInr, 0, 5000) &&
+        optInt(data, 'referrerPoints', 0, 100000) &&
+        optInt(data, 'refereePoints', 0, 100000) &&
         data.createdAt is timestamp;
     }
 
@@ -1544,15 +1547,24 @@ service cloud.firestore {
             getAfter(/databases/$(database)/documents/payments/$(incoming().lastPassId)).data.uid == userId &&
             getAfter(/databases/$(database)/documents/payments/$(incoming().lastPassId)).data.planId == incoming().activePassPlanId
           ) ||
-          // Action 3: Atomic Referral Reward Credit (credits ONLY the referrer; new user already receives registration bonus on account create)
+          // Action 3: Atomic Equal Two-Sided Referral Reward Credit (credits BOTH referrer AND new user equally)
           (
             !exists(/databases/$(database)/documents/referrals/$(request.auth.uid)) &&
             existsAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['walletEarnedInr', 'updatedAt']) &&
-            userId != request.auth.uid &&
-            getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referrerUid == userId &&
-            incoming().walletEarnedInr == existingWalletEarned(existing()) +
-              getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referrerRewardInr
+            (
+              (
+                userId != request.auth.uid &&
+                getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referrerUid == userId &&
+                incoming().walletEarnedInr == existingWalletEarned(existing()) +
+                  getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referrerRewardInr
+              ) || (
+                userId == request.auth.uid &&
+                getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.refereeUid == userId &&
+                incoming().walletEarnedInr == existingWalletEarned(existing()) +
+                  getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.refereeRewardInr
+              )
+            )
           ) ||
           // Action 4: Admin Edit Customer Account Details, Grant, Extend, or Revoke Pass
           // Strict downward-only supervision: lower or peer admins can never modify anyone above/at their tier; Ultimate Owner is permanently protected
@@ -1981,7 +1993,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         referralIsEnabled() &&
         incoming().referrerRewardInr == expectedReferrerReward() &&
-        incoming().refereeRewardInr == 0 &&
+        incoming().refereeRewardInr == incoming().referrerRewardInr &&
         !exists(/databases/$(database)/documents/referrals/$(refereeUid)) &&
         exists(/databases/$(database)/documents/referral_codes/$(incoming().referralCode)) &&
         get(/databases/$(database)/documents/referral_codes/$(incoming().referralCode)).data.ownerUid == incoming().referrerUid &&

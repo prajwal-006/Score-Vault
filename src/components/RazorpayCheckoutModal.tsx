@@ -15,6 +15,11 @@ import {
 import { launchScoreVaultCheckout } from '../utils/razorpayEngine';
 import { FIXED_BANKING_PRICING_PLANS } from '../data/scoreVaultCatalog';
 import {
+  formatConversionRate,
+  formatPoints,
+  inrToPoints,
+} from '../lib/referralPoints';
+import {
   doesPlanCoverCategory,
   EXAM_CATEGORY_LABELS,
   getCouponScopeLabel,
@@ -27,6 +32,7 @@ import {
   type PassPlan,
   type PassPurchase,
   type PricingPlan,
+  type SiteSettings,
   type UpscTreeNode,
   type UserProfile,
 } from '../types/platform';
@@ -39,6 +45,7 @@ interface RazorpayCheckoutModalProps {
   upscNodes?: UpscTreeNode[];
   coupons: CouponCode[];
   walletBalanceInr: number;
+  siteSettings?: SiteSettings;
   initialPlanId?: string;
   requiredCategory?: ExamCategory | null;
   profile: UserProfile | null;
@@ -60,6 +67,7 @@ export function RazorpayCheckoutModal({
   upscNodes = [],
   coupons,
   walletBalanceInr,
+  siteSettings,
   initialPlanId,
   requiredCategory,
   profile,
@@ -505,20 +513,25 @@ export function RazorpayCheckoutModal({
             )}
           </div>
 
-          {/* Referral Wallet Deduction (only when balance > 0) */}
+          {/* Referral Points Redemption (no high minimum threshold — even 10 pts / ₹1 applies!) */}
           {walletBalanceInr > 0 && (
             <label className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl cursor-pointer">
               <div className="flex items-center gap-2 min-w-0">
                 <Wallet className="w-4 h-4 text-[#059669] dark:text-emerald-400 shrink-0" />
-                <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
-                  Use Referral Wallet (₹{walletBalanceInr})
-                </span>
+                <div className="min-w-0">
+                  <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
+                    Apply Referral Points ({formatPoints(inrToPoints(walletBalanceInr, siteSettings))} → -₹{walletUsedInr || walletBalanceInr})
+                  </span>
+                  <span className="block text-[10px] font-mono text-emerald-700/80 dark:text-emerald-300/80">
+                    {formatConversionRate(siteSettings)} · Instant redemption
+                  </span>
+                </div>
               </div>
               <input
                 type="checkbox"
                 checked={useWallet}
                 onChange={(e) => setUseWallet(e.target.checked)}
-                className="w-4 h-4 accent-[#059669]"
+                className="w-4 h-4 accent-[#059669] shrink-0"
               />
             </label>
           )}

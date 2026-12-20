@@ -234,7 +234,7 @@ export async function saveUpscTestNode(input: {
       (q.options[3] || 'Option D').trim().slice(0, 480),
     ],
     correctIndex: Math.max(0, Math.min(3, Math.floor(Number(q.correctIndex) || 0))),
-    explanation: (q.explanation || 'Review the UPSC syllabus concept for this question.')
+    explanation: (q.explanation || 'Review the solution and key concept for this question.')
       .trim()
       .slice(0, 1950),
     ...(q.shortcutTip?.trim() ? { shortcutTip: q.shortcutTip.trim().slice(0, 500) } : {}),
@@ -243,6 +243,31 @@ export async function saveUpscTestNode(input: {
     ...(q.conceptTitle?.trim() ? { conceptTitle: q.conceptTitle.trim().slice(0, 120) } : {}),
     ...(q.sourceReference?.trim()
       ? { sourceReference: q.sourceReference.trim().slice(0, 180) }
+      : {}),
+    ...(q.sectionName?.trim() ? { sectionName: q.sectionName.trim().slice(0, 100) } : {}),
+    ...(typeof q.sectionOrder === 'number' && q.sectionOrder > 0
+      ? { sectionOrder: Math.floor(q.sectionOrder) }
+      : {}),
+    ...(typeof q.sectionDurationMins === 'number' && q.sectionDurationMins > 0
+      ? { sectionDurationMins: Math.round(q.sectionDurationMins) }
+      : {}),
+    ...(q.sectionLockOneWay ? { sectionLockOneWay: true } : {}),
+    ...(typeof q.questionOrder === 'number' && q.questionOrder > 0
+      ? { questionOrder: Math.floor(q.questionOrder) }
+      : {}),
+    ...(q.passageId?.trim() ? { passageId: q.passageId.trim().slice(0, 80) } : {}),
+    ...(q.promptAltLang?.trim() ? { promptAltLang: q.promptAltLang.trim().slice(0, 1950) } : {}),
+    ...(q.tableData?.trim() ? { tableData: q.tableData.trim().slice(0, 8000) } : {}),
+    ...(q.imageUrl?.trim() ? { imageUrl: q.imageUrl.trim().slice(0, 1200) } : {}),
+    ...(Array.isArray(q.optionsAlt) && q.optionsAlt.some((o) => Boolean(o && o.trim()))
+      ? {
+          optionsAlt: [
+            (q.optionsAlt[0] || '').trim().slice(0, 480),
+            (q.optionsAlt[1] || '').trim().slice(0, 480),
+            (q.optionsAlt[2] || '').trim().slice(0, 480),
+            (q.optionsAlt[3] || '').trim().slice(0, 480),
+          ] as [string, string, string, string],
+        }
       : {}),
   }));
 

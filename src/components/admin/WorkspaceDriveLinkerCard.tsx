@@ -20,6 +20,7 @@ import {
   extractDriveOrSheetId,
   listDriveFolders,
   listDriveSpreadsheets,
+  REQUIRED_WORKSPACE_OWNER_EMAIL,
   shareDriveFileWithEmail,
   subscribeWorkspaceSession,
   WorkspaceAuthExpiredError,
@@ -35,6 +36,7 @@ import {
 interface WorkspaceDriveLinkerCardProps {
   driveAccessLevel?: DriveAccessLevel;
   examSources?: ExamSheetSource[];
+  parentFolderId?: string;
   onRegisterExamSource: (source: {
     examKey: string;
     label: string;
@@ -48,6 +50,7 @@ interface WorkspaceDriveLinkerCardProps {
 export function WorkspaceDriveLinkerCard({
   driveAccessLevel = 'edit',
   examSources = [],
+  parentFolderId,
   onRegisterExamSource,
   onNotify,
 }: WorkspaceDriveLinkerCardProps) {
@@ -136,7 +139,7 @@ export function WorkspaceDriveLinkerCard({
     setAuthError(null);
     setFilesError(null);
     try {
-      const session = await connectGoogleWorkspace('scorevault47@gmail.com');
+      const session = await connectGoogleWorkspace(REQUIRED_WORKSPACE_OWNER_EMAIL);
       onNotify(`Connected Google Drive & Sheets for ${session.email}.`, 'success');
       if (mode === 'link') {
         void loadDriveFiles('');
@@ -189,6 +192,7 @@ export function WorkspaceDriveLinkerCard({
         examKey: normalizedCreateKey,
         label: newExamLabel.trim() || normalizedCreateKey.replace(/_/g, ' '),
         makePublicReadable,
+        ...(parentFolderId ? { parentFolderId } : {}),
       });
       await onRegisterExamSource({
         examKey: bundle.examKey,
@@ -417,7 +421,7 @@ export function WorkspaceDriveLinkerCard({
       {!connected ? (
         <div className="rounded-[10px] border border-[#E5EAF2] dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed max-w-md">
-            Connect your Google account to browse existing spreadsheets and folders, or auto-generate a new exam Sheet (pre-filled with all 36 required headers) and matching Drive image folder.
+            Connect strictly with <strong className="font-mono">{REQUIRED_WORKSPACE_OWNER_EMAIL}</strong>. All exam Google Sheets and Drive image folders are created and linked exclusively inside that account.
           </p>
           <button
             type="button"

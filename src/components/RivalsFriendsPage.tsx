@@ -403,7 +403,7 @@ export function RivalsFriendsPage({
       <>
         {dynamicRivalSeo}
         <div className="max-w-2xl mx-auto px-4 sm:px-6 py-12">
-        <div className="rounded-3xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-8 text-center">
+        <div className="sv-card-indigo p-8 text-center">
           <div className="w-14 h-14 mx-auto rounded-full bg-[#EDF2F6] dark:bg-[#27313A] text-[#526D82] dark:text-[#A6BDD0] flex items-center justify-center mb-4">
             <Users className="w-7 h-7" />
           </div>
@@ -488,7 +488,7 @@ export function RivalsFriendsPage({
       />
 
       {/* Header & Tabs */}
-      <div className="rounded-3xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-6 sm:p-7 mb-6">
+      <div className="sv-card p-6 sm:p-7 mb-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
           <div>
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4A7C59] dark:text-[#87B596]">
@@ -615,14 +615,14 @@ export function RivalsFriendsPage({
               placeholder="Enter exact full @username…"
               autoComplete="off"
               spellCheck={false}
-              className="w-full rounded-full bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] shadow-[0_8px_30px_rgb(0,0,0,0.04)] pl-12 pr-5 py-3.5 text-sm text-[#2A2D34] dark:text-[#E8E6E1] placeholder:text-[#8E949D] focus:outline-none focus:ring-2 focus:ring-[#4A7C59]/35 focus:border-[#4A7C59]"
+              className="w-full rounded-full bg-[var(--sv-surface)] border border-[var(--sv-border)] shadow-sm pl-12 pr-5 py-3.5 text-sm text-[var(--sv-ink)] placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#4A7C59]/35 focus:border-[#4A7C59]"
             />
           </div>
 
           {searching ? (
-            <div className="h-44 rounded-2xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] animate-pulse max-w-xl" />
+            <div className="h-44 sv-card animate-pulse max-w-xl" />
           ) : !searchText.trim().replace(/^@+/, '') ? (
-            <div className="rounded-3xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] p-10 text-center">
+            <div className="sv-card-slate p-10 text-center">
               <p className="text-sm font-medium text-[#2A2D34] dark:text-[#E8E6E1]">
                 Enter a friend’s full @username above
               </p>
@@ -631,7 +631,7 @@ export function RivalsFriendsPage({
               </p>
             </div>
           ) : rivals.length === 0 ? (
-            <div className="rounded-3xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] p-10 text-center">
+            <div className="sv-card-slate p-10 text-center">
               <p className="text-sm font-medium text-[#2A2D34] dark:text-[#E8E6E1]">
                 No user found for “@{searchText.trim().replace(/^@+/, '')}”.
               </p>
@@ -651,7 +651,9 @@ export function RivalsFriendsPage({
                 return (
                   <div
                     key={rival.uid}
-                    className="rounded-2xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-6 flex flex-col justify-between gap-5 transition-all duration-200 hover:-translate-y-0.5"
+                    className={`p-6 flex flex-col justify-between gap-5 transition-all duration-200 hover:-translate-y-0.5 ${
+                      isFriend ? 'sv-card-teal' : 'sv-card'
+                    }`}
                   >
                     <div>
                       {/* Identity Row */}
@@ -823,12 +825,12 @@ export function RivalsFriendsPage({
               {[1, 2].map((n) => (
                 <div
                   key={n}
-                  className="h-44 rounded-2xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] animate-pulse"
+                  className="h-44 sv-card animate-pulse"
                 />
               ))}
             </div>
           ) : friendRows.length === 0 ? (
-            <div className="rounded-3xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-10 text-center">
+            <div className="sv-card-slate p-10 text-center">
               <div className="w-12 h-12 mx-auto rounded-full bg-[#EBF3ED] dark:bg-[#2B3A30] text-[#4A7C59] dark:text-[#87B596] flex items-center justify-center mb-3">
                 <Users className="w-6 h-6" />
               </div>
@@ -854,7 +856,7 @@ export function RivalsFriendsPage({
               {friendRows.map((friend) => (
                 <div
                   key={friend.pairId}
-                  className="rounded-2xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-6 space-y-5"
+                  className="sv-card-teal p-6 space-y-5"
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">

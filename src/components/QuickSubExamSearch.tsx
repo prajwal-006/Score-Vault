@@ -250,7 +250,7 @@ export function QuickSubExamSearch({
 
   return (
     <div
-      className="w-full bg-gradient-to-b from-amber-50/70 via-[#FFFDF7] to-transparent dark:from-slate-900/90 dark:via-[#0B1120] dark:to-transparent border-b border-amber-200/50 dark:border-slate-800/80"
+      className="w-full bg-[var(--sv-surface-soft)]/55 dark:bg-[#070E1F]/70 backdrop-blur-md border-b border-[var(--sv-border)]/80 dark:border-[#38BDF8]/15"
       onClick={(e) => e.stopPropagation()}
     >
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-3.5">
@@ -269,21 +269,21 @@ export function QuickSubExamSearch({
               className="pointer-events-none absolute -inset-[5px] rounded-[20px] border-2 border-[#6E9C87]/55 dark:border-emerald-400/45 bg-[#6E9C87]/10 dark:bg-emerald-500/8 will-change-transform"
             />
             <div
-              className={`relative rounded-2xl bg-white dark:bg-slate-900 border transition-colors duration-150 overflow-hidden ${
+              className={`relative rounded-2xl bg-[var(--sv-surface)] dark:bg-[#0F1A33] border transition-colors duration-150 overflow-hidden ${
                 open
-                  ? 'border-[#5C8D76] dark:border-emerald-400/80 shadow-xl'
-                  : 'border-slate-200/90 dark:border-slate-700/90 hover:border-[#5C8D76]/60 dark:hover:border-emerald-400/60 shadow-sm'
+                  ? 'border-[#0F766E] dark:border-[#38BDF8]/80 shadow-xl'
+                  : 'border-[var(--sv-border)] dark:border-[#38BDF8]/22 hover:border-[#0F766E]/70 dark:hover:border-[#38BDF8]/55 shadow-sm'
               }`}
             >
-              {/* Signature Sage-Marigold Accent Top Hairline */}
+              {/* Signature Teal / Sapphire Accent Top Hairline */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-[#6E9C87] to-transparent opacity-90"
+                className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-[#0F766E] dark:via-[#38BDF8] to-transparent opacity-85"
               />
 
             <div className="flex items-center gap-3 px-3 sm:px-3.5 h-14 sm:h-[60px]">
-              {/* Tactile Dark-Gold Search Emblem */}
-              <div className="w-10 h-10 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0 shadow-xs">
+              {/* Tactile Theme-Matched Search Emblem */}
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#0F766E] to-[#0D9488] dark:from-[#FACC15] dark:to-amber-400 text-white dark:text-[#0F172A] flex items-center justify-center shrink-0 shadow-xs">
                 <Search className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
               </div>
 
@@ -424,7 +424,7 @@ export function QuickSubExamSearch({
                 transition={{ duration: 0.18, ease: SOFT_EASE }}
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => e.stopPropagation()}
-                className="absolute left-0 right-0 top-full mt-2 rounded-2xl border border-[#6E9C87]/40 dark:border-slate-700 bg-white dark:bg-[#0F172A] shadow-2xl overflow-hidden z-50 divide-y divide-slate-100 dark:divide-slate-800/90"
+                className="absolute left-0 right-0 top-full mt-2 rounded-2xl border border-[var(--sv-border)] dark:border-[#38BDF8]/30 bg-[var(--sv-surface)] dark:bg-[#0F1A33] shadow-2xl overflow-hidden z-50 divide-y divide-[var(--sv-border)]/60 dark:divide-slate-800/90"
               >
               {/* 1. Recent Searches (Last 2 remembered for 7 days) */}
               {!queryText.trim() && recentSearches.length > 0 && (

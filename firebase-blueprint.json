@@ -32,6 +32,7 @@
         "supportHours": { "type": "string", "maxLength": 120 },
         "chatbotFaqs": { "type": "array", "description": "Up to 40 pre-loaded Q&A objects for the support chatbot." },
         "referralEnabled": { "type": "boolean" },
+        "referralRewardPoints": { "type": "number" },
         "referralReferrerRewardInr": { "type": "number" },
         "referralFriendRewardInr": { "type": "number" },
         "referralShareMessage": { "type": "string", "maxLength": 260 },
@@ -490,6 +491,8 @@
         "refereeUsername": { "type": "string", "maxLength": 40 },
         "referrerRewardInr": { "type": "number" },
         "refereeRewardInr": { "type": "number" },
+        "referrerPoints": { "type": "number" },
+        "refereePoints": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "referralCode", "referrerUid", "referrerName", "refereeUid", "refereeName", "referrerRewardInr", "refereeRewardInr", "createdAt"]

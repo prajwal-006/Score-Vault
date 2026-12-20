@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -208,6 +208,29 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     }
   };
 
+  const launchCooldownRef = useRef(0);
+  const handleOpenGame = (game: ActiveRecallGame) => {
+    const now = Date.now();
+    if (now - launchCooldownRef.current < 650) return;
+    launchCooldownRef.current = now;
+
+    if (!userId) {
+      onNotify?.('Please sign in first to start this practice drill.');
+      onSignIn?.();
+      return;
+    }
+
+    const { unlocked, category } = getExamAccess(
+      `${game.examId} ${pathNodes[0]?.title || game.examTitle}`,
+      game
+    );
+    if (!unlocked) {
+      onUnlockPass?.(category);
+      return;
+    }
+    setSelectedGameId(game.id);
+  };
+
   const pathIds = controlledPathIds ?? internalPathIds;
   const setPathIds = (next: string[]) => {
     if (onPathChange) {
@@ -301,12 +324,23 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
   const currentParentId = currentNode ? currentNode.id : rootNodeId;
   const childNodes = childrenByParent.get(currentParentId) || [];
   const subExamChildNodes = useMemo(
-    () => childNodes.filter((n) => n.nodeType === 'exam' || n.nodeType === 'sub_exam'),
-    [childNodes]
+    () =>
+      childNodes.filter(
+        (n) =>
+          (n.nodeType === 'exam' || n.nodeType === 'sub_exam') &&
+          (isAdmin || collectDescendantGames(n.id).length > 0)
+      ),
+    [childNodes, isAdmin, gamesByNodeId, childrenByParent]
   );
   const sectionChildNodes = useMemo(
-    () => childNodes.filter((n) => n.nodeType !== 'exam' && n.nodeType !== 'sub_exam'),
-    [childNodes]
+    () =>
+      childNodes.filter(
+        (n) =>
+          n.nodeType !== 'exam' &&
+          n.nodeType !== 'sub_exam' &&
+          (isAdmin || collectDescendantGames(n.id).length > 0)
+      ),
+    [childNodes, isAdmin, gamesByNodeId, childrenByParent]
   );
   const directGames = currentNode
     ? gamesByNodeId.get(currentNode.id) || []
@@ -380,6 +414,7 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
 
   const getExamAccess = (examHint: string, game?: ActiveRecallGame) => {
     const category = inferExamCategoryFromText(examHint);
+    if (!userId) return { unlocked: false, category };
     if (isAdmin) return { unlocked: true, category };
     if (game && game.isFree !== false) {
       return { unlocked: true, category };
@@ -524,14 +559,9 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
             </div>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
               {!userId ? (
-                <button
-                  type="button"
-                  onClick={() => onSignIn?.()}
-                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-sm font-extrabold cursor-pointer whitespace-nowrap"
-                >
-                  Sign In to Enroll
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+                <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                  Use <strong>Sign In</strong> at the top-right corner to continue.
+                </p>
               ) : (
                 <button
                   type="button"
@@ -797,8 +827,8 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
           <button
             key={game.id}
             type="button"
-            onClick={() => setSelectedGameId(game.id)}
-            className="group text-left rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15] bg-white dark:bg-slate-900 p-5 transition-all hover:-translate-y-0.5 hover:shadow-md flex flex-col justify-between gap-4 cursor-pointer"
+            onClick={() => handleOpenGame(game)}
+            className="sv-card group text-left p-5 transition-all hover:-translate-y-0.5 flex flex-col justify-between gap-4 cursor-pointer"
           >
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2 text-xs">
@@ -978,7 +1008,7 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => setSelectedGameId(reviewQueue.dueToday[0].game.id)}
+            onClick={() => handleOpenGame(reviewQueue.dueToday[0].game)}
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <span>Review Now</span>
@@ -1017,27 +1047,27 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
               >
                 <div className="space-y-3.5">
                   <div className="flex items-center justify-between gap-3">
-                    <div className="w-11 h-11 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0">
+                    <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-[#0F766E] to-[#0D9488] dark:from-[#FACC15] dark:to-amber-400 text-white dark:text-[#0F172A] flex items-center justify-center shrink-0 shadow-xs transition-transform duration-150 group-hover:scale-105">
                       <Icon className="w-5 h-5" />
                     </div>
-                    <span className="text-xs font-mono tabular-nums font-semibold text-slate-400">
+                    <span className="text-xs font-mono tabular-nums font-semibold text-[var(--sv-ink-muted)]">
                       {node.shortCode ? `${node.shortCode} · ${indexLabel}` : indexLabel}
                     </span>
                   </div>
 
-                  <h3 className="font-display text-xl font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors">
+                  <h3 className="font-display text-xl font-extrabold text-[var(--sv-ink)] dark:text-white group-hover:text-[#0F766E] dark:group-hover:text-[#FACC15] transition-colors">
                     {node.title}
                   </h3>
 
                   {formatsPresent && (
-                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                    <p className="text-[11px] font-mono text-[var(--sv-ink-muted)] truncate">
                       {formatsPresent}
                     </p>
                   )}
                 </div>
 
-                <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                <div className="pt-4 border-t border-[var(--sv-border)]/70 dark:border-slate-800 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-mono tabular-nums text-[var(--sv-ink-muted)]">
                     {kids.length > 0 && (
                       <>
                         <span>
@@ -1072,7 +1102,7 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
                     )}
                   </div>
 
-                  <span className="w-8 h-8 rounded-lg bg-[#FEF9C3] group-hover:bg-[#FACC15] text-[#0F172A] flex items-center justify-center shrink-0 transition-colors">
+                  <span className="w-8 h-8 rounded-lg bg-[#DFF1ED] dark:bg-slate-800/90 group-hover:bg-[#0F766E] dark:group-hover:bg-[#FACC15] text-[#0F766E] group-hover:text-white dark:text-[#FACC15] dark:group-hover:text-[#0F172A] flex items-center justify-center shrink-0 transition-colors">
                     <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
                   </span>
                 </div>
@@ -1173,10 +1203,13 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
           {filteredSectionGames.length > 0 ? (
             renderGameCards(filteredSectionGames)
           ) : (
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
-              <Brain className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
-              <p className="text-sm font-bold text-[#0F172A] dark:text-white">
-                No recall drills added to this section yet
+            <div className="sv-card p-10 text-center space-y-2">
+              <Brain className="w-8 h-8 text-[var(--sv-ink-muted)] opacity-55 mx-auto" />
+              <p className="text-sm font-bold text-[var(--sv-ink)]">
+                No recall drills found in this section yet
+              </p>
+              <p className="text-xs text-[var(--sv-ink-muted)]">
+                Flashcards and recall sets synced from Google Sheets will show up here.
               </p>
             </div>
           )}
@@ -1201,10 +1234,15 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
       {subExamChildNodes.length === 0 &&
         sectionChildNodes.length === 0 &&
         directGames.length === 0 && (
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
-            <Brain className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
-            <p className="text-sm font-bold text-[#0F172A] dark:text-white">
-              No recall sheets added yet
+          <div className="sv-card p-10 text-center space-y-2">
+            <Brain className="w-8 h-8 text-[var(--sv-ink-muted)] opacity-55 mx-auto" />
+            <p className="text-sm font-bold text-[var(--sv-ink)]">
+              {currentNode
+                ? `No recall items found under ${currentNode.title} yet`
+                : 'No Active Recall drills published yet'}
+            </p>
+            <p className="text-xs text-[var(--sv-ink-muted)]">
+              Add Active Recall rows in Google Sheets and sync to populate this space.
             </p>
           </div>
         )}

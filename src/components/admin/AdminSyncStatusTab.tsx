@@ -12,6 +12,7 @@ import {
   Loader2,
   PauseCircle,
   PlayCircle,
+  Plus,
   RefreshCw,
   RotateCcw,
   Sheet,
@@ -19,6 +20,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  fetchMasterSheetConfig,
   fetchSyncStatusOverview,
   pauseSheetAutoSync,
   previewSheetSyncDiff,
@@ -27,6 +29,7 @@ import {
   toggleArchiveTest,
   triggerSheetAutoSync,
   type HeaderLockError,
+  type MasterSheetConfig,
   type SheetHealthWarning,
   type SyncDiffSummary,
   type SyncStatusOverviewResponse,
@@ -39,6 +42,7 @@ import {
   type MockTest,
   type UpscTreeNode,
 } from '../../types/platform';
+import { AdminCreateExamModal } from './AdminCreateExamModal';
 import { GoogleSheetsSyncModal } from './GoogleSheetsSyncModal';
 
 interface AdminSyncStatusTabProps {
@@ -82,13 +86,19 @@ export function AdminSyncStatusTab({
   const [archivingId, setArchivingId] = useState<string | null>(null);
   const [copiedRules, setCopiedRules] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+  const [createExamOpen, setCreateExamOpen] = useState(false);
+  const [sheetConfig, setSheetConfig] = useState<MasterSheetConfig | null>(null);
   const [testSearch, setTestSearch] = useState('');
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetchSyncStatusOverview();
+      const [res, cfg] = await Promise.all([
+        fetchSyncStatusOverview(),
+        fetchMasterSheetConfig().catch(() => null),
+      ]);
       setOverview(res);
+      if (cfg) setSheetConfig(cfg);
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : 'Could not load sync status.',
@@ -344,6 +354,14 @@ export function AdminSyncStatusTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCreateExamOpen(true)}
+              className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-[#FACC15] text-xs font-extrabold cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Create Exam
+            </button>
             <button
               type="button"
               disabled={previewing || syncing}
@@ -725,6 +743,18 @@ export function AdminSyncStatusTab({
           </table>
         </div>
       </section>
+
+      <AdminCreateExamModal
+        isOpen={createExamOpen}
+        onClose={() => setCreateExamOpen(false)}
+        existingExams={upscNodes}
+        config={sheetConfig}
+        onCompleted={(cfg) => {
+          setSheetConfig(cfg);
+          void loadOverview();
+        }}
+        onNotify={onNotify}
+      />
 
       <GoogleSheetsSyncModal
         isOpen={modalOpen}

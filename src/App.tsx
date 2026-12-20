@@ -39,6 +39,7 @@ import {
   type TestAccessDescriptor,
 } from './lib/accessControl';
 import { auth } from './lib/firebase';
+import { setMonitorActorContext } from './lib/errorMonitor';
 import { lazyWithRetry } from './lib/lazyWithRetry';
 import {
   LOCAL_CLOUD_IDB_KEYS,
@@ -56,11 +57,6 @@ import {
   sortByExpiryAsc,
   type StudentAccessRow,
 } from './lib/sheetAccessService';
-import {
-  buildTodayDailySprintBundle,
-  DAILY_SPRINT_TEST_ID,
-  getTodayDateKey,
-} from './data/dailySprintBank';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db } from './lib/firebase';
 import {
@@ -94,10 +90,6 @@ import {
   subscribeToPublicNotifications,
   syncExistingPushSubscriptionIdentity,
 } from './lib/pushNotificationService';
-import {
-  subscribeToActiveRecallGames,
-  subscribeToActiveRecallTree,
-} from './lib/activeRecallService';
 import { subscribeToHubButtons } from './lib/hubButtonsService';
 import type { SubExamSearchEntry } from './lib/subExamSearch';
 import {
@@ -213,6 +205,16 @@ import {
   type UserSubscriptionRecord,
   type VaultPatronEntry,
 } from './types/platform';
+
+const DAILY_SPRINT_TEST_ID = 'daily_10min_speed_sprint';
+
+function getTodayDateKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 const SettingsPage = lazyWithRetry(() => import('./components/SettingsPage'));
 const ProgressPage = lazyWithRetry(() => import('./components/ProgressPage'));
@@ -679,6 +681,8 @@ export default function App() {
     return Boolean(cached && cached.length > 0);
   });
   const upscLiveReceivedRef = useRef(false);
+  const testLaunchGuardRef = useRef(0);
+  const dailySprintPendingRef = useRef(false);
   const [activeUpscBundle, setActiveUpscBundle] = useState<{
     mockTest: MockTest;
     questions: TestQuestion[];
@@ -1178,6 +1182,7 @@ export default function App() {
         const empty = buildEmptyAdminContext(null);
         setAdminAccess(empty);
         setActiveAdminAuditContext(null);
+        setMonitorActorContext({ role: 'Guest' });
         setAuthLoading(false);
         if (wasSignedInRef.current) {
           wasSignedInRef.current = false;
@@ -1246,6 +1251,27 @@ export default function App() {
     });
     return () => unsub();
   }, [user]);
+
+  // Keep System Auditor actor identity synced with the current user (safe, never throws)
+  useEffect(() => {
+    try {
+      if (!user) {
+        setMonitorActorContext({ role: 'Guest' });
+        return;
+      }
+      setMonitorActorContext({
+        role: adminAccess?.isAdmin ? 'Admin' : 'Student',
+        uid: user.uid,
+        email: user.email || profile?.email || undefined,
+        username: (profile as { username?: string; usernameLower?: string } | null)?.usernameLower ||
+          (profile as { username?: string } | null)?.username ||
+          undefined,
+        displayName: profile?.displayName || user.displayName || undefined,
+      });
+    } catch {
+      // auditor sync must never break UI
+    }
+  }, [user, profile, adminAccess]);
 
   // Auto-open Refer & Earn page when someone opens a shared ?ref=CODE link on another phone
   useEffect(() => {
@@ -1355,31 +1381,42 @@ export default function App() {
     };
   }, [canSeeDraftCurriculum]);
 
-  // Active Recall tree & games — attach only when viewing Active Recall or Admin
+  // Active Recall tree & games — dynamically loaded and attached only when viewing Active Recall or Admin
   const needActiveRecall = explorerView === 'active_recall' || route.view === 'admin';
   useEffect(() => {
     if (!needActiveRecall) return;
-    const unsubActiveRecallTree = subscribeToActiveRecallTree(
-      canSeeDraftCurriculum,
-      setActiveRecallNodes
-    );
-    const unsubActiveRecall = subscribeToActiveRecallGames(
-      canSeeDraftCurriculum,
-      setActiveRecallGames
-    );
+    let cancelled = false;
+    let unsubActiveRecallTree: (() => void) | null = null;
+    let unsubActiveRecall: (() => void) | null = null;
+    void import('./lib/activeRecallService').then((mod) => {
+      if (cancelled) return;
+      unsubActiveRecallTree = mod.subscribeToActiveRecallTree(
+        canSeeDraftCurriculum,
+        setActiveRecallNodes
+      );
+      unsubActiveRecall = mod.subscribeToActiveRecallGames(
+        canSeeDraftCurriculum,
+        setActiveRecallGames
+      );
+    });
     return () => {
-      unsubActiveRecallTree();
-      unsubActiveRecall();
+      cancelled = true;
+      unsubActiveRecallTree?.();
+      unsubActiveRecall?.();
     };
   }, [needActiveRecall, canSeeDraftCurriculum]);
 
-  // Single live listener for public notifications (shared across top Bell and Sidebar)
+  // Single live listener for public notifications — only attach for signed-in users
   useEffect(() => {
+    if (!user) {
+      setPublicNotifications([]);
+      return;
+    }
     return subscribeToPublicNotifications(
       (list) => setPublicNotifications(list),
       () => setPublicNotifications([])
     );
-  }, []);
+  }, [user]);
 
   // Automatically purge notifications older than 3 months from Firestore once per admin session
   const expiredNotifPurgeAttemptedRef = useRef(false);
@@ -1391,13 +1428,14 @@ export default function App() {
     );
   }, [isAdmin]);
 
-  // Pass plans & dynamic pricing plans — attach when viewing store/courses/checkout/admin
+  // Pass plans & dynamic pricing plans — ONLY attach when signed in (never expose pricing to guests)
   const needPassPlans =
-    route.view === 'passes' ||
-    route.view === 'purchased_courses' ||
-    route.view === 'admin' ||
-    checkoutOpen ||
-    Boolean(unlockTarget);
+    Boolean(user) &&
+    (route.view === 'passes' ||
+      route.view === 'purchased_courses' ||
+      route.view === 'admin' ||
+      checkoutOpen ||
+      Boolean(unlockTarget));
   useEffect(() => {
     if (!needPassPlans) return;
     const unsubLegacy = subscribeToPassPlans(canSeeInactivePlans, setPassPlans);
@@ -1410,7 +1448,7 @@ export default function App() {
     };
   }, [needPassPlans, canSeeInactivePlans]);
 
-  const needCoupons = checkoutOpen || route.view === 'passes' || route.view === 'admin';
+  const needCoupons = Boolean(user) && (checkoutOpen || route.view === 'passes' || route.view === 'admin');
   useEffect(() => {
     if (!needCoupons) return;
     return subscribeToCoupons(canSeeInactiveCoupons, setCoupons);
@@ -1418,7 +1456,7 @@ export default function App() {
 
   const isLandingPortal = route.view === 'home' && explorerView === 'portal';
 
-  const needBanners = route.view !== 'runner' && route.view !== 'blitz';
+  const needBanners = Boolean(user) && route.view !== 'runner' && route.view !== 'blitz';
   useEffect(() => {
     if (!needBanners) return;
     return subscribeToBroadcastBanners(canSeeInactiveBanners, setBroadcastBanners);
@@ -1830,6 +1868,7 @@ export default function App() {
       const nextUser = cred.user;
 
       if (prevUid && prevUid !== nextUser.uid) {
+        void import('./lib/workspaceDriveService').then((m) => m.disconnectGoogleWorkspace());
         setProfile(null);
         setUserAttempts([]);
         setUserPasses([]);
@@ -1886,6 +1925,7 @@ export default function App() {
   const handleSignOut = useCallback(async () => {
     try {
       await signOut(auth);
+      void import('./lib/workspaceDriveService').then((m) => m.disconnectGoogleWorkspace());
       wasSignedInRef.current = false;
       pendingCheckoutPlanIdRef.current = null;
       setReturnExplorerSnapshot(null);
@@ -2000,6 +2040,11 @@ export default function App() {
 
   const openUnlockModalForTest = useCallback(
     (descriptor: TestAccessDescriptor) => {
+      if (!user) {
+        setAuthPromptReason(`Sign in to access "${descriptor.title}"`);
+        openAuthModal('login');
+        return;
+      }
       const testNode = descriptor.id ? upscNodes.find((n) => n.id === descriptor.id) : undefined;
       const parentCatId =
         explorerCategoryId ??
@@ -2020,6 +2065,8 @@ export default function App() {
       navigate({ view: 'passes' });
     },
     [
+      user,
+      openAuthModal,
       upscNodes,
       explorerCategoryId,
       explorerView,
@@ -2105,6 +2152,10 @@ export default function App() {
   // Step 2 -> After login, if unpurchased, open the unique 2-Step Course Activation & Purchase Gate
   const handleRequestStartTest = useCallback(
     (test: MockTest) => {
+      const now = Date.now();
+      if (now - testLaunchGuardRef.current < 650) return;
+      testLaunchGuardRef.current = now;
+
       if (!user) {
         pendingTestActionRef.current = { type: 'legacy', test };
         setAuthPromptReason(`Sign in to activate & start "${test.title}"`);
@@ -2118,15 +2169,16 @@ export default function App() {
         id: test.id,
         examId: test.examId,
         category: normalizeCategoryTag(test.category || testCategory),
-        isFreeSample: false,
-        isFree: false,
+        isFreeSample: Boolean(test.isFreeSample),
+        isFree: Boolean(test.isFreeSample || test.isDailyDose),
         title: test.title,
         singlePriceINR: test.singlePriceINR,
       };
       const hasPurchasedAccess =
+        Boolean(test.isFreeSample) ||
         Boolean(test.isDailyDose) ||
         isAdmin ||
-        hasTestAccess(unionActivePasses, descriptor, Date.now(), unlockedItemIdSet, userSubscriptions) ||
+        hasTestAccess(unionActivePasses, descriptor, now, unlockedItemIdSet, userSubscriptions) ||
         hasPassAccessForExam(profile, userPasses, testExam, exams) ||
         userSubscriptions.some((s) => isSubscriptionEntitled(s));
 
@@ -2152,6 +2204,10 @@ export default function App() {
   // Direct launch handler for Level-4 UPSC / Test Series Tree tests
   const handleStartUpscTest = useCallback(
     (testNode: UpscTreeNode) => {
+      const nowClick = Date.now();
+      if (nowClick - testLaunchGuardRef.current < 650) return;
+      testLaunchGuardRef.current = nowClick;
+
       if (!user) {
         pendingTestActionRef.current = { type: 'upsc', node: testNode };
         setAuthPromptReason(`Sign in to activate & start "${testNode.title}"`);
@@ -2219,6 +2275,11 @@ export default function App() {
 
   // Launch the Permanent Free Sample Mock Test (1 full-length free sample per exam category)
   const handleStartFreeSample = useCallback(() => {
+    if (!user) {
+      setAuthPromptReason('Sign in first to start the Free Sample Mock Test.');
+      openAuthModal('login');
+      return;
+    }
     if (siteSettings.freeSampleEnabled === false) {
       showNotice('Free Sample Mock is currently turned off by Admin.');
       return;
@@ -2257,6 +2318,9 @@ export default function App() {
     setExplorerView('exams');
     showNotice('Browse any exam category below to take your Free Sample Mock Test.');
   }, [
+    user,
+    openAuthModal,
+    siteSettings.freeSampleEnabled,
     siteSettings.freeSampleTestId,
     upscNodes,
     tests,
@@ -2268,6 +2332,11 @@ export default function App() {
 
   // Launch the Monthly Free All-India Live Mock Test
   const handleStartMonthlyMock = useCallback(() => {
+    if (!user) {
+      setAuthPromptReason('Sign in first to join the Live Mock Test.');
+      openAuthModal('login');
+      return;
+    }
     if (siteSettings.monthlyFreeMockEnabled === false) {
       showNotice('Monthly Free Live Mock is currently turned off by Admin.');
       return;
@@ -2320,6 +2389,10 @@ export default function App() {
     setExplorerView('exams');
     showNotice('Select an exam category to view upcoming All-India Live Mock tests.');
   }, [
+    user,
+    openAuthModal,
+    siteSettings.monthlyFreeMockEnabled,
+    siteSettings.monthlyFreeMockResultsVisible,
     siteSettings.monthlyFreeMockStatus,
     siteSettings.monthlyFreeMockOpenAt,
     siteSettings.monthlyFreeMockTestId,
@@ -2436,6 +2509,68 @@ export default function App() {
       hallStyle?: ExamHallStyle,
       examLanguage?: string
     ) => {
+      // Strict defense-in-depth: signed-out visitors can NEVER start ANY free or paid test
+      if (!user) {
+        setPreTestTarget(null);
+        setAuthPromptReason(`Sign in to start "${test.title}"`);
+        openAuthModal('login');
+        return;
+      }
+
+      // Strict atomic launch cooldown to prevent rapid double/triple-click bypass or double mount
+      const launchNow = Date.now();
+      if (launchNow - testLaunchGuardRef.current < 650) return;
+      testLaunchGuardRef.current = launchNow;
+
+      // Strict entitlement check even if invoked via cached resume draft or direct route
+      if (!forceFullAccess && !isAdmin && test.id !== DAILY_SPRINT_TEST_ID) {
+        const nodeMap = new Map(upscNodes.map((n) => [n.id, n]));
+        const matchedUpsc = upscNodes.find((n) => n.id === test.id && n.nodeType === 'test');
+        if (matchedUpsc) {
+          const lwStart = matchedUpsc.liveWindow?.startsAt ? Date.parse(matchedUpsc.liveWindow.startsAt) : NaN;
+          const lwEnd = matchedUpsc.liveWindow?.endsAt ? Date.parse(matchedUpsc.liveWindow.endsAt) : NaN;
+          const isLiveNow = Number.isFinite(lwStart) && Number.isFinite(lwEnd) && launchNow >= lwStart && launchNow <= lwEnd;
+          const descriptor = buildUpscTestAccessDescriptor(matchedUpsc, nodeMap, isLiveNow);
+          const allowed =
+            Boolean(descriptor.isFree) ||
+            hasTestAccess(
+              unionActivePasses,
+              descriptor,
+              launchNow,
+              unlockedItemIdSet,
+              userSubscriptions,
+              knownTreeNodeIds
+            );
+          if (!allowed) {
+            setPreTestTarget(null);
+            openUnlockModalForTest(descriptor);
+            return;
+          }
+        } else {
+          const testExam = exams.find((e) => e.id === test.examId);
+          const testCategory = resolveExamCategory(testExam, exams);
+          const descriptor: TestAccessDescriptor = {
+            id: test.id,
+            examId: test.examId,
+            category: normalizeCategoryTag(test.category || testCategory),
+            isFreeSample: Boolean(test.isFreeSample),
+            isFree: Boolean(test.isFreeSample || test.isDailyDose),
+            title: test.title,
+            singlePriceINR: test.singlePriceINR,
+          };
+          const allowed =
+            Boolean(test.isFreeSample) ||
+            Boolean(test.isDailyDose) ||
+            hasTestAccess(unionActivePasses, descriptor, launchNow, unlockedItemIdSet, userSubscriptions, knownTreeNodeIds) ||
+            hasPassAccessForExam(profile, userPasses, testExam, exams);
+          if (!allowed) {
+            setPreTestTarget(null);
+            setUnlockTarget(descriptor);
+            return;
+          }
+        }
+      }
+
       // Request locked full-screen synchronously inside the click gesture
       try {
         if (typeof document !== 'undefined' && !document.fullscreenElement && document.documentElement.requestFullscreen) {
@@ -2458,7 +2593,7 @@ export default function App() {
       const directBundle = upscNode
         ? adaptUpscTestNodeToMockTest(upscNode, upscNodes)
         : test.id === DAILY_SPRINT_TEST_ID
-        ? buildTodayDailySprintBundle()
+        ? (await import('./data/dailySprintBank')).buildTodayDailySprintBundle()
         : activeUpscBundle?.mockTest.id === test.id
         ? activeUpscBundle
         : null;
@@ -2622,7 +2757,13 @@ export default function App() {
       isAdmin,
       profile,
       userPasses,
+      unionActivePasses,
+      unlockedItemIdSet,
+      userSubscriptions,
+      knownTreeNodeIds,
       user,
+      openAuthModal,
+      openUnlockModalForTest,
       openCheckoutForPlan,
       navigate,
       showNotice,
@@ -2632,18 +2773,33 @@ export default function App() {
   // Launch Gamified Speed Blitz Runner for a catalog test
   const handleStartBlitz = useCallback(
     async (test: MockTest) => {
+      if (!user) {
+        setAuthPromptReason(`Sign in to start "${test.title}"`);
+        openAuthModal('login');
+        return;
+      }
+      const nowClick = Date.now();
+      if (nowClick - testLaunchGuardRef.current < 650) return;
+      testLaunchGuardRef.current = nowClick;
+
       const testExam = exams.find((e) => e.id === test.examId);
       const testCategory = resolveExamCategory(testExam, exams);
+      const descriptor: TestAccessDescriptor = {
+        id: test.id,
+        examId: test.examId,
+        category: normalizeCategoryTag(test.category || testCategory),
+        isFreeSample: Boolean(test.isFreeSample),
+        isFree: Boolean(test.isFreeSample || test.isDailyDose),
+        title: test.title,
+        singlePriceINR: test.singlePriceINR,
+      };
       const fullAccess =
         test.isFreeSample ||
         Boolean(test.isDailyDose) ||
         isAdmin ||
+        hasTestAccess(unionActivePasses, descriptor, nowClick, unlockedItemIdSet, userSubscriptions, knownTreeNodeIds) ||
         hasPassAccessForExam(profile, userPasses, testExam, exams);
       if (!fullAccess) {
-        if (!user) {
-          openAuthModal('register');
-          return;
-        }
         openCheckoutForPlan(undefined, test.title, testCategory);
         return;
       }
@@ -2661,7 +2817,21 @@ export default function App() {
         setBlitzLoading(false);
       }
     },
-    [exams, isAdmin, profile, userPasses, user, openAuthModal, openCheckoutForPlan, navigate, showNotice]
+    [
+      exams,
+      isAdmin,
+      profile,
+      userPasses,
+      unionActivePasses,
+      unlockedItemIdSet,
+      userSubscriptions,
+      knownTreeNodeIds,
+      user,
+      openAuthModal,
+      openCheckoutForPlan,
+      navigate,
+      showNotice,
+    ]
   );
 
   // Re-Attempt ONLY Wrong & Skipped Questions from Latest Analysis in Practice Mode
@@ -2870,6 +3040,11 @@ export default function App() {
 
   // Daily 10-Min Speed Sprint (10 rapid-fire Current Affairs / Quant / Reasoning Qs in ExamRunner)
   const handleLaunchDailySprint = useCallback(() => {
+    if (!user) {
+      setAuthPromptReason('Sign in first to start the Daily Speed Sprint.');
+      openAuthModal('login');
+      return;
+    }
     if (siteSettings.dailySprintEnabled === false) {
       showNotice('Daily 10-Min Speed Sprint is currently turned off by Admin.');
       return;
@@ -2890,16 +3065,28 @@ export default function App() {
       }
     }
 
-    const sprintBundle = buildTodayDailySprintBundle();
-    setActiveUpscBundle(sprintBundle);
-    void handleBeginTest(sprintBundle.mockTest, 'timed', true, 'cbt', 'en');
+    if (dailySprintPendingRef.current || Date.now() - testLaunchGuardRef.current < 650) return;
+    dailySprintPendingRef.current = true;
+    void import('./data/dailySprintBank')
+      .then(({ buildTodayDailySprintBundle }) => {
+        const sprintBundle = buildTodayDailySprintBundle();
+        setActiveUpscBundle(sprintBundle);
+        void handleBeginTest(sprintBundle.mockTest, 'timed', true, 'cbt', 'en');
+      })
+      .finally(() => {
+        dailySprintPendingRef.current = false;
+      });
   }, [
+    user,
+    openAuthModal,
+    siteSettings.dailySprintEnabled,
     siteSettings.dailyQuizTestId,
     upscNodes,
     tests,
     handleStartUpscTest,
     handleRequestStartTest,
     handleBeginTest,
+    showNotice,
   ]);
 
   // 1-Click Re-Attempt My Mistakes from Auto Error Notebook
@@ -3105,7 +3292,7 @@ export default function App() {
     <ErrorBoundary>
       <SEOHead {...seoMeta} />
       <ContentProtection />
-      <div className="relative h-[100dvh] w-full overflow-hidden bg-[#F7F9FC] dark:bg-[#090C14] text-[#0F172A] dark:text-slate-100 flex flex-col transition-colors">
+      <div className="relative h-[100dvh] w-full overflow-hidden bg-transparent text-[var(--sv-ink)] flex flex-col transition-colors">
         <AmbientBackdrop
           effectiveTheme={effectiveTheme}
           isLandingPortal={isLandingPortal}
@@ -3208,7 +3395,6 @@ export default function App() {
               onOpenMobile={() => setMobileSidebarOpen(true)}
               onCloseMobile={() => setMobileSidebarOpen(false)}
               onNavigate={navigate}
-              onSignIn={() => void handleSignIn()}
               onLaunchDailyQuiz={handleStartFreeSample}
               onOpenPermissions={() => setPermissionsModalOpen(true)}
               onOpenFuelVault={() => setFuelVaultModalOpen(true)}
@@ -3338,11 +3524,18 @@ export default function App() {
                     setResumeDismissed(true);
                   }}
                   onSignIn={() => void handleSignIn()}
-                  onNavigatePasses={(category) =>
-                    category
-                      ? openCheckoutForPlan(undefined, undefined, category)
-                      : navigate({ view: 'passes' })
-                  }
+                  onNavigatePasses={(category) => {
+                    if (!user) {
+                      setAuthPromptReason('Sign in to continue');
+                      openAuthModal('login');
+                      return;
+                    }
+                    if (category) {
+                      openCheckoutForPlan(undefined, undefined, category);
+                    } else {
+                      navigate({ view: 'passes' });
+                    }
+                  }}
                   onSelectCoursePlan={openCheckoutForPlanId}
                   onUnlockTest={openUnlockModalForTest}
                   onSeedUpscTree={() => void handleSeedUpscTree()}
@@ -3363,7 +3556,27 @@ export default function App() {
               )}
 
               {route.view === 'exam' &&
-                (currentExam ? (
+                (!user ? (
+                  <div className="max-w-lg mx-auto px-4 py-16">
+                    <div className="sv-card-indigo p-8 text-center space-y-4">
+                      <h1 className="font-display text-xl font-extrabold text-[var(--sv-ink)]">
+                        Sign in to view this exam
+                      </h1>
+                      <p className="text-sm text-slate-600 dark:text-slate-300">
+                        Use <strong>Sign In</strong> at the top-right corner to explore full mock tests and study material.
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => navigate({ view: 'home' })}
+                          className="h-10 px-5 rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] text-xs font-bold text-[var(--sv-ink)] cursor-pointer"
+                        >
+                          View Available Exams
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : currentExam ? (
                   <ExamDashboard
                     exam={currentExam}
                     allExams={exams}
@@ -3406,8 +3619,19 @@ export default function App() {
                 ))}
 
               {route.view === 'faq' &&
-                (siteSettings.faqDrawerEnabled !== false ? (
-                  <FaqPage siteSettings={siteSettings} plans={passPlans} />
+                (!user ? (
+                  <div className="max-w-lg mx-auto px-4 py-16">
+                    <div className="sv-card-indigo p-8 text-center space-y-4">
+                      <h1 className="font-display text-xl font-extrabold text-[var(--sv-ink)]">
+                        Sign in to continue
+                      </h1>
+                      <p className="text-sm text-slate-600 dark:text-slate-300">
+                        Account details and help FAQs are available after using <strong>Sign In</strong> at the top-right corner.
+                      </p>
+                    </div>
+                  </div>
+                ) : siteSettings.faqDrawerEnabled !== false ? (
+                  <FaqPage siteSettings={siteSettings} plans={passPlans} isSignedIn={Boolean(user)} />
                 ) : (
                   <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
                     <h1 className="text-xl font-bold text-slate-900 dark:text-white">
@@ -3583,7 +3807,27 @@ export default function App() {
               )}
 
               {route.view === 'passes' &&
-                (siteSettings.passesEnabled !== false ? (
+                (!user ? (
+                  <div className="max-w-lg mx-auto px-4 py-16">
+                    <div className="sv-card-indigo p-8 text-center space-y-4">
+                      <h1 className="font-display text-xl font-extrabold text-[var(--sv-ink)]">
+                        Sign in to access your workspace
+                      </h1>
+                      <p className="text-sm text-slate-600 dark:text-slate-300">
+                        View available exam tracks first, and use <strong>Sign In</strong> at the top-right corner to access your workspace.
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => navigate({ view: 'home' })}
+                          className="h-10 px-5 rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] text-xs font-bold text-[var(--sv-ink)] cursor-pointer"
+                        >
+                          View Available Exams
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : siteSettings.passesEnabled !== false ? (
                   <PassesPage
                     siteSettings={siteSettings}
                     plans={passPlans}
@@ -3764,7 +4008,18 @@ export default function App() {
                 ))}
 
               {route.view === 'notifications' &&
-                (siteSettings.notificationsEnabled !== false ? (
+                (!user ? (
+                  <div className="max-w-lg mx-auto px-4 py-16">
+                    <div className="sv-card-indigo p-8 text-center space-y-4">
+                      <h1 className="font-display text-xl font-extrabold text-[var(--sv-ink)]">
+                        Sign in to view notifications
+                      </h1>
+                      <p className="text-sm text-slate-600 dark:text-slate-300">
+                        Account alerts and updates are shown after using <strong>Sign In</strong> at the top-right corner.
+                      </p>
+                    </div>
+                  </div>
+                ) : siteSettings.notificationsEnabled !== false ? (
                   <NotificationsPage
                     userId={user?.uid}
                     userEmail={user?.email}
@@ -3792,7 +4047,27 @@ export default function App() {
                 ))}
 
               {route.view === 'refer' &&
-                (siteSettings.referralEnabled !== false ? (
+                (!user ? (
+                  <div className="max-w-lg mx-auto px-4 py-16">
+                    <div className="sv-card-indigo p-8 text-center space-y-4">
+                      <h1 className="font-display text-xl font-extrabold text-[var(--sv-ink)]">
+                        Sign in to continue
+                      </h1>
+                      <p className="text-sm text-slate-600 dark:text-slate-300">
+                        Referral rewards and account benefits are visible after using <strong>Sign In</strong> at the top-right corner.
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => navigate({ view: 'home' })}
+                          className="h-10 px-5 rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] text-xs font-bold text-[var(--sv-ink)] cursor-pointer"
+                        >
+                          View Available Exams
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : siteSettings.referralEnabled !== false ? (
                   <ReferAndEarnPage
                     user={user}
                     profile={profile}
@@ -3836,6 +4111,9 @@ export default function App() {
                   profile={profile}
                   siteSettings={siteSettings}
                   userAttempts={userAttempts}
+                  exams={exams}
+                  tests={tests}
+                  upscNodes={upscNodes}
                   userSubscriptions={userSubscriptions}
                   userPayments={userPayments}
                   sheetEntitlements={sheetEntitlements}
@@ -3846,6 +4124,10 @@ export default function App() {
                   isAdmin={isAdmin}
                   adminAccess={adminAccess}
                   onNavigate={navigate}
+                  onExploreExams={() => {
+                    navigate({ view: 'home' });
+                    setExplorerView('exams');
+                  }}
                   onOpenPermissions={() => setPermissionsModalOpen(true)}
                   onSignIn={() => void handleSignIn()}
                   onSignOut={() => void handleSignOut()}
@@ -3880,39 +4162,52 @@ export default function App() {
                 </Suspense>
               )}
 
-              {route.view === 'feedback' && (
-                <FeedbackPage
-                  enabled={siteSettings.showSidebarFeedbackButton !== false}
-                  user={user}
-                  profile={profile}
-                  userTier={userTierScope.tier}
-                  hasCoursePurchase={hasEffectivePass}
-                  unlockedScopes={[
-                    ...userTierScope.unlockedScopes.activePasses.map((p) => p.planTitle),
-                    ...userTierScope.unlockedScopes.unlockedExamEntries.map((e) => e.label),
-                  ]}
-                  siteTitle={siteSettings.siteTitle || 'Score Vault'}
-                  onSignIn={() => void handleSignIn()}
-                  onNavigate={navigate}
-                  onExploreExams={() => {
-                    pendingDeepLinkPathRef.current = null;
-                    setExplorerView('hub');
-                    setExplorerPathIds([]);
-                    setActiveHubButtonId(null);
-                    setExplorerCategoryId(null);
-                    setHighlightedTestId(null);
-                    setExplorerMode('test_series');
-                    setRecallExamId(undefined);
-                    setRecallGameId(null);
-                    navigate({ view: 'home' }, { preserveExplorer: true });
-                  }}
-                  onNotify={(msg, tone) => showNotice(msg, tone)}
-                />
-              )}
+              {route.view === 'feedback' &&
+                (!user ? (
+                  <div className="max-w-lg mx-auto px-4 py-16">
+                    <div className="sv-card-indigo p-8 text-center space-y-4">
+                      <h1 className="font-display text-xl font-extrabold text-[var(--sv-ink)]">
+                        Sign in to continue
+                      </h1>
+                      <p className="text-sm text-slate-600 dark:text-slate-300">
+                        Feedback is available after using <strong>Sign In</strong> at the top-right corner.
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <FeedbackPage
+                    enabled={siteSettings.showSidebarFeedbackButton !== false}
+                    user={user}
+                    profile={profile}
+                    userTier={userTierScope.tier}
+                    hasCoursePurchase={hasEffectivePass}
+                    unlockedScopes={[
+                      ...userTierScope.unlockedScopes.activePasses.map((p) => p.planTitle),
+                      ...userTierScope.unlockedScopes.unlockedExamEntries.map((e) => e.label),
+                    ]}
+                    siteTitle={siteSettings.siteTitle || 'Score Vault'}
+                    onSignIn={() => void handleSignIn()}
+                    onNavigate={navigate}
+                    onExploreExams={() => {
+                      pendingDeepLinkPathRef.current = null;
+                      setExplorerView('hub');
+                      setExplorerPathIds([]);
+                      setActiveHubButtonId(null);
+                      setExplorerCategoryId(null);
+                      setHighlightedTestId(null);
+                      setExplorerMode('test_series');
+                      setRecallExamId(undefined);
+                      setRecallGameId(null);
+                      navigate({ view: 'home' }, { preserveExplorer: true });
+                    }}
+                    onNotify={(msg, tone) => showNotice(msg, tone)}
+                  />
+                ))}
 
               {route.view === 'legal' && (
                 <LegalCompliancePage
                   siteSettings={siteSettings}
+                  isSignedIn={Boolean(user)}
                   initialSection={route.section || 'terms'}
                   onBack={() => navigate({ view: 'home' })}
                 />
@@ -3959,40 +4254,46 @@ export default function App() {
           {route.view !== 'runner' &&
             route.view !== 'blitz' &&
             !(route.view === 'admin' && isAdmin) && (
-            <footer className="shrink-0 border-t border-[#E5EAF2] dark:border-slate-800 bg-white/90 dark:bg-[#0B1120]/90 backdrop-blur-sm mt-12">
+            <footer className="shrink-0 border-t border-[var(--sv-border)] bg-[var(--sv-surface)]/90 backdrop-blur-sm mt-12">
               <div className="sv-container py-6 flex flex-col gap-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="space-y-1">
                     <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
                       © {new Date().getFullYear()}{' '}
-                      <span className="font-bold text-[#0F172A] dark:text-white">
+                      <span className="font-bold text-[var(--sv-ink)]">
                         {siteSettings.businessBrandName?.trim() || SCORE_VAULT_BUSINESS.brandName}
                       </span>{' '}
-                      · Independent Exam Preparation Platform
+                      · Exam Preparation Platform
                     </p>
-                    <address className="not-italic text-[11px] text-slate-500 dark:text-slate-400">
-                      India · Support:{' '}
-                      <a
-                        href={`mailto:${SCORE_VAULT_BUSINESS.supportEmail}`}
-                        className="underline decoration-slate-300 dark:decoration-slate-700 hover:text-[#3B5BDB] dark:hover:text-[#60A5FA] transition-colors"
-                      >
-                        {SCORE_VAULT_BUSINESS.supportEmail}
-                      </a>
-                    </address>
+                    {user && siteSettings.showPublicContactInfo !== false && siteSettings.supportEmail?.trim() && (
+                      <address className="not-italic text-[11px] text-slate-500 dark:text-slate-400">
+                        India · Support:{' '}
+                        <a
+                          href={`mailto:${siteSettings.supportEmail.trim()}`}
+                          className="underline decoration-slate-300 dark:decoration-slate-700 hover:text-[#3B5BDB] dark:hover:text-[#60A5FA] transition-colors"
+                        >
+                          {siteSettings.supportEmail.trim()}
+                        </a>
+                      </address>
+                    )}
                   </div>
 
                   <nav
                     aria-label="Footer navigation"
                     className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-semibold"
                   >
-                    {(
-                      [
-                        { section: 'about', label: 'About Us' },
-                        { section: 'contact', label: 'Contact Us' },
-                        { section: 'terms', label: 'Terms & Conditions' },
-                        { section: 'privacy', label: 'Privacy Policy' },
-                        { section: 'refund', label: 'Refund & Cancellation Policy' },
-                      ] as const
+                    {(user
+                      ? ([
+                          { section: 'about', label: 'About Us' },
+                          { section: 'contact', label: 'Contact Us' },
+                          { section: 'terms', label: 'Terms & Conditions' },
+                          { section: 'privacy', label: 'Privacy Policy' },
+                          { section: 'refund', label: 'Refund & Cancellation Policy' },
+                        ] as const)
+                      : ([
+                          { section: 'terms', label: 'Terms & Conditions' },
+                          { section: 'privacy', label: 'Privacy Policy' },
+                        ] as const)
                     ).map((item) => (
                       <a
                         key={item.section}
@@ -4313,6 +4614,7 @@ export default function App() {
                 upscNodes={upscNodes}
                 coupons={coupons}
                 walletBalanceInr={walletBalanceInr}
+                siteSettings={siteSettings}
                 initialPlanId={checkoutPlanId}
                 requiredCategory={checkoutRequiredCategory}
                 profile={profile}

@@ -9,7 +9,6 @@ import {
   HelpCircle,
   MessageSquarePlus,
   Settings,
-  ShieldCheck,
   ShoppingBag,
   User as UserIcon,
   Users,
@@ -17,6 +16,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { TAB_SPRING, TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
+import { formatPoints, inrToPoints } from '../lib/referralPoints';
 import {
   type ActiveUserPass,
   type AppRoute,
@@ -47,7 +47,6 @@ interface EdTechSidebarProps {
   onOpenMobile?: () => void;
   onCloseMobile: () => void;
   onNavigate: (route: AppRoute) => void;
-  onSignIn?: () => void;
   onLaunchDailyQuiz: () => void;
   onOpenSearch?: () => void;
   onOpenPermissions?: () => void;
@@ -73,9 +72,9 @@ interface SidebarActionItem {
  * drawer on tap, preserving the exact same shell silhouette without switching to bottom tabs.
  *
  * Strict 3-tier item visibility:
- * - guest : Courses & Pricing, FAQs, Settings
- * - free  : Courses & Pricing, Calendar, Feedback, FAQs, Profile, Settings
- * - paid  : Full set (plus Admin Panel for admins inside expanded drawer)
+ * - guest : Settings only (Sign In lives strictly in the top-right corner)
+ * - free  : Courses & Pricing, Refer & Earn, Feedback, FAQs, Profile, Settings
+ * - paid  : Full set (Admin lives strictly in the top bar switcher)
  */
 export function EdTechSidebar({
   siteSettings,
@@ -115,7 +114,7 @@ export function EdTechSidebar({
   };
 
   const studyItems: SidebarActionItem[] = [];
-  if (passesEnabled) {
+  if (!isGuest && passesEnabled) {
     studyItems.push({
       id: 'store',
       label: 'Courses & Pricing',
@@ -146,13 +145,14 @@ export function EdTechSidebar({
   }
 
   const communityItems: SidebarActionItem[] = [];
-  if (isPaidOrAdmin && referralEnabled) {
+  if (!isGuest && referralEnabled) {
+    const referralPts = inrToPoints(walletBalanceInr, siteSettings);
     communityItems.push({
       id: 'refer',
       label: 'Refer & Earn',
       icon: Gift,
       active: route.view === 'refer',
-      metaText: walletBalanceInr > 0 ? `₹${walletBalanceInr}` : undefined,
+      metaText: referralPts > 0 ? formatPoints(referralPts) : undefined,
       metaTone: 'emerald',
       onClick: () => go({ view: 'refer' }),
     });
@@ -168,7 +168,7 @@ export function EdTechSidebar({
   }
 
   const supportItems: SidebarActionItem[] = [];
-  if (onOpenFaqDrawer && faqDrawerEnabled) {
+  if (!isGuest && onOpenFaqDrawer && faqDrawerEnabled) {
     supportItems.push({
       id: 'faqs_drawer',
       label: 'FAQs',
@@ -193,17 +193,8 @@ export function EdTechSidebar({
     });
   }
 
-  const buildAccountItems = (isOverlayDrawer: boolean): SidebarActionItem[] => {
+  const buildAccountItems = (): SidebarActionItem[] => {
     const list: SidebarActionItem[] = [];
-    if (isOverlayDrawer && isAdmin) {
-      list.push({
-        id: 'admin',
-        label: 'Admin Panel',
-        icon: ShieldCheck,
-        active: route.view === 'admin',
-        onClick: () => go({ view: 'admin' }),
-      });
-    }
     if (!isGuest && user) {
       list.push({
         id: 'profile',
@@ -340,47 +331,53 @@ export function EdTechSidebar({
     isOverlayDrawer: boolean,
     compactBelowMd = false
   ) => {
-    const accountItems = buildAccountItems(isOverlayDrawer);
+    const accountItems = buildAccountItems();
+    const hasTopSections =
+      studyItems.length > 0 || communityItems.length > 0 || supportItems.length > 0;
 
     return (
       <div
-        className={`sv-scroll-pane flex-1 min-h-0 flex flex-col justify-between overflow-y-auto overscroll-contain ${
+        className={`sv-scroll-pane flex-1 min-h-0 flex flex-col ${
+          hasTopSections ? 'justify-between' : 'justify-end'
+        } overflow-y-auto overscroll-contain ${
           compactBelowMd ? 'px-1.5 md:px-2.5' : 'px-2.5'
         } py-3.5 gap-4 ${isOverlayDrawer ? 'pb-safe' : ''}`}
       >
-        <div className="space-y-3.5">
-          {renderSection(
-            'Explore & Prep',
-            studyItems,
-            compact,
-            isOverlayDrawer,
-            false,
-            compactBelowMd
-          )}
-          {renderSection(
-            'Rewards & Community',
-            communityItems,
-            compact,
-            isOverlayDrawer,
-            studyItems.length > 0,
-            compactBelowMd
-          )}
-          {renderSection(
-            'Support',
-            supportItems,
-            compact,
-            isOverlayDrawer,
-            studyItems.length > 0 || communityItems.length > 0,
-            compactBelowMd
-          )}
-        </div>
+        {hasTopSections && (
+          <div className="space-y-3.5">
+            {renderSection(
+              'Explore & Prep',
+              studyItems,
+              compact,
+              isOverlayDrawer,
+              false,
+              compactBelowMd
+            )}
+            {renderSection(
+              'Rewards & Community',
+              communityItems,
+              compact,
+              isOverlayDrawer,
+              studyItems.length > 0,
+              compactBelowMd
+            )}
+            {renderSection(
+              'Support',
+              supportItems,
+              compact,
+              isOverlayDrawer,
+              studyItems.length > 0 || communityItems.length > 0,
+              compactBelowMd
+            )}
+          </div>
+        )}
 
         {renderSection(
           'Account',
           accountItems,
           compact,
           isOverlayDrawer,
-          true,
+          hasTopSections,
           compactBelowMd
         )}
       </div>
@@ -403,7 +400,7 @@ export function EdTechSidebar({
     <>
       {!hideDesktopSidebar && (
         <aside
-          className={`flex flex-col shrink-0 h-full min-h-0 overflow-hidden bg-white/95 dark:bg-[#05070B]/95 backdrop-blur-sm border-r border-slate-200/80 dark:border-slate-800/80 transition-[width] duration-200 z-20 ${
+          className={`flex flex-col shrink-0 h-full min-h-0 overflow-hidden bg-[var(--sv-surface)]/92 backdrop-blur-md border-r border-[var(--sv-border)] shadow-[2px_0_16px_-10px_rgba(24,30,42,0.16)] dark:shadow-[2px_0_20px_-10px_rgba(0,0,0,0.72)] transition-[width] duration-200 z-20 ${
             collapsed
               ? 'w-[52px] md:w-[68px]'
               : 'w-[52px] md:w-[208px] lg:w-60'
@@ -412,7 +409,7 @@ export function EdTechSidebar({
         >
           {renderSidebarBody(collapsed, false, !collapsed)}
 
-          <div className="px-1.5 md:px-3 py-2.5 border-t border-slate-100 dark:border-slate-800/80 shrink-0">
+          <div className="px-1.5 md:px-3 py-2.5 border-t border-[var(--sv-border)] shrink-0">
             <button
               type="button"
               onClick={handleFooterExpandAction}
@@ -442,9 +439,9 @@ export function EdTechSidebar({
             onClick={onCloseMobile}
             className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px] transition-opacity duration-150"
           />
-          <aside className="relative w-64 max-w-[82vw] bg-white dark:bg-[#05070B] border-r border-slate-200 dark:border-slate-800 h-[100dvh] overflow-hidden shadow-2xl flex flex-col z-10 transition-transform duration-150">
-            <div className="px-4 h-14 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
-              <span className="font-display text-sm font-bold text-slate-950 dark:text-[#FACC15] truncate">
+          <aside className="relative w-64 max-w-[82vw] bg-[var(--sv-surface)] border-r border-[var(--sv-border)] h-[100dvh] overflow-hidden shadow-2xl flex flex-col z-10 transition-transform duration-150">
+            <div className="px-4 h-14 border-b border-[var(--sv-border)] flex items-center justify-between shrink-0">
+              <span className="font-display text-sm font-bold text-[var(--sv-ink)] dark:text-[#FACC15] truncate">
                 {siteSettings.siteTitle || 'Score Vault'}
               </span>
               <button

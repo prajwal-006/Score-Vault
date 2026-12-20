@@ -28,6 +28,11 @@ import {
   verifyPaymentOrder,
 } from '../lib/platformService';
 import {
+  formatConversionRate,
+  formatPoints,
+  inrToPoints,
+} from '../lib/referralPoints';
+import {
   formatDateShort,
   isCouponApplicableToPlan,
   type CouponCode,
@@ -490,15 +495,22 @@ export function ManualQrCheckoutModal({
 
             {walletBalanceInr > 0 && (
               <label className="pt-2 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                <span className="inline-flex items-center gap-1.5 font-semibold">
-                  <Wallet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  Use Referral Wallet (₹{Math.floor(walletBalanceInr)})
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <Wallet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span className="min-w-0">
+                    <span className="block font-semibold truncate">
+                      Apply Referral Points ({formatPoints(inrToPoints(walletBalanceInr, siteSettings))} → -₹{walletUsedInr || Math.floor(walletBalanceInr)})
+                    </span>
+                    <span className="block text-[10px] font-mono text-emerald-700/80 dark:text-emerald-300/80">
+                      {formatConversionRate(siteSettings)} · Instant redemption
+                    </span>
+                  </span>
                 </span>
                 <input
                   type="checkbox"
                   checked={useWallet}
                   onChange={(e) => setUseWallet(e.target.checked)}
-                  className="w-4 h-4 accent-emerald-600 cursor-pointer"
+                  className="w-4 h-4 accent-emerald-600 cursor-pointer shrink-0"
                 />
               </label>
             )}

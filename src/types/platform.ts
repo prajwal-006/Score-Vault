@@ -502,8 +502,18 @@ export interface SiteSettings {
   supportPhone?: string;
   supportEmail?: string;
   supportHours?: string;
+  showPublicContactInfo?: boolean;
+  publicWebsiteUrl?: string;
+  socialInstagramUrl?: string;
+  socialTelegramUrl?: string;
+  socialFacebookUrl?: string;
+  socialYouTubeUrl?: string;
+  socialWhatsappUrl?: string;
+  socialTwitterUrl?: string;
+  socialLinkedInUrl?: string;
   chatbotFaqs?: ChatbotFaqItem[];
   referralEnabled?: boolean;
+  referralRewardPoints?: number;
   referralReferrerRewardInr?: number;
   referralFriendRewardInr?: number;
   referralShareMessage?: string;
@@ -670,6 +680,8 @@ export interface ReferralRecord {
   refereeUsername?: string;
   referrerRewardInr: number;
   refereeRewardInr: number;
+  referrerPoints?: number;
+  refereePoints?: number;
   createdAt?: Timestamp;
 }
 

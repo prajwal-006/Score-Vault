@@ -6205,6 +6205,37 @@ CRITICAL LOCALIZATION RULES:
         `Correct answer is Option ${['A', 'B', 'C', 'D'][correctIdx]}.`;
       const shortcutTip = sanitizeServerShortText(q.shortcutTip, 500);
       const qid = sanitizeServerNodeId(q.id || `q_${i + 1}`, 'q').slice(0, 40);
+      const promptAltLang = sanitizeServerShortText(q.promptAltLang, 1950);
+      const optsAltRaw = Array.isArray(q.optionsAlt) ? q.optionsAlt : null;
+      const hasOptionsAlt = Boolean(
+        optsAltRaw && optsAltRaw.some((v) => sanitizeServerShortText(v, 480).length > 0)
+      );
+      const optionsAlt = hasOptionsAlt
+        ? ([0, 1, 2, 3].map((idx) => sanitizeServerShortText(optsAltRaw?.[idx], 480) || options[idx]) as [
+            string,
+            string,
+            string,
+            string,
+          ])
+        : undefined;
+      const tableData = String(q.tableData ?? '').trim().slice(0, 8000);
+      const rawImageUrl = typeof q.imageUrl === 'string' ? q.imageUrl.trim() : '';
+      const imageUrl = rawImageUrl ? normalizeDriveImageUrlServer(rawImageUrl) : '';
+      const passageId = sanitizeServerShortText(q.passageId, 80);
+      const sectionName = sanitizeServerShortText(q.sectionName, 80);
+      const sectionOrder = Number(q.sectionOrder);
+      const sectionDurationMins = Number(q.sectionDurationMins);
+      const questionOrder = Number(q.questionOrder);
+      const rawDiff = String(q.difficulty ?? '').trim().toLowerCase();
+      const difficulty =
+        rawDiff === 'easy'
+          ? 'easy'
+          : rawDiff === 'hard'
+          ? 'hard'
+          : rawDiff === 'moderate' || rawDiff === 'medium'
+          ? 'moderate'
+          : undefined;
+      const pyqTag = sanitizeServerShortText(q.pyqTag, 60);
       const cleanQ: Record<string, unknown> = {
         id: qid,
         topic,
@@ -6220,6 +6251,37 @@ CRITICAL LOCALIZATION RULES:
         explanation,
       };
       if (shortcutTip) cleanQ.shortcutTip = shortcutTip;
+      if (promptAltLang) cleanQ.promptAltLang = promptAltLang;
+      if (optionsAlt) cleanQ.optionsAlt = optionsAlt;
+      if (promptAltLang || optionsAlt) {
+        cleanQ.translations = {
+          hi: {
+            stem: promptAltLang || prompt,
+            options: optionsAlt || options,
+          },
+        };
+      }
+      if (tableData) cleanQ.tableData = tableData;
+      if (imageUrl) cleanQ.imageUrl = imageUrl;
+      if (passageId) cleanQ.passageId = passageId;
+      if (sectionName) cleanQ.sectionName = sectionName;
+      if (Number.isFinite(sectionOrder) && sectionOrder > 0) cleanQ.sectionOrder = Math.floor(sectionOrder);
+      if (Number.isFinite(sectionDurationMins) && sectionDurationMins > 0) {
+        cleanQ.sectionDurationMins = Math.min(360, Math.round(sectionDurationMins));
+      }
+      if (q.sectionLockOneWay === true) cleanQ.sectionLockOneWay = true;
+      if (Number.isFinite(questionOrder) && questionOrder > 0) {
+        cleanQ.questionOrder = Math.floor(questionOrder);
+      }
+      if (difficulty) cleanQ.difficulty = difficulty;
+      if (pyqTag) cleanQ.pyqTag = pyqTag;
+      if (Array.isArray(q.statements) && q.statements.length > 0) {
+        const cleanStatements = q.statements
+          .map((s) => sanitizeServerShortText(s, 480))
+          .filter(Boolean)
+          .slice(0, 8);
+        if (cleanStatements.length > 0) cleanQ.statements = cleanStatements;
+      }
       out.push(cleanQ);
     }
     return out;
@@ -6825,12 +6887,15 @@ CRITICAL LOCALIZATION RULES:
     sheetUrlOrId: string;
     driveFolderUrlOrId: string;
     tabNames?: string[];
+    storageMode?: 'master_tab' | 'dedicated_sheet';
+    examNodeId?: string;
     lastSyncedAt?: string;
     lastSchemaWarnings?: string[];
   }
 
   interface ServerMasterSheetConfig {
     sheetUrlOrId: string;
+    masterDriveFolderUrlOrId?: string;
     tabs: string[];
     examSources: ServerExamSheetSource[];
     studentAccessTab: string;
@@ -6942,7 +7007,7 @@ CRITICAL LOCALIZATION RULES:
     }>;
     lastHealthWarnings: Array<{
       severity: 'error' | 'warning';
-      kind: 'missing_correct_index' | 'invalid_unlock_date' | 'broken_passage_id' | 'broken_table_data' | 'missing_column';
+      kind: 'missing_correct_index' | 'invalid_unlock_date' | 'broken_passage_id' | 'broken_table_data' | 'missing_column' | 'question_cap';
       tabName: string;
       rowNumber: number;
       testId?: string;
@@ -6967,6 +7032,7 @@ CRITICAL LOCALIZATION RULES:
 
   const DEFAULT_SERVER_SHEET_CONFIG: ServerMasterSheetConfig = {
     sheetUrlOrId: (process.env.MASTER_GOOGLE_SHEET_URL || '').trim(),
+    masterDriveFolderUrlOrId: (process.env.MASTER_DRIVE_FOLDER_URL || '').trim(),
     tabs: [...DEFAULT_MASTER_SHEET_TABS],
     examSources: [],
     studentAccessTab: 'Student_Access',
@@ -7666,7 +7732,8 @@ CRITICAL LOCALIZATION RULES:
         {
           kind: 'sheet_config_v1',
           sheetUrlOrId: sheetState.config.sheetUrlOrId.slice(0, 400),
-          tabs: sheetState.config.tabs.slice(0, 20),
+          masterDriveFolderUrlOrId: (sheetState.config.masterDriveFolderUrlOrId || '').slice(0, 400),
+          tabs: sheetState.config.tabs.slice(0, 30),
           examSources: (sheetState.config.examSources || []).slice(0, 30),
           studentAccessTab: sheetState.config.studentAccessTab,
           accessPassesTab: sheetState.config.accessPassesTab,
@@ -7778,7 +7845,7 @@ CRITICAL LOCALIZATION RULES:
           .map((t) => String(t).trim().slice(0, 60))
           .filter(Boolean)
       )
-    ).slice(0, 15);
+    ).slice(0, 30);
     const studentAccessTab = (options.studentAccessTab || sheetState.config.studentAccessTab || 'Student_Access').trim();
     const accessPassesTab = (options.accessPassesTab || sheetState.config.accessPassesTab || 'Access_Passes').trim();
     interface SyncFetchJob {
@@ -7790,10 +7857,17 @@ CRITICAL LOCALIZATION RULES:
       examSourceId?: string;
     }
     const jobs: SyncFetchJob[] = [];
+    const seenJobTargets = new Set<string>();
+    const pushJob = (job: SyncFetchJob) => {
+      const targetKey = `${job.role}::${job.sheetId}::${job.tabName.toLowerCase()}`;
+      if (seenJobTargets.has(targetKey)) return;
+      seenJobTargets.add(targetKey);
+      jobs.push(job);
+    };
 
     if (masterTarget && masterTarget.mode === 'sheet_id') {
       for (const tabName of contentTabs) {
-        jobs.push({
+        pushJob({
           cacheKey: `master::${tabName}`,
           displayName: tabName,
           sheetId: masterTarget.sheetId,
@@ -7801,14 +7875,14 @@ CRITICAL LOCALIZATION RULES:
           role: 'content',
         });
       }
-      jobs.push({
+      pushJob({
         cacheKey: `master::${studentAccessTab}`,
         displayName: studentAccessTab,
         sheetId: masterTarget.sheetId,
         tabName: studentAccessTab,
         role: 'student_access',
       });
-      jobs.push({
+      pushJob({
         cacheKey: `master::${accessPassesTab}`,
         displayName: accessPassesTab,
         sheetId: masterTarget.sheetId,
@@ -7825,7 +7899,7 @@ CRITICAL LOCALIZATION RULES:
           ? src.tabNames.map((x) => String(x).trim()).filter(Boolean)
           : [src.examKey || 'Sheet1'];
       for (const tabName of srcTabs.slice(0, 8)) {
-        jobs.push({
+        pushJob({
           cacheKey: `exam::${src.id}::${tabName}`,
           displayName: `${src.label || src.examKey} (${tabName})`,
           sheetId: t.sheetId,
@@ -8412,7 +8486,13 @@ CRITICAL LOCALIZATION RULES:
               );
               const diffRaw = iDiff >= 0 ? String(r[iDiff] || '').trim().toLowerCase() : '';
               const difficulty =
-                diffRaw === 'easy' ? 'Easy' : diffRaw === 'hard' ? 'Hard' : diffRaw === 'medium' ? 'Medium' : '';
+                diffRaw === 'easy'
+                  ? 'Easy'
+                  : diffRaw === 'hard'
+                  ? 'Hard'
+                  : diffRaw === 'medium' || diffRaw === 'moderate'
+                  ? 'Medium'
+                  : '';
               const badgeText = iBadge >= 0 ? sanitizeServerShortText(r[iBadge], 32) : '';
               grp = {
                 id: tid,
@@ -8471,6 +8551,13 @@ CRITICAL LOCALIZATION RULES:
               correctIndex,
               explanation: explanation || `Correct answer is Option ${['A', 'B', 'C', 'D'][correctIndex]}.`,
               ...(shortcutTip ? { shortcutTip } : {}),
+              ...(() => {
+                const qDiffRaw = iDiff >= 0 ? String(r[iDiff] || '').trim().toLowerCase() : '';
+                if (qDiffRaw === 'easy') return { difficulty: 'easy' as const };
+                if (qDiffRaw === 'hard') return { difficulty: 'hard' as const };
+                if (qDiffRaw === 'medium' || qDiffRaw === 'moderate') return { difficulty: 'moderate' as const };
+                return {};
+              })(),
             });
           }
         }
@@ -8557,6 +8644,16 @@ CRITICAL LOCALIZATION RULES:
           if (sa !== sb) return sa - sb;
           return Number(a.questionOrder || 1) - Number(b.questionOrder || 1);
         });
+        if (sortedQs.length > 150) {
+          healthWarnings.push({
+            severity: 'warning',
+            kind: 'question_cap',
+            tabName: String(grp.sectionTag || grp.title || 'Sheet'),
+            rowNumber: 1,
+            testId: String(grp.id),
+            message: `Test "${grp.title}" has ${sortedQs.length} questions; only the first 150 were synced. Split into Part 1 / Part 2 testIds to include all questions.`,
+          });
+        }
         const qs = sortedQs.slice(0, 150).map((q, idx) => ({ ...q, id: `q_${idx + 1}` }));
         const secMap = new Map<string, { sectionKey: string; label: string; durationMinutes: number; questionCount: number }>();
         for (const q of qs) {
@@ -9133,10 +9230,23 @@ CRITICAL LOCALIZATION RULES:
       }
       sheetState.config.sheetUrlOrId = cleaned;
     }
+    if (typeof body.masterDriveFolderUrlOrId === 'string') {
+      const rawFolder = body.masterDriveFolderUrlOrId.trim();
+      if (!rawFolder) {
+        sheetState.config.masterDriveFolderUrlOrId = '';
+      } else {
+        const folderId = parseAllowedDriveFolderIdServer(rawFolder);
+        if (!folderId) {
+          res.status(400).json({ error: 'Please enter a valid Google Drive folder URL or folder ID.' });
+          return;
+        }
+        sheetState.config.masterDriveFolderUrlOrId = `https://drive.google.com/drive/folders/${folderId}`;
+      }
+    }
     if (Array.isArray(body.tabs)) {
       const nextTabs = Array.from(
         new Set(body.tabs.map((t) => String(t ?? '').trim().slice(0, 60)).filter(Boolean))
-      ).slice(0, 15);
+      ).slice(0, 30);
       if (nextTabs.length > 0) sheetState.config.tabs = nextTabs;
     }
     if (typeof body.studentAccessTab === 'string' && body.studentAccessTab.trim()) {
@@ -9200,6 +9310,12 @@ CRITICAL LOCALIZATION RULES:
         const tabNames = Array.isArray(s.tabNames)
           ? s.tabNames.map((t) => String(t || '').trim().slice(0, 60)).filter(Boolean).slice(0, 8)
           : [examKey];
+        const storageMode =
+          s.storageMode === 'dedicated_sheet' ? 'dedicated_sheet' : s.storageMode === 'master_tab' ? 'master_tab' : undefined;
+        const examNodeId =
+          typeof s.examNodeId === 'string' && s.examNodeId.trim()
+            ? sanitizeServerShortText(s.examNodeId.trim(), 80)
+            : undefined;
         sanitizedSources.push({
           id: sanitizeServerShortText(String(s.id || `exam_${makeServerSlug(examKey, 28)}`), 56),
           examKey,
@@ -9207,6 +9323,8 @@ CRITICAL LOCALIZATION RULES:
           sheetUrlOrId: sheetRaw.slice(0, 400),
           driveFolderUrlOrId: driveId ? `https://drive.google.com/drive/folders/${driveId}` : '',
           tabNames: tabNames.length > 0 ? tabNames : [examKey],
+          ...(storageMode ? { storageMode } : {}),
+          ...(examNodeId ? { examNodeId } : {}),
           lastSyncedAt: typeof s.lastSyncedAt === 'string' ? s.lastSyncedAt : undefined,
         });
       }
@@ -9501,8 +9619,16 @@ CRITICAL LOCALIZATION RULES:
 
   type ServerMonitorSeverity = 'CRITICAL' | 'WARNING' | 'INFO';
   type ServerMonitorCategory = 'Frontend' | 'Network' | 'Backend' | 'Sheet' | 'User';
-  type ServerMonitorRole = 'Student' | 'Admin' | 'System';
+  type ServerMonitorRole = 'Student' | 'Admin' | 'Guest' | 'System';
   type ServerMonitorStatus = 'open' | 'investigating' | 'resolved' | 'ignored';
+
+  interface ServerMonitorActor {
+    uid?: string;
+    email?: string;
+    username?: string;
+    displayName?: string;
+    role: ServerMonitorRole;
+  }
 
   interface ServerMonitorAlert {
     id: string;
@@ -9512,6 +9638,9 @@ CRITICAL LOCALIZATION RULES:
     source: string;
     errorCode: string;
     summary: string;
+    likelyReason?: string;
+    dateIST?: string;
+    actor?: ServerMonitorActor;
     affected: {
       exam?: string;
       testId?: string;
@@ -9532,6 +9661,8 @@ CRITICAL LOCALIZATION RULES:
       httpStatus?: number;
       url?: string;
       userAgent?: string;
+      deviceLabel?: string;
+      actionContext?: string;
       online?: boolean;
       extra?: string;
     };
@@ -9611,9 +9742,9 @@ CRITICAL LOCALIZATION RULES:
           severity: a.severity,
           category: a.category,
           errorCode: a.errorCode,
-          summary: a.summary,
+          summary: a.likelyReason ? `${a.summary} [Reason: ${a.likelyReason}]` : a.summary,
           affectedLabel: formatAffectedLabel(a.affected),
-          role: a.role,
+          role: a.actor?.username ? `@${a.actor.username} (${a.role})` : a.actor?.email ? `${a.actor.email} (${a.role})` : a.role,
           occurrenceCount: a.occurrenceCount,
           firstSeenIST: a.firstSeenIST,
           lastSeenIST: a.lastSeenIST,
@@ -9641,6 +9772,9 @@ CRITICAL LOCALIZATION RULES:
     source: string;
     errorCode: string;
     summary: string;
+    likelyReason?: string;
+    dateIST?: string;
+    actor?: Partial<ServerMonitorActor>;
     affected?: ServerMonitorAlert['affected'];
     role?: ServerMonitorRole;
     countDelta?: number;
@@ -9648,6 +9782,7 @@ CRITICAL LOCALIZATION RULES:
   }): Promise<ServerMonitorAlert> {
     const nowMs = Date.now();
     const nowIst = formatServerIstExact(nowMs);
+    const dateIST = sanitizeServerMonitorText(input.dateIST || nowIst.slice(0, 10), 16);
     const aff = input.affected || {};
     const fingerprint = sanitizeServerMonitorText(
       input.fingerprint ||
@@ -9672,7 +9807,29 @@ CRITICAL LOCALIZATION RULES:
         ? input.category
         : 'Backend';
     const role: ServerMonitorRole =
-      input.role === 'Admin' || input.role === 'System' ? input.role : 'Student';
+      input.role === 'Admin' || input.role === 'System' || input.role === 'Guest' ? input.role : 'Student';
+    const cleanActor: ServerMonitorActor | undefined = input.actor
+      ? {
+          role:
+            input.actor.role === 'Admin' ||
+            input.actor.role === 'System' ||
+            input.actor.role === 'Guest' ||
+            input.actor.role === 'Student'
+              ? input.actor.role
+              : role,
+          uid: input.actor.uid ? sanitizeServerMonitorText(input.actor.uid, 80) : undefined,
+          email: input.actor.email ? sanitizeServerMonitorText(input.actor.email, 120) : undefined,
+          username: input.actor.username
+            ? sanitizeServerMonitorText(input.actor.username, 60).replace(/^@+/, '')
+            : undefined,
+          displayName: input.actor.displayName
+            ? sanitizeServerMonitorText(input.actor.displayName, 80)
+            : undefined,
+        }
+      : { role };
+    const cleanReason = input.likelyReason
+      ? sanitizeServerMonitorText(input.likelyReason, 180)
+      : undefined;
 
     const existing = monitorAlerts.find((a) => a.fingerprint === fingerprint);
     let record: ServerMonitorAlert;
@@ -9686,6 +9843,12 @@ CRITICAL LOCALIZATION RULES:
       existing.occurrenceCount += delta;
       existing.lastSeenIST = nowIst;
       existing.lastSeenMs = nowMs;
+      existing.dateIST = dateIST || existing.dateIST;
+      if (cleanReason) existing.likelyReason = cleanReason;
+      if (cleanActor && (cleanActor.uid || cleanActor.email || cleanActor.username)) {
+        existing.actor = cleanActor;
+        existing.role = cleanActor.role;
+      }
       if (severity === 'CRITICAL') existing.severity = 'CRITICAL';
       else if (severity === 'WARNING' && existing.severity === 'INFO') existing.severity = 'WARNING';
       if (existing.status === 'resolved') existing.status = 'open';
@@ -9695,6 +9858,8 @@ CRITICAL LOCALIZATION RULES:
           ...existing.context,
           ...(input.context.stack ? { stack: sanitizeServerMonitorText(input.context.stack, 1400) } : {}),
           ...(input.context.httpStatus ? { httpStatus: Number(input.context.httpStatus) } : {}),
+          ...(input.context.deviceLabel ? { deviceLabel: sanitizeServerMonitorText(input.context.deviceLabel, 64) } : {}),
+          ...(input.context.actionContext ? { actionContext: sanitizeServerMonitorText(input.context.actionContext, 120) } : {}),
           ...(input.context.extra ? { extra: sanitizeServerMonitorText(input.context.extra, 300) } : {}),
           ...(input.context.online !== undefined ? { online: Boolean(input.context.online) } : {}),
         };
@@ -9710,6 +9875,9 @@ CRITICAL LOCALIZATION RULES:
         source: sanitizeServerMonitorText(input.source, 64),
         errorCode: sanitizeServerMonitorText(input.errorCode, 64),
         summary: sanitizeServerMonitorText(input.summary, 280),
+        likelyReason: cleanReason,
+        dateIST,
+        actor: cleanActor,
         affected: {
           exam: aff.exam ? sanitizeServerMonitorText(aff.exam, 80) : undefined,
           testId: aff.testId ? sanitizeServerMonitorText(aff.testId, 80) : undefined,
@@ -9717,7 +9885,7 @@ CRITICAL LOCALIZATION RULES:
           rowNumber: aff.rowNumber ? Number(aff.rowNumber) : undefined,
           tabName: aff.tabName ? sanitizeServerMonitorText(aff.tabName, 64) : undefined,
         },
-        role,
+        role: cleanActor?.role || role,
         occurrenceCount: delta,
         firstSeenIST: nowIst,
         lastSeenIST: nowIst,
@@ -9729,6 +9897,8 @@ CRITICAL LOCALIZATION RULES:
           httpStatus: input.context?.httpStatus ? Number(input.context.httpStatus) : undefined,
           url: input.context?.url ? sanitizeServerMonitorText(input.context.url, 220) : undefined,
           userAgent: input.context?.userAgent ? sanitizeServerMonitorText(input.context.userAgent, 180) : undefined,
+          deviceLabel: input.context?.deviceLabel ? sanitizeServerMonitorText(input.context.deviceLabel, 64) : undefined,
+          actionContext: input.context?.actionContext ? sanitizeServerMonitorText(input.context.actionContext, 120) : undefined,
           online: input.context?.online,
           extra: input.context?.extra ? sanitizeServerMonitorText(input.context.extra, 300) : undefined,
         },
@@ -9797,34 +9967,68 @@ CRITICAL LOCALIZATION RULES:
       if (!summary) continue;
       const rawAffected = (ev.affected || {}) as Record<string, unknown>;
       const rawCtx = (ev.context || {}) as Record<string, unknown>;
-      await recordServerMonitorEvent({
-        fingerprint: typeof ev.fingerprint === 'string' ? ev.fingerprint : undefined,
-        severity: (String(ev.severity || 'INFO').toUpperCase() as ServerMonitorSeverity),
-        category: (String(ev.category || 'Frontend') as ServerMonitorCategory),
-        source: String(ev.source || 'client'),
-        errorCode: String(ev.errorCode || 'CLIENT_EVENT'),
-        summary,
-        affected: {
-          exam: typeof rawAffected.exam === 'string' ? rawAffected.exam : undefined,
-          testId: typeof rawAffected.testId === 'string' ? rawAffected.testId : undefined,
-          questionNumber: Number(rawAffected.questionNumber) || undefined,
-          rowNumber: Number(rawAffected.rowNumber) || undefined,
-          tabName: typeof rawAffected.tabName === 'string' ? rawAffected.tabName : undefined,
-        },
-        role: (String(ev.role || 'Student') as ServerMonitorRole),
-        countDelta: Number(ev.countDelta) || 1,
-        context: {
-          stack: typeof rawCtx.stack === 'string' ? rawCtx.stack : undefined,
-          httpStatus: Number(rawCtx.httpStatus) || undefined,
-          url: typeof rawCtx.url === 'string' ? rawCtx.url : undefined,
-          userAgent: typeof rawCtx.userAgent === 'string' ? rawCtx.userAgent : undefined,
-          online: typeof rawCtx.online === 'boolean' ? rawCtx.online : undefined,
-          extra: typeof rawCtx.extra === 'string' ? rawCtx.extra : undefined,
-        },
-      });
-      ingested++;
+      const rawActor = (ev.actor && typeof ev.actor === 'object' ? ev.actor : undefined) as
+        | Record<string, unknown>
+        | undefined;
+      try {
+        await recordServerMonitorEvent({
+          fingerprint: typeof ev.fingerprint === 'string' ? ev.fingerprint : undefined,
+          severity: (String(ev.severity || 'INFO').toUpperCase() as ServerMonitorSeverity),
+          category: (String(ev.category || 'Frontend') as ServerMonitorCategory),
+          source: String(ev.source || 'client'),
+          errorCode: String(ev.errorCode || 'CLIENT_EVENT'),
+          summary,
+          likelyReason: typeof ev.likelyReason === 'string' ? ev.likelyReason : undefined,
+          dateIST: typeof ev.dateIST === 'string' ? ev.dateIST : undefined,
+          actor: rawActor
+            ? {
+                role: (String(rawActor.role || ev.role || 'Student') as ServerMonitorRole),
+                uid: typeof rawActor.uid === 'string' ? rawActor.uid : undefined,
+                email: typeof rawActor.email === 'string' ? rawActor.email : undefined,
+                username: typeof rawActor.username === 'string' ? rawActor.username : undefined,
+                displayName: typeof rawActor.displayName === 'string' ? rawActor.displayName : undefined,
+              }
+            : undefined,
+          affected: {
+            exam: typeof rawAffected.exam === 'string' ? rawAffected.exam : undefined,
+            testId: typeof rawAffected.testId === 'string' ? rawAffected.testId : undefined,
+            questionNumber: Number(rawAffected.questionNumber) || undefined,
+            rowNumber: Number(rawAffected.rowNumber) || undefined,
+            tabName: typeof rawAffected.tabName === 'string' ? rawAffected.tabName : undefined,
+          },
+          role: (String(ev.role || 'Student') as ServerMonitorRole),
+          countDelta: Number(ev.countDelta) || 1,
+          context: {
+            stack: typeof rawCtx.stack === 'string' ? rawCtx.stack : undefined,
+            httpStatus: Number(rawCtx.httpStatus) || undefined,
+            url: typeof rawCtx.url === 'string' ? rawCtx.url : undefined,
+            userAgent: typeof rawCtx.userAgent === 'string' ? rawCtx.userAgent : undefined,
+            deviceLabel: typeof rawCtx.deviceLabel === 'string' ? rawCtx.deviceLabel : undefined,
+            actionContext: typeof rawCtx.actionContext === 'string' ? rawCtx.actionContext : undefined,
+            online: typeof rawCtx.online === 'boolean' ? rawCtx.online : undefined,
+            extra: typeof rawCtx.extra === 'string' ? rawCtx.extra : undefined,
+          },
+        });
+        ingested++;
+      } catch {
+        // Never allow a single malformed audit record to crash ingestion
+      }
     }
     res.json({ ok: true, ingested });
+  });
+
+  app.post('/api/admin/monitoring/clear-resolved', sheetsRateLimiter, async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions', 'manage_users', 'view_overview']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin sign-in required.' });
+      return;
+    }
+    const before = monitorAlerts.length;
+    const kept = monitorAlerts.filter((a) => a.status !== 'resolved' && a.status !== 'ignored');
+    monitorAlerts.length = 0;
+    monitorAlerts.push(...kept);
+    saveMonitorAlertsToDisk();
+    res.json({ ok: true, removed: before - kept.length, remaining: kept.length });
   });
 
   app.get('/api/admin/monitoring/flags', sheetsRateLimiter, async (req: Request, res: Response) => {

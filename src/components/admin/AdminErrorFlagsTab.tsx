@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardCopy,
+  Download,
   ExternalLink,
   Flag,
   Info,
@@ -16,6 +17,8 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  Trash2,
+  User,
   Wrench,
   X,
   XCircle,
@@ -33,8 +36,13 @@ import { fetchSyncStatusOverview } from '../../lib/sheetAccessService';
 import { auth, getAppCheckTokenHeader } from '../../lib/firebase';
 import {
   buildMonitorCopyReport,
+  clearResolvedLocalMonitorEvents,
+  diagnoseLikelyReason,
+  exportMonitorAlertsCsv,
+  formatMonitorActorLabel,
   loadLocalMonitorEvents,
   updateLocalMonitorEventStatus,
+  type MonitorActor,
   type MonitorAlertRecord,
   type MonitorCategory,
   type MonitorRole,
@@ -63,6 +71,10 @@ interface UnifiedRow {
   category: MonitorCategory;
   errorCode: string;
   summary: string;
+  likelyReason: string;
+  dateIST: string;
+  actor?: MonitorActor;
+  actorLabel: string;
   affected: {
     exam?: string;
     testId?: string;
@@ -221,8 +233,13 @@ export function AdminErrorFlagsTab({
       category: a.category,
       errorCode: a.errorCode,
       summary: a.summary,
+      likelyReason:
+        a.likelyReason || diagnoseLikelyReason(a.errorCode, a.summary, a.context),
+      dateIST: a.dateIST || String(a.lastSeenIST || '').slice(0, 10),
+      actor: a.actor,
+      actorLabel: formatMonitorActorLabel(a.actor, a.role),
       affected: a.affected || {},
-      role: a.role,
+      role: a.actor?.role || a.role,
       count: a.occurrenceCount || 1,
       firstSeenIST: a.firstSeenIST,
       lastSeenIST: a.lastSeenIST,
@@ -242,6 +259,9 @@ export function AdminErrorFlagsTab({
         category: 'Sheet',
         errorCode: 'QUESTION_REPORT',
         summary: `${r.reason || 'Question Issue'}${r.details ? ` — ${r.details}` : ''}`,
+        likelyReason: diagnoseLikelyReason('QUESTION_REPORT', r.reason || ''),
+        dateIST: ist.slice(0, 10),
+        actorLabel: 'Student',
         affected: {
           testId: r.testId,
           questionId: r.questionId,
@@ -273,14 +293,23 @@ export function AdminErrorFlagsTab({
             ? (q.createdAt as { toMillis: () => number }).toMillis()
             : Date.now();
         const ist = formatIstTimestampExact(ts);
+        const errCode = q.category === 'test_technical' ? 'EXAM_BUG_TICKET' : 'STUDENT_FLAG';
         return {
           rowKey: `sq_${q.id}`,
           origin: 'support_query',
           rawTicket: q,
           severity: q.category === 'test_technical' ? 'CRITICAL' : 'WARNING',
           category: q.category === 'test_technical' ? 'Frontend' : 'User',
-          errorCode: q.category === 'test_technical' ? 'EXAM_BUG_TICKET' : 'STUDENT_FLAG',
+          errorCode: errCode,
           summary: q.message,
+          likelyReason: diagnoseLikelyReason(errCode, q.message),
+          dateIST: ist.slice(0, 10),
+          actor: {
+            role: 'Student',
+            email: q.contactInfo && q.contactInfo.includes('@') ? q.contactInfo : undefined,
+            uid: q.userId || undefined,
+          },
+          actorLabel: q.contactInfo || (q.userId ? `UID:${q.userId.slice(0, 8)}` : 'Student'),
           affected: {
             testId: testMatch ? testMatch[0] : undefined,
             questionNumber: qNumMatch ? Number(qNumMatch[1]) : undefined,
@@ -317,7 +346,7 @@ export function AdminErrorFlagsTab({
       if (quickFilter === 'today' && !r.lastSeenIST.startsWith(todayIso)) return false;
       if (categoryFilter !== 'all' && r.category !== categoryFilter) return false;
       if (q) {
-        const hay = `${r.summary} ${r.errorCode} ${r.category} ${r.affected.exam || ''} ${r.affected.testId || ''} ${r.affected.tabName || ''} ${r.role}`.toLowerCase();
+        const hay = `${r.summary} ${r.likelyReason} ${r.errorCode} ${r.category} ${r.actorLabel} ${r.actor?.email || ''} ${r.actor?.username || ''} ${r.actor?.uid || ''} ${r.affected.exam || ''} ${r.affected.testId || ''} ${r.affected.tabName || ''} ${r.role} ${r.dateIST}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -441,8 +470,11 @@ export function AdminErrorFlagsTab({
       : [
           `[${row.severity}] ${row.category} — ${row.errorCode}`,
           `Summary: ${row.summary}`,
+          `Likely Reason: ${row.likelyReason}`,
+          `Who Faced It: ${row.actorLabel}${row.actor?.email ? ` (${row.actor.email})` : ''} | Role: ${row.role}`,
           `Affected: ${formatAffected(row.affected)}`,
-          `Role: ${row.role} | Count: ${row.count} | Status: ${row.status.toUpperCase()}`,
+          `Count: ${row.count} | Status: ${row.status.toUpperCase()}`,
+          `Date (IST): ${row.dateIST}`,
           `First Seen: ${row.firstSeenIST}`,
           `Last Seen: ${row.lastSeenIST}`,
           row.contactInfo ? `Contact: ${row.contactInfo}` : '',
@@ -472,18 +504,114 @@ export function AdminErrorFlagsTab({
 
   const inspectTarget = inspectRow ? resolveDeepLink(inspectRow) : null;
 
+  const handleExportCsv = () => {
+    try {
+      const csv = exportMonitorAlertsCsv(
+        filteredRows.map((r) => ({
+          severity: r.severity,
+          category: r.category,
+          errorCode: r.errorCode,
+          summary: r.summary,
+          likelyReason: r.likelyReason,
+          actorLabel: r.actorLabel,
+          actorEmail: r.actor?.email,
+          actorUid: r.actor?.uid,
+          role: r.role,
+          affectedLabel: formatAffected(r.affected),
+          count: r.count,
+          dateIST: r.dateIST,
+          firstSeenIST: r.firstSeenIST,
+          lastSeenIST: r.lastSeenIST,
+          status: r.status,
+          device: r.context?.deviceLabel || r.context?.userAgent,
+          path: r.context?.url,
+          online: r.context?.online === undefined ? '' : r.context.online ? 'Yes' : 'No',
+        }))
+      );
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `scorevault-auditor-${todayIso}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      onNotify(`Exported ${filteredRows.length} audit log row(s) to CSV.`, 'success');
+    } catch {
+      onNotify('Could not export CSV.', 'error');
+    }
+  };
+
+  const handleClearResolved = async () => {
+    try {
+      setLocalAlerts(clearResolvedLocalMonitorEvents());
+      setServerAlerts((prev) =>
+        prev.filter((a) => a.status !== 'resolved' && a.status !== 'ignored')
+      );
+      try {
+        const headers = await getAdminHeaders();
+        await fetch('/api/admin/monitoring/clear-resolved', {
+          method: 'POST',
+          headers,
+        });
+      } catch {
+        // local cleanup already done
+      }
+      onNotify('Cleared resolved and ignored audit entries.', 'success');
+    } catch {
+      onNotify('Could not clear resolved entries.', 'error');
+    }
+  };
+
   return (
     <div className="space-y-4">
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+      {/* 4-Card Auditor Summary Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="sv-card-coral p-4">
+          <p className="text-[11px] font-bold uppercase tracking-wide text-rose-800 dark:text-rose-200">
+            Critical Open
+          </p>
+          <p className="mt-1 font-mono text-2xl font-extrabold text-rose-700 dark:text-rose-300 tabular-nums">
+            {counts.critical}
+          </p>
+        </div>
+        <div className="sv-card-amber p-4">
+          <p className="text-[11px] font-bold uppercase tracking-wide text-amber-900 dark:text-amber-200">
+            Warnings Open
+          </p>
+          <p className="mt-1 font-mono text-2xl font-extrabold text-amber-800 dark:text-[#FACC15] tabular-nums">
+            {counts.warning}
+          </p>
+        </div>
+        <div className="sv-card-indigo p-4">
+          <p className="text-[11px] font-bold uppercase tracking-wide text-indigo-900 dark:text-indigo-200">
+            Total Unresolved
+          </p>
+          <p className="mt-1 font-mono text-2xl font-extrabold text-indigo-800 dark:text-indigo-300 tabular-nums">
+            {counts.unresolved}
+          </p>
+        </div>
+        <div className="sv-card-teal p-4">
+          <p className="text-[11px] font-bold uppercase tracking-wide text-emerald-900 dark:text-emerald-200">
+            Logged Today (IST)
+          </p>
+          <p className="mt-1 font-mono text-2xl font-extrabold text-emerald-800 dark:text-emerald-300 tabular-nums">
+            {counts.today}
+          </p>
+        </div>
+      </div>
+
+      <div className="sv-card p-5 space-y-4">
         {/* Header & Actions */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="space-y-1">
             <h3 className="text-base font-extrabold text-[#0F172A] dark:text-white flex items-center gap-2">
               <Flag className="w-4 h-4 text-rose-500" />
-              Error Flags &amp; End-to-End Health Monitor
+              System Auditor &amp; Error Flags
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              Auto-captures runtime crashes, broken Drive charts, malformed <code className="font-mono">tableData</code>, sync/header aborts, offline submit retries, and student reports — deduplicated with IST timestamps.
+              Tracks every runtime crash, network fault, Drive/Sheet issue &amp; user flag with <strong>exact IST date/time</strong>, <strong>who faced it (@username)</strong>, <strong>short likely reason</strong>, and device context — crash-proof with offline fallback.
               {serverNowIST && (
                 <span className="ml-1.5 font-mono text-[11px] text-slate-500">
                   ({serverNowIST})
@@ -499,13 +627,29 @@ export function AdminErrorFlagsTab({
               className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-50"
             >
               {auditing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
-              Run Health Audit
+              Run Audit
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] hover:bg-[var(--sv-surface-soft)] text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleClearResolved()}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] hover:bg-[var(--sv-surface-soft)] text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Clear Resolved
             </button>
             <button
               type="button"
               disabled={loading}
               onClick={() => void loadServerAlerts()}
-              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] hover:bg-[var(--sv-surface-soft)] text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               Refresh
@@ -513,9 +657,9 @@ export function AdminErrorFlagsTab({
           </div>
         </div>
 
-        {/* Filter Pills + Search + Category */}
+        {/* Filter Bar + Search + Category */}
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-[11px] font-bold">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[var(--sv-surface-soft)] border border-[var(--sv-border)] text-[11px] font-bold">
             {(
               [
                 { id: 'all', label: `All (${counts.all})` },
@@ -564,17 +708,17 @@ export function AdminErrorFlagsTab({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search alerts, testId..."
-                className="h-9 pl-8 pr-3 w-48 sm:w-56 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                placeholder="Search user, reason, code..."
+                className="h-9 pl-8 pr-3 w-52 sm:w-64 rounded-lg border border-[var(--sv-border)] bg-[var(--sv-surface)] text-xs text-[var(--sv-ink)]"
               />
             </div>
           </div>
         </div>
 
         {/* Sortable, Deduplicated Table */}
-        <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-          <table className="w-full text-left text-xs min-w-[980px]">
-            <thead className="bg-slate-50 dark:bg-slate-950/70 text-[10px] font-bold uppercase tracking-wide text-slate-500 border-b border-slate-200 dark:border-slate-800">
+        <div className="overflow-x-auto rounded-xl border border-[var(--sv-border)]">
+          <table className="w-full text-left text-xs min-w-[1040px]">
+            <thead className="bg-[var(--sv-surface-soft)] text-[10px] font-bold uppercase tracking-wide text-slate-500 border-b border-[var(--sv-border)]">
               <tr>
                 <th className="w-8 px-2 py-2.5" />
                 <th className="px-3 py-2.5">
@@ -586,10 +730,9 @@ export function AdminErrorFlagsTab({
                     Severity <ArrowUpDown className="w-3 h-3" />
                   </button>
                 </th>
-                <th className="px-3 py-2.5">Category</th>
-                <th className="px-3 py-2.5 min-w-[240px]">Issue Summary</th>
+                <th className="px-3 py-2.5 min-w-[260px]">Issue &amp; Likely Reason</th>
+                <th className="px-3 py-2.5 min-w-[150px]">Who Faced It</th>
                 <th className="px-3 py-2.5">Affected</th>
-                <th className="px-3 py-2.5">Role</th>
                 <th className="px-3 py-2.5 text-right">
                   <button
                     type="button"
@@ -599,7 +742,6 @@ export function AdminErrorFlagsTab({
                     Count <ArrowUpDown className="w-3 h-3" />
                   </button>
                 </th>
-                <th className="px-3 py-2.5">First Seen (IST)</th>
                 <th className="px-3 py-2.5">
                   <button
                     type="button"
@@ -615,13 +757,13 @@ export function AdminErrorFlagsTab({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-4 py-10 text-center space-y-1">
+                  <td colSpan={8} className="px-4 py-10 text-center space-y-1">
                     <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto" />
                     <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
-                      All clear — no matching alerts.
+                      All clear — no matching audit alerts.
                     </p>
                     <p className="text-xs text-slate-500">
-                      Runtime, network, Drive chart, Sheet audit, and student flags appear here automatically.
+                      Runtime, network, Drive chart, Sheet audit, and user flags appear here automatically.
                     </p>
                   </td>
                 </tr>
@@ -632,7 +774,7 @@ export function AdminErrorFlagsTab({
                     <React.Fragment key={row.rowKey}>
                       <tr
                         onClick={() => setExpandedKey(isOpen ? null : row.rowKey)}
-                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 cursor-pointer transition-colors"
+                        className="hover:bg-[var(--sv-surface-soft)]/70 cursor-pointer transition-colors"
                       >
                         <td className="px-2 py-2.5 text-slate-400">
                           {isOpen ? (
@@ -650,32 +792,43 @@ export function AdminErrorFlagsTab({
                             {row.severity === 'INFO' && <Info className="w-3 h-3" />}
                             {row.severity}
                           </span>
-                        </td>
-                        <td className="px-3 py-2.5 font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                          {row.category}
+                          <p className="text-[10px] font-semibold text-slate-500 mt-1">
+                            {row.category}
+                          </p>
                         </td>
                         <td className="px-3 py-2.5">
                           <p className="font-bold text-slate-900 dark:text-white line-clamp-2">
                             {row.summary}
                           </p>
-                          <p className="text-[10px] font-mono text-slate-400 mt-0.5">
+                          <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300 mt-0.5 line-clamp-2">
+                            Reason: {row.likelyReason}
+                          </p>
+                          <p className="text-[10px] font-mono text-slate-500 mt-0.5">
                             {row.errorCode}
+                          </p>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <p className="inline-flex items-center gap-1 font-bold text-slate-900 dark:text-white max-w-[160px] truncate">
+                            <User className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="truncate">{row.actorLabel}</span>
+                          </p>
+                          <p className="text-[10px] text-slate-500 truncate max-w-[160px]">
+                            {row.actor?.email && row.actor.email !== row.actorLabel
+                              ? row.actor.email
+                              : row.role}
                           </p>
                         </td>
                         <td className="px-3 py-2.5 font-mono text-[11px] text-slate-700 dark:text-slate-300">
                           {formatAffected(row.affected)}
                         </td>
-                        <td className="px-3 py-2.5 font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                          {row.role}
-                        </td>
                         <td className="px-3 py-2.5 text-right font-mono font-extrabold tabular-nums text-slate-900 dark:text-white">
                           {row.count}
                         </td>
-                        <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                          {row.firstSeenIST}
-                        </td>
                         <td className="px-3 py-2.5 font-mono text-[11px] text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                          {row.lastSeenIST}
+                          <p>{row.lastSeenIST}</p>
+                          <p className="text-[10px] text-slate-500">
+                            First: {row.firstSeenIST}
+                          </p>
                         </td>
                         <td className="px-3 py-2.5 whitespace-nowrap">
                           <span
@@ -687,21 +840,29 @@ export function AdminErrorFlagsTab({
                       </tr>
 
                       {isOpen && (
-                        <tr className="bg-slate-50/75 dark:bg-slate-950/60">
-                          <td colSpan={10} className="px-4 py-4 space-y-3">
+                        <tr className="bg-[var(--sv-surface-soft)]/70">
+                          <td colSpan={8} className="px-4 py-4 space-y-3">
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[11px]">
-                              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-1">
-                                <p className="font-bold uppercase text-[10px] text-slate-400">
-                                  Diagnostics
+                              <div className="sv-card p-3 space-y-1">
+                                <p className="font-bold uppercase text-[10px] text-slate-500">
+                                  Who Faced It
                                 </p>
                                 <p>
-                                  <span className="text-slate-500">HTTP Status:</span>{' '}
-                                  <strong className="font-mono">{row.context?.httpStatus ?? '—'}</strong>
+                                  <span className="text-slate-500">User:</span>{' '}
+                                  <strong>{row.actorLabel}</strong> ({row.role})
                                 </p>
-                                <p>
-                                  <span className="text-slate-500">Online:</span>{' '}
-                                  <strong>{row.context?.online === undefined ? '—' : row.context.online ? 'Yes' : 'No'}</strong>
-                                </p>
+                                {row.actor?.email && (
+                                  <p className="break-all">
+                                    <span className="text-slate-500">Email:</span>{' '}
+                                    <strong className="font-mono">{row.actor.email}</strong>
+                                  </p>
+                                )}
+                                {row.actor?.uid && (
+                                  <p className="break-all">
+                                    <span className="text-slate-500">UID:</span>{' '}
+                                    <strong className="font-mono">{row.actor.uid}</strong>
+                                  </p>
+                                )}
                                 {row.contactInfo && (
                                   <p>
                                     <span className="text-slate-500">Contact:</span>{' '}
@@ -709,18 +870,42 @@ export function AdminErrorFlagsTab({
                                   </p>
                                 )}
                               </div>
-                              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-1 md:col-span-2">
-                                <p className="font-bold uppercase text-[10px] text-slate-400">
-                                  Browser / Path / Details
+                              <div className="sv-card p-3 space-y-1 md:col-span-2">
+                                <p className="font-bold uppercase text-[10px] text-slate-500">
+                                  Diagnostics &amp; Context
+                                </p>
+                                <p>
+                                  <span className="text-slate-500">Likely Reason:</span>{' '}
+                                  <strong className="text-amber-800 dark:text-amber-300">{row.likelyReason}</strong>
+                                </p>
+                                <p className="flex flex-wrap gap-x-4 gap-y-0.5">
+                                  <span>
+                                    <span className="text-slate-500">Date:</span>{' '}
+                                    <strong className="font-mono">{row.dateIST || '—'}</strong>
+                                  </span>
+                                  <span>
+                                    <span className="text-slate-500">HTTP:</span>{' '}
+                                    <strong className="font-mono">{row.context?.httpStatus ?? '—'}</strong>
+                                  </span>
+                                  <span>
+                                    <span className="text-slate-500">Online:</span>{' '}
+                                    <strong>{row.context?.online === undefined ? '—' : row.context.online ? 'Yes' : 'No'}</strong>
+                                  </span>
+                                  {row.context?.actionContext && (
+                                    <span>
+                                      <span className="text-slate-500">Action:</span>{' '}
+                                      <strong>{row.context.actionContext}</strong>
+                                    </span>
+                                  )}
                                 </p>
                                 {row.context?.url && (
                                   <p className="font-mono text-[11px] break-all text-slate-700 dark:text-slate-200">
                                     Path: {row.context.url}
                                   </p>
                                 )}
-                                {row.context?.userAgent && (
+                                {(row.context?.deviceLabel || row.context?.userAgent) && (
                                   <p className="text-slate-600 dark:text-slate-400 truncate">
-                                    Device: {row.context.userAgent}
+                                    Device: {row.context.deviceLabel || row.context.userAgent}
                                   </p>
                                 )}
                                 {row.context?.extra && (
@@ -815,7 +1000,7 @@ export function AdminErrorFlagsTab({
 
       {/* Deep-Link Jump Inspector */}
       {inspectRow && inspectTarget && (
-        <div className="rounded-2xl border-2 border-[#0F172A] dark:border-[#FACC15] bg-white dark:bg-slate-900 p-5 space-y-3 shadow-md">
+        <div className="sv-card border-2 border-[#0F172A] dark:border-[#FACC15] p-5 space-y-3 shadow-md">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-[11px] font-bold uppercase text-amber-600 dark:text-[#FACC15]">

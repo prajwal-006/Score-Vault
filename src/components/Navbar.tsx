@@ -19,6 +19,7 @@ import { getPatronAvatarRingClass, PatronTierBadge } from './PatronBadge';
 import { TAB_SPRING, TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
 import { NotificationBellMenu } from './NotificationBellMenu';
 import { getEffectiveUsername } from '../lib/officialIdentity';
+import { formatPoints, inrToPoints } from '../lib/referralPoints';
 import {
   getOfficialTierTheme,
   OfficialHandlePill,
@@ -167,7 +168,7 @@ export function Navbar({
       )}
 
       {/* Constant 3-Zone Top Bar — Identical Alignment & Shapes Across Phone, Tablet, Laptop & Desktop */}
-      <header className="bg-white/95 dark:bg-[#05070B]/95 backdrop-blur-sm border-b border-slate-200/80 dark:border-slate-800/80 transition-colors">
+      <header className="sv-glass-header border-b transition-colors">
         <div className="max-w-[1600px] mx-auto px-3 sm:px-5 h-14 sm:h-16 grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4">
           {/* Zone 1: Back Button (on sub-pages) + Brand Wordmark */}
           <div className="flex items-center gap-2 min-w-0 justify-self-start">
@@ -177,7 +178,7 @@ export function Navbar({
                 onClick={onBack}
                 aria-label="Go back"
                 title="Go back to previous page"
-                className="h-9 sm:h-10 px-2 sm:px-3 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-slate-800 hover:text-slate-950 dark:hover:text-[#FACC15] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-9 sm:h-10 px-2 sm:px-3 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[var(--sv-ink)] hover:border-[#0F766E] dark:hover:border-[#38BDF8] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
               >
                 <ArrowLeft className="w-4 h-4 shrink-0" />
                 <span className="hidden sm:inline">Back</span>
@@ -268,7 +269,7 @@ export function Navbar({
                 onClick={onToggleTheme}
                 aria-label={effectiveTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
                 title={effectiveTheme === 'dark' ? 'Light Mode' : 'Dark Mode'}
-                className="h-9 w-9 sm:h-10 sm:w-10 inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-[#FACC15]/50 bg-white dark:bg-black text-slate-700 dark:text-[#FACC15] hover:bg-amber-50 dark:hover:bg-slate-900 transition-colors shrink-0 cursor-pointer"
+                className="h-9 w-9 sm:h-10 sm:w-10 inline-flex items-center justify-center rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[#0F766E] dark:text-[#FACC15] hover:border-[#EA580C] dark:hover:border-[#38BDF8] shadow-xs transition-colors shrink-0 cursor-pointer"
               >
                 {effectiveTheme === 'dark' ? (
                   <Sun className="w-4 h-4" />
@@ -359,10 +360,10 @@ export function Navbar({
                 </button>
 
                 {menuOpen && (
-                  <div className="absolute right-0 mt-2 w-72 bg-white dark:bg-slate-900 border border-amber-200 dark:border-slate-700 rounded-xl shadow-xl p-4 z-50">
-                    <div className="pb-3 border-b border-slate-100 dark:border-slate-800 space-y-1.5">
+                  <div className="sv-card absolute right-0 mt-2 w-72 shadow-xl p-4 z-50">
+                    <div className="pb-3 border-b border-[var(--sv-border)] space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-bold text-slate-950 dark:text-white truncate">
+                        <p className="text-sm font-bold text-[var(--sv-ink)] truncate">
                           {profile?.displayName || user.displayName || 'Learner'}
                         </p>
                         {patronPerks && patronPerks.tierId !== 'none' && (
@@ -418,10 +419,11 @@ export function Navbar({
                             <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
                               <span className="inline-flex items-center gap-1.5">
                                 <Wallet className="w-3.5 h-3.5 text-[#059669] dark:text-emerald-400" />
-                                Referral Wallet
+                                Referral Points
                               </span>
                               <span className="font-mono font-bold text-[#059669] dark:text-emerald-400 tabular-nums">
-                                ₹{walletBalanceInr}
+                                {formatPoints(inrToPoints(walletBalanceInr, siteSettings))}
+                                {walletBalanceInr > 0 ? ` (₹${walletBalanceInr})` : ''}
                               </span>
                             </div>
                           )}

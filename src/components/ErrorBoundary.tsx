@@ -132,22 +132,22 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     const upgradeUrl = `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/firestore/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/data?openUpgradeDialog=true`;
 
     return (
-      <div className="min-h-screen bg-[#F8FAFC] dark:bg-slate-950 flex items-center justify-center p-6">
-        <div className="max-w-lg w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8">
-          <div className="flex items-center gap-3 text-amber-600 dark:text-[#FACC15] mb-4">
+      <div className="min-h-screen bg-[var(--sv-canvas)] flex items-center justify-center p-6">
+        <div className="max-w-lg w-full sv-card p-8">
+          <div className="flex items-center gap-3 text-[#C2410C] dark:text-[#FACC15] mb-4">
             <AlertTriangle className="w-5 h-5 shrink-0" />
-            <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+            <h1 className="text-xl font-bold text-[var(--sv-ink)]">
               Something interrupted the session
             </h1>
           </div>
 
-          <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed mb-4">
+          <p className="text-sm text-[var(--sv-ink-muted)] leading-relaxed mb-4">
             {this.state.isQuotaError
               ? 'Your daily database usage limit has been reached. Free limits reset the next day.'
               : 'We ran into a temporary issue while loading this screen. Reloading usually fixes it immediately.'}
           </p>
 
-          <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 text-xs font-mono text-slate-700 dark:text-slate-300 break-words mb-6">
+          <div className="bg-[var(--sv-surface-soft)] border border-[var(--sv-border)] rounded-xl p-3.5 text-xs font-mono text-[var(--sv-ink)] break-words mb-6">
             {this.state.message}
           </div>
 

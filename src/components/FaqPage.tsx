@@ -12,6 +12,7 @@ import { CircuitSolderPad } from './CircuitPrimitives';
 interface FaqPageProps {
   siteSettings: SiteSettings;
   plans: PassPlan[];
+  isSignedIn?: boolean;
 }
 
 type FaqCategory = 'all' | 'exams' | 'passes' | 'account';
@@ -24,21 +25,26 @@ interface FaqEntry {
   answer: string;
 }
 
-export function FaqPage({ siteSettings, plans }: FaqPageProps) {
+export function FaqPage({ siteSettings, plans, isSignedIn = false }: FaqPageProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [category, setCategory] = useState<FaqCategory>('all');
   const [openId, setOpenId] = useState<string | null>('faq-free-mocks');
 
+  const showContact = siteSettings.showPublicContactInfo !== false;
+  const supportEmail = showContact ? (siteSettings.supportEmail?.trim() || '') : '';
+  const supportHours = showContact ? (siteSettings.supportHours?.trim() || 'Mon–Sat, 9:00 AM – 7:00 PM IST') : '';
+
   const activePlans = useMemo(() => plans.filter((p) => p.isActive), [plans]);
   const planSummary = useMemo(() => {
+    if (!isSignedIn) return '';
     if (activePlans.length === 0) {
-      return 'Exam-scoped and All-Access Passes start from ₹149 with instant activation and zero auto-renewal.';
+      return 'Exam-scoped and All-Access Passes are available after sign-in with instant activation and zero auto-renewal.';
     }
     return activePlans
       .slice(0, 5)
       .map((p) => `${p.name} (₹${p.priceInr} for ${p.durationDays} days)`)
       .join(' · ');
-  }, [activePlans]);
+  }, [activePlans, isSignedIn]);
 
   const faqList: FaqEntry[] = useMemo(() => {
     const builtIn: FaqEntry[] = [
@@ -71,7 +77,9 @@ export function FaqPage({ siteSettings, plans }: FaqPageProps) {
         category: 'passes',
         categoryLabel: 'Passes & Coupons',
         question: 'What pass plans are available and do they auto-renew?',
-        answer: `Current active passes: ${planSummary}. All passes are strictly one-time prepaid enrollments with zero auto-renewal.`,
+        answer: isSignedIn
+          ? `Current active passes: ${planSummary}. All passes are strictly one-time prepaid enrollments with zero auto-renewal.`
+          : 'Sign in using the top-right Sign In button to view available exam passes and validity details. All passes are one-time prepaid enrollments with zero auto-renewal.',
       },
       {
         id: 'faq-early-renewal',
@@ -110,8 +118,9 @@ export function FaqPage({ siteSettings, plans }: FaqPageProps) {
         category: 'account',
         categoryLabel: 'Account & Privacy',
         question: 'Where can I view refund terms or contact support for a payment issue?',
-        answer:
-          'For duplicate charges, refunds, or technical activation issues, use the bottom-corner Query button to generate a tracking Reference ID (#SV-...) or email scorevault47@gmail.com with your Payment ID.',
+        answer: supportEmail
+          ? `For duplicate charges, refunds, or technical activation issues, use the bottom-corner Query button to generate a tracking Reference ID (#SV-...) or email ${supportEmail} with your Payment ID.`
+          : 'For duplicate charges, refunds, or technical activation issues, use the bottom-corner Query / Report button to generate a tracking Reference ID (#SV-...) with your Payment ID.',
       },
     ];
 
@@ -127,7 +136,7 @@ export function FaqPage({ siteSettings, plans }: FaqPageProps) {
       }));
 
     return [...customFromSettings, ...builtIn];
-  }, [planSummary, siteSettings.chatbotFaqs]);
+  }, [planSummary, siteSettings.chatbotFaqs, isSignedIn, supportEmail]);
 
   const filteredFaqs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -141,9 +150,6 @@ export function FaqPage({ siteSettings, plans }: FaqPageProps) {
       );
     });
   }, [faqList, category, searchQuery]);
-
-  const supportEmail = siteSettings.supportEmail || 'scorevault47@gmail.com';
-  const supportHours = siteSettings.supportHours || 'Mon–Sat, 9:00 AM – 7:00 PM IST';
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-8">
@@ -253,27 +259,33 @@ export function FaqPage({ siteSettings, plans }: FaqPageProps) {
       </section>
 
       {/* Support Contact Footer Strip */}
-      <section className="border-t border-slate-200 dark:border-slate-800 pt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-            Still need assistance?
-          </h2>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
-            <a
-              href={`mailto:${supportEmail}`}
-              className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white"
-            >
-              <Mail className="w-3.5 h-3.5" />
-              {supportEmail}
-            </a>
-            <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5" />
-              {supportHours}
-            </span>
+      {(supportEmail || supportHours) && (
+        <section className="border-t border-slate-200 dark:border-slate-800 pt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+              Still need assistance?
+            </h2>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
+              {supportEmail && (
+                <a
+                  href={`mailto:${supportEmail}`}
+                  className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  {supportEmail}
+                </a>
+              )}
+              {supportEmail && supportHours && <span aria-hidden="true">·</span>}
+              {supportHours && (
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5" />
+                  {supportHours}
+                </span>
+              )}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
     </div>
   );
 }

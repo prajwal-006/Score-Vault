@@ -26,6 +26,7 @@ import {
   type AccessScope,
   type TestAccessDescriptor,
 } from '../lib/accessControl';
+import { formatPoints, inrToPoints } from '../lib/referralPoints';
 import {
   type ActiveUserPass,
   type Exam,
@@ -236,7 +237,7 @@ export function PassesPage({
             <button
               type="button"
               onClick={onReturnToTree}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-[#FACC15] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-[#FACC15] cursor-pointer shadow-xs"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Back to {returnLabel || 'Exam Tree'}
@@ -260,14 +261,14 @@ export function PassesPage({
             {walletBalanceInr > 0 && (
               <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300">
                 <Wallet className="w-3.5 h-3.5" />
-                Wallet: ₹{walletBalanceInr.toLocaleString('en-IN')}
+                {formatPoints(inrToPoints(walletBalanceInr, siteSettings))} (₹{walletBalanceInr.toLocaleString('en-IN')} off)
               </span>
             )}
             {onOpenRefer && (
               <button
                 type="button"
                 onClick={onOpenRefer}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] hover:border-amber-400 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] hover:border-amber-400 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer shadow-xs"
               >
                 <Gift className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
                 Refer &amp; Earn
@@ -344,14 +345,14 @@ export function PassesPage({
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.18 }}
-                className={`sv-specular-card sv-tactile-card rounded-2xl border p-5 sm:p-6 flex flex-col justify-between gap-5 transition-all ${
+                className={`sv-specular-card sv-tactile-card rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5 transition-all ${
                   isOwned
-                    ? 'sv-tier-glow border-emerald-500/70 dark:border-emerald-400/60 bg-white dark:bg-[#0F1624]'
+                    ? 'sv-card-teal sv-tier-glow ring-1 ring-emerald-500/40'
                     : matchesLockedTest
-                    ? 'sv-tier-glow border-[#FACC15] ring-2 ring-[#FACC15]/40 bg-gradient-to-b from-[#FFFDF4] to-white dark:from-[#0F1624] dark:to-[#090C14]'
+                    ? 'sv-card-amber sv-tier-glow ring-2 ring-amber-500/50 dark:ring-[#FACC15]/50'
                     : isCombo
-                    ? 'sv-tier-glow border-amber-300/90 dark:border-[#FACC15]/50 bg-gradient-to-b from-[#FFFDF4] to-white dark:from-[#0F1624] dark:to-[#090C14]'
-                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624]'
+                    ? 'sv-card-amber sv-tier-glow'
+                    : 'sv-card'
                 }`}
               >
                 <div className="space-y-4">
@@ -436,7 +437,7 @@ export function PassesPage({
       {isRazorpayActive && subscriptionPlans.length > 0 && onSelectSubscriptionPlan && (
         <section
           aria-label="AutoPay subscriptions"
-          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] p-5 sm:p-6 space-y-4"
+          className="sv-card-indigo p-5 sm:p-6 space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -469,10 +470,8 @@ export function PassesPage({
               return (
                 <div
                   key={plan.id}
-                  className={`rounded-xl border p-4 flex flex-col justify-between gap-3 ${
-                    plan.isPopular
-                      ? 'border-amber-300 dark:border-[#FACC15]/50 bg-amber-50/40 dark:bg-slate-900/70'
-                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40'
+                  className={`rounded-xl p-4 flex flex-col justify-between gap-3 ${
+                    plan.isPopular ? 'sv-card-amber' : 'sv-card'
                   }`}
                 >
                   <div className="space-y-1.5">
@@ -527,7 +526,7 @@ export function PassesPage({
               <button
                 type="button"
                 onClick={onStartFreeSample}
-                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] hover:border-slate-400 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] hover:border-slate-400 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer shadow-xs"
               >
                 Try a Free Sample Test
               </button>
@@ -536,7 +535,7 @@ export function PassesPage({
               <button
                 type="button"
                 onClick={onStartMonthlyMock}
-                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1624] hover:border-slate-400 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] hover:border-slate-400 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer shadow-xs"
               >
                 Attempt Monthly Live Mock
               </button>

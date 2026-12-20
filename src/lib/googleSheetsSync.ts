@@ -1020,6 +1020,46 @@ const HEADER_ALIASES: Record<ExcelColumnKey, string[]> = {
   shortcutTip: ['shortcuttip', 'shortcut_tip', 'shortcut', 'tip', 'trick', 'hint'],
 };
 
+const EXTRA_CBT_HEADER_ALIASES = {
+  sectionOrder: ['sectionorder', 'section_order', 'secorder'],
+  sectionDurationMins: ['sectiondurationmins', 'section_duration_mins', 'sectionduration', 'secduration'],
+  sectionLockOneWay: ['sectionlockoneway', 'section_lock_one_way', 'sectionlock', 'onewaylock'],
+  questionOrder: ['questionorder', 'question_order', 'qorder', 'qno', 'order'],
+  passageId: ['passageid', 'passage_id', 'setkey', 'diid', 'groupid'],
+  promptAltLang: ['promptaltlang', 'prompt_alt_lang', 'prompthindi', 'questionalt', 'questionhindi'],
+  tableData: ['tabledata', 'table_data', 'tablejson', 'table'],
+  imageUrl: ['imageurl', 'image_url', 'imgurl', 'diagramurl', 'image'],
+  optionAAlt: ['optionaalt', 'option_a_alt', 'optionahindi', 'optaalt'],
+  optionBAlt: ['optionbalt', 'option_b_alt', 'optionbhindi', 'optbalt'],
+  optionCAlt: ['optioncalt', 'option_c_alt', 'optionchindi', 'optcalt'],
+  optionDAlt: ['optiondalt', 'option_d_alt', 'optiondhindi', 'optdalt'],
+} as const;
+
+type ExtraCbtColumnKey = keyof typeof EXTRA_CBT_HEADER_ALIASES;
+
+function buildExtraCbtColMap(headerRow: unknown[]): Partial<Record<ExtraCbtColumnKey, number>> {
+  const map: Partial<Record<ExtraCbtColumnKey, number>> = {};
+  const normalized = headerRow.map((h) => normHeader(h));
+  (Object.keys(EXTRA_CBT_HEADER_ALIASES) as ExtraCbtColumnKey[]).forEach((key) => {
+    const aliases = EXTRA_CBT_HEADER_ALIASES[key].map((a) => normHeader(a));
+    const idx = normalized.findIndex((h) => h && aliases.includes(h));
+    if (idx !== -1) map[key] = idx;
+  });
+  return map;
+}
+
+function normalizeDriveImageUrlClient(raw: unknown): string {
+  const clean = String(raw ?? '').trim();
+  if (!clean) return '';
+  const match =
+    clean.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,})/) ||
+    clean.match(/drive\.google\.com\/(?:open|uc|thumbnail)\?(?:[^#]*&)?id=([a-zA-Z0-9_-]{10,})/);
+  if (match && match[1]) {
+    return `https://drive.google.com/thumbnail?id=${match[1]}&sz=s1200`;
+  }
+  return clean.slice(0, 1200);
+}
+
 function normHeader(v: unknown): string {
   return String(v ?? '')
     .trim()
@@ -1294,6 +1334,7 @@ export function parseFetchedTabsToSyncPlan(
     }
 
     const colMap = buildColMap(matrix[0] || []);
+    const extraColMap = buildExtraCbtColMap(matrix[0] || []);
     const dataRows = matrix.slice(1);
     const tabTestsSeen = new Set<string>();
     const tabRecallSeen = new Set<string>();
@@ -1502,6 +1543,10 @@ export function parseFetchedTabsToSyncPlan(
             testId: rawTestId,
             testTitle: resolvedTitle,
             isFree,
+            isVisible,
+            ...(parsedUnlock.value ? { unlockDate: parsedUnlock.value } : {}),
+            ...(parsedDiff.value ? { difficulty: parsedDiff.value } : {}),
+            ...(badgeText ? { badgeText } : {}),
             cards: [],
             topics: [],
             notesSummary: [],
@@ -1511,6 +1556,10 @@ export function parseFetchedTabsToSyncPlan(
         } else {
           if (!group.sourceFiles.includes(tab.tabName)) group.sourceFiles.push(tab.tabName);
           if (String(rawIsFree ?? '').trim() !== '' && !parsedFree.value) group.isFree = false;
+          if (String(rawIsVisible ?? '').trim() !== '' && !parsedVisible.value) group.isVisible = false;
+          if (!group.unlockDate && parsedUnlock.value) group.unlockDate = parsedUnlock.value;
+          if (!group.difficulty && parsedDiff.value) group.difficulty = parsedDiff.value;
+          if (!group.badgeText && badgeText) group.badgeText = badgeText;
         }
 
         const opts = [optA, optB, optC, optD];
@@ -1616,9 +1665,9 @@ export function parseFetchedTabsToSyncPlan(
           ...(parsedUnlock.value ? { unlockDate: parsedUnlock.value } : {}),
           ...(parsedDiff.value ? { difficulty: parsedDiff.value } : {}),
           ...(badgeText ? { badgeText } : {}),
-          durationMinutes: parsedDuration.value ? Math.round(parsedDuration.value) : 60,
-          marksPerCorrect: parsedPos.value ?? 1,
-          negativeMarks: parsedNeg.value ?? 0.25,
+          durationMinutes: parsedDuration.value ? Math.round(parsedDuration.value) : marking.durationMinutes,
+          marksPerCorrect: parsedPos.value ?? marking.positive,
+          negativeMarks: parsedNeg.value ?? marking.negative,
           questions: [],
           sourceFiles: [tab.tabName],
         };
@@ -1632,6 +1681,20 @@ export function parseFetchedTabsToSyncPlan(
         if (!group.badgeText && badgeText) group.badgeText = badgeText;
       }
 
+      const rawSecOrder = extraColMap.sectionOrder !== undefined ? Number(getCell(row, extraColMap.sectionOrder)) : NaN;
+      const rawSecDuration = extraColMap.sectionDurationMins !== undefined ? Number(getCell(row, extraColMap.sectionDurationMins)) : NaN;
+      const rawSecLock = extraColMap.sectionLockOneWay !== undefined ? String(getCell(row, extraColMap.sectionLockOneWay) ?? '').trim().toLowerCase() : '';
+      const rawQOrder = extraColMap.questionOrder !== undefined ? Number(getCell(row, extraColMap.questionOrder)) : NaN;
+      const passageId = extraColMap.passageId !== undefined ? cleanStr(getCell(row, extraColMap.passageId), 80) : '';
+      const promptAltLang = extraColMap.promptAltLang !== undefined ? cleanStr(getCell(row, extraColMap.promptAltLang), 1950) : '';
+      const tableData = extraColMap.tableData !== undefined ? String(getCell(row, extraColMap.tableData) ?? '').trim().slice(0, 8000) : '';
+      const imageUrl = extraColMap.imageUrl !== undefined ? normalizeDriveImageUrlClient(getCell(row, extraColMap.imageUrl)) : '';
+      const optAAlt = extraColMap.optionAAlt !== undefined ? cleanStr(getCell(row, extraColMap.optionAAlt), 480) : '';
+      const optBAlt = extraColMap.optionBAlt !== undefined ? cleanStr(getCell(row, extraColMap.optionBAlt), 480) : '';
+      const optCAlt = extraColMap.optionCAlt !== undefined ? cleanStr(getCell(row, extraColMap.optionCAlt), 480) : '';
+      const optDAlt = extraColMap.optionDAlt !== undefined ? cleanStr(getCell(row, extraColMap.optionDAlt), 480) : '';
+      const hasAltOpts = Boolean(optAAlt || optBAlt || optCAlt || optDAlt);
+
       const q: UpscTreeQuestion = {
         id: `q_${group.questions.length + 1}`,
         topic,
@@ -1641,6 +1704,23 @@ export function parseFetchedTabsToSyncPlan(
         correctIndex: parsedAnswer.index,
         explanation: explanation || `Correct answer is Option ${parsedAnswer.letter}.`,
         ...(shortcutTip ? { shortcutTip } : {}),
+        ...(parsedDiff.value
+          ? {
+              difficulty: (parsedDiff.value.toLowerCase() === 'medium'
+                ? 'moderate'
+                : parsedDiff.value.toLowerCase()) as 'easy' | 'moderate' | 'hard',
+            }
+          : {}),
+        ...(section ? { sectionName: section } : {}),
+        ...(Number.isFinite(rawSecOrder) && rawSecOrder > 0 ? { sectionOrder: Math.floor(rawSecOrder) } : {}),
+        ...(Number.isFinite(rawSecDuration) && rawSecDuration > 0 ? { sectionDurationMins: Math.round(rawSecDuration) } : {}),
+        ...(rawSecLock === 'yes' || rawSecLock === 'true' || rawSecLock === '1' ? { sectionLockOneWay: true } : {}),
+        ...(Number.isFinite(rawQOrder) && rawQOrder > 0 ? { questionOrder: Math.floor(rawQOrder) } : {}),
+        ...(passageId ? { passageId } : {}),
+        ...(promptAltLang ? { promptAltLang } : {}),
+        ...(tableData ? { tableData } : {}),
+        ...(imageUrl ? { imageUrl } : {}),
+        ...(hasAltOpts ? { optionsAlt: [optAAlt, optBAlt, optCAlt, optDAlt] } : {}),
       };
       group.questions.push(q);
       tabTestsSeen.add(groupKey);
@@ -1659,7 +1739,12 @@ export function parseFetchedTabsToSyncPlan(
     });
   }
 
-  const tests = Array.from(testsMap.values());
+  const tests = Array.from(testsMap.values()).map((t) => ({
+    ...t,
+    questions: [...t.questions]
+      .sort((a, b) => (a.questionOrder ?? Number.MAX_SAFE_INTEGER) - (b.questionOrder ?? Number.MAX_SAFE_INTEGER))
+      .map((q, idx) => ({ ...q, id: `q_${idx + 1}` })),
+  }));
   const recallSheets = Array.from(recallMap.values());
   const newTestNodes = Array.from(plannedTestNodes.values()).filter((n) => n.isNew);
   const newRecallNodes = Array.from(plannedRecallNodes.values()).filter((n) => n.isNew);

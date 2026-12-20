@@ -27,7 +27,7 @@ import {
 } from '../lib/sheetAccessService';
 import { getPatronAvatarRingClass, PatronTierBadge } from './PatronBadge';
 import { auth, sendPasswordResetEmail, updateProfile } from '../lib/firebase';
-import { computeGamificationProfile } from '../lib/gamification';
+import { formatPoints, inrToPoints } from '../lib/referralPoints';
 import {
   blockDigitsKeyDown,
   blockLettersKeyDown,
@@ -54,13 +54,17 @@ import {
   hasActivePass,
   type AdminAccessContext,
   type AppRoute,
+  type Exam,
+  type MockTest,
   type PatronPerksRecord,
   type ScoreVaultPaymentRecord,
   type SiteSettings,
   type TestAttempt,
+  type UpscTreeNode,
   type UserProfile,
   type UserSubscriptionRecord,
 } from '../types/platform';
+import { ProfileProgressShowcase } from './ProfileProgressShowcase';
 import { INDIAN_STATES } from './AuthModal';
 import {
   getOfficialTierTheme,
@@ -74,6 +78,9 @@ interface ProfilePageProps {
   profile: UserProfile | null;
   siteSettings: SiteSettings;
   userAttempts: TestAttempt[];
+  exams?: Exam[];
+  tests?: MockTest[];
+  upscNodes?: UpscTreeNode[];
   userSubscriptions?: UserSubscriptionRecord[];
   userPayments?: ScoreVaultPaymentRecord[];
   sheetEntitlements?: StudentAccessRow[];
@@ -84,6 +91,7 @@ interface ProfilePageProps {
   isAdmin: boolean;
   adminAccess: AdminAccessContext;
   onNavigate: (route: AppRoute) => void;
+  onExploreExams?: () => void;
   onOpenPermissions: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
@@ -97,6 +105,9 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   profile,
   siteSettings,
   userAttempts,
+  exams = [],
+  tests = [],
+  upscNodes = [],
   userSubscriptions = [],
   userPayments = [],
   sheetEntitlements = [],
@@ -107,6 +118,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   isAdmin,
   adminAccess,
   onNavigate,
+  onExploreExams,
   onSignIn,
   onSignOut,
   onNotify,
@@ -196,11 +208,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     setCity(sanitizeCityInput(profile?.city || ''));
   }, [profile, user]);
 
-  const gameProfile = useMemo(
-    () => computeGamificationProfile(userAttempts, siteSettings),
-    [userAttempts, siteSettings]
-  );
-
   const activePass = hasActivePass(profile);
   const daysLeft = getDaysRemaining(profile);
   const expiryShort = formatDateShort(profile?.validUntil);
@@ -275,14 +282,14 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   if (!user) {
     return (
       <div className="max-w-lg mx-auto px-4 sm:px-6 py-14">
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-5">
+        <div className="sv-card-indigo p-8 text-center space-y-5">
           <div className="mx-auto w-14 h-14 rounded-2xl bg-[#0F172A] text-[#FACC15] flex items-center justify-center">
             <UserIcon className="w-7 h-7" />
           </div>
           <div className="space-y-1.5">
             <h1 className="text-xl font-bold text-slate-900 dark:text-white">Your Profile</h1>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Sign in to view your account details, test progress graphs, and pass status.
+              Sign in to view your course progress, study streak, and pass status.
             </p>
           </div>
           <button
@@ -460,9 +467,9 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       {/* OVERVIEW */}
       {activeSection === 'overview' && (
         <div className="space-y-6">
-          {myOfficialIdentity && myOfficialTheme ? (
+          {myOfficialIdentity && myOfficialTheme && (
             <div
-              className={`rounded-2xl bg-white dark:bg-slate-900 p-5 space-y-2 ${myOfficialTheme.cardBorderClass}`}
+              className={`sv-card p-5 space-y-2 ${myOfficialTheme.cardBorderClass}`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className={`text-xs font-extrabold uppercase tracking-wider ${myOfficialTheme.accentTextClass}`}>
@@ -476,38 +483,21 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 {myOfficialTheme.authorityLine}
               </p>
             </div>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-              <div className="p-4 sm:p-5 text-center">
-                <p className="text-xs text-slate-500 dark:text-slate-400">Tests Taken</p>
-                <p className="mt-1 text-xl sm:text-2xl font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                  {gameProfile.testsCompleted}
-                </p>
-              </div>
-              <div className="p-4 sm:p-5 text-center">
-                <p className="text-xs text-slate-500 dark:text-slate-400">Avg Accuracy</p>
-                <p className="mt-1 text-xl sm:text-2xl font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                  {gameProfile.avgAccuracyPct}%
-                </p>
-              </div>
-              <div className="p-4 sm:p-5 text-center">
-                <p className="text-xs text-slate-500 dark:text-slate-400">Daily Streak</p>
-                <p className="mt-1 text-xl sm:text-2xl font-mono font-bold text-[#CA8A04] dark:text-[#FACC15] tabular-nums">
-                  {gameProfile.currentStreakDays}d
-                </p>
-              </div>
-              <div className="p-4 sm:p-5 text-center">
-                <p className="text-xs text-slate-500 dark:text-slate-400">Total Study Time</p>
-                <p className="mt-1 text-xl sm:text-2xl font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                  {formatStudyDuration(
-                    Math.max(profile?.totalStudySeconds || 0, loadLocalStudySeconds(user?.uid))
-                  )}
-                </p>
-              </div>
-            </div>
           )}
 
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
+          {/* Visible to ALL users (Free and Purchased): course slash counts, streak seal, accountability pledges */}
+          <ProfileProgressShowcase
+            uid={user.uid}
+            userAttempts={userAttempts}
+            exams={exams}
+            tests={tests}
+            upscNodes={upscNodes}
+            profileTotalStudySeconds={profile?.totalStudySeconds || 0}
+            onExploreExams={onExploreExams || (() => onNavigate({ view: 'home' }))}
+            onNotify={onNotify}
+          />
+
+          <div className="sv-card divide-y divide-[var(--sv-border)]/70">
             <div className="px-5 py-3.5 flex items-center justify-between gap-4 text-sm">
               <span className="text-slate-500 dark:text-slate-400">Full Name</span>
               <span className="font-semibold text-slate-900 dark:text-white text-right">
@@ -577,7 +567,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       {activeSection === 'edit' && (
         <form
           onSubmit={(e) => void handleSaveProfile(e)}
-          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5"
+          className="sv-card p-6 space-y-5"
         >
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">Edit Details</h2>
@@ -695,7 +685,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       {activeSection === 'pass' && (
         <div className="space-y-5">
           {/* Active Subscription Card */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+          <div className="sv-card p-6 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
               <div className="space-y-1">
                 <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -808,9 +798,10 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               )}
 
               <div className="pt-3.5 flex items-center justify-between gap-4">
-                <span className="text-slate-500 dark:text-slate-400">Wallet Balance</span>
+                <span className="text-slate-500 dark:text-slate-400">Referral Points</span>
                 <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                  ₹{walletBalanceInr}
+                  {formatPoints(inrToPoints(walletBalanceInr, siteSettings))}
+                  {walletBalanceInr > 0 ? ` (= ₹${walletBalanceInr} off)` : ''}
                 </span>
               </div>
             </div>
@@ -864,7 +855,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           </div>
 
           {/* Active Courses — Auto-Sorted Soonest Expiring First */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+          <div className="sv-card p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-slate-950 dark:text-white">
@@ -943,7 +934,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           </div>
 
           {/* Payment History Table */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+          <div className="sv-card overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-slate-950 dark:text-white">

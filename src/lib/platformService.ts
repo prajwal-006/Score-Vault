@@ -24,9 +24,9 @@ import {
   DEFAULT_PASS_PLANS,
   DEFAULT_SITE_SETTINGS,
 } from '../data/seedPlatform';
-import { OFFICIAL_EXAM_PATTERNS } from '../data/officialExamPatterns';
 import { LOCAL_CLOUD_KEYS, saveLocalSnapshot } from './localCloudCache';
 import { cacheTestBundle, getCachedTestBundle } from './offlineCbtStore';
+import { resolveReferralPointsConfig } from './referralPoints';
 import {
   ALL_ADMIN_PERMISSIONS,
   ALL_EXAM_CATEGORIES,
@@ -492,36 +492,9 @@ async function ensureUserProfileInternal(user: User): Promise<UserProfile> {
   }
 
   // Credit one-time registration welcome points (admin-controlled via site_settings/global)
-  let registrationWelcomeInr = 0;
-  try {
-    const settingsRef = doc(db, 'site_settings', 'global');
-    const settingsSnap = await getDocFromServer(settingsRef).catch(() => getDoc(settingsRef));
-    if (settingsSnap.exists()) {
-      const sData = settingsSnap.data() as Partial<SiteSettings>;
-      if (sData.referralEnabled !== false) {
-        registrationWelcomeInr = Math.max(
-          0,
-          Math.min(
-            5000,
-            Math.floor(
-              Number(
-                sData.referralFriendRewardInr ??
-                  DEFAULT_SITE_SETTINGS.referralFriendRewardInr ??
-                  20
-              )
-            )
-          )
-        );
-      }
-    } else if (DEFAULT_SITE_SETTINGS.referralEnabled !== false) {
-      registrationWelcomeInr = Math.max(
-        0,
-        Math.min(5000, Math.floor(Number(DEFAULT_SITE_SETTINGS.referralFriendRewardInr ?? 20)))
-      );
-    }
-  } catch {
-    registrationWelcomeInr = 0;
-  }
+  // Equal two-sided referral model: blank sign-ups start with 0 referral points.
+  // Both referrer AND new user earn the exact same points when a friend's referral code is applied.
+  const registrationWelcomeInr = 0;
 
   const payload: Record<string, unknown> = {
     uid: user.uid,
@@ -573,25 +546,7 @@ async function ensureUserProfileInternal(user: User): Promise<UserProfile> {
     } catch {
       // Fall through
     }
-    // If initial write failed due to welcome reward mismatch in security rules, retry safely with 0 welcome reward
-    if (registrationWelcomeInr > 0) {
-      try {
-        await setDoc(userRef, { ...payload, walletEarnedInr: 0 });
-        const createdFallback = await getDoc(userRef);
-        return createdFallback.exists()
-          ? normalizeUserProfileDoc(
-              user,
-              createdFallback.data() as Partial<UserProfile>,
-              safeName,
-              safePhoto,
-              safePhone,
-              detectedAuthMethod
-            )
-          : normalizeUserProfileDoc(user, {}, safeName, safePhoto, safePhone, detectedAuthMethod);
-      } catch {
-        // Fall through to error handling
-      }
-    }
+    // Fall through to error handling
     const msg = error instanceof Error ? error.message.toLowerCase() : '';
     if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
       return normalizeUserProfileDoc(user, {}, safeName, safePhoto, safePhone, detectedAuthMethod);
@@ -1951,24 +1906,55 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       doubtSolverEnabled: false,
       chatbotEnabled: false,
       chatbotWelcome: '',
-      supportPhone: '',
+      supportPhone: (settings.supportPhone ?? '').trim().slice(0, 32),
       supportEmail: (settings.supportEmail ?? DEFAULT_SITE_SETTINGS.supportEmail ?? 'scorevault47@gmail.com')
         .trim()
         .slice(0, 120),
       supportHours: (settings.supportHours ?? DEFAULT_SITE_SETTINGS.supportHours ?? '')
         .trim()
         .slice(0, 120),
+      showPublicContactInfo: settings.showPublicContactInfo !== false,
+      publicWebsiteUrl: /^https?:\/\//i.test((settings.publicWebsiteUrl ?? '').trim())
+        ? (settings.publicWebsiteUrl ?? '').trim().slice(0, 260)
+        : '',
+      socialInstagramUrl: /^https?:\/\//i.test((settings.socialInstagramUrl ?? '').trim())
+        ? (settings.socialInstagramUrl ?? '').trim().slice(0, 260)
+        : '',
+      socialTelegramUrl: /^https?:\/\//i.test((settings.socialTelegramUrl ?? '').trim())
+        ? (settings.socialTelegramUrl ?? '').trim().slice(0, 260)
+        : '',
+      socialFacebookUrl: /^https?:\/\//i.test((settings.socialFacebookUrl ?? '').trim())
+        ? (settings.socialFacebookUrl ?? '').trim().slice(0, 260)
+        : '',
+      socialYouTubeUrl: /^https?:\/\//i.test((settings.socialYouTubeUrl ?? '').trim())
+        ? (settings.socialYouTubeUrl ?? '').trim().slice(0, 260)
+        : '',
+      socialWhatsappUrl: /^https?:\/\//i.test((settings.socialWhatsappUrl ?? '').trim())
+        ? (settings.socialWhatsappUrl ?? '').trim().slice(0, 260)
+        : '',
+      socialTwitterUrl: /^https?:\/\//i.test((settings.socialTwitterUrl ?? '').trim())
+        ? (settings.socialTwitterUrl ?? '').trim().slice(0, 260)
+        : '',
+      socialLinkedInUrl: /^https?:\/\//i.test((settings.socialLinkedInUrl ?? '').trim())
+        ? (settings.socialLinkedInUrl ?? '').trim().slice(0, 260)
+        : '',
       chatbotFaqs: cleanFaqs,
       referralEnabled: settings.referralEnabled !== false,
+      referralRewardPoints: safeInt(
+        settings.referralRewardPoints,
+        resolveReferralPointsConfig(settings).rewardPoints,
+        0,
+        100000
+      ),
       referralReferrerRewardInr: safeInt(
-        settings.referralReferrerRewardInr,
-        DEFAULT_SITE_SETTINGS.referralReferrerRewardInr ?? 30,
+        resolveReferralPointsConfig(settings).rewardRupees,
+        25,
         0,
         5000
       ),
       referralFriendRewardInr: safeInt(
-        settings.referralFriendRewardInr,
-        DEFAULT_SITE_SETTINGS.referralFriendRewardInr ?? 20,
+        resolveReferralPointsConfig(settings).rewardRupees,
+        25,
         0,
         5000
       ),
@@ -1996,9 +1982,9 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       pointsPerLevel: safeInt(settings.pointsPerLevel, 150, 50, 5000),
       totalTrackLevels: safeInt(settings.totalTrackLevels, 10, 5, 20),
       pointsToCashEnabled: false,
-      pointsPerCashUnit: safeInt(settings.pointsPerCashUnit, 100, 10, 10000),
-      rupeesPerCashUnit: safeInt(settings.rupeesPerCashUnit, 10, 1, 1000),
-      minPointsToConvert: safeInt(settings.minPointsToConvert, 100, 10, 50000),
+      pointsPerCashUnit: safeInt(settings.pointsPerCashUnit, 10, 10, 10000),
+      rupeesPerCashUnit: safeInt(settings.rupeesPerCashUnit, 1, 1, 1000),
+      minPointsToConvert: safeInt(settings.pointsPerCashUnit, 10, 10, 50000),
       maxMonthlyCashoutInr: safeInt(settings.maxMonthlyCashoutInr, 1000, 10, 50000),
       requireMicPrePrompt: settings.requireMicPrePrompt !== false,
       voiceInputEnabled: settings.voiceInputEnabled !== false,
@@ -2102,11 +2088,12 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       notificationsEnabled: settings.notificationsEnabled !== false,
       updatedAt: serverTimestamp(),
     });
+    const refCfg = resolveReferralPointsConfig(settings);
     void logAdminActivity({
       action: 'Updated site & gamification settings',
       category: 'manage_appearance',
       targetLabel: settings.siteTitle || 'Global Settings',
-      details: `Refer & Earn: ₹${settings.referralReferrerRewardInr ?? 30} / ₹${settings.referralFriendRewardInr ?? 20}`,
+      details: `Refer & Earn: ${refCfg.rewardPoints} pts (₹${refCfg.rewardRupees}) each · ${refCfg.pointsPerCashUnit} pts = ₹${refCfg.rupeesPerCashUnit}`,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'site_settings/global');
@@ -3500,20 +3487,13 @@ export async function claimReferralCode(
     throw new Error('You cannot use your own referral code—share it with a friend instead!');
   }
 
-  const referrerRewardInr = Math.max(
-    0,
-    Math.min(
-      5000,
-      Math.floor(
-        siteSettings.referralReferrerRewardInr ??
-          DEFAULT_SITE_SETTINGS.referralReferrerRewardInr ??
-          30
-      )
-    )
-  );
-  // New users receive welcome points strictly for registering — NOT an extra bonus from entering a friend's code.
-  // Referring multiple friends rewards the referrer each time.
-  const refereeRewardInr = 0;
+  // Equal two-sided points reward: BOTH existing user (referrer) AND new user (referee)
+  // earn the exact same points & real-money discount value!
+  const refCfg = resolveReferralPointsConfig(siteSettings);
+  const rewardPoints = refCfg.rewardPoints;
+  const rewardInr = refCfg.rewardRupees;
+  const referrerRewardInr = rewardInr;
+  const refereeRewardInr = rewardInr;
 
   const referrerUsername = (entry.ownerUsername || '')
     .trim()
@@ -3537,16 +3517,22 @@ export async function claimReferralCode(
     ...(refereeUsername ? { refereeUsername } : {}),
     referrerRewardInr,
     refereeRewardInr,
+    referrerPoints: rewardPoints,
+    refereePoints: rewardPoints,
     createdAt: serverTimestamp(),
   };
 
   try {
-    // Atomic 2-op batch: record referral claim + credit ONLY the referrer's walletEarnedInr (supports unlimited friends)
+    // Atomic 3-op batch: record immutable claim + credit BOTH referrer AND new user equally
     const batch = writeBatch(db);
     batch.set(doc(db, 'referrals', profile.uid), recordData);
     if (referrerRewardInr > 0) {
       batch.update(doc(db, 'users', entry.ownerUid), {
         walletEarnedInr: increment(referrerRewardInr),
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'users', profile.uid), {
+        walletEarnedInr: increment(refereeRewardInr),
         updatedAt: serverTimestamp(),
       });
     }
@@ -4648,6 +4634,7 @@ export async function seedOfficialExamPattern(patternId: string): Promise<{
   testsAdded: number;
   questionsAdded: number;
 }> {
+  const { OFFICIAL_EXAM_PATTERNS } = await import('../data/officialExamPatterns');
   const preset = OFFICIAL_EXAM_PATTERNS.find((p) => p.id === patternId);
   if (!preset) {
     throw new Error(`Unknown official exam pattern "${patternId}".`);
@@ -4730,6 +4717,7 @@ export async function seedAllSixFlagshipCategories(): Promise<{
   let examsAdded = 0;
   let testsAdded = 0;
   let questionsAdded = 0;
+  const { OFFICIAL_EXAM_PATTERNS } = await import('../data/officialExamPatterns');
   for (const preset of OFFICIAL_EXAM_PATTERNS) {
     const res = await seedOfficialExamPattern(preset.id);
     examsAdded += res.examsAdded;

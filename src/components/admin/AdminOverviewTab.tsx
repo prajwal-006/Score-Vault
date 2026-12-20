@@ -397,59 +397,59 @@ export function AdminOverviewTab({
         </div>
       </div>
 
-      {/* 4 Core Headline KPIs (Clean, High-Signal, Full Dark Mode Support) */}
+      {/* 4 Core Headline KPIs — Distinct Tinted Card Surfaces (Light ↔ Dark) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
+        <div className="sv-card-indigo p-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-[var(--sv-ink-muted)]">
             <span>Students</span>
-            <Users className="w-4 h-4 text-[#CA8A04]" />
+            <Users className="w-4 h-4 text-[#4338CA] dark:text-[#818CF8]" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-extrabold text-[#0F172A] dark:text-white tabular-nums">
+          <p className="mt-2 font-mono text-2xl font-extrabold text-[var(--sv-ink)] tabular-nums">
             {users.length.toLocaleString('en-IN')}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-1 text-[11px] text-[var(--sv-ink-muted)]">
             +{analytics.newUsers7d} this week · {analytics.active7d} active
           </p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
+        <div className="sv-card-amber p-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-[var(--sv-ink-muted)]">
             <span>Active Passes</span>
-            <Ticket className="w-4 h-4 text-[#CA8A04]" />
+            <Ticket className="w-4 h-4 text-[#C2410C] dark:text-[#FACC15]" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-extrabold text-[#0F172A] dark:text-white tabular-nums">
+          <p className="mt-2 font-mono text-2xl font-extrabold text-[var(--sv-ink)] tabular-nums">
             {analytics.activePassesCount.toLocaleString('en-IN')}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-1 text-[11px] text-[var(--sv-ink-muted)]">
             {analytics.conversionPct}% conversion · {passes.length} orders
           </p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
+        <div className="sv-card-teal p-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-[var(--sv-ink-muted)]">
             <span>Total Earnings</span>
-            <Wallet className="w-4 h-4 text-emerald-600" />
+            <Wallet className="w-4 h-4 text-[#0F766E] dark:text-[#2DD4BF]" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
+          <p className="mt-2 font-mono text-2xl font-extrabold text-[#0F766E] dark:text-[#5EEAD4] tabular-nums">
             ₹{analytics.totalRevenue.toLocaleString('en-IN')}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-1 text-[11px] text-[var(--sv-ink-muted)]">
             ₹{analytics.revenue7d.toLocaleString('en-IN')} this week · ₹{analytics.arpuInr} avg
           </p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
+        <div className="sv-card-coral p-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-[var(--sv-ink-muted)]">
             <span>Tests &amp; Accuracy</span>
-            <Layers className="w-4 h-4 text-[#CA8A04]" />
+            <Layers className="w-4 h-4 text-[#C2410C] dark:text-[#FB7185]" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-extrabold text-[#0F172A] dark:text-white tabular-nums">
+          <p className="mt-2 font-mono text-2xl font-extrabold text-[var(--sv-ink)] tabular-nums">
             {attempts.length.toLocaleString('en-IN')}
-            <span className="text-sm font-bold text-slate-500 dark:text-slate-400 ml-2">
+            <span className="text-sm font-bold text-[var(--sv-ink-muted)] ml-2">
               {analytics.avgAccuracyPct}% acc
             </span>
           </p>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-1 text-[11px] text-[var(--sv-ink-muted)]">
             {publishedTests} live tests · {exams.filter((e) => e.isActive).length} exams ·{' '}
             {subjects.length} subjects
           </p>
@@ -460,10 +460,10 @@ export function AdminOverviewTab({
         <>
           {/* 14-DAY GROWTH TREND + EXAM CATEGORY POPULARITY */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-            <section className="xl:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <section className="xl:col-span-7 sv-card p-5 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-bold text-[#0F172A] dark:text-white flex items-center gap-2">
+                  <h3 className="text-sm font-bold text-[var(--sv-ink)] flex items-center gap-2">
                     <TrendingUp className="w-4 h-4 text-[#CA8A04]" />
                     14-Day Activity &amp; Growth
                   </h3>
@@ -571,9 +571,9 @@ export function AdminOverviewTab({
               </div>
             </section>
 
-            <section className="xl:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <section className="xl:col-span-5 sv-card p-5 space-y-4">
               <div>
-                <h3 className="text-sm font-bold text-[#0F172A] dark:text-white flex items-center gap-2">
+                <h3 className="text-sm font-bold text-[var(--sv-ink)] flex items-center gap-2">
                   <BarChart3 className="w-4 h-4 text-[#CA8A04]" />
                   Exam Category Popularity
                 </h3>
@@ -632,9 +632,9 @@ export function AdminOverviewTab({
 
           {/* CONVERSION FUNNEL + MODE BREAKDOWN + REWARDS & TOP STATES */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <section className="sv-card p-5 space-y-4">
               <div>
-                <h3 className="text-sm font-bold text-[#0F172A] dark:text-white flex items-center gap-2">
+                <h3 className="text-sm font-bold text-[var(--sv-ink)] flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                   Student Funnel
                 </h3>
@@ -702,9 +702,9 @@ export function AdminOverviewTab({
               </div>
             </section>
 
-            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <section className="sv-card p-5 space-y-4">
               <div>
-                <h3 className="text-sm font-bold text-[#0F172A] dark:text-white flex items-center gap-2">
+                <h3 className="text-sm font-bold text-[var(--sv-ink)] flex items-center gap-2">
                   <Globe2 className="w-4 h-4 text-[#CA8A04]" />
                   Timed CBT vs Practice
                 </h3>
@@ -822,7 +822,7 @@ export function AdminOverviewTab({
       ) : (
         /* TAB 2: TOP TESTS, TOP LEARNERS, RECENT ORDERS & SUBMISSIONS */
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <section className="sv-card overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h3 className="text-sm font-bold text-[#0F172A] dark:text-white flex items-center gap-2">
                 <Trophy className="w-4 h-4 text-[#CA8A04]" />
@@ -835,7 +835,7 @@ export function AdminOverviewTab({
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                  <thead className="bg-[var(--sv-surface-soft)] text-slate-500 dark:text-slate-400 border-b border-[var(--sv-border)]">
                     <tr>
                       <th className="px-4 py-2.5 font-semibold">Mock Test</th>
                       <th className="px-4 py-2.5 font-semibold text-right">Attempts</th>
@@ -865,7 +865,7 @@ export function AdminOverviewTab({
             )}
           </section>
 
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <section className="sv-card overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h3 className="text-sm font-bold text-[#0F172A] dark:text-white flex items-center gap-2">
                 <Award className="w-4 h-4 text-[#CA8A04]" />
@@ -878,7 +878,7 @@ export function AdminOverviewTab({
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                  <thead className="bg-[var(--sv-surface-soft)] text-slate-500 dark:text-slate-400 border-b border-[var(--sv-border)]">
                     <tr>
                       <th className="px-4 py-2.5 font-semibold">Learner</th>
                       <th className="px-4 py-2.5 font-semibold text-right">Tests</th>
@@ -911,7 +911,7 @@ export function AdminOverviewTab({
             )}
           </section>
 
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <section className="sv-card overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h3 className="text-sm font-bold text-[#0F172A] dark:text-white">
                 Recent Pass Orders
@@ -925,7 +925,7 @@ export function AdminOverviewTab({
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                  <thead className="bg-[var(--sv-surface-soft)] text-slate-500 dark:text-slate-400 border-b border-[var(--sv-border)]">
                     <tr>
                       <th className="px-4 py-2.5 font-semibold">User</th>
                       <th className="px-4 py-2.5 font-semibold">Plan</th>
@@ -956,7 +956,7 @@ export function AdminOverviewTab({
             )}
           </section>
 
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <section className="sv-card overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h3 className="text-sm font-bold text-[#0F172A] dark:text-white">
                 Recent Test Submissions
@@ -970,7 +970,7 @@ export function AdminOverviewTab({
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                  <thead className="bg-[var(--sv-surface-soft)] text-slate-500 dark:text-slate-400 border-b border-[var(--sv-border)]">
                     <tr>
                       <th className="px-4 py-2.5 font-semibold">Test</th>
                       <th className="px-4 py-2.5 font-semibold text-right">Score</th>

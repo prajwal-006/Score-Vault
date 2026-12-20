@@ -13,7 +13,6 @@ import {
   Inbox,
   Layers,
   LayoutDashboard,
-  LayoutGrid,
   MapPin,
   MessageCircle,
   Palette,
@@ -21,6 +20,7 @@ import {
   QrCode,
   RefreshCw,
   Search,
+  Share2,
   ShieldCheck,
   SlidersHorizontal,
   Tag,
@@ -36,8 +36,18 @@ import { FIXED_BANKING_PRICING_PLANS } from '../data/scoreVaultCatalog';
 import { pricingPlanToPassPlan } from '../lib/accessControl';
 import { saveSiteSettings } from '../lib/platformService';
 import { setAdminTranslationLock } from '../lib/siteTranslation';
-import { fetchMasterSheetConfig, triggerSheetAutoSync } from '../lib/sheetAccessService';
+import {
+  fetchMasterSheetConfig,
+  triggerSheetAutoSync,
+  type MasterSheetConfig,
+} from '../lib/sheetAccessService';
 import { setSyncIndicatorState } from '../lib/offlineCbtStore';
+import { REQUIRED_WORKSPACE_OWNER_EMAIL } from '../lib/workspaceDriveService';
+import {
+  buildOwnerDriveFolderUrl,
+  buildOwnerSheetUrl,
+  GoogleWorkspaceHubCard,
+} from './admin/GoogleWorkspaceHubCard';
 import {
   getGovernanceTierMeta,
   type ActiveRecallGame,
@@ -72,6 +82,9 @@ const AdminActiveRecallTab = lazyWithRetry(() =>
 );
 const AdminAppearanceTab = lazyWithRetry(() =>
   import('./admin/AdminAppearanceTab').then((m) => ({ default: m.AdminAppearanceTab }))
+);
+const AdminContactLinksTab = lazyWithRetry(() =>
+  import('./admin/AdminContactLinksTab').then((m) => ({ default: m.AdminContactLinksTab }))
 );
 const AdminNotificationsHubTab = lazyWithRetry(() =>
   import('./admin/AdminNotificationsHubTab').then((m) => ({ default: m.AdminNotificationsHubTab }))
@@ -168,6 +181,7 @@ export type AdminTabId =
   | 'users'
   | 'locations'
   | 'hierarchy'
+  | 'contact_links'
   | 'appearance';
 
 type SimpleNavGroupId =
@@ -177,6 +191,7 @@ type SimpleNavGroupId =
   | 'passes_pay_group'
   | 'users_group'
   | 'feed_support_group'
+  | 'contact_links'
   | 'appearance';
 
 interface ToastMessage {
@@ -224,13 +239,14 @@ interface SimpleTabDef {
   keywords: string[];
   icon: typeof LayoutDashboard;
   requiredPerms: AdminPermission[];
+  googleProduct?: 'Google Sheets' | 'Google Drive' | 'Google Docs' | 'Google Calendar';
 }
 
 interface SimpleNavItem {
   id: SimpleNavGroupId;
   label: string;
   icon: typeof LayoutDashboard;
-  section?: 'Content' | 'Money' | 'People' | 'Messages' | 'Settings';
+  section?: 'Content' | 'Money' | 'People & Alerts' | 'Site';
   tabs: SimpleTabDef[];
 }
 
@@ -242,62 +258,58 @@ function normalizeInitialTab(tab?: AdminTabId): AdminTabId | undefined {
 const SIMPLE_NAV_ITEMS: SimpleNavItem[] = [
   {
     id: 'overview',
-    label: 'Home',
+    label: 'Google Hub & Home',
     icon: LayoutDashboard,
     tabs: [
       {
         id: 'overview',
-        label: 'Home',
-        helperText: 'Quick shortcuts, payment switches, and your website numbers at a glance.',
-        keywords: ['dashboard', 'summary', 'stats', 'revenue', 'start', 'home', 'overview'],
+        label: 'Google Hub & Home',
+        helperText: 'Direct links to Google Sheets, Drive, Docs & Calendar in scorevault47@gmail.com plus website stats.',
+        keywords: ['dashboard', 'summary', 'stats', 'revenue', 'start', 'home', 'overview', 'google', 'hub', 'sheet', 'drive', 'docs', 'calendar'],
         icon: LayoutDashboard,
         requiredPerms: ['view_overview'],
+        googleProduct: 'Google Sheets',
       },
     ],
   },
   {
     id: 'exams_group',
-    label: 'Exams & Tests',
+    label: 'Content',
     icon: Layers,
     section: 'Content',
     tabs: [
       {
         id: 'upsc_tree',
-        label: 'Courses & Tests',
-        helperText: 'Read-only tree mirror synced exclusively from your connected Master Google Sheet.',
-        keywords: ['exam', 'test', 'mock', 'question', 'sheet', 'google', 'sync', 'subject', 'upsc', 'bank', 'folder', 'tree', 'syllabus'],
+        label: 'Manage Exams',
+        helperText: 'Create exams or sub-exams and link them to your Master Google Sheet & Drive.',
+        keywords: ['exam', 'sub', 'create', 'test', 'mock', 'question', 'sheet', 'google', 'drive', 'sync', 'subject', 'upsc', 'bank', 'tree'],
         icon: Layers,
         requiredPerms: ['manage_curriculum', 'manage_questions'],
+        googleProduct: 'Google Sheets',
       },
       {
         id: 'active_recall',
         label: 'Memory Games',
-        helperText: 'Active Recall flashcards and decks synced exclusively from the Master Google Sheet.',
+        helperText: 'Active Recall flashcards and decks synced directly from Google Sheets.',
         keywords: ['recall', 'flashcard', 'game', 'quiz', 'memory', 'practice', 'sheet'],
         icon: Brain,
         requiredPerms: ['manage_curriculum', 'manage_questions'],
-      },
-      {
-        id: 'hub_buttons',
-        label: 'Home Screen Buttons',
-        helperText: 'Read-only preview of locked-style buttons generated strictly from the Google Sheet.',
-        keywords: ['explore', 'button', 'card', 'hub', 'page 2', 'home', 'tile', 'shortcut', 'sheet'],
-        icon: LayoutGrid,
-        requiredPerms: ['manage_curriculum', 'manage_appearance'],
+        googleProduct: 'Google Sheets',
       },
       {
         id: 'free_mocks',
         label: 'Free Sample Tests',
-        helperText: 'Choose which tests any student can try for free without buying a pass.',
+        helperText: 'Choose which tests any signed-in student can try for free.',
         keywords: ['free', 'sample', 'demo', 'trial', 'open'],
         icon: PlayCircle,
         requiredPerms: ['manage_curriculum', 'manage_appearance'],
+        googleProduct: 'Google Sheets',
       },
     ],
   },
   {
     id: 'passes_pay_group',
-    label: 'Pricing & Pay',
+    label: 'Money',
     icon: Ticket,
     section: 'Money',
     tabs: [
@@ -337,17 +349,18 @@ const SIMPLE_NAV_ITEMS: SimpleNavItem[] = [
   },
   {
     id: 'users_group',
-    label: 'Students & Team',
+    label: 'People & Alerts',
     icon: Users,
-    section: 'People',
+    section: 'People & Alerts',
     tabs: [
       {
         id: 'users',
         label: 'Students',
-        helperText: 'Google-Sheet-driven student access sorted soonest-expiring first, QR pass codes, and automated expiry email frequency.',
+        helperText: 'Google-Sheet-driven student access, QR pass codes, and expiry reminders.',
         keywords: ['user', 'student', 'account', 'grant', 'block', 'ban', 'email', 'member', 'sheet', 'expiry', 'pass'],
         icon: Users,
         requiredPerms: ['manage_users'],
+        googleProduct: 'Google Sheets',
       },
       {
         id: 'hierarchy',
@@ -365,14 +378,6 @@ const SIMPLE_NAV_ITEMS: SimpleNavItem[] = [
         icon: MapPin,
         requiredPerms: ['view_user_locations'],
       },
-    ],
-  },
-  {
-    id: 'feed_support_group',
-    label: 'Alerts & Help',
-    icon: Bell,
-    section: 'Messages',
-    tabs: [
       {
         id: 'banners',
         label: 'Notifications',
@@ -380,6 +385,7 @@ const SIMPLE_NAV_ITEMS: SimpleNavItem[] = [
         keywords: ['notification', 'popup', 'alert', 'banner', 'bell', 'push', 'post', 'announcement', 'offer', 'welcome'],
         icon: Bell,
         requiredPerms: ['manage_banners', 'manage_appearance', 'manage_calendar'],
+        googleProduct: 'Google Calendar',
       },
       {
         id: 'queries_inbox',
@@ -400,19 +406,28 @@ const SIMPLE_NAV_ITEMS: SimpleNavItem[] = [
       {
         id: 'faq_manager',
         label: 'Help FAQs',
-        helperText: 'Write clear answers to common student questions shown on the Help page.',
-        keywords: ['faq', 'question', 'answer', 'help', 'guide'],
+        helperText: 'Draft answers in Google Docs or update common student FAQs shown on the Help page.',
+        keywords: ['faq', 'question', 'answer', 'help', 'guide', 'docs'],
         icon: HelpCircle,
         requiredPerms: ['manage_chatbot', 'manage_appearance'],
+        googleProduct: 'Google Docs',
       },
     ],
   },
   {
-    id: 'feature_switches',
-    label: 'Features On/Off',
+    id: 'appearance',
+    label: 'Site',
     icon: SlidersHorizontal,
-    section: 'Settings',
+    section: 'Site',
     tabs: [
+      {
+        id: 'contact_links',
+        label: 'Contact & Social',
+        helperText: 'Manage email, phone, website, and social links in one screen.',
+        keywords: ['contact', 'social', 'instagram', 'telegram', 'facebook', 'youtube', 'whatsapp', 'twitter', 'linkedin', 'email', 'phone', 'website', 'link'],
+        icon: Share2,
+        requiredPerms: ['manage_appearance'],
+      },
       {
         id: 'feature_switches',
         label: 'Features On/Off',
@@ -421,20 +436,14 @@ const SIMPLE_NAV_ITEMS: SimpleNavItem[] = [
         icon: SlidersHorizontal,
         requiredPerms: ['manage_appearance', 'manage_plans', 'manage_users'],
       },
-    ],
-  },
-  {
-    id: 'appearance',
-    label: 'Website Settings',
-    icon: Palette,
-    tabs: [
       {
         id: 'appearance',
         label: 'Website Settings',
-        helperText: 'Edit the website name, logo, colors, contact info, and legal policy pages.',
-        keywords: ['site', 'setting', 'logo', 'brand', 'color', 'theme', 'policy', 'terms', 'privacy', 'email', 'contact', 'footer'],
+        helperText: 'Edit the website name, logo, colors, and legal policy notes.',
+        keywords: ['site', 'setting', 'logo', 'brand', 'color', 'theme', 'policy', 'terms', 'privacy', 'footer', 'docs'],
         icon: Palette,
         requiredPerms: ['manage_appearance'],
+        googleProduct: 'Google Docs',
       },
     ],
   },
@@ -510,6 +519,7 @@ export function AdminControlPanel({
       ...item,
       tabs: item.tabs.filter((tab) => {
         if (tab.id === 'locations') {
+          if (!import.meta.env.VITE_GOOGLE_MAPS_API_KEY) return false;
           return (
             isOwnerLevel ||
             (siteSettings.allowAdminsViewUserLocations === true &&
@@ -538,6 +548,20 @@ export function AdminControlPanel({
   const [navQuery, setNavQuery] = useState('');
   const [showQuickGuide, setShowQuickGuide] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [masterSheetConfig, setMasterSheetConfig] = useState<MasterSheetConfig | null>(null);
+
+  const refreshMasterConfig = useCallback(async () => {
+    try {
+      const cfg = await fetchMasterSheetConfig();
+      setMasterSheetConfig(cfg);
+    } catch {
+      // Keep last known config gracefully
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshMasterConfig();
+  }, [refreshMasterConfig]);
 
   const matchingTabs = useMemo(() => {
     const q = navQuery.trim().toLowerCase();
@@ -545,6 +569,7 @@ export function AdminControlPanel({
     return flatAllowedTabs.filter((tab) => {
       if (tab.label.toLowerCase().includes(q)) return true;
       if (tab.helperText.toLowerCase().includes(q)) return true;
+      if (tab.googleProduct && tab.googleProduct.toLowerCase().includes(q)) return true;
       return tab.keywords.some((kw) => kw.includes(q));
     });
   }, [flatAllowedTabs, navQuery]);
@@ -557,7 +582,8 @@ export function AdminControlPanel({
   const isPrimaryTab =
     activeTab === 'sync_status' ||
     activeTab === 'access_expiry' ||
-    activeTab === 'error_flags';
+    activeTab === 'error_flags' ||
+    activeTab === 'overview';
 
   useEffect(() => {
     const normalized = normalizeInitialTab(initialTab);
@@ -684,6 +710,7 @@ export function AdminControlPanel({
       try {
         const cfg = await fetchMasterSheetConfig();
         if (cancelled) return;
+        setMasterSheetConfig(cfg);
         const clampedSec = Math.max(15, Math.min(300, Number(cfg.autoSyncIntervalSeconds) || 20));
         pollMs = clampedSec * 1000;
         const hasSources = Boolean(
@@ -728,10 +755,10 @@ export function AdminControlPanel({
       lang="en"
       translate="no"
       data-admin-panel="true"
-      className="notranslate w-full h-full min-h-0 flex flex-col items-stretch overflow-hidden bg-[#FFFDF7] dark:bg-slate-950 relative"
+      className="notranslate w-full h-full min-h-0 flex flex-col items-stretch overflow-hidden bg-[var(--sv-canvas)] relative"
     >
       {/* MINIMAL 3-TAB TOP BAR */}
-      <header className="shrink-0 z-20 bg-[#0F172A] text-white border-b border-slate-800 px-4 sm:px-6 lg:px-8 py-3">
+      <header className="shrink-0 z-20 bg-[#0A1020] text-white border-b border-slate-800 px-4 sm:px-6 lg:px-8 py-3">
         <div className="max-w-6xl w-full mx-auto flex flex-col md:flex-row md:items-center justify-between gap-3">
           {/* Left: Identity + Back */}
           <div className="flex items-center justify-between md:justify-start gap-3 min-w-0">
@@ -758,16 +785,17 @@ export function AdminControlPanel({
             </div>
           </div>
 
-          {/* Center: ONLY 3 Pinned Tabs */}
+          {/* Center: 4 Clean Tabs (3 Core + Google Hub) */}
           <nav
             aria-label="Primary admin tabs"
             className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/10 overflow-x-auto max-w-full"
           >
             {(
               [
-                { id: 'sync_status' as const, label: 'Sync Status', icon: RefreshCw },
+                { id: 'sync_status' as const, label: 'Sync & Exams', icon: RefreshCw },
                 { id: 'access_expiry' as const, label: 'Access/Expiry', icon: Users },
                 { id: 'error_flags' as const, label: 'Error Flags', icon: Flag },
+                { id: 'overview' as const, label: 'Google Hub', icon: LayoutDashboard },
               ]
             ).map((tab) => {
               const Icon = tab.icon;
@@ -780,9 +808,9 @@ export function AdminControlPanel({
                     selectTab(tab.id);
                     setAdvancedOpen(false);
                   }}
-                  className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     selected
-                      ? 'bg-[#FACC15] text-[#0F172A]'
+                      ? 'bg-[#FACC15] text-[#050914]'
                       : 'text-slate-200 hover:bg-white/10 hover:text-white'
                   }`}
                 >
@@ -805,40 +833,30 @@ export function AdminControlPanel({
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              Advanced
+              More Tools
             </button>
           </div>
         </div>
       </header>
 
-      {/* Secondary Sub-View Banner when an item from Advanced drawer is open */}
+      {/* Secondary Sub-View Banner when an item from More Tools drawer is open */}
       {!isPrimaryTab && (
-        <div className="shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 lg:px-8 py-2.5">
+        <div className="shrink-0 bg-[var(--sv-surface)] border-b border-[var(--sv-border)] px-4 sm:px-6 lg:px-8 py-2">
           <div className="max-w-6xl w-full mx-auto flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
                 onClick={() => selectTab('sync_status')}
-                className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1 text-xs font-bold text-[var(--sv-ink-muted)] hover:text-[var(--sv-ink)] cursor-pointer shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                Back to 3-Tab View
+                Back to Sync &amp; Exams
               </button>
               <span className="text-slate-300 dark:text-slate-700 text-xs">/</span>
               <span className="text-xs font-extrabold text-[#0F172A] dark:text-white truncate">
                 {activeTabDef?.label || activeNavItem?.label || 'Advanced'}
               </span>
             </div>
-            {activeTab === 'overview' && (
-              <button
-                type="button"
-                onClick={() => setShowQuickGuide((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
-              >
-                <HelpCircle className="w-3 h-3" />
-                {showQuickGuide ? 'Hide Guide' : 'Admin Guide'}
-              </button>
-            )}
           </div>
         </div>
       )}
@@ -864,9 +882,9 @@ export function AdminControlPanel({
             >
               <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
                 <div className="min-w-0">
-                  <p className="text-sm font-extrabold text-white">Advanced Tools</p>
+                  <p className="text-sm font-extrabold text-white">More Tools</p>
                   <p className="text-[11px] text-slate-400 truncate">
-                    Connectors, pricing, team &amp; diagnostics
+                    Exams, passes, team &amp; settings
                   </p>
                 </div>
                 <button
@@ -935,7 +953,9 @@ export function AdminControlPanel({
                     </div>
                   )
                 ) : (
-                  allowedNavItems.map((item) => (
+                  allowedNavItems
+                    .filter((item) => item.id !== 'overview')
+                    .map((item) => (
                     <div key={item.id} className="space-y-1">
                       <p className="px-3 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                         {item.section || item.label}
@@ -953,13 +973,24 @@ export function AdminControlPanel({
                             }}
                             className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left text-xs font-semibold cursor-pointer ${
                               isSelected
-                                ? 'bg-[#FACC15] text-[#0F172A] font-bold'
+                                ? 'bg-[#FACC15] text-[#050914] font-bold'
                                 : 'text-slate-200 hover:bg-white/10'
                             }`}
                           >
                             <span className="flex items-center gap-2.5 min-w-0">
                               <TabIcon className="w-4 h-4 shrink-0 opacity-80" />
-                              <span className="truncate">{tab.label}</span>
+                              <span className="min-w-0 flex flex-col">
+                                <span className="truncate">{tab.label}</span>
+                                {tab.googleProduct && (
+                                  <span
+                                    className={`text-[10px] font-mono font-normal truncate ${
+                                      isSelected ? 'text-[#050914]/75' : 'text-emerald-300/80'
+                                    }`}
+                                  >
+                                    {tab.googleProduct}
+                                  </span>
+                                )}
+                              </span>
                             </span>
                             <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />
                           </button>
@@ -1016,6 +1047,13 @@ export function AdminControlPanel({
 
                 {activeTab === 'overview' && (
                   <div className="space-y-6">
+                    <GoogleWorkspaceHubCard
+                      masterConfig={masterSheetConfig}
+                      onRefreshConfig={refreshMasterConfig}
+                      onOpenExamSheetsTab={() => selectTab('upsc_tree')}
+                      onNotify={notify}
+                    />
+
                     {showQuickGuide && (
                       <section className="rounded-xl bg-[#0F172A] text-white p-5 space-y-4">
                         <div className="flex items-start justify-between gap-3">
@@ -1062,12 +1100,12 @@ export function AdminControlPanel({
 
                     {/* Compact Quick Payment Mode Bar */}
                     {canManagePaymentMode && (
-                      <section className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <section className="sv-card px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="min-w-0">
-                          <h3 className="text-sm font-bold text-slate-950 dark:text-white">
+                          <h3 className="text-sm font-bold text-[var(--sv-ink)]">
                             Payment Methods
                           </h3>
-                          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                          <p className="text-xs text-[var(--sv-ink-muted)] mt-0.5">
                             Razorpay {isRazorpayActive ? 'ON' : 'OFF'} · Manual QR {isManualQrActive ? 'ON' : 'OFF'} · At least one always stays active for checkout.
                           </p>
                         </div>
@@ -1102,7 +1140,7 @@ export function AdminControlPanel({
                           <button
                             type="button"
                             onClick={() => selectTab('payments_ledger')}
-                            className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
+                            className="px-3 py-2 rounded-lg border border-[var(--sv-border)] text-xs font-bold text-[var(--sv-ink)] hover:bg-[var(--sv-surface-soft)] cursor-pointer whitespace-nowrap shrink-0"
                           >
                             View Orders
                           </button>
@@ -1110,16 +1148,16 @@ export function AdminControlPanel({
                       </section>
                     )}
 
-                    {/* All Admin Tools — Plain-English Directory */}
+                    {/* All Admin Tools — Clearly Labeled with Google Product Owner */}
                     {homeTaskCards.length > 0 && (
                       <section className="space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
-                            <h3 className="text-sm font-bold text-[#0F172A] dark:text-white">
-                              What would you like to manage?
+                            <h3 className="text-sm font-bold text-[var(--sv-ink)]">
+                              All Admin Controls &amp; Where They Live
                             </h3>
-                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                              Pick any task below. You can also search from the left menu anytime.
+                            <p className="text-xs text-[var(--sv-ink-muted)] mt-0.5">
+                              Tools backed by Google Sheets, Docs, or Calendar are labeled clearly so you always know where to edit.
                             </p>
                           </div>
                         </div>
@@ -1132,19 +1170,24 @@ export function AdminControlPanel({
                                 key={tab.id}
                                 type="button"
                                 onClick={() => selectTab(tab.id)}
-                                className="group text-left rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-[#0F172A] dark:hover:border-[#FACC15] px-4 py-3.5 transition-colors cursor-pointer flex items-start gap-3"
+                                className="group text-left rounded-xl bg-[var(--sv-surface)] border border-[var(--sv-border)] hover:border-[#0F766E] dark:hover:border-[#FACC15] px-4 py-3.5 transition-colors cursor-pointer flex items-start gap-3"
                               >
-                                <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 text-[#0F172A] dark:text-[#FACC15] flex items-center justify-center shrink-0">
+                                <div className="w-9 h-9 rounded-lg bg-[var(--sv-surface-soft)] text-[#0F766E] dark:text-[#FACC15] flex items-center justify-center shrink-0">
                                   <Icon className="w-4 h-4" />
                                 </div>
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center justify-between gap-1">
-                                    <span className="text-sm font-bold text-[#0F172A] dark:text-white truncate">
+                                    <span className="text-sm font-bold text-[var(--sv-ink)] truncate">
                                       {tab.label}
                                     </span>
-                                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#0F172A] dark:group-hover:text-[#FACC15] shrink-0 transition-transform group-hover:translate-x-0.5" />
+                                    <ChevronRight className="w-3.5 h-3.5 text-[var(--sv-ink-muted)] group-hover:text-[#0F766E] dark:group-hover:text-[#FACC15] shrink-0 transition-transform group-hover:translate-x-0.5" />
                                   </div>
-                                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-snug line-clamp-2">
+                                  {tab.googleProduct && (
+                                    <p className="text-[10px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5">
+                                      Synced with {tab.googleProduct}
+                                    </p>
+                                  )}
+                                  <p className="text-xs text-[var(--sv-ink-muted)] mt-0.5 leading-snug line-clamp-2">
                                     {tab.helperText}
                                   </p>
                                 </div>
@@ -1318,6 +1361,10 @@ export function AdminControlPanel({
                     comments={comments}
                     onNotify={notify}
                   />
+                )}
+
+                {activeTab === 'contact_links' && (
+                  <AdminContactLinksTab siteSettings={siteSettings} onNotify={notify} />
                 )}
 
                 {activeTab === 'appearance' && (

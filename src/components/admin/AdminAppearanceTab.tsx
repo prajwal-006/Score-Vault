@@ -45,10 +45,6 @@ export function AdminAppearanceTab({
       s.footerDisclaimer ??
       DEFAULT_SITE_SETTINGS.footerDisclaimer ??
       SCORE_VAULT_BUSINESS.nonAffiliationStatement,
-    supportEmail:
-      s.supportEmail ?? DEFAULT_SITE_SETTINGS.supportEmail ?? SCORE_VAULT_BUSINESS.supportEmail,
-    supportHours:
-      s.supportHours ?? DEFAULT_SITE_SETTINGS.supportHours ?? 'Mon–Sat, 9:00 AM – 7:00 PM IST',
     businessBrandName: s.businessBrandName || SCORE_VAULT_BUSINESS.brandName,
     businessProprietor: s.businessProprietor || SCORE_VAULT_BUSINESS.proprietor,
     businessUdyamNumber: s.businessUdyamNumber || SCORE_VAULT_BUSINESS.udyamNumber,
@@ -263,33 +259,7 @@ export function AdminAppearanceTab({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Official Support Email
-              </label>
-              <input
-                type="email"
-                maxLength={120}
-                value={form.supportEmail}
-                onChange={(e) => setForm({ ...form, supportEmail: e.target.value })}
-                className="w-full px-3.5 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#EAB308]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Support Desk Hours
-              </label>
-              <input
-                type="text"
-                maxLength={120}
-                value={form.supportHours}
-                onChange={(e) => setForm({ ...form, supportHours: e.target.value })}
-                className="w-full px-3.5 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#EAB308]"
-              />
-            </div>
-
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1">
                 <CreditCard className="w-3.5 h-3.5 text-slate-500" />

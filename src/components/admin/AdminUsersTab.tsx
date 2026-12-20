@@ -33,6 +33,7 @@ import {
   formatEnteredLocation,
   formatGeneralLocation,
 } from '../../lib/locationService';
+import { formatPoints, inrToPoints } from '../../lib/referralPoints';
 import {
   fetchUserAttemptsForAdmin,
   fetchUserNoteDownloadsForAdmin,
@@ -1723,9 +1724,14 @@ export function AdminUsersTab({
                                     Points &amp; Referral
                                   </p>
                                   <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                                    {u.xp || 0} XP (Lv {u.level || 1}) · ₹
-                                    {Math.max(0, (u.walletEarnedInr || 0) - (u.walletSpentInr || 0))}{' '}
-                                    wallet · {u.referralCode ? `Code ${u.referralCode}` : 'No code'}
+                                    {u.xp || 0} XP (Lv {u.level || 1}) ·{' '}
+                                    {formatPoints(
+                                      inrToPoints(
+                                        Math.max(0, (u.walletEarnedInr || 0) - (u.walletSpentInr || 0))
+                                      )
+                                    )}{' '}
+                                    (₹{Math.max(0, (u.walletEarnedInr || 0) - (u.walletSpentInr || 0))}) ·{' '}
+                                    {u.referralCode ? `Code ${u.referralCode}` : 'No code'}
                                   </p>
                                 </div>
                               </div>

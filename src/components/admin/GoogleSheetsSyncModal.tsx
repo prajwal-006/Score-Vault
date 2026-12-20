@@ -29,6 +29,10 @@ import {
   extractDriveFolderId,
 } from '../../lib/cbtContentFormatter';
 import {
+  buildOwnerDriveFolderUrl,
+  buildOwnerSheetUrl,
+} from './GoogleWorkspaceHubCard';
+import {
   fetchMasterSheetConfig,
   parseReminderDaysInput,
   saveMasterSheetConfig,
@@ -81,6 +85,7 @@ export function GoogleSheetsSyncModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [sheetUrlOrId, setSheetUrlOrId] = useState('');
+  const [masterDriveFolderUrlOrId, setMasterDriveFolderUrlOrId] = useState('');
   const [tabs, setTabs] = useState<string[]>([...DEFAULT_MASTER_SHEET_TABS]);
   const [newTabInput, setNewTabInput] = useState('');
   const [examSources, setExamSources] = useState<ExamSheetSource[]>([]);
@@ -105,6 +110,7 @@ export function GoogleSheetsSyncModal({
   const [lastResult, setLastResult] = useState<SheetAutoSyncResult | null>(null);
 
   const [showAppsScript, setShowAppsScript] = useState(false);
+  const [showManualAdvanced, setShowManualAdvanced] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
 
   useEffect(() => {
@@ -118,6 +124,7 @@ export function GoogleSheetsSyncModal({
       .then((cfg: MasterSheetConfig) => {
         if (cancelled) return;
         setSheetUrlOrId(cfg.sheetUrlOrId || '');
+        setMasterDriveFolderUrlOrId(cfg.masterDriveFolderUrlOrId || '');
         setTabs(cfg.tabs && cfg.tabs.length > 0 ? cfg.tabs : [...DEFAULT_MASTER_SHEET_TABS]);
         setExamSources(Array.isArray(cfg.examSources) ? cfg.examSources : []);
         setStudentAccessTab(cfg.studentAccessTab || 'Student_Access');
@@ -231,6 +238,7 @@ export function GoogleSheetsSyncModal({
 
   const buildConfigPayload = (overrideExamSources?: ExamSheetSource[]): Partial<MasterSheetConfig> => ({
     sheetUrlOrId: sheetUrlOrId.trim(),
+    ...(masterDriveFolderUrlOrId.trim() ? { masterDriveFolderUrlOrId: masterDriveFolderUrlOrId.trim() } : {}),
     tabs,
     examSources: overrideExamSources ?? examSources,
     studentAccessTab: studentAccessTab.trim() || 'Student_Access',
@@ -423,6 +431,7 @@ export function GoogleSheetsSyncModal({
                 <WorkspaceDriveLinkerCard
                   driveAccessLevel={driveAccessLevel}
                   examSources={examSources}
+                  parentFolderId={extractDriveFolderId(masterDriveFolderUrlOrId) || undefined}
                   onRegisterExamSource={handleRegisterWorkspaceSource}
                   onNotify={onNotify}
                 />
@@ -448,19 +457,39 @@ export function GoogleSheetsSyncModal({
                             {src.driveFolderUrlOrId ? ` · Drive: ${src.driveFolderUrlOrId}` : ''}
                           </p>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <a
+                            href={buildOwnerSheetUrl(src.sheetUrlOrId || sheetUrlOrId)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+                          >
+                            <Sheet className="w-3 h-3" />
+                            Sheet
+                          </a>
+                          <a
+                            href={buildOwnerDriveFolderUrl(
+                              src.driveFolderUrlOrId || masterDriveFolderUrlOrId
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300 hover:underline whitespace-nowrap"
+                          >
+                            <FolderOpen className="w-3 h-3" />
+                            Drive
+                          </a>
                           {canCopyLinks && (
                             <button
                               type="button"
                               onClick={() => void handleCopyExamLinks(src)}
-                              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] bg-[#3B5BDB] hover:bg-[#2563EB] text-white text-[11px] font-semibold cursor-pointer"
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer whitespace-nowrap"
                             >
                               {copiedExamId === src.id ? (
-                                <Check className="w-3 h-3" />
+                                <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                               ) : (
                                 <Copy className="w-3 h-3" />
                               )}
-                              {copiedExamId === src.id ? 'Copied!' : 'Copy Sheet & Drive Links'}
+                              {copiedExamId === src.id ? 'Copied' : 'Copy'}
                             </button>
                           )}
                           {canEditDrive && (
@@ -480,6 +509,18 @@ export function GoogleSheetsSyncModal({
                 )}
 
                 {canEditDrive && (
+                  <div className="pt-1 border-t border-indigo-200/60 dark:border-indigo-900/40">
+                    <button
+                      type="button"
+                      onClick={() => setShowManualAdvanced((v) => !v)}
+                      className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:underline cursor-pointer"
+                    >
+                      {showManualAdvanced ? 'Hide Manual URL / Advanced Options' : 'Show Manual URL Paste & Advanced Options'}
+                    </button>
+                  </div>
+                )}
+
+                {canEditDrive && showManualAdvanced && (
                   <>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                       <input
@@ -616,7 +657,9 @@ export function GoogleSheetsSyncModal({
                 </div>
               </div>
 
-              {/* 2. Tabs & Fast Auto-Sync */}
+              {/* 2. Tabs & Fast Auto-Sync (shown when manual/advanced expanded or master configured) */}
+              {showManualAdvanced && (
+              <>
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
                   <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100">
@@ -793,6 +836,8 @@ export function GoogleSheetsSyncModal({
                   Only HTTPS <span className="font-mono">script.google.com</span> endpoints are accepted. Leave blank if using only the scheduled Sheet trigger.
                 </p>
               </div>
+              </>
+              )}
 
               {/* Error Banner */}
               {errorMsg && (

@@ -155,7 +155,7 @@ export function AttemptHistoryPage({
   if (!user) {
     return (
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-14">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-4">
+        <div className="sv-card-indigo p-10 text-center space-y-4">
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
             Sign in to track your progress
           </h1>
@@ -199,32 +199,38 @@ export function AttemptHistoryPage({
         </p>
       </div>
 
-      {/* 4-Column Streak & Readiness KPI Strip */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
-        <div className="p-5">
-          <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-            <Flame className="w-3.5 h-3.5 text-[#D97706]" />
+      {/* 4-Column Streak & Readiness KPI Cards */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+        <div className="sv-card-amber p-5">
+          <p className="text-xs font-semibold text-amber-900/80 dark:text-amber-200/80 flex items-center gap-1.5">
+            <Flame className="w-3.5 h-3.5 text-[#D97706] dark:text-[#FACC15]" />
             Active Study Streak
           </p>
           <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
             {streakDays} {streakDays === 1 ? 'Day' : 'Days'}
           </p>
         </div>
-        <div className="p-5">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Tests · Questions Solved</p>
+        <div className="sv-card-indigo p-5">
+          <p className="text-xs font-semibold text-indigo-900/80 dark:text-indigo-200/80">
+            Tests · Questions Solved
+          </p>
           <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
             {total} · {totalQuestionsSolved} Qs
           </p>
         </div>
-        <div className="p-5">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Average Accuracy</p>
+        <div className="sv-card-teal p-5">
+          <p className="text-xs font-semibold text-emerald-900/80 dark:text-emerald-200/80">
+            Average Accuracy
+          </p>
           <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
             {total > 0 ? `${avgAcc}%` : '—'}
           </p>
         </div>
-        <div className="p-5">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Peak Percentile</p>
-          <p className="mt-1.5 font-mono text-2xl font-bold text-[#059669] dark:text-emerald-400 tabular-nums">
+        <div className="sv-card-coral p-5">
+          <p className="text-xs font-semibold text-rose-900/80 dark:text-rose-200/80">
+            Peak Percentile
+          </p>
+          <p className="mt-1.5 font-mono text-2xl font-bold text-rose-700 dark:text-rose-300 tabular-nums">
             {total > 0 ? `${bestPercentile}%ile` : '—'}
           </p>
         </div>
@@ -232,7 +238,7 @@ export function AttemptHistoryPage({
 
       {/* 12-Week Study Consistency Heatmap & Achievement Milestones */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+        <div className="lg:col-span-7 sv-card p-6 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -274,7 +280,7 @@ export function AttemptHistoryPage({
           </div>
         </div>
 
-        <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+        <div className="lg:col-span-5 sv-card p-6 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -348,7 +354,7 @@ export function AttemptHistoryPage({
       {/* Progress Trend Chart + Exam-Wise Mastery */}
       {attempts.length >= 2 && (
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+          <div className="lg:col-span-8 sv-card p-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-lg font-bold text-slate-900 dark:text-white">
@@ -412,7 +418,7 @@ export function AttemptHistoryPage({
             </div>
           </div>
 
-          <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+          <div className="lg:col-span-4 sv-card p-6 space-y-4">
             <div>
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">Exam-Wise Mastery</h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -445,7 +451,7 @@ export function AttemptHistoryPage({
 
       {/* Attempt Table */}
       {attempts.length === 0 ? (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-4">
+        <div className="sv-card p-10 text-center space-y-4">
           <h2 className="text-lg font-bold text-slate-900 dark:text-white">
             No test attempts logged yet
           </h2>
@@ -463,9 +469,9 @@ export function AttemptHistoryPage({
           </button>
         </div>
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
+        <div className="sv-card overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-800/50">
+            <thead className="border-b border-[var(--sv-border)] text-xs text-slate-500 dark:text-slate-400 bg-[var(--sv-surface-soft)]">
               <tr>
                 <th className="py-3 px-5 font-medium">Test &amp; Exam</th>
                 <th className="py-3 px-5 font-medium">Mode</th>

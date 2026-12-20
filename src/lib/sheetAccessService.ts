@@ -10,12 +10,15 @@ export interface ExamSheetSource {
   sheetUrlOrId: string;
   driveFolderUrlOrId: string;
   tabNames?: string[];
+  storageMode?: 'master_tab' | 'dedicated_sheet';
+  examNodeId?: string;
   lastSyncedAt?: string;
   lastSchemaWarnings?: string[];
 }
 
 export interface MasterSheetConfig {
   sheetUrlOrId: string;
+  masterDriveFolderUrlOrId?: string;
   tabs: string[];
   examSources?: ExamSheetSource[];
   studentAccessTab: string;
@@ -49,7 +52,8 @@ export interface SheetHealthWarning {
     | 'invalid_unlock_date'
     | 'broken_passage_id'
     | 'broken_table_data'
-    | 'missing_column';
+    | 'missing_column'
+    | 'question_cap';
   tabName: string;
   rowNumber: number;
   testId?: string;

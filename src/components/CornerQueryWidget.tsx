@@ -10,7 +10,6 @@ import {
   Send,
   X,
 } from 'lucide-react';
-import { SCORE_VAULT_BUSINESS } from '../data/scoreVaultCatalog';
 import { validateHumanFormSubmission } from '../lib/botGuard';
 import {
   submitSupportQuery,
@@ -50,7 +49,8 @@ export function CornerQueryWidget({
   const [honeypot, setHoneypot] = useState('');
   const formOpenedAtRef = useRef<number>(Date.now());
 
-  const supportEmail = siteSettings.supportEmail?.trim() || SCORE_VAULT_BUSINESS.supportEmail;
+  const showContact = siteSettings.showPublicContactInfo !== false;
+  const supportEmail = showContact ? (siteSettings.supportEmail?.trim() || '') : '';
 
   useEffect(() => {
     if (isOpen) {
@@ -100,7 +100,9 @@ export function CornerQueryWidget({
       const friendly =
         raw && !raw.trim().startsWith('{')
           ? raw
-          : 'Unable to submit your query right now. Please try again or email scorevault47@gmail.com.';
+          : supportEmail
+          ? `Unable to submit your query right now. Please try again or email ${supportEmail}.`
+          : 'Unable to submit your query right now. Please try again in a moment.';
       setError(friendly);
     } finally {
       setSubmitting(false);
@@ -175,9 +177,11 @@ export function CornerQueryWidget({
                     </button>
                   </div>
 
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Official email: <span className="font-mono">{supportEmail}</span>
-                  </p>
+                  {supportEmail && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Official email: <span className="font-mono">{supportEmail}</span>
+                    </p>
+                  )}
 
                   <div className="pt-1 flex items-center justify-center gap-2">
                     <button
