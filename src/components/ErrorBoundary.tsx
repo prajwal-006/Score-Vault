@@ -132,7 +132,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     const upgradeUrl = `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/firestore/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/data?openUpgradeDialog=true`;
 
     return (
-      <div className="min-h-screen bg-[var(--sv-canvas)] flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-[var(--sv-canvas)] flex items-center justify-center p-6 pb-safe">
         <div className="max-w-lg w-full sv-card p-8">
           <div className="flex items-center gap-3 text-[#C2410C] dark:text-[#FACC15] mb-4">
             <AlertTriangle className="w-5 h-5 shrink-0" />

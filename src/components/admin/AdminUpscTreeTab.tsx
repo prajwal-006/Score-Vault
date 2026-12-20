@@ -1,26 +1,43 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
+  ChevronRight,
+  Copy,
   ExternalLink,
+  FileSpreadsheet,
+  FileText,
   FolderOpen,
-  FolderPlus,
-  Link2,
   Loader2,
-  Lock,
   Plus,
   RefreshCw,
-  Sheet,
-  Unlock,
+  Search,
+  Settings2,
+  Sparkles,
 } from 'lucide-react';
 import { DEFAULT_HUB_BUTTONS } from '../../lib/hubButtonsService';
 import {
   fetchMasterSheetConfig,
+  generateExamBlueprint,
+  generateExamQuestions,
+  saveMasterSheetConfig,
   triggerSheetAutoSync,
   type ExamSheetSource,
   type MasterSheetConfig,
 } from '../../lib/sheetAccessService';
 import { resolveTestDisplayState } from '../../lib/testDisplayState';
-import { UPSC_BOARD_ID } from '../../lib/upscTreeService';
+import {
+  saveUpscBoardNode,
+  saveUpscExamNode,
+  UPSC_BOARD_ID,
+} from '../../lib/upscTreeService';
+import {
+  appendQuestionsToExamSheet,
+  connectGoogleWorkspace,
+  createExamSheetAndDriveBundle,
+  getWorkspaceAccessToken,
+  REQUIRED_WORKSPACE_OWNER_EMAIL,
+} from '../../lib/workspaceDriveService';
 import type {
   ActiveRecallGame,
   ActiveRecallTreeNode,
@@ -41,13 +58,32 @@ interface AdminUpscTreeTabProps {
   onNotify: (message: string, tone?: 'success' | 'error') => void;
 }
 
-function normalizeHref(raw: string, kind: 'sheet' | 'drive'): string {
+const OWNER_AUTH_QUERY = `authuser=${encodeURIComponent(REQUIRED_WORKSPACE_OWNER_EMAIL)}`;
+const GEMINI_WEB_URL = 'https://gemini.google.com/app';
+
+function toExamKey(raw: string): string {
+  return (
+    raw
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 48) || 'EXAM'
+  );
+}
+
+function normalizeHref(raw: string, kind: 'sheet' | 'drive' | 'doc'): string {
   const t = raw.trim();
   if (!t) return '';
-  if (t.startsWith('https://')) return t;
-  return kind === 'sheet'
-    ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(t)}/edit`
-    : `https://drive.google.com/drive/folders/${encodeURIComponent(t)}`;
+  if (t.startsWith('https://')) {
+    return t.includes('authuser=') ? t : `${t}${t.includes('?') ? '&' : '?'}${OWNER_AUTH_QUERY}`;
+  }
+  if (kind === 'sheet') {
+    return `https://docs.google.com/spreadsheets/d/${encodeURIComponent(t)}/edit?${OWNER_AUTH_QUERY}`;
+  }
+  if (kind === 'doc') {
+    return `https://docs.google.com/document/d/${encodeURIComponent(t)}/edit?${OWNER_AUTH_QUERY}`;
+  }
+  return `https://drive.google.com/drive/folders/${encodeURIComponent(t)}?${OWNER_AUTH_QUERY}`;
 }
 
 export function AdminUpscTreeTab({
@@ -59,16 +95,34 @@ export function AdminUpscTreeTab({
 }: AdminUpscTreeTabProps) {
   const [config, setConfig] = useState<MasterSheetConfig | null>(null);
   const [sheetsSyncOpen, setSheetsSyncOpen] = useState(false);
-  const [syncing, setSyncing] = useState(false);
-  const [lastStatus, setLastStatus] = useState<string>('');
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [syncingExamId, setSyncingExamId] = useState<string | null>(null);
+  const [aiExamId, setAiExamId] = useState<string | null>(null);
+  const [settingUpExamId, setSettingUpExamId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
   const [showTree, setShowTree] = useState(false);
 
-  // Create / Auto-link Exam modal state
+  // Ultra-simple 1-line Create Exam bar
+  const [quickExamName, setQuickExamName] = useState('');
+  const [quickNote, setQuickNote] = useState('');
+  const [quickCreating, setQuickCreating] = useState(false);
+  const [quickStatus, setQuickStatus] = useState<string>('');
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [lastCreated, setLastCreated] = useState<{
+    label: string;
+    sheetUrl: string;
+    docUrl?: string;
+    folderUrl: string;
+    geminiPrompt: string;
+    starterCount: number;
+    generatedBy: 'gemini' | 'smart_template';
+  } | null>(null);
+
+  // Fallback modal for adding a sub-exam or linking an existing exam
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<'create' | 'link_existing'>('create');
   const [targetExam, setTargetExam] = useState<UpscTreeNode | null>(null);
   const [defaultParentId, setDefaultParentId] = useState<string>(UPSC_BOARD_ID);
-  const [defaultStorageMode, setDefaultStorageMode] = useState<'master_tab' | 'dedicated_sheet'>('master_tab');
 
   const refreshConfig = useCallback(async () => {
     try {
@@ -83,73 +137,263 @@ export function AdminUpscTreeTab({
     void refreshConfig();
   }, [refreshConfig]);
 
-  const handleForceSync = useCallback(async () => {
-    setSyncing(true);
-    try {
-      const res = await triggerSheetAutoSync({ force: true });
-      setLastStatus(
-        res.changed
-          ? `Synced ${res.savedTests} test(s)`
-          : 'Up to date'
-      );
-      onNotify(
-        `Sync complete: ${res.savedTests} test(s), ${res.savedRecallSheets} recall sheet(s).`,
-        'success'
-      );
-      await refreshConfig();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Google Sheet sync failed.', 'error');
-    } finally {
-      setSyncing(false);
-    }
-  }, [onNotify, refreshConfig]);
-
-  const examNodes = useMemo(
-    () =>
-      nodes
-        .filter((n) => n.nodeType === 'exam' || n.nodeType === 'sub_exam')
-        .sort((a, b) => {
-          if (a.nodeType !== b.nodeType) return a.nodeType === 'exam' ? -1 : 1;
-          return a.title.localeCompare(b.title);
-        }),
-    [nodes]
-  );
-
-  const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
-
   const findSourceForExam = useCallback(
     (exam: UpscTreeNode): ExamSheetSource | undefined => {
       const sources = config?.examSources || [];
       const keySlug = (exam.shortCode || exam.title)
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '_');
+      const titleSlug = exam.title.toLowerCase().replace(/[^a-z0-9]+/g, '_');
       return sources.find(
         (s) =>
           (s.examNodeId && s.examNodeId === exam.id) ||
           s.examKey.toLowerCase() === keySlug ||
+          s.examKey.toLowerCase() === titleSlug ||
           s.label.toLowerCase() === exam.title.toLowerCase()
       );
     },
     [config?.examSources]
   );
 
-  const openCreateModal = (opts?: {
-    mode?: 'create' | 'link_existing';
-    exam?: UpscTreeNode | null;
-    parentId?: string;
-    storageMode?: 'master_tab' | 'dedicated_sheet';
-  }) => {
-    setModalMode(opts?.mode || 'create');
-    setTargetExam(opts?.exam || null);
-    setDefaultParentId(opts?.parentId || UPSC_BOARD_ID);
-    setDefaultStorageMode(opts?.storageMode || 'master_tab');
-    setCreateModalOpen(true);
+  // One-click automatic exam creation: Exam name -> Blueprint (Gemini) -> Drive Folder + Sheet + Rules Doc
+  const handleQuickCreateExam = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      const cleanName = quickExamName.trim();
+      if (cleanName.length < 2) {
+        onNotify('Enter an exam name (for example: SQL or SBI Clerk).', 'error');
+        return;
+      }
+      setQuickCreating(true);
+      setLastCreated(null);
+      setCopiedPrompt(false);
+      try {
+        if (!getWorkspaceAccessToken()) {
+          setQuickStatus('Connecting Google...');
+          await connectGoogleWorkspace(REQUIRED_WORKSPACE_OWNER_EMAIL);
+        }
+
+        setQuickStatus('Preparing flow, rules & questions...');
+        const blueprint = await generateExamBlueprint({
+          examName: cleanName,
+          note: quickNote.trim() || undefined,
+          questionCount: 8,
+        });
+
+        setQuickStatus('Creating Drive folder, Sheet & Rules Doc...');
+        await saveUpscBoardNode();
+        const nodeId = await saveUpscExamNode({
+          parentId: UPSC_BOARD_ID,
+          nodeType: 'exam',
+          title: cleanName,
+          shortCode: blueprint.shortCode,
+          description: blueprint.description,
+          positiveMarks: blueprint.positiveMarks,
+          negativeMarks: blueprint.negativeMarks,
+          isPublished: true,
+        });
+
+        const examKey = toExamKey(cleanName);
+        const bundle = await createExamSheetAndDriveBundle({
+          examKey,
+          label: cleanName,
+          makePublicReadable: true,
+          blueprint,
+        });
+
+        const existingSources = Array.isArray(config?.examSources) ? config.examSources : [];
+        const nextSource: ExamSheetSource = {
+          id: `exam_${examKey.toLowerCase()}`,
+          examKey: bundle.examKey,
+          label: bundle.label,
+          sheetUrlOrId: bundle.sheetUrl,
+          driveFolderUrlOrId: bundle.folderUrl,
+          ...(bundle.docUrl ? { docUrlOrId: bundle.docUrl } : {}),
+          tabNames: [bundle.tabName],
+          storageMode: 'dedicated_sheet',
+          examNodeId: nodeId,
+        };
+        const savedCfg = await saveMasterSheetConfig({
+          examSources: [
+            ...existingSources.filter(
+              (s) => s.examKey.toLowerCase() !== bundle.examKey.toLowerCase() && s.examNodeId !== nodeId
+            ),
+            nextSource,
+          ],
+        });
+        setConfig(savedCfg);
+        setQuickExamName('');
+        setQuickNote('');
+        setLastCreated({
+          label: cleanName,
+          sheetUrl: normalizeHref(bundle.sheetUrl, 'sheet'),
+          docUrl: bundle.docUrl ? normalizeHref(bundle.docUrl, 'doc') : undefined,
+          folderUrl: normalizeHref(bundle.folderUrl, 'drive'),
+          geminiPrompt: blueprint.geminiPrompt,
+          starterCount: blueprint.questions.length,
+          generatedBy: blueprint.generatedBy,
+        });
+        onNotify(`${cleanName} is ready in Google Drive, Sheets & Docs!`, 'success');
+      } catch (err) {
+        onNotify(
+          err instanceof Error ? err.message : 'Could not create exam in Google.',
+          'error'
+        );
+      } finally {
+        setQuickCreating(false);
+        setQuickStatus('');
+      }
+    },
+    [quickExamName, quickNote, config?.examSources, onNotify]
+  );
+
+  // One-click setup for any existing unlinked exam (no modal!)
+  const handleAutoSetupExisting = useCallback(
+    async (exam: UpscTreeNode) => {
+      setSettingUpExamId(exam.id);
+      try {
+        if (!getWorkspaceAccessToken()) {
+          await connectGoogleWorkspace(REQUIRED_WORKSPACE_OWNER_EMAIL);
+        }
+        const blueprint = await generateExamBlueprint({
+          examName: exam.title,
+          questionCount: 6,
+        });
+        const examKey = toExamKey(exam.title);
+        const bundle = await createExamSheetAndDriveBundle({
+          examKey,
+          label: exam.title,
+          makePublicReadable: true,
+          blueprint,
+        });
+        const existingSources = Array.isArray(config?.examSources) ? config.examSources : [];
+        const savedCfg = await saveMasterSheetConfig({
+          examSources: [
+            ...existingSources.filter(
+              (s) => s.examKey.toLowerCase() !== bundle.examKey.toLowerCase() && s.examNodeId !== exam.id
+            ),
+            {
+              id: `exam_${examKey.toLowerCase()}`,
+              examKey: bundle.examKey,
+              label: bundle.label,
+              sheetUrlOrId: bundle.sheetUrl,
+              driveFolderUrlOrId: bundle.folderUrl,
+              ...(bundle.docUrl ? { docUrlOrId: bundle.docUrl } : {}),
+              tabNames: [bundle.tabName],
+              storageMode: 'dedicated_sheet',
+              examNodeId: exam.id,
+            },
+          ],
+        });
+        setConfig(savedCfg);
+        setLastCreated({
+          label: exam.title,
+          sheetUrl: normalizeHref(bundle.sheetUrl, 'sheet'),
+          docUrl: bundle.docUrl ? normalizeHref(bundle.docUrl, 'doc') : undefined,
+          folderUrl: normalizeHref(bundle.folderUrl, 'drive'),
+          geminiPrompt: blueprint.geminiPrompt,
+          starterCount: blueprint.questions.length,
+          generatedBy: blueprint.generatedBy,
+        });
+        onNotify(`Created Sheet, Rules Doc & Drive folder for ${exam.title}.`, 'success');
+      } catch (err) {
+        onNotify(
+          err instanceof Error ? err.message : `Could not set up ${exam.title}.`,
+          'error'
+        );
+      } finally {
+        setSettingUpExamId(null);
+      }
+    },
+    [config?.examSources, onNotify]
+  );
+
+  // One-click "AI Qs": generates 10 fresh questions & appends straight to the exam's Sheet (or copies prompt)
+  const handleAddAiQuestions = useCallback(
+    async (exam: UpscTreeNode, src: ExamSheetSource) => {
+      setAiExamId(exam.id);
+      try {
+        const res = await generateExamQuestions({
+          examName: exam.title,
+          count: 10,
+        });
+        if (res.questions.length > 0) {
+          if (!getWorkspaceAccessToken()) {
+            await connectGoogleWorkspace(REQUIRED_WORKSPACE_OWNER_EMAIL);
+          }
+          const added = await appendQuestionsToExamSheet({
+            sheetUrlOrId: src.sheetUrlOrId,
+            tabName: src.tabNames?.[0] || 'Questions',
+            examLabel: exam.title,
+            positiveMarks: exam.marksPerCorrect ?? 1,
+            negativeMarks: exam.negativeMarks ?? 0.25,
+            questions: res.questions,
+          });
+          onNotify(`Added ${added} fresh questions to "${exam.title} - Questions".`, 'success');
+        } else if (res.prompt) {
+          await navigator.clipboard.writeText(res.prompt).catch(() => {});
+          onNotify(
+            `Copied Gemini prompt for ${exam.title}. Paste it in Gemini, then drop rows into the Sheet.`,
+            'success'
+          );
+        }
+      } catch (err) {
+        onNotify(
+          err instanceof Error ? err.message : `Could not generate questions for ${exam.title}.`,
+          'error'
+        );
+      } finally {
+        setAiExamId(null);
+      }
+    },
+    [onNotify]
+  );
+
+  const handleCopyPrompt = async (prompt: string) => {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopiedPrompt(true);
+      onNotify('Copied Gemini prompt. Paste it in Gemini anytime!', 'success');
+      window.setTimeout(() => setCopiedPrompt(false), 2000);
+    } catch {
+      onNotify('Could not copy prompt.', 'error');
+    }
   };
 
-  const masterSheetHref = config?.sheetUrlOrId ? normalizeHref(config.sheetUrlOrId, 'sheet') : '';
-  const masterDriveHref = config?.masterDriveFolderUrlOrId
-    ? normalizeHref(config.masterDriveFolderUrlOrId, 'drive')
-    : '';
+  const handleSyncAll = useCallback(async () => {
+    setSyncingAll(true);
+    try {
+      const res = await triggerSheetAutoSync({ force: true });
+      onNotify(`Synced ${res.savedTests} test(s) from Google.`, 'success');
+      await refreshConfig();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Google Sheet sync failed.', 'error');
+    } finally {
+      setSyncingAll(false);
+    }
+  }, [onNotify, refreshConfig]);
+
+  const handleSyncSingleExam = useCallback(
+    async (exam: UpscTreeNode, src: ExamSheetSource) => {
+      setSyncingExamId(exam.id);
+      try {
+        const res = await triggerSheetAutoSync({
+          force: true,
+          examSources: [src],
+        });
+        onNotify(`Synced ${exam.title} (${res.savedTests} test(s)).`, 'success');
+        await refreshConfig();
+      } catch (err) {
+        onNotify(
+          err instanceof Error ? err.message : `Could not sync ${exam.title}.`,
+          'error'
+        );
+      } finally {
+        setSyncingExamId(null);
+      }
+    },
+    [onNotify, refreshConfig]
+  );
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string, UpscTreeNode[]>();
@@ -166,8 +410,57 @@ export function AdminUpscTreeTab({
     return map;
   }, [nodes]);
 
-  const totalTests = useMemo(() => nodes.filter((n) => n.nodeType === 'test').length, [nodes]);
-  const totalSections = useMemo(() => nodes.filter((n) => n.nodeType === 'category').length, [nodes]);
+  const countTestsUnder = useCallback(
+    (nodeId: string, visited = new Set<string>()): number => {
+      if (visited.has(nodeId)) return 0;
+      visited.add(nodeId);
+      let count = 0;
+      for (const k of childrenByParent.get(nodeId) || []) {
+        if (k.nodeType === 'test') count += 1;
+        else count += countTestsUnder(k.id, visited);
+      }
+      return count;
+    },
+    [childrenByParent]
+  );
+
+  const orderedExams = useMemo(() => {
+    const topExams = nodes
+      .filter((n) => n.nodeType === 'exam')
+      .sort((a, b) => a.title.localeCompare(b.title));
+    const subExams = nodes
+      .filter((n) => n.nodeType === 'sub_exam')
+      .sort((a, b) => a.title.localeCompare(b.title));
+
+    const result: Array<{ exam: UpscTreeNode; isSub: boolean; parentTitle?: string }> = [];
+    const placedSubIds = new Set<string>();
+    for (const ex of topExams) {
+      result.push({ exam: ex, isSub: false });
+      for (const sub of subExams) {
+        if (sub.parentId === ex.id) {
+          result.push({ exam: sub, isSub: true, parentTitle: ex.title });
+          placedSubIds.add(sub.id);
+        }
+      }
+    }
+    for (const sub of subExams) {
+      if (!placedSubIds.has(sub.id)) {
+        result.push({ exam: sub, isSub: true });
+      }
+    }
+    return result;
+  }, [nodes]);
+
+  const filteredExams = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return orderedExams;
+    return orderedExams.filter(
+      ({ exam, parentTitle }) =>
+        exam.title.toLowerCase().includes(q) ||
+        (parentTitle && parentTitle.toLowerCase().includes(q)) ||
+        (exam.shortCode && exam.shortCode.toLowerCase().includes(q))
+    );
+  }, [orderedExams, searchQuery]);
 
   const testSeriesButtons = useMemo(() => {
     const src = hubButtons.length > 0 ? hubButtons : DEFAULT_HUB_BUTTONS;
@@ -222,11 +515,10 @@ export function AdminUpscTreeTab({
       };
     };
 
-    const roots: VisualTreeNode<UpscTreeNode>[] = [];
-    for (const btn of testSeriesButtons) {
+    return testSeriesButtons.map((btn) => {
       const rootId = btn.targetType === 'custom_tree' && btn.rootNodeId ? btn.rootNodeId : UPSC_BOARD_ID;
       const kids = (childrenByParent.get(rootId) || []).map((c) => buildNode(c, new Set([rootId])));
-      roots.push({
+      return {
         id: `root_${btn.id}`,
         parentId: null,
         kindLabel: 'CATEGORY',
@@ -234,285 +526,305 @@ export function AdminUpscTreeTab({
         meta: [`${kids.length} branch${kids.length === 1 ? '' : 'es'}`],
         accent: 'root',
         children: kids,
-      });
-    }
-    return roots;
+      };
+    });
   }, [testSeriesButtons, childrenByParent]);
 
   return (
-    <div className="space-y-4">
-      {/* Crisp Master Workspace Header */}
-      <section className="rounded-2xl bg-[#0F172A] text-white border border-slate-800 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-emerald-300">
-            <Sheet className="w-4 h-4" />
-            <span>Auto-Linked Google Sheet &amp; Drive</span>
+    <div className="space-y-5 max-w-4xl mx-auto">
+      {/* Ultra-Simple 1-Line Exam Creator — Just type the name! */}
+      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+              Exams
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Type an exam name. We create its own Drive folder, Sheet, Rules Doc &amp; Gemini prompt automatically.
+            </p>
           </div>
-          <h2 className="font-display text-lg sm:text-xl font-extrabold">
-            Exams, Sub-Exams &amp; Linked Sheets
-          </h2>
-          <p className="text-xs text-slate-300 max-w-2xl">
-            Create an exam once — it automatically gets a tab in your Master Sheet and a folder in your Master Drive. Need a separate file for a specific exam? Choose Dedicated anytime.
-          </p>
-          <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-slate-300">
-            <span className="inline-flex items-center gap-1">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-              {examNodes.length} Exams / Sub-Exams
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <CheckCircle2 className="w-3.5 h-3.5 text-amber-400" />
-              {totalSections} Sections
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Unlock className="w-3.5 h-3.5 text-emerald-300" />
-              <Lock className="w-3.5 h-3.5 text-amber-300" />
-              {totalTests} Tests
-            </span>
-            {lastStatus && <span className="text-emerald-300 font-semibold">{lastStatus}</span>}
-          </div>
+          <button
+            type="button"
+            disabled={syncingAll}
+            onClick={() => void handleSyncAll()}
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-50"
+          >
+            {syncingAll ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            Sync All
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <form onSubmit={(e) => void handleQuickCreateExam(e)} className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="text"
+            value={quickExamName}
+            onChange={(e) => setQuickExamName(e.target.value)}
+            disabled={quickCreating}
+            placeholder="Exam name (e.g. SQL, SBI Clerk)"
+            className="flex-1 h-10 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <input
+            type="text"
+            value={quickNote}
+            onChange={(e) => setQuickNote(e.target.value)}
+            disabled={quickCreating}
+            placeholder="Optional note (e.g. Beginner)"
+            className="sm:w-48 h-10 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
           <button
-            type="button"
-            onClick={() => openCreateModal({ mode: 'create', parentId: UPSC_BOARD_ID, storageMode: 'master_tab' })}
-            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer whitespace-nowrap"
+            type="submit"
+            disabled={quickCreating || quickExamName.trim().length < 2}
+            className="inline-flex items-center justify-center gap-1.5 h-10 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
           >
-            <Plus className="w-3.5 h-3.5" />
-            Create Exam / Sub-Exam
+            {quickCreating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+            {quickCreating ? quickStatus || 'Creating...' : 'Create Exam'}
           </button>
-          {masterSheetHref && (
-            <a
-              href={masterSheetHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-400/30 text-xs font-bold text-emerald-200 whitespace-nowrap"
-            >
-              <Sheet className="w-3.5 h-3.5" />
-              Master Sheet
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          )}
-          {masterDriveHref && (
-            <a
-              href={masterDriveHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white whitespace-nowrap"
-            >
-              <FolderOpen className="w-3.5 h-3.5 text-[#FACC15]" />
-              Master Drive
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          )}
-          <button
-            type="button"
-            disabled={syncing}
-            onClick={() => void handleForceSync()}
-            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white cursor-pointer disabled:opacity-50 whitespace-nowrap"
-          >
-            {syncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-            Sync
-          </button>
+        </form>
+
+        {/* Direct Links Right After Creation */}
+        {lastCreated && (
+          <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-3.5 space-y-2.5">
+            <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              {lastCreated.label} created inside Score Vault - Exams/{' '}
+              <span className="font-normal opacity-80">
+                ({lastCreated.starterCount} starter Q{lastCreated.starterCount === 1 ? '' : 's'}
+                {lastCreated.generatedBy === 'gemini' ? ' by Gemini' : ''})
+              </span>
+            </p>
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+              <a
+                href={lastCreated.sheetUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                {lastCreated.label} - Questions
+                <ExternalLink className="w-3 h-3 opacity-80" />
+              </a>
+              {lastCreated.docUrl && (
+                <a
+                  href={lastCreated.docUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  Rules Doc
+                </a>
+              )}
+              <a
+                href={lastCreated.folderUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                Folder
+              </a>
+              <button
+                type="button"
+                onClick={() => void handleCopyPrompt(lastCreated.geminiPrompt)}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                {copiedPrompt ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedPrompt ? 'Copied Prompt' : 'Copy Gemini Prompt'}
+              </button>
+              <a
+                href={GEMINI_WEB_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-400 hover:underline px-1.5"
+              >
+                Open Gemini
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Clean Exam List — Click Any Exam Name to Open Its Exact Google Sheet */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="relative flex-1 max-w-xs">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search exams..."
+              className="w-full h-8 pl-8 pr-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
           <button
             type="button"
             onClick={() => setSheetsSyncOpen(true)}
-            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-white/15 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer whitespace-nowrap self-start sm:self-auto"
           >
-            Settings
+            <Settings2 className="w-3.5 h-3.5" />
+            Link existing URL
           </button>
         </div>
-      </section>
 
-      {/* Exams & Sub-Exams Direct Auto-Link Table */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-xs font-extrabold uppercase tracking-wide text-slate-600 dark:text-slate-300">
-            Exams &amp; Sub-Exams Directory
-          </h3>
-          <span className="text-[11px] text-slate-500">
-            {config?.examSources?.length || 0} linked source(s)
-          </span>
-        </div>
+        <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          {filteredExams.length === 0 ? (
+            <div className="px-5 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+              {orderedExams.length === 0
+                ? 'Type an exam name above (like SQL) to auto-create its Google Sheet, Rules Doc & Drive folder.'
+                : `No exam matches "${searchQuery}".`}
+            </div>
+          ) : (
+            filteredExams.map(({ exam, isSub, parentTitle }) => {
+              const src = findSourceForExam(exam);
+              const sheetHref = src?.sheetUrlOrId ? normalizeHref(src.sheetUrlOrId, 'sheet') : '';
+              const docHref = src?.docUrlOrId ? normalizeHref(src.docUrlOrId, 'doc') : '';
+              const driveHref = src?.driveFolderUrlOrId ? normalizeHref(src.driveFolderUrlOrId, 'drive') : '';
+              const testCount = countTestsUnder(exam.id);
+              const isSettingUp = settingUpExamId === exam.id;
+              const isGenerating = aiExamId === exam.id;
+              const isSyncing = syncingExamId === exam.id;
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs min-w-[640px]">
-            <thead className="bg-slate-50 dark:bg-slate-950/60 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
-              <tr>
-                <th className="px-4 py-2.5">Exam / Sub-Exam</th>
-                <th className="px-4 py-2.5">Link Mode</th>
-                <th className="px-4 py-2.5">Tab / Source</th>
-                <th className="px-4 py-2.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {examNodes.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="px-4 py-8 text-center space-y-2">
-                    <p className="text-xs text-slate-500">
-                      No exams created yet. Click below to create your first exam and auto-link its Sheet tab &amp; Drive folder.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => openCreateModal({ mode: 'create', parentId: UPSC_BOARD_ID })}
-                      className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Create First Exam
-                    </button>
-                  </td>
-                </tr>
-              ) : (
-                examNodes.map((exam) => {
-                  const src = findSourceForExam(exam);
-                  const parent = exam.nodeType === 'sub_exam' ? nodeById.get(exam.parentId) : null;
-                  const sheetHref = src?.sheetUrlOrId ? normalizeHref(src.sheetUrlOrId, 'sheet') : '';
-                  const driveHref = src?.driveFolderUrlOrId ? normalizeHref(src.driveFolderUrlOrId, 'drive') : '';
-                  const isDedicated = src?.storageMode === 'dedicated_sheet';
+              return (
+                <div
+                  key={exam.id}
+                  className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                >
+                  {/* Clicking the exam name itself opens its exact Google Sheet directly */}
+                  <div className={`flex items-center gap-2 min-w-0 ${isSub ? 'pl-5' : ''}`}>
+                    {isSub && <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
+                    {sheetHref ? (
+                      <a
+                        href={sheetHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={`Open "${exam.title} - Questions" in Google Sheets`}
+                        className="group inline-flex items-center gap-2 min-w-0"
+                      >
+                        <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span className="font-semibold text-sm text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 group-hover:underline truncate">
+                          {exam.title}
+                        </span>
+                        <ExternalLink className="w-3 h-3 text-slate-400 opacity-0 group-hover:opacity-100 shrink-0 transition-opacity" />
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isSettingUp}
+                        onClick={() => void handleAutoSetupExisting(exam)}
+                        className="inline-flex items-center gap-2 text-left cursor-pointer disabled:opacity-60"
+                      >
+                        <FileSpreadsheet className="w-4 h-4 text-slate-400 shrink-0" />
+                        <span className="font-semibold text-sm text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400">
+                          {exam.title}
+                        </span>
+                      </button>
+                    )}
+                    <span className="text-[11px] text-slate-400 font-mono tabular-nums shrink-0">
+                      {testCount > 0 ? `${testCount}t` : ''}
+                    </span>
+                    {isSub && parentTitle && (
+                      <span className="hidden sm:inline text-[11px] text-slate-400 truncate">
+                        · {parentTitle}
+                      </span>
+                    )}
+                  </div>
 
-                  return (
-                    <tr key={exam.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="px-4 py-2.5">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-900 dark:text-white">
-                            {exam.title}
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300">
-                            {exam.nodeType === 'sub_exam' ? 'Sub-Exam' : 'Exam'}
-                          </span>
-                        </div>
-                        {parent && (
-                          <p className="text-[10px] text-slate-500 mt-0.5">
-                            Under {parent.title}
-                          </p>
-                        )}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        {src ? (
-                          <span
-                            className={`inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                              isDedicated
-                                ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'
-                                : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                            }`}
+                  {/* Minimal Quiet Right-Side Actions */}
+                  <div className="flex items-center gap-2.5 text-xs font-semibold shrink-0">
+                    {src ? (
+                      <>
+                        {docHref && (
+                          <a
+                            href={docHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-blue-700 dark:text-blue-400 hover:underline"
                           >
-                            {isDedicated ? 'Dedicated File' : 'Master Tab'}
-                          </span>
-                        ) : (
-                          <span className="inline-flex px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 text-[10px] font-bold">
-                            Not Linked
-                          </span>
+                            Doc
+                          </a>
                         )}
-                      </td>
-                      <td className="px-4 py-2.5 font-mono text-[11px] text-slate-600 dark:text-slate-300">
-                        {src ? src.tabNames?.[0] || src.examKey : '—'}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                          {sheetHref && (
-                            <a
-                              href={sheetHref}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold"
-                            >
-                              <Sheet className="w-3 h-3" />
-                              Sheet
-                            </a>
-                          )}
-                          {driveHref && (
-                            <a
-                              href={driveHref}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-bold text-slate-800 dark:text-slate-100"
-                            >
-                              <FolderOpen className="w-3 h-3" />
-                              Drive
-                            </a>
-                          )}
-                          {!src ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openCreateModal({
-                                  mode: 'link_existing',
-                                  exam,
-                                  storageMode: 'master_tab',
-                                })
-                              }
-                              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-[11px] font-extrabold cursor-pointer"
-                            >
-                              <Link2 className="w-3 h-3" />
-                              Auto-Link
-                            </button>
+                        {driveHref && (
+                          <a
+                            href={driveHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-amber-700 dark:text-amber-400 hover:underline"
+                          >
+                            Folder
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isGenerating}
+                          onClick={() => void handleAddAiQuestions(exam, src)}
+                          className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer disabled:opacity-50"
+                          title="Add 10 fresh questions via Gemini"
+                        >
+                          {isGenerating ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openCreateModal({
-                                  mode: 'link_existing',
-                                  exam,
-                                  storageMode: isDedicated ? 'master_tab' : 'dedicated_sheet',
-                                })
-                              }
-                              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-amber-400 cursor-pointer"
-                            >
-                              <FolderPlus className="w-3 h-3" />
-                              {isDedicated ? 'Move to Master' : 'Make Dedicated'}
-                            </button>
+                            <Sparkles className="w-3.5 h-3.5" />
                           )}
-                          {exam.nodeType === 'exam' && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openCreateModal({
-                                  mode: 'create',
-                                  parentId: exam.id,
-                                  storageMode: 'master_tab',
-                                })
-                              }
-                              className="inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
-                            >
-                              <Plus className="w-3 h-3" />
-                              Sub
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                          AI Qs
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isSyncing}
+                          onClick={() => void handleSyncSingleExam(exam, src)}
+                          className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer disabled:opacity-50"
+                        >
+                          {isSyncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Sync'}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isSettingUp}
+                        onClick={() => void handleAutoSetupExisting(exam)}
+                        className="inline-flex items-center gap-1.5 h-7 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {isSettingUp ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Plus className="w-3 h-3" />
+                        )}
+                        {isSettingUp ? 'Creating...' : 'Create Files'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
         </div>
       </section>
 
-      {/* Optional Expandable Visual Tree */}
+      {/* Expandable Course Tree */}
       <div className="space-y-2">
         <button
           type="button"
           onClick={() => setShowTree((v) => !v)}
-          className="text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white cursor-pointer"
+          className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
         >
-          {showTree ? 'Hide Full Course Tree' : 'Show Full Course Tree (Categories → Tests)'}
+          {showTree ? 'Hide Course Tree' : 'View Course Tree'}
         </button>
         {showTree && (
           <VisualDataTree
             roots={treeRoots}
             emptyTitle="No synced tests yet"
-            emptyDescription="Add questions inside any linked Sheet tab and click Sync."
+            emptyDescription="Click any exam name above to open its Sheet, add rows, and click Sync."
             searchPlaceholder="Search exams, sections, or tests..."
             defaultLayout="outline"
             legendItems={[
-              { label: 'Category', colorClass: 'bg-[#0F172A]' },
-              { label: 'Exam', colorClass: 'bg-amber-400' },
+              { label: 'Category', colorClass: 'bg-slate-800' },
+              { label: 'Exam', colorClass: 'bg-blue-600' },
               { label: 'Section', colorClass: 'bg-indigo-500' },
-              { label: 'Free Test', colorClass: 'bg-emerald-500' },
+              { label: 'Free Test', colorClass: 'bg-emerald-600' },
               { label: 'Pro Test', colorClass: 'bg-amber-500' },
             ]}
-            legendHint="Questions & tests sync automatically from each linked Google Sheet tab."
+            legendHint="Every exam lives in its own separate Google Drive folder, Sheet & Doc."
           />
         )}
       </div>
@@ -525,7 +837,6 @@ export function AdminUpscTreeTab({
         preselectedMode={modalMode}
         targetExam={targetExam}
         defaultParentId={defaultParentId}
-        defaultStorageMode={defaultStorageMode}
         onCompleted={(cfg) => setConfig(cfg)}
         onNotify={onNotify}
       />

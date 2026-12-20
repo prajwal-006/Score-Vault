@@ -357,36 +357,36 @@ export function AdminSyncStatusTab({
             <button
               type="button"
               onClick={() => setCreateExamOpen(true)}
-              className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-[#FACC15] text-xs font-extrabold cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
-              Create Exam
+              New Exam
             </button>
             <button
               type="button"
               disabled={previewing || syncing}
               onClick={() => void handleDryRunPreview()}
-              className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-bold text-[#0F172A] dark:text-white cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-white cursor-pointer disabled:opacity-50"
             >
               {previewing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Diff className="w-3.5 h-3.5" />}
-              Dry-Run Diff
+              Preview Changes
             </button>
             <button
               type="button"
               disabled={syncing || previewing}
               onClick={() => void handleApplySync()}
-              className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors"
             >
               {syncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-              {pendingDiff ? 'Apply Sync' : 'Force Sync Now'}
+              {pendingDiff ? 'Apply Sync' : 'Sync All Now'}
             </button>
             <button
               type="button"
               onClick={() => setModalOpen(true)}
-              className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
             >
               <Sheet className="w-3.5 h-3.5" />
-              Sheets &amp; Drive
+              Settings
             </button>
           </div>
         </div>
@@ -493,9 +493,9 @@ export function AdminSyncStatusTab({
                       key={opt.mins}
                       type="button"
                       onClick={() => setPauseMinutes(opt.mins)}
-                      className={`px-2.5 h-8 text-[11px] font-bold cursor-pointer transition-colors ${
+                      className={`px-2.5 h-8 text-[11px] font-semibold cursor-pointer transition-colors ${
                         pauseMinutes === opt.mins
-                          ? 'bg-[#0F172A] dark:bg-[#FACC15] text-white dark:text-[#0F172A]'
+                          ? 'bg-blue-600 text-white'
                           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                       }`}
                     >
@@ -507,7 +507,7 @@ export function AdminSyncStatusTab({
                   type="button"
                   disabled={pausing}
                   onClick={() => void handleTogglePause(pauseMinutes)}
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0F172A] text-xs font-bold cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                 >
                   {pausing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PauseCircle className="w-3.5 h-3.5" />}
                   Pause ({pauseMinutes}m)

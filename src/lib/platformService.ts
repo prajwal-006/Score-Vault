@@ -327,20 +327,37 @@ export async function checkIsAdmin(user: User): Promise<boolean> {
 }
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
-  const appCheckHeaders = await getAppCheckTokenHeader();
   const current = auth.currentUser;
   if (!current) {
+    const appCheckHeaders = await getAppCheckTokenHeader();
     return {
       'Content-Type': 'application/json',
       ...appCheckHeaders,
     };
   }
-  const token = await current.getIdToken();
+  const [appCheckHeaders, token] = await Promise.all([
+    getAppCheckTokenHeader(),
+    current.getIdToken(),
+  ]);
   return {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${token}`,
     ...appCheckHeaders,
   };
+}
+
+async function fetchJsonWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit,
+  timeoutMs = 8000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
 }
 
 // ============================================================================
@@ -573,6 +590,102 @@ function normalizeValidTargetExam(cat: ExamCategory | string | undefined): ExamC
   return 'banking';
 }
 
+const VALID_USER_DOC_KEYS = new Set([
+  'uid', 'email', 'displayName', 'username', 'usernameLower', 'photoUrl', 'phone', 'authMethod',
+  'state', 'city', 'targetExam', 'qualification', 'registrationCompleted',
+  'notes', 'activePassPlanId', 'activePassName', 'validUntil', 'lastPassId', 'passExpiresAt',
+  'enrolledCategories', 'hasAllAccessPass',
+  'referralCode', 'walletEarnedInr', 'walletSpentInr',
+  'pointsRedeemed', 'pointsCashEarnedInr',
+  'xp', 'level', 'currentStreakDays', 'longestStreakDays', 'lastActiveDate',
+  'streakShields', 'badges', 'dailyQuestProgress', 'dailyDoubtUsage', 'lastSessionState',
+  'totalStudySeconds',
+  'createdAt', 'updatedAt',
+]);
+
+async function updateOwnUserProfileWithRetry(
+  uid: string,
+  updates: Record<string, unknown>,
+  fallbackEmail?: string,
+  fallbackAuthMethod: 'google' | 'email' | 'phone' = 'google'
+): Promise<void> {
+  const userPath = `users/${uid}`;
+  const userRef = doc(db, 'users', uid);
+
+  try {
+    await updateDoc(userRef, updates);
+    return;
+  } catch (firstErr) {
+    const msg = firstErr instanceof Error ? firstErr.message.toLowerCase() : '';
+    const isPermissionErr =
+      msg.includes('permission') || msg.includes('missing or insufficient');
+    const isNotFoundErr = msg.includes('not-found') || msg.includes('no document to update');
+
+    if (!isPermissionErr && !isNotFoundErr) {
+      handleFirestoreError(firstErr, OperationType.UPDATE, userPath);
+    }
+
+    const activeUser = auth.currentUser;
+    if (isPermissionErr && activeUser && activeUser.uid === uid) {
+      await activeUser.getIdToken(true).catch(() => undefined);
+      await new Promise((r) => setTimeout(r, 350));
+      try {
+        await updateDoc(userRef, updates);
+        return;
+      } catch {
+        // Inspect existing doc to see if it's missing or has legacy schema fields
+      }
+    }
+
+    try {
+      const snap = await getDoc(userRef);
+      if (!snap.exists() && activeUser && activeUser.uid === uid) {
+        await setDoc(userRef, {
+          uid,
+          email: (fallbackEmail || activeUser.email || '').slice(0, 200),
+          displayName: String(updates.displayName || activeUser.displayName || 'Learner').slice(0, 100),
+          photoUrl: (activeUser.photoURL || '').slice(0, 1200),
+          phone: String(updates.phone ?? activeUser.phoneNumber ?? '').slice(0, 30),
+          authMethod: (updates.authMethod as 'google' | 'email' | 'phone') || fallbackAuthMethod,
+          state: String(updates.state || '').slice(0, 80),
+          city: String(updates.city || '').slice(0, 80),
+          targetExam: normalizeValidTargetExam(updates.targetExam as string | undefined),
+          qualification: String(updates.qualification || '').slice(0, 80),
+          registrationCompleted: Boolean(updates.registrationCompleted),
+          activePassPlanId: '',
+          activePassName: '',
+          validUntil: null,
+          lastPassId: '',
+          enrolledCategories: [],
+          hasAllAccessPass: false,
+          walletEarnedInr: 0,
+          walletSpentInr: 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      }
+      if (snap.exists()) {
+        const data = snap.data() as Record<string, unknown>;
+        const extraKeys = Object.keys(data).filter((k) => !VALID_USER_DOC_KEYS.has(k));
+        if (extraKeys.length > 0) {
+          console.warn(
+            `Profile doc users/${uid} contains unexpected legacy fields blocking rules validation: ${extraKeys.join(', ')}`
+          );
+        } else {
+          console.warn(
+            `Profile update blocked by live Firestore rules on users/${uid}. Deploy latest firestore.rules via Firebase CLI: firebase deploy --only firestore:rules`
+          );
+        }
+      }
+    } catch {
+      // Fall through to structured error reporting below
+    }
+
+    handleFirestoreError(firstErr, OperationType.UPDATE, userPath);
+  }
+}
+
 export async function completeStudentRegistration(
   uid: string,
   payload: {
@@ -586,7 +699,6 @@ export async function completeStudentRegistration(
     qualification: string;
   }
 ): Promise<void> {
-  const userPath = `users/${uid}`;
   const updates: Record<string, unknown> = {
     displayName: (payload.displayName.trim().slice(0, 100) || 'Learner'),
     authMethod: payload.authMethod,
@@ -600,11 +712,7 @@ export async function completeStudentRegistration(
   if (payload.phone !== undefined) {
     updates.phone = payload.phone.trim().slice(0, 30);
   }
-  try {
-    await updateDoc(doc(db, 'users', uid), updates);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, userPath);
-  }
+  await updateOwnUserProfileWithRetry(uid, updates, payload.email, payload.authMethod);
 }
 
 /**
@@ -622,21 +730,17 @@ export async function updateStudentProfile(
     qualification: string;
   }
 ): Promise<void> {
-  const userPath = `users/${uid}`;
-  try {
-    await updateDoc(doc(db, 'users', uid), {
-      displayName: (payload.displayName.trim().slice(0, 100) || 'Learner'),
-      phone: payload.phone.trim().slice(0, 30),
-      state: payload.state.trim().slice(0, 80),
-      city: payload.city.trim().slice(0, 80),
-      targetExam: normalizeValidTargetExam(payload.targetExam),
-      qualification: payload.qualification.trim().slice(0, 80),
-      registrationCompleted: true,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, userPath);
-  }
+  const updates: Record<string, unknown> = {
+    displayName: (payload.displayName.trim().slice(0, 100) || 'Learner'),
+    phone: payload.phone.trim().slice(0, 30),
+    state: payload.state.trim().slice(0, 80),
+    city: payload.city.trim().slice(0, 80),
+    targetExam: normalizeValidTargetExam(payload.targetExam),
+    qualification: payload.qualification.trim().slice(0, 80),
+    registrationCompleted: true,
+    updatedAt: serverTimestamp(),
+  };
+  await updateOwnUserProfileWithRetry(uid, updates);
 }
 
 const LOCAL_STUDY_SECONDS_PREFIX = 'sv_total_study_seconds_v1_';
@@ -1405,91 +1509,20 @@ export async function prepareServerExamSession(
   rawQuestions: TestQuestion[]
 ): Promise<{ sessionId: string; questions: SanitizedQuestion[] }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/exam/prepare', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      testId: test.id,
-      durationMinutes: test.durationMinutes,
-      positiveMarks: test.positiveMarks,
-      negativeMarks: test.negativeMarks,
-      expectedCutoff: test.expectedCutoff ?? 0,
-      benchmarkAvgScore: test.benchmarkAvgScore,
-      benchmarkTopperScore: test.benchmarkTopperScore,
-      questions: rawQuestions.map((q) => ({
-        id: q.id,
-        topic: q.topic,
-        questionType: q.questionType,
-        passageOrSetData: q.passageOrSetData,
-        statements: q.statements,
-        prompt: q.prompt,
-        options: q.options,
-        correctIndex: q.correctIndex,
-        explanation: q.explanation,
-        shortcutTip: q.shortcutTip,
-        difficulty: q.difficulty,
-        pyqTag: q.pyqTag,
-      })),
-    }),
-  });
-
-  if (!res.ok) {
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(data.error || 'Failed to prepare exam session.');
-  }
-
-  return (await res.json()) as { sessionId: string; questions: SanitizedQuestion[] };
-}
-
-export async function fetchTestBenchmarkScores(testId: string): Promise<number[]> {
-  try {
-    const q = query(
-      collection(db, 'test_scores'),
-      where('isPublicBenchmark', '==', true),
-      where('testId', '==', testId)
-    );
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => Number((d.data() as { score: number }).score))
-      .filter((n) => Number.isFinite(n));
-  } catch {
-    return [];
-  }
-}
-
-export async function gradeExamOnServer(params: {
-  sessionId: string;
-  test: MockTest;
-  answers: Record<string, number>;
-  durationSeconds: number;
-  questionTimes?: Record<string, number>;
-  confidenceTags?: Record<string, 'sure' | 'fifty_fifty' | 'guess'>;
-  tabSwitches?: number;
-  fallbackQuestions: TestQuestion[];
-}): Promise<GradedResult> {
-  const peerScores = await fetchTestBenchmarkScores(params.test.id);
-  const headers = await getAuthHeaders();
-
-  const res = await fetch('/api/exam/grade', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      sessionId: params.sessionId,
-      answers: params.answers,
-      durationSeconds: params.durationSeconds,
-      questionTimes: params.questionTimes ?? {},
-      confidenceTags: params.confidenceTags ?? {},
-      tabSwitches: params.tabSwitches ?? 0,
-      peerScores,
-      fallbackConfig: {
-        testId: params.test.id,
-        durationMinutes: params.test.durationMinutes,
-        positiveMarks: params.test.positiveMarks,
-        negativeMarks: params.test.negativeMarks,
-        expectedCutoff: params.test.expectedCutoff ?? 0,
-        benchmarkAvgScore: params.test.benchmarkAvgScore,
-        benchmarkTopperScore: params.test.benchmarkTopperScore,
-        questions: params.fallbackQuestions.map((q) => ({
+  const res = await fetchJsonWithTimeout(
+    '/api/exam/prepare',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        testId: test.id,
+        durationMinutes: test.durationMinutes,
+        positiveMarks: test.positiveMarks,
+        negativeMarks: test.negativeMarks,
+        expectedCutoff: test.expectedCutoff ?? 0,
+        benchmarkAvgScore: test.benchmarkAvgScore,
+        benchmarkTopperScore: test.benchmarkTopperScore,
+        questions: rawQuestions.map((q) => ({
           id: q.id,
           topic: q.topic,
           questionType: q.questionType,
@@ -1503,9 +1536,128 @@ export async function gradeExamOnServer(params: {
           difficulty: q.difficulty,
           pyqTag: q.pyqTag,
         })),
-      },
-    }),
+      }),
+    },
+    8000
+  );
+
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Failed to prepare exam session.');
+  }
+
+  return (await res.json()) as { sessionId: string; questions: SanitizedQuestion[] };
+}
+
+const benchmarkScoreCache = new Map<string, { scores: number[]; ts: number }>();
+const BENCHMARK_CACHE_TTL_MS = 5 * 60 * 1000;
+
+export async function fetchTestBenchmarkScores(testId: string): Promise<number[]> {
+  const cached = benchmarkScoreCache.get(testId);
+  if (cached && Date.now() - cached.ts < BENCHMARK_CACHE_TTL_MS) {
+    return cached.scores;
+  }
+  try {
+    const q = query(
+      collection(db, 'test_scores'),
+      where('isPublicBenchmark', '==', true),
+      where('testId', '==', testId),
+      limit(200)
+    );
+    const snap = await Promise.race([
+      getDocs(q),
+      new Promise<null>((resolve) => globalThis.setTimeout(() => resolve(null), 1500)),
+    ]);
+    if (!snap) return cached?.scores ?? [];
+    const scores = snap.docs
+      .map((d) => Number((d.data() as { score: number }).score))
+      .filter((n) => Number.isFinite(n));
+    benchmarkScoreCache.set(testId, { scores, ts: Date.now() });
+    return scores;
+  } catch {
+    return cached?.scores ?? [];
+  }
+}
+
+export async function gradeExamOnServer(params: {
+  sessionId: string;
+  test: MockTest;
+  answers: Record<string, number>;
+  durationSeconds: number;
+  questionTimes?: Record<string, number>;
+  confidenceTags?: Record<string, 'sure' | 'fifty_fifty' | 'guess'>;
+  tabSwitches?: number;
+  fallbackQuestions: TestQuestion[];
+}): Promise<GradedResult> {
+  const [peerScores, headers] = await Promise.all([
+    fetchTestBenchmarkScores(params.test.id),
+    getAuthHeaders(),
+  ]);
+
+  const basePayload = {
+    sessionId: params.sessionId,
+    answers: params.answers,
+    durationSeconds: params.durationSeconds,
+    questionTimes: params.questionTimes ?? {},
+    confidenceTags: params.confidenceTags ?? {},
+    tabSwitches: params.tabSwitches ?? 0,
+    peerScores,
+  };
+
+  const buildFallbackConfig = () => ({
+    testId: params.test.id,
+    durationMinutes: params.test.durationMinutes,
+    positiveMarks: params.test.positiveMarks,
+    negativeMarks: params.test.negativeMarks,
+    expectedCutoff: params.test.expectedCutoff ?? 0,
+    benchmarkAvgScore: params.test.benchmarkAvgScore,
+    benchmarkTopperScore: params.test.benchmarkTopperScore,
+    questions: params.fallbackQuestions.map((q) => ({
+      id: q.id,
+      topic: q.topic,
+      questionType: q.questionType,
+      passageOrSetData: q.passageOrSetData,
+      statements: q.statements,
+      prompt: q.prompt,
+      options: q.options,
+      correctIndex: q.correctIndex,
+      explanation: q.explanation,
+      shortcutTip: q.shortcutTip,
+      difficulty: q.difficulty,
+      pyqTag: q.pyqTag,
+    })),
   });
+
+  // Send compact payload first (<3 KB) when server holds the session; only attach full
+  // fallbackConfig if the server reports 404 (expired/restarted session).
+  let res = await fetchJsonWithTimeout(
+    '/api/exam/grade',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(
+        params.sessionId
+          ? basePayload
+          : { ...basePayload, fallbackConfig: buildFallbackConfig() }
+      ),
+    },
+    8000
+  );
+
+  if (res.status === 404 && params.sessionId && params.fallbackQuestions.length > 0) {
+    res = await fetchJsonWithTimeout(
+      '/api/exam/grade',
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          ...basePayload,
+          fallbackConfig: buildFallbackConfig(),
+        }),
+      },
+      10000
+    );
+  }
 
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -4582,11 +4734,15 @@ export async function requestServerTestStart(testId: string): Promise<{
   error?: string;
 }> {
   const headers = await getAuthHeaders();
-  const res = await fetch(`/api/tests/${encodeURIComponent(testId)}/start`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({}),
-  });
+  const res = await fetchJsonWithTimeout(
+    `/api/tests/${encodeURIComponent(testId)}/start`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({}),
+    },
+    8000
+  );
   const data = (await res.json().catch(() => ({}))) as {
     allowed?: boolean;
     sessionId?: string;

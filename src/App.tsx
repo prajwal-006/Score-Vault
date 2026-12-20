@@ -257,6 +257,9 @@ const ProfilePage = lazyWithRetry(() =>
 const ReferAndEarnPage = lazyWithRetry(() =>
   import('./components/ReferAndEarnPage').then((m) => ({ default: m.ReferAndEarnPage }))
 );
+const ReferralWelcomeModal = lazyWithRetry(() =>
+  import('./components/ReferralWelcomeModal').then((m) => ({ default: m.ReferralWelcomeModal }))
+);
 const RazorpayCheckoutModal = lazyWithRetry(() =>
   import('./components/RazorpayCheckoutModal').then((m) => ({ default: m.RazorpayCheckoutModal }))
 );
@@ -942,8 +945,8 @@ export default function App() {
       pendingDeepLinkPathRef.current = null;
       setExplorerView('branch');
       setExplorerPathIds(targetPath);
-      setExplorerCategoryId(null);
-      setHighlightedTestId(null);
+      setExplorerCategoryId(entry.kind === 'test' ? entry.categoryId ?? null : null);
+      setHighlightedTestId(entry.kind === 'test' ? entry.id : null);
       setExplorerMode('test_series');
       setRecallExamId(undefined);
       setRecallGameId(null);
@@ -1219,7 +1222,12 @@ export default function App() {
       wasSignedInRef.current = true;
 
       try {
-        const ensured = await ensureUserProfile(nextUser);
+        const ensured = await Promise.race([
+          ensureUserProfile(nextUser),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Profile sync timed out.')), 6000)
+          ),
+        ]);
         if (auth.currentUser?.uid !== nextUser.uid) return;
         setProfile(ensured);
       } catch (err) {
@@ -1886,7 +1894,12 @@ export default function App() {
 
       let nextProfile: UserProfile | null = null;
       try {
-        nextProfile = await ensureUserProfile(nextUser);
+        nextProfile = await Promise.race([
+          ensureUserProfile(nextUser),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Profile sync timed out.')), 6000)
+          ),
+        ]);
       } catch {
         nextProfile = null;
       }
@@ -2630,17 +2643,24 @@ export default function App() {
         try {
           let resolvedQuestions = bundle.questions;
           if (resolvedQuestions.length === 0 && !isMains) {
-            const cachedTree = await getCachedTestBundle<UpscTreeNode[]>(
-              LOCAL_CLOUD_IDB_KEYS.UPSC_TREE_FULL_PUB
-            );
-            const matchedNode = cachedTree?.find(
+            const inMemoryNode = upscNodes.find(
               (n) => n.id === bundle.mockTest.id && n.nodeType === 'test'
             );
-            if (matchedNode) {
-              resolvedQuestions = adaptUpscTestNodeToMockTest(
-                matchedNode,
-                cachedTree || upscNodes
-              ).questions;
+            if (inMemoryNode) {
+              resolvedQuestions = adaptUpscTestNodeToMockTest(inMemoryNode, upscNodes).questions;
+            } else {
+              const cachedTree = await getCachedTestBundle<UpscTreeNode[]>(
+                LOCAL_CLOUD_IDB_KEYS.UPSC_TREE_FULL_PUB
+              );
+              const matchedNode = cachedTree?.find(
+                (n) => n.id === bundle.mockTest.id && n.nodeType === 'test'
+              );
+              if (matchedNode) {
+                resolvedQuestions = adaptUpscTestNodeToMockTest(
+                  matchedNode,
+                  cachedTree || upscNodes
+                ).questions;
+              }
             }
           }
           const prepared = await prepareServerExamSession(bundle.mockTest, resolvedQuestions);
@@ -2919,7 +2939,8 @@ export default function App() {
 
         let savedAttemptId: string | undefined;
         if (user) {
-          savedAttemptId = await saveTestAttemptAndScore({
+          // Cap UI wait so slow/unreachable Firestore never blocks instant graded results
+          const savePromise = saveTestAttemptAndScore({
             userId: user.uid,
             test,
             examName,
@@ -2929,6 +2950,13 @@ export default function App() {
             perQuestionSeconds: payload.questionTimes,
             paperHallMode: payload.paperHallMode,
           });
+          void savePromise.catch(() => {
+            // Non-blocking: local result snapshot & study vault already captured
+          });
+          savedAttemptId = await Promise.race([
+            savePromise.catch(() => undefined),
+            new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 3500)),
+          ]);
           // Sync wrong, guess-tagged, time-trap & bookmarked questions to Firestore users/{uid}/errorNotebook
           void saveMistakesToErrorNotebook({
             uid: user.uid,
@@ -3271,6 +3299,7 @@ export default function App() {
         nodesById: upscNodesById,
         examsById,
         pricingPlans: effectivePricingPlans,
+        siteSettings,
         origin:
           typeof window !== 'undefined' && window.location.origin
             ? window.location.origin
@@ -3285,6 +3314,7 @@ export default function App() {
       upscNodesById,
       examsById,
       effectivePricingPlans,
+      siteSettings,
     ]
   );
 
@@ -3301,8 +3331,19 @@ export default function App() {
         />
         <RouteProgressBar routeKey={`${route.view}:${serializeRoute(route)}`} />
         {gmpQuotaExceeded && (
-          <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-amber-50 dark:bg-amber-500/15 border-b border-amber-200 dark:border-amber-500/30 px-4 py-2 text-xs text-amber-900 dark:text-amber-200">
-            <span>Demo Maps quota reached — switch to your own Google Maps API key in Settings to continue.</span>
+          <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+            <span>
+              Google Maps Platform quota reached. If you are the app owner, visit{' '}
+              <a
+                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-semibold text-amber-950 hover:text-amber-800"
+              >
+                maps developer site
+              </a>{' '}
+              for instructions to update your account.
+            </span>
           </div>
         )}
         {/* Hide global Navbar during live exam runner for distraction-free focus */}
@@ -3322,7 +3363,9 @@ export default function App() {
             adminAccess={isAdmin ? adminAccess : undefined}
             authLoading={authLoading}
             walletBalanceInr={walletBalanceInr}
-            onOpenMobileMenu={() => setMobileSidebarOpen(true)}
+            mobileMenuOpen={mobileSidebarOpen}
+            showMenuButton={!(route.view === 'admin' && isAdmin) && !isMaintenanceBlocked}
+            onOpenMobileMenu={() => setMobileSidebarOpen((open) => !open)}
             onSignIn={() => void handleSignIn()}
             onSwitchAccount={handleSwitchAccount}
             onSignOut={() => void handleSignOut()}
@@ -3428,7 +3471,7 @@ export default function App() {
                 />
               </Suspense>
             )}
-            <div className={route.view === 'admin' && isAdmin ? 'flex-1 min-h-0 overflow-hidden' : 'flex-1'}>
+            <div className={route.view === 'admin' && isAdmin ? 'flex-1 min-h-0 h-full overflow-hidden flex flex-col' : 'flex-1'}>
           {isMaintenanceBlocked ? (
             <div className="max-w-xl mx-auto px-4 py-20">
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-4">
@@ -4254,7 +4297,7 @@ export default function App() {
           {route.view !== 'runner' &&
             route.view !== 'blitz' &&
             !(route.view === 'admin' && isAdmin) && (
-            <footer className="shrink-0 border-t border-[var(--sv-border)] bg-[var(--sv-surface)]/90 backdrop-blur-sm mt-12">
+            <footer className="hidden lg:block shrink-0 border-t border-[var(--sv-border)] bg-[var(--sv-surface)]/90 backdrop-blur-sm mt-12">
               <div className="sv-container py-6 flex flex-col gap-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="space-y-1">
@@ -4793,6 +4836,54 @@ export default function App() {
               )}
             </>
           )}
+
+        {/* New-user Referral Code Prompt (brand-new registered accounts only — X button to close, no Skip) */}
+        {user &&
+          profile &&
+          siteSettings.referralEnabled !== false &&
+          !isMaintenanceBlocked &&
+          !authModalOpen &&
+          !checkoutOpen &&
+          route.view !== 'admin' &&
+          route.view !== 'runner' &&
+          route.view !== 'blitz' &&
+          route.view !== 'refer' && (() => {
+            const createdMs = user.metadata?.creationTime
+              ? Date.parse(user.metadata.creationTime)
+              : NaN;
+            const lastSignInMs = user.metadata?.lastSignInTime
+              ? Date.parse(user.metadata.lastSignInTime)
+              : NaN;
+            const isNewlyRegisteredAccount =
+              Number.isFinite(createdMs) &&
+              Number.isFinite(lastSignInMs) &&
+              Math.abs(lastSignInMs - createdMs) <= 2 * 60 * 1000 &&
+              Date.now() - createdMs <= 30 * 60 * 1000;
+            if (!isNewlyRegisteredAccount) return null;
+            return (
+              <Suspense fallback={null}>
+                <ReferralWelcomeModal
+                  profile={profile}
+                  siteSettings={siteSettings}
+                  isNewAccount={isNewlyRegisteredAccount}
+                  initialCode={pendingReferralCode}
+                  onClearPendingCode={() => {
+                    setPendingReferralCode('');
+                    try {
+                      sessionStorage.removeItem('scorevault_pending_ref');
+                    } catch {
+                      // Ignore storage restrictions
+                    }
+                  }}
+                  onClaimed={(claimedCode, pts, inr) => {
+                    showNotice(
+                      `Referral ${claimedCode} applied! +${pts.toLocaleString('en-IN')} pts (₹${inr}) credited to both you and your friend.`
+                    );
+                  }}
+                />
+              </Suspense>
+            );
+          })()}
 
         {/* Global Toast Notification */}
         {notice && (

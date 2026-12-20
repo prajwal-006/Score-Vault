@@ -135,7 +135,58 @@ export const SITE_LANGUAGES: SiteLanguageOption[] = [
 
 const STORAGE_KEY = 'sv_site_language_v1';
 const LANGUAGE_EVENT = 'sv-site-language-changed';
-const CACHE_PREFIX = 'sv_tr_cache_v4_';
+const CACHE_PREFIX = 'sv_tr_cache_v6_';
+const LEGACY_CACHE_PREFIXES = ['sv_tr_cache_v5_', 'sv_tr_cache_v4_', 'sv_tr_cache_v3_'];
+let legacyCachePruned = false;
+let originalDocTitle: string | null = null;
+let progressBarEl: HTMLDivElement | null = null;
+
+function setTranslatingIndicator(active: boolean): void {
+  if (typeof document === 'undefined' || !document.body) return;
+  if (active) {
+    if (!progressBarEl) {
+      const el = document.createElement('div');
+      el.id = 'sv-translate-progress';
+      el.className = 'notranslate';
+      el.setAttribute('translate', 'no');
+      el.setAttribute('aria-hidden', 'true');
+      el.style.cssText =
+        'position:fixed;top:0;left:0;right:0;height:3px;z-index:9999;pointer-events:none;' +
+        'background:linear-gradient(90deg,#2563EB,#FACC15,#2563EB);background-size:200% 100%;' +
+        'animation:svTrShimmer 1s linear infinite;';
+      if (!document.getElementById('sv-translate-progress-style')) {
+        const st = document.createElement('style');
+        st.id = 'sv-translate-progress-style';
+        st.textContent =
+          '@keyframes svTrShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}';
+        document.head.appendChild(st);
+      }
+      progressBarEl = el;
+    }
+    if (!progressBarEl.isConnected) {
+      document.body.appendChild(progressBarEl);
+    }
+  } else if (progressBarEl && progressBarEl.isConnected) {
+    progressBarEl.remove();
+  }
+}
+
+function pruneLegacyCaches(): void {
+  if (legacyCachePruned || typeof localStorage === 'undefined') return;
+  legacyCachePruned = true;
+  try {
+    const toRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && LEGACY_CACHE_PREFIXES.some((p) => key.startsWith(p))) {
+        toRemove.push(key);
+      }
+    }
+    toRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export function getLanguageOption(code: string): SiteLanguageOption {
   return SITE_LANGUAGES.find((l) => l.code === code) || SITE_LANGUAGES[0];
@@ -198,6 +249,7 @@ const trackedTitleEls = new Set<Element>();
 
 const memoryCache = new Map<string, Map<string, string>>();
 const inFlightStrings = new Map<string, Set<string>>();
+const failedCooldown = new Map<string, number>();
 
 let domObserver: MutationObserver | null = null;
 let activeLang = 'en';
@@ -247,6 +299,7 @@ const DO_NOT_TRANSLATE_EXACT = new Set([
 ]);
 
 function getLangCache(langCode: string): Map<string, string> {
+  pruneLegacyCaches();
   let map = memoryCache.get(langCode);
   if (!map) {
     map = new Map<string, string>();
@@ -254,7 +307,11 @@ function getLangCache(langCode: string): Map<string, string> {
       const raw = localStorage.getItem(`${CACHE_PREFIX}${langCode}`);
       if (raw) {
         const parsed = JSON.parse(raw) as Record<string, string>;
-        Object.entries(parsed).forEach(([k, v]) => map!.set(k, v));
+        Object.entries(parsed).forEach(([k, v]) => {
+          if (typeof v === 'string' && v.trim() && v.trim() !== k.trim()) {
+            map!.set(k, v);
+          }
+        });
       }
     } catch {
       // Ignore storage errors
@@ -264,22 +321,28 @@ function getLangCache(langCode: string): Map<string, string> {
   return map;
 }
 
+function persistCacheNow(langCode: string): void {
+  const map = memoryCache.get(langCode);
+  if (!map) return;
+  try {
+    const entries = Array.from(map.entries()).slice(-4000);
+    localStorage.setItem(
+      `${CACHE_PREFIX}${langCode}`,
+      JSON.stringify(Object.fromEntries(entries))
+    );
+  } catch {
+    // Ignore quota errors
+  }
+}
+
 function schedulePersistCache(langCode: string): void {
-  if (persistTimer !== null) return;
+  if (persistTimer !== null) {
+    window.clearTimeout(persistTimer);
+  }
   persistTimer = window.setTimeout(() => {
     persistTimer = null;
-    const map = memoryCache.get(langCode);
-    if (!map) return;
-    try {
-      const entries = Array.from(map.entries()).slice(-3000);
-      localStorage.setItem(
-        `${CACHE_PREFIX}${langCode}`,
-        JSON.stringify(Object.fromEntries(entries))
-      );
-    } catch {
-      // Ignore quota errors
-    }
-  }, 400);
+    persistCacheNow(langCode);
+  }, 120);
 }
 
 function getInFlightSet(langCode: string): Set<string> {
@@ -437,6 +500,9 @@ function restoreAllNodesToEnglish(): void {
     }
     lastAppliedTitleMap.delete(el);
   });
+  if (originalDocTitle !== null && typeof document !== 'undefined') {
+    document.title = originalDocTitle;
+  }
 }
 
 function stopObserver(): void {
@@ -507,8 +573,14 @@ function applyCachedTranslationsToDom(
   }
 }
 
-async function runTranslationPass(targetLang: string, epoch: number): Promise<void> {
-  if (targetLang === 'en' || activeLang !== targetLang || epoch !== translationEpoch) return;
+async function runTranslationPass(
+  targetLang: string,
+  epoch: number,
+  ignoreCooldown = false
+): Promise<{ translatedCount: number; failedCount: number }> {
+  if (targetLang === 'en' || activeLang !== targetLang || epoch !== translationEpoch) {
+    return { translatedCount: 0, failedCount: 0 };
+  }
 
   const nodes = collectVisibleTextNodes();
   const placeholderEls = collectPlaceholderElements();
@@ -520,14 +592,44 @@ async function runTranslationPass(targetLang: string, epoch: number): Promise<vo
   // 1. Apply all cached translations immediately (0ms)
   applyCachedTranslationsToDom(nodes, placeholderEls, titleEls, cache, missingSet);
 
-  const missing = Array.from(missingSet).filter((text) => !inFlight.has(text));
-  if (missing.length === 0) return;
+  // Include document.title so the browser tab matches the active language
+  if (typeof document !== 'undefined' && document.title) {
+    if (originalDocTitle === null && /[A-Za-z]/.test(document.title)) {
+      originalDocTitle = document.title;
+    }
+    if (originalDocTitle && isTranslatableText(originalDocTitle)) {
+      const hitTitle = cache.get(originalDocTitle.trim());
+      if (hitTitle) {
+        if (document.title !== hitTitle) document.title = hitTitle;
+      } else {
+        missingSet.add(originalDocTitle.trim());
+      }
+    }
+  }
 
+  const now = Date.now();
+  const missing = Array.from(missingSet).filter((text) => {
+    if (inFlight.has(text)) return false;
+    if (!ignoreCooldown) {
+      const until = failedCooldown.get(`${targetLang}::${text}`);
+      if (until && until > now) return false;
+    }
+    return true;
+  });
+  if (missing.length === 0) {
+    setTranslatingIndicator(false);
+    return { translatedCount: nodes.length > 0 && missingSet.size === 0 ? nodes.length : 0, failedCount: 0 };
+  }
+
+  setTranslatingIndicator(true);
   // Mark as in-flight so duplicate observer ticks don't re-request the same phrases
   missing.forEach((s) => inFlight.add(s));
 
-  // Split into compact 35-item batches and run up to 4 batches IN PARALLEL for instant speed
-  const BATCH_SIZE = 35;
+  let translatedCount = 0;
+  let failedCount = 0;
+
+  // Send larger coordinated batches (90 items) so almost an entire screen completes together
+  const BATCH_SIZE = 90;
   const batches: string[][] = [];
   for (let i = 0; i < missing.length; i += BATCH_SIZE) {
     batches.push(missing.slice(i, i + BATCH_SIZE));
@@ -540,40 +642,73 @@ async function runTranslationPass(targetLang: string, epoch: number): Promise<vo
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ targetLang, texts: batch }),
       });
-      if (!resp.ok) return;
-      const data = (await resp.json()) as { translations?: string[] };
+      if (!resp.ok) {
+        failedCount += batch.length;
+        const retryAt = Date.now() + 4000;
+        batch.forEach((src) => failedCooldown.set(`${targetLang}::${src}`, retryAt));
+        return;
+      }
+      const data = (await resp.json()) as {
+        translations?: string[];
+        translatedFlags?: boolean[];
+      };
       if (Array.isArray(data.translations)) {
+        let added = 0;
         batch.forEach((src, idx) => {
           const tr = data.translations?.[idx];
-          if (typeof tr === 'string' && tr.trim()) {
+          const ok = Array.isArray(data.translatedFlags)
+            ? Boolean(data.translatedFlags[idx])
+            : typeof tr === 'string' && tr.trim().length > 0 && tr.trim() !== src.trim();
+          if (ok && typeof tr === 'string' && tr.trim()) {
             cache.set(src, tr.trim());
+            failedCooldown.delete(`${targetLang}::${src}`);
+            added += 1;
+            translatedCount += 1;
+          } else {
+            failedCount += 1;
+            failedCooldown.set(`${targetLang}::${src}`, Date.now() + 4000);
           }
         });
-        schedulePersistCache(targetLang);
+        if (added > 0) {
+          persistCacheNow(targetLang);
+          schedulePersistCache(targetLang);
+        }
 
-        // Immediately paint newly translated strings onto the live DOM
-        if (epoch === translationEpoch && activeLang === targetLang) {
+        // Paint newly translated strings immediately onto the live DOM + tab title
+        if (epoch === translationEpoch && activeLang === targetLang && added > 0) {
           applyCachedTranslationsToDom(
             collectVisibleTextNodes(),
             collectPlaceholderElements(),
             collectTitleElements(),
             cache
           );
+          if (originalDocTitle && cache.get(originalDocTitle.trim())) {
+            document.title = cache.get(originalDocTitle.trim())!;
+          }
         }
       }
     } catch {
-      // Non-fatal network error
+      failedCount += batch.length;
+      const retryAt = Date.now() + 4000;
+      batch.forEach((src) => failedCooldown.set(`${targetLang}::${src}`, retryAt));
     } finally {
       batch.forEach((s) => inFlight.delete(s));
     }
   };
 
-  // Run waves of 4 parallel batches at once (~100-200ms total per screen!)
-  const PARALLEL = 4;
-  for (let i = 0; i < batches.length; i += PARALLEL) {
-    if (epoch !== translationEpoch || activeLang !== targetLang) return;
-    await Promise.all(batches.slice(i, i + PARALLEL).map((b) => fetchBatch(b)));
+  try {
+    const PARALLEL = 3;
+    for (let i = 0; i < batches.length; i += PARALLEL) {
+      if (epoch !== translationEpoch || activeLang !== targetLang) break;
+      await Promise.all(batches.slice(i, i + PARALLEL).map((b) => fetchBatch(b)));
+    }
+  } finally {
+    if (epoch === translationEpoch) {
+      setTranslatingIndicator(false);
+    }
   }
+
+  return { translatedCount, failedCount };
 }
 
 function scheduleTranslationPass(targetLang: string, epoch: number, delayMs = 60): void {
@@ -667,8 +802,11 @@ export function setAdminTranslationLock(locked: boolean): void {
 export async function applySiteLanguage(langCode: string): Promise<{
   code: string;
   engine: 'indian-dom' | 'default';
+  translatedCount: number;
+  failedCount: number;
 }> {
   const opt = getLanguageOption(langCode);
+  const prevLang = activeLang;
   const myEpoch = ++translationEpoch;
   saveSiteLanguage(opt.code);
   clearLegacyGoogleTranslateCookies();
@@ -682,13 +820,34 @@ export async function applySiteLanguage(langCode: string): Promise<{
     applyDocumentLangAndDir('en');
     stopObserver();
     restoreAllNodesToEnglish();
-    return { code: 'en', engine: 'default' };
+    return { code: 'en', engine: 'default', translatedCount: 0, failedCount: 0 };
+  }
+
+  // Cleanly reset previous language text so stale words from another script never linger
+  if (prevLang !== 'en' && prevLang !== opt.code) {
+    restoreAllNodesToEnglish();
   }
 
   applyDocumentLangAndDir(opt.code);
   startDomTranslator(opt.code, myEpoch);
-  await runTranslationPass(opt.code, myEpoch);
-  return { code: opt.code, engine: 'indian-dom' };
+  let stats = await runTranslationPass(opt.code, myEpoch, true);
+  // One fast automatic retry sweep if any string didn't finish on round 1
+  if (stats.failedCount > 0 && myEpoch === translationEpoch && activeLang === opt.code) {
+    await new Promise((r) => setTimeout(r, 450));
+    if (myEpoch === translationEpoch && activeLang === opt.code) {
+      const retryStats = await runTranslationPass(opt.code, myEpoch, true);
+      stats = {
+        translatedCount: stats.translatedCount + retryStats.translatedCount,
+        failedCount: retryStats.failedCount,
+      };
+    }
+  }
+  return {
+    code: opt.code,
+    engine: 'indian-dom',
+    translatedCount: stats.translatedCount,
+    failedCount: stats.failedCount,
+  };
 }
 
 export function initSavedSiteLanguage(): void {

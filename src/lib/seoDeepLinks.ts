@@ -1,7 +1,8 @@
 import type { SEOHeadProps } from '../components/SEOHead';
 import type { ExplorerScreenView } from '../components/UpscExplorerFlow';
 import { FIXED_BANKING_COURSES, SCORE_VAULT_BUSINESS } from '../data/scoreVaultCatalog';
-import type { AppRoute, Exam, PricingPlan, UpscTreeNode } from '../types/platform';
+import { extractTestExtendedMeta } from './testDisplayState';
+import type { AppRoute, Exam, PricingPlan, SiteSettings, UpscTreeNode } from '../types/platform';
 
 export interface DeepLinkResolution {
   explorerView: ExplorerScreenView;
@@ -584,6 +585,7 @@ export function buildSeoMetaForState(params: {
   nodesById: Map<string, UpscTreeNode>;
   examsById?: Map<string, Exam>;
   pricingPlans?: PricingPlan[];
+  siteSettings?: SiteSettings;
   origin?: string;
 }): SEOHeadProps {
   const {
@@ -595,17 +597,31 @@ export function buildSeoMetaForState(params: {
     nodesById,
     examsById,
     pricingPlans = [],
+    siteSettings,
     origin = 'https://scorevault.web.app',
   } = params;
 
   const cleanOrigin = origin.replace(/\/+$/, '');
 
-  const orgSchema = {
+  const socialSameAs = [
+    siteSettings?.socialInstagramUrl,
+    siteSettings?.socialTelegramUrl,
+    siteSettings?.socialTwitterUrl,
+    siteSettings?.socialYouTubeUrl,
+    siteSettings?.socialFacebookUrl,
+    siteSettings?.socialLinkedInUrl,
+  ]
+    .map((u) => (typeof u === 'string' ? u.trim() : ''))
+    .filter((u) => /^https?:\/\//i.test(u));
+
+  const orgSchema: Record<string, unknown> = {
     '@type': ['Organization', 'EducationalOrganization'],
-    name: SCORE_VAULT_BUSINESS.brandName,
+    name: siteSettings?.businessBrandName?.trim() || SCORE_VAULT_BUSINESS.brandName,
     url: `${cleanOrigin}/`,
+    logo: `${cleanOrigin}/pwa-512x512.png`,
     email: SCORE_VAULT_BUSINESS.supportEmail,
     areaServed: 'IN',
+    ...(socialSameAs.length > 0 ? { sameAs: socialSameAs } : {}),
   };
 
   if (route.view === 'home') {
@@ -641,14 +657,84 @@ export function buildSeoMetaForState(params: {
         branchCrumbs.push({ name: catNode.title, path: `/exams${runningSegments}/${catSlug}` });
       }
 
+      const collectDescendantTests = (rootId: string): UpscTreeNode[] => {
+        const found: UpscTreeNode[] = [];
+        const visited = new Set<string>();
+        const queue = [rootId];
+        while (queue.length > 0) {
+          const curId = queue.shift()!;
+          if (visited.has(curId)) continue;
+          visited.add(curId);
+          for (const candidate of nodesById.values()) {
+            if (candidate.parentId !== curId || candidate.isPublished === false) continue;
+            if (candidate.nodeType === 'test') {
+              found.push(candidate);
+            } else {
+              queue.push(candidate.id);
+            }
+          }
+        }
+        return found;
+      };
+
+      const buildKeywordSet = (items: Array<string | undefined | null>): string => {
+        const seen = new Set<string>();
+        const out: string[] = [];
+        for (const item of items) {
+          const clean = (item || '').trim();
+          if (!clean) continue;
+          const lower = clean.toLowerCase();
+          if (seen.has(lower)) continue;
+          seen.add(lower);
+          out.push(clean);
+        }
+        return out.slice(0, 24).join(', ');
+      };
+
       if (testNode) {
         const examLabel = leafNode?.title || 'Competitive Exam';
+        const trailLabel = pathNodes.map((n) => n.title).join(' ');
+        const meta = extractTestExtendedMeta(testNode);
+        const questionTopics = Array.isArray(testNode.questions)
+          ? Array.from(
+              new Set(
+                testNode.questions
+                  .map((q) => (q?.topic || '').trim())
+                  .filter(Boolean)
+                  .slice(0, 8)
+              )
+            )
+          : [];
+        const questionCount =
+          Array.isArray(testNode.questions) && testNode.questions.length > 0
+            ? testNode.questions.length
+            : undefined;
+        const durationMins = testNode.durationMinutes || 60;
+        const isFreeTest = testNode.isFree !== false;
+        const freeLabel = isFreeTest ? 'free' : 'online';
         branchCrumbs.push({ name: testNode.title, path: canonicalPath });
+
         return {
           title: `${testNode.title} — ${examLabel}`,
-          description: `Attempt ${testNode.title} for ${examLabel} on Score Vault with real exam timer, negative marking, instant score analysis, and detailed solutions.`,
+          description: `Attempt ${testNode.title} (${examLabel}) ${freeLabel} on Score Vault${
+            questionCount ? ` — ${questionCount} questions` : ''
+          }, ${durationMins} min CBT timer, negative marking, instant analytics & step-by-step solutions.`,
           canonicalPath,
-          keywords: `${testNode.title}, ${examLabel} mock test, ${examLabel} PYQ, Score Vault`,
+          keywords: buildKeywordSet([
+            testNode.title,
+            `${testNode.title} answers`,
+            `${testNode.title} solutions`,
+            `${examLabel} mock test`,
+            `${examLabel} PYQ`,
+            testNode.shortCode,
+            testNode.sectionTag,
+            meta.badgeText,
+            trailLabel,
+            ...questionTopics,
+            'online CBT mock test',
+            'timed practice test',
+            'Score Vault',
+          ]),
           structuredData: {
             '@context': 'https://schema.org',
             '@graph': [
@@ -657,7 +743,20 @@ export function buildSeoMetaForState(params: {
               {
                 '@type': 'Quiz',
                 name: testNode.title,
+                description: `Online ${examLabel} mock test${
+                  questionTopics.length > 0 ? ` covering ${questionTopics.join(', ')}` : ''
+                } with timer, negative marking, performance autopsy, and solutions.`,
+                about: {
+                  '@type': 'Thing',
+                  name: examLabel,
+                },
                 educationalLevel: examLabel,
+                educationalUse: 'Exam Preparation',
+                inLanguage: ['en', 'hi'],
+                isAccessibleForFree: isFreeTest,
+                timeRequired: `PT${Math.max(1, Math.round(durationMins))}M`,
+                ...(questionCount ? { numberOfQuestions: questionCount } : {}),
+                ...(questionTopics.length > 0 ? { teaches: questionTopics } : {}),
                 url: `${cleanOrigin}${canonicalPath}`,
                 provider: orgSchema,
               },
@@ -667,11 +766,23 @@ export function buildSeoMetaForState(params: {
       }
 
       if (leafNode && catNode) {
+        const catTests = collectDescendantTests(catNode.id);
+        const freeCount = catTests.filter((t) => t.isFree !== false).length;
         return {
           title: `${leafNode.title} ${catNode.title}`,
-          description: `Practice ${leafNode.title} ${catNode.title} online on Score Vault. Real exam interface, instant analytics, and detailed solutions.`,
+          description: `Practice ${catTests.length || ''} ${leafNode.title} ${catNode.title} online on Score Vault${
+            freeCount > 0 ? ` (${freeCount} free)` : ''
+          }. Real CBT timer, instant performance analytics, and detailed solutions.`.replace(/\s+/g, ' '),
           canonicalPath,
-          keywords: `${leafNode.title}, ${leafNode.title} ${catNode.title}, ${leafNode.title} mock test, ${leafNode.title} PYQ, Score Vault`,
+          keywords: buildKeywordSet([
+            leafNode.title,
+            leafNode.shortCode,
+            `${leafNode.title} ${catNode.title}`,
+            `${leafNode.title} mock test`,
+            `${leafNode.title} PYQ`,
+            ...catTests.slice(0, 6).map((t) => t.title),
+            'Score Vault',
+          ]),
           structuredData: {
             '@context': 'https://schema.org',
             '@graph': [
@@ -683,6 +794,20 @@ export function buildSeoMetaForState(params: {
                 url: `${cleanOrigin}${canonicalPath}`,
                 isPartOf: { '@type': 'WebSite', name: 'Score Vault', url: `${cleanOrigin}/` },
                 publisher: orgSchema,
+                ...(catTests.length > 0
+                  ? {
+                      mainEntity: {
+                        '@type': 'ItemList',
+                        numberOfItems: catTests.length,
+                        itemListElement: catTests.slice(0, 20).map((t, i) => ({
+                          '@type': 'ListItem',
+                          position: i + 1,
+                          name: t.title,
+                          url: `${cleanOrigin}/mock-test/${slugifySeo(t.title) || t.id}`,
+                        })),
+                      },
+                    }
+                  : {}),
               },
             ],
           },
@@ -690,11 +815,29 @@ export function buildSeoMetaForState(params: {
       }
 
       if (leafNode) {
+        const leafTests = collectDescendantTests(leafNode.id);
+        const freeCount = leafTests.filter((t) => t.isFree !== false).length;
+        const sampleTitles = leafTests.slice(0, 5).map((t) => t.title);
+        const pathTrail = pathNodes.map((n) => n.title).join(' ');
+
         return {
           title: `${leafNode.title} Mock Tests & PYQs`,
-          description: `Direct access to ${leafNode.title} full-length mock tests, sectional tests, and previous year question papers (PYQ) on Score Vault.`,
+          description: `Attempt ${leafTests.length > 0 ? `${leafTests.length} ` : ''}${leafNode.title} mock tests, sectional drills & PYQs on Score Vault${
+            freeCount > 0 ? ` (${freeCount} free)` : ''
+          }. Authentic CBT timer, analytics & detailed solutions.`,
           canonicalPath,
-          keywords: `${leafNode.title} mock test, ${leafNode.title} PYQ, ${leafNode.title} test series, Score Vault`,
+          keywords: buildKeywordSet([
+            leafNode.title,
+            leafNode.shortCode,
+            `${leafNode.title} mock test`,
+            `${leafNode.title} free mock test`,
+            `${leafNode.title} PYQ`,
+            `${leafNode.title} previous year paper`,
+            `${leafNode.title} test series`,
+            pathTrail,
+            ...sampleTitles,
+            'Score Vault',
+          ]),
           structuredData: {
             '@context': 'https://schema.org',
             '@graph': [
@@ -703,10 +846,51 @@ export function buildSeoMetaForState(params: {
               {
                 '@type': 'Course',
                 name: `${leafNode.title} Test Series & PYQs`,
-                description: `Online mock test series and previous year question papers for ${leafNode.title} on Score Vault.`,
+                description: `Online mock test series, sectional drills, and previous year question papers for ${leafNode.title} on Score Vault.`,
                 url: `${cleanOrigin}${canonicalPath}`,
+                inLanguage: ['en', 'hi'],
                 provider: orgSchema,
+                ...(leafTests.length > 0
+                  ? {
+                      offers: {
+                        '@type': 'Offer',
+                        priceCurrency: 'INR',
+                        price: freeCount > 0 ? '0' : '499',
+                        availability: 'https://schema.org/InStock',
+                      },
+                    }
+                  : {}),
               },
+              ...(leafTests.length > 0
+                ? [
+                    {
+                      '@type': 'ItemList',
+                      name: `${leafNode.title} Available Tests`,
+                      numberOfItems: leafTests.length,
+                      itemListElement: leafTests.slice(0, 20).map((t, i) => ({
+                        '@type': 'ListItem',
+                        position: i + 1,
+                        name: t.title,
+                        url: `${cleanOrigin}/mock-test/${slugifySeo(t.title) || t.id}`,
+                      })),
+                    },
+                    {
+                      '@type': 'FAQPage',
+                      mainEntity: [
+                        {
+                          '@type': 'Question',
+                          name: `Where can I practice ${leafNode.title} mock tests online?`,
+                          acceptedAnswer: {
+                            '@type': 'Answer',
+                            text: `You can attempt ${leafTests.length} ${leafNode.title} mock tests and PYQs${
+                              freeCount > 0 ? ` including ${freeCount} free test${freeCount === 1 ? '' : 's'}` : ''
+                            } on Score Vault with Timed and Untimed modes, instant scoring, time-trap analytics, and step-by-step solutions.`,
+                          },
+                        },
+                      ],
+                    },
+                  ]
+                : []),
             ],
           },
         };
@@ -751,7 +935,7 @@ export function buildSeoMetaForState(params: {
       return {
         title: 'Explore Tracks — Test Series & Active Recall',
         description:
-          'Choose your preparation track on Score Vault: full-length mock tests, PYQs, and Active Recall drills.',
+          'Explore published mock tests, PYQs, and practice tracks on Score Vault.',
         canonicalPath: '/explore',
         keywords: 'Score Vault explore, mock tests, active recall, PYQs',
         structuredData: {

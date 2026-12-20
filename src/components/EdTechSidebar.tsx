@@ -1,20 +1,26 @@
+import { useEffect } from 'react';
 import type { User } from 'firebase/auth';
 import {
   BookMarked,
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  FileText,
   Gift,
   HeartHandshake,
   HelpCircle,
+  Info,
+  Mail,
   MessageSquarePlus,
+  RotateCcw,
   Settings,
+  ShieldCheck,
   ShoppingBag,
   User as UserIcon,
   Users,
   X,
 } from 'lucide-react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { TAB_SPRING, TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
 import { formatPoints, inrToPoints } from '../lib/referralPoints';
 import {
@@ -113,6 +119,15 @@ export function EdTechSidebar({
     onCloseMobile();
   };
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseMobile();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen, onCloseMobile]);
+
   const studyItems: SidebarActionItem[] = [];
   if (!isGuest && passesEnabled) {
     studyItems.push({
@@ -192,6 +207,61 @@ export function EdTechSidebar({
       },
     });
   }
+
+  const legalItems: SidebarActionItem[] = user
+    ? [
+        {
+          id: 'legal_about',
+          label: 'About Us',
+          icon: Info,
+          active: route.view === 'legal' && route.section === 'about',
+          onClick: () => go({ view: 'legal', section: 'about' }),
+        },
+        {
+          id: 'legal_contact',
+          label: 'Contact Us',
+          icon: Mail,
+          active: route.view === 'legal' && route.section === 'contact',
+          onClick: () => go({ view: 'legal', section: 'contact' }),
+        },
+        {
+          id: 'legal_terms',
+          label: 'Terms & Conditions',
+          icon: FileText,
+          active: route.view === 'legal' && route.section === 'terms',
+          onClick: () => go({ view: 'legal', section: 'terms' }),
+        },
+        {
+          id: 'legal_privacy',
+          label: 'Privacy Policy',
+          icon: ShieldCheck,
+          active: route.view === 'legal' && route.section === 'privacy',
+          onClick: () => go({ view: 'legal', section: 'privacy' }),
+        },
+        {
+          id: 'legal_refund',
+          label: 'Refund Policy',
+          icon: RotateCcw,
+          active: route.view === 'legal' && route.section === 'refund',
+          onClick: () => go({ view: 'legal', section: 'refund' }),
+        },
+      ]
+    : [
+        {
+          id: 'legal_terms',
+          label: 'Terms & Conditions',
+          icon: FileText,
+          active: route.view === 'legal' && route.section === 'terms',
+          onClick: () => go({ view: 'legal', section: 'terms' }),
+        },
+        {
+          id: 'legal_privacy',
+          label: 'Privacy Policy',
+          icon: ShieldCheck,
+          active: route.view === 'legal' && route.section === 'privacy',
+          onClick: () => go({ view: 'legal', section: 'privacy' }),
+        },
+      ];
 
   const buildAccountItems = (): SidebarActionItem[] => {
     const list: SidebarActionItem[] = [];
@@ -372,75 +442,82 @@ export function EdTechSidebar({
           </div>
         )}
 
-        {renderSection(
-          'Account',
-          accountItems,
-          compact,
-          isOverlayDrawer,
-          hasTopSections,
-          compactBelowMd
-        )}
+        <div className="space-y-3.5">
+          <div className="lg:hidden">
+            {renderSection(
+              'Legal & Policies',
+              legalItems,
+              compact,
+              isOverlayDrawer,
+              hasTopSections,
+              compactBelowMd
+            )}
+          </div>
+
+          {renderSection(
+            'Account',
+            accountItems,
+            compact,
+            isOverlayDrawer,
+            hasTopSections,
+            compactBelowMd
+          )}
+
+          <div className="lg:hidden px-3 pt-2 pb-1 border-t border-slate-100 dark:border-slate-800/80 space-y-0.5">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              © {new Date().getFullYear()} {siteSettings.businessBrandName?.trim() || siteSettings.siteTitle || 'Score Vault'}
+            </p>
+            {user && siteSettings.showPublicContactInfo !== false && siteSettings.supportEmail?.trim() && (
+              <a
+                href={`mailto:${siteSettings.supportEmail.trim()}`}
+                className="block text-[11px] text-slate-500 dark:text-slate-400 underline decoration-slate-300 dark:decoration-slate-700 truncate"
+              >
+                {siteSettings.supportEmail.trim()}
+              </a>
+            )}
+          </div>
+        </div>
       </div>
     );
   };
 
-  const handleFooterExpandAction = () => {
-    if (
-      typeof window !== 'undefined' &&
-      window.innerWidth < 768 &&
-      onOpenMobile
-    ) {
-      onOpenMobile();
-      return;
-    }
-    onToggleCollapse();
-  };
+  // Keep unused legacy props acknowledged for compatibility with App.tsx
+  void collapsed;
+  void hideDesktopSidebar;
+  void onToggleCollapse;
+  void onOpenMobile;
+  void ChevronLeft;
+  void ChevronRight;
 
   return (
-    <>
-      {!hideDesktopSidebar && (
-        <aside
-          className={`flex flex-col shrink-0 h-full min-h-0 overflow-hidden bg-[var(--sv-surface)]/92 backdrop-blur-md border-r border-[var(--sv-border)] shadow-[2px_0_16px_-10px_rgba(24,30,42,0.16)] dark:shadow-[2px_0_20px_-10px_rgba(0,0,0,0.72)] transition-[width] duration-200 z-20 ${
-            collapsed
-              ? 'w-[52px] md:w-[68px]'
-              : 'w-[52px] md:w-[208px] lg:w-60'
-          }`}
-          aria-label="Account navigation"
-        >
-          {renderSidebarBody(collapsed, false, !collapsed)}
-
-          <div className="px-1.5 md:px-3 py-2.5 border-t border-[var(--sv-border)] shrink-0">
-            <button
-              type="button"
-              onClick={handleFooterExpandAction}
-              className={`h-9 flex items-center justify-center gap-2 rounded-xl text-xs font-medium text-slate-500 dark:text-[#FACC15] hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer ${
-                collapsed ? 'w-9 md:w-10 mx-auto px-0' : 'w-9 mx-auto md:w-full md:px-3'
-              }`}
-              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            >
-              {collapsed ? (
-                <ChevronRight className="w-4 h-4 shrink-0" />
-              ) : (
-                <>
-                  <ChevronRight className="w-4 h-4 shrink-0 md:hidden" />
-                  <ChevronLeft className="w-4 h-4 shrink-0 hidden md:inline" />
-                  <span className="hidden md:inline whitespace-nowrap">Collapse</span>
-                </>
-              )}
-            </button>
-          </div>
-        </aside>
-      )}
-
+    <AnimatePresence>
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex">
-          <div
+        <div
+          className="absolute inset-0 z-40 flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
+          {/* Clicking anywhere on the main screen outside the drawer closes it */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
             onClick={onCloseMobile}
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px] transition-opacity duration-150"
+            aria-label="Close navigation menu"
+            className="absolute inset-0 bg-slate-950/45 backdrop-blur-[1.5px] cursor-pointer"
           />
-          <aside className="relative w-64 max-w-[82vw] bg-[var(--sv-surface)] border-r border-[var(--sv-border)] h-[100dvh] overflow-hidden shadow-2xl flex flex-col z-10 transition-transform duration-150">
-            <div className="px-4 h-14 border-b border-[var(--sv-border)] flex items-center justify-between shrink-0">
+
+          <motion.aside
+            initial={{ x: '-100%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '-100%' }}
+            transition={{ type: 'spring', stiffness: 420, damping: 38 }}
+            className="relative w-64 sm:w-72 max-w-[82vw] h-full bg-[var(--sv-surface)] border-r border-[var(--sv-border)] shadow-2xl flex flex-col z-10 overflow-hidden pb-safe"
+            aria-label="Account navigation"
+          >
+            <div className="px-4 h-12 border-b border-[var(--sv-border)] flex items-center justify-between shrink-0">
               <span className="font-display text-sm font-bold text-[var(--sv-ink)] dark:text-[#FACC15] truncate">
                 {siteSettings.siteTitle || 'Score Vault'}
               </span>
@@ -448,15 +525,15 @@ export function EdTechSidebar({
                 type="button"
                 onClick={onCloseMobile}
                 aria-label="Close menu"
-                className="h-9 w-9 inline-flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
+                className="h-8 w-8 inline-flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             {renderSidebarBody(false, true, false)}
-          </aside>
+          </motion.aside>
         </div>
       )}
-    </>
+    </AnimatePresence>
   );
 }

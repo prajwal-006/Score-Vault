@@ -18,6 +18,8 @@ import {
   createExamSheetAndDriveBundle,
   disconnectGoogleWorkspace,
   extractDriveOrSheetId,
+  GOOGLE_APIS_LIBRARY_URL,
+  GOOGLE_OAUTH_CONSENT_FIX_URL,
   listDriveFolders,
   listDriveSpreadsheets,
   REQUIRED_WORKSPACE_OWNER_EMAIL,
@@ -412,9 +414,31 @@ export function WorkspaceDriveLinkerCard({
       </div>
 
       {authError && (
-        <div className="rounded-[10px] border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 flex items-start gap-2 text-[11px] text-rose-800 dark:text-rose-200">
-          <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-          <span>{authError}</span>
+        <div className="rounded-[10px] border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/40 px-3 py-2.5 space-y-1.5 text-[11px] text-rose-800 dark:text-rose-200">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+            <span>{authError}</span>
+          </div>
+          {/403|access_denied|verification|test user|didn't finish|blocked/i.test(authError) && (
+            <div className="pl-5 flex flex-wrap items-center gap-3 font-semibold">
+              <a
+                href={GOOGLE_OAUTH_CONSENT_FIX_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 underline"
+              >
+                Add Test User in Cloud Console <ExternalLink className="w-3 h-3" />
+              </a>
+              <a
+                href={GOOGLE_APIS_LIBRARY_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 underline"
+              >
+                Enable Drive &amp; Sheets APIs <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          )}
         </div>
       )}
 

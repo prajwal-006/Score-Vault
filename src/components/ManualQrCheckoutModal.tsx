@@ -228,6 +228,15 @@ export function ManualQrCheckoutModal({
     };
   }, [isOpen, upiDeepLink]);
 
+  useEffect(() => {
+    if (!isOpen || submitting || activatingFree) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, submitting, activatingFree, onClose]);
+
   if (!isOpen || !selectedPlan || !selectedLegacyPlan) return null;
 
   const applyCodeString = (raw: string) => {
@@ -337,7 +346,7 @@ export function ManualQrCheckoutModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 pb-safe bg-slate-950/70 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="manual-qr-checkout-title"
@@ -345,7 +354,7 @@ export function ManualQrCheckoutModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl max-h-[92vh] flex flex-col rounded-2xl bg-white dark:bg-[#0F1624] border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
+        className="w-full max-w-xl max-h-[92dvh] flex flex-col rounded-2xl bg-white dark:bg-[#0F1624] border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
       >
         <div className="bg-[#090C14] text-white px-5 py-4 flex items-center justify-between gap-4 border-b border-slate-800 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -371,7 +380,7 @@ export function ManualQrCheckoutModal({
           </button>
         </div>
 
-        <div className="p-5 overflow-y-auto space-y-4">
+        <div className="p-5 flex-1 min-h-0 overflow-y-auto sv-scroll-pane space-y-4">
           {canSwitchToRazorpay && onSwitchToRazorpay && (
             <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 gap-1">
               <div className="h-8 px-3 rounded-lg bg-white dark:bg-slate-900 text-slate-950 dark:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs">
@@ -450,6 +459,13 @@ export function ManualQrCheckoutModal({
                   setCouponInput(e.target.value.toUpperCase());
                   setCouponError(null);
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    applyCodeString(couponInput);
+                  }
+                }}
+                enterKeyHint="done"
                 placeholder="Enter coupon code"
                 className="flex-1 min-w-0 px-3 py-2 text-xs font-mono uppercase bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
               />

@@ -1,11 +1,11 @@
 {
-  "projectId": "gen-lang-client-0166265266",
-  "appId": "1:169715426459:web:0bd760ad177c8e0051923e",
-  "apiKey": "AIzaSyCcTGHQRZddeQ9TVGl3D7j57kYoY5mZXwk",
-  "authDomain": "gen-lang-client-0166265266.firebaseapp.com",
-  "storageBucket": "gen-lang-client-0166265266.firebasestorage.app",
-  "messagingSenderId": "169715426459",
-  "measurementId": "",
-  "oAuthClientId": "169715426459-j7uqo2d0r72v71el52ihors6hkhpa7v6.apps.googleusercontent.com",
+  "projectId": "score-vault-edtech",
+  "appId": "1:929436782738:web:14db57eda4efd67fe5964b",
+  "apiKey": "AIzaSyBc5O53QwZ-TatS2cjuNFt6tz1OvR315SA",
+  "authDomain": "score-vault-edtech.firebaseapp.com",
+  "storageBucket": "score-vault-edtech.firebasestorage.app",
+  "messagingSenderId": "929436782738",
+  "measurementId": "G-CF61BCS4TW",
+  "firestoreDatabaseId": "ai-studio-scorevault-ee68c95a-9451-40eb-80fc-067edcd99aa5",
   "recaptchaSiteKey": ""
 }

@@ -138,6 +138,15 @@ export function RazorpayCheckoutModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialPlanId, requiredCategory]);
 
+  useEffect(() => {
+    if (!isOpen || processing) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, processing, onClose]);
+
   const selectedPlan = activePlans.find((p) => p.id === selectedPlanId) ?? activePlans[0];
   const selectedPricingPlan =
     activePricingPlans.find((p) => p.id === selectedPlan?.id) ??
@@ -171,8 +180,13 @@ export function RazorpayCheckoutModal({
 
   const couponDiscountInr = couponEval.valid ? couponEval.discountInr : 0;
   const afterCouponInr = Math.max(0, selectedPlan.priceInr - couponDiscountInr);
-  const walletUsedInr =
-    useWallet && walletBalanceInr > 0 ? Math.min(walletBalanceInr, afterCouponInr) : 0;
+  const rawWalletUsedInr =
+    useWallet && walletBalanceInr > 0 ? Math.min(Math.floor(walletBalanceInr), afterCouponInr) : 0;
+  // Razorpay requires either ₹0 (free activation) or >= ₹10.
+  // If wallet leaves ₹1..₹9, cap wallet deduction so remaining payable stays ₹10.
+  const walletClampedForMin =
+    rawWalletUsedInr > 0 && afterCouponInr > 10 && afterCouponInr - rawWalletUsedInr > 0 && afterCouponInr - rawWalletUsedInr < 10;
+  const walletUsedInr = walletClampedForMin ? Math.max(0, afterCouponInr - 10) : rawWalletUsedInr;
   const finalPayableInr = Math.max(0, afterCouponInr - walletUsedInr);
 
   const nowMs = Date.now();
@@ -253,7 +267,12 @@ export function RazorpayCheckoutModal({
       metadata: {
         planId: selectedPricingPlan.id,
         validityDays: selectedPricingPlan.validityDays,
+        originalAmountINR: selectedPricingPlan.priceINR,
+        couponId: couponEval.valid && appliedCoupon ? appliedCoupon.id : '',
         couponCode: couponEval.valid && appliedCoupon ? appliedCoupon.code : '',
+        couponDiscountInr,
+        useWallet: useWallet && walletUsedInr > 0,
+        walletUsedInr,
       },
       passConfig: {
         planId: selectedPricingPlan.id,
@@ -311,7 +330,7 @@ export function RazorpayCheckoutModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 pb-safe bg-slate-950/60 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="rzp-modal-title"
@@ -319,9 +338,9 @@ export function RazorpayCheckoutModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden"
+        className="w-full max-w-md max-h-[92dvh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden"
       >
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <h2 id="rzp-modal-title" className="text-lg font-bold text-slate-900 dark:text-white truncate">
               {selectedPlan.name}
@@ -340,7 +359,7 @@ export function RazorpayCheckoutModal({
           </button>
         </div>
 
-        <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+        <div className="p-5 space-y-4 flex-1 min-h-0 overflow-y-auto sv-scroll-pane">
           {canSwitchToManualQr && onSwitchToManualQr && (
             <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 gap-1">
               <button
@@ -454,6 +473,13 @@ export function RazorpayCheckoutModal({
                   setCouponInput(e.target.value.toUpperCase());
                   setCouponError(null);
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    applyCodeString(couponInput);
+                  }
+                }}
+                enterKeyHint="done"
                 placeholder="Enter coupon code"
                 className="flex-1 px-3 py-2 text-xs font-mono uppercase bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
               />
@@ -536,17 +562,36 @@ export function RazorpayCheckoutModal({
             </label>
           )}
 
-          {/* Compact Payable Row */}
+          {/* Itemized Payable Summary */}
           <div className="border-t border-slate-200 dark:border-slate-800 pt-3.5 space-y-1.5 text-xs">
-            {(couponDiscountInr > 0 || walletUsedInr > 0) && (
+            <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
+              <span>Pass Price</span>
+              <span className="font-mono tabular-nums">
+                ₹{selectedPlan.priceInr.toLocaleString('en-IN')}
+              </span>
+            </div>
+            {couponDiscountInr > 0 && appliedCoupon && (
               <div className="flex items-center justify-between text-[#059669] dark:text-emerald-400 font-semibold">
-                <span>Savings Applied</span>
+                <span>Coupon ({appliedCoupon.code})</span>
                 <span className="font-mono tabular-nums">
-                  -₹{(couponDiscountInr + walletUsedInr).toLocaleString('en-IN')}
+                  -₹{couponDiscountInr.toLocaleString('en-IN')}
                 </span>
               </div>
             )}
-            <div className="flex items-center justify-between text-slate-900 dark:text-white font-bold text-sm">
+            {walletUsedInr > 0 && (
+              <div className="flex items-center justify-between text-[#059669] dark:text-emerald-400 font-semibold">
+                <span>Referral Points</span>
+                <span className="font-mono tabular-nums">
+                  -₹{walletUsedInr.toLocaleString('en-IN')}
+                </span>
+              </div>
+            )}
+            {walletClampedForMin && (
+              <p className="text-[10px] text-amber-700 dark:text-amber-400">
+                Points adjusted to keep Razorpay minimum payable at ₹10.
+              </p>
+            )}
+            <div className="flex items-center justify-between text-slate-900 dark:text-white font-bold text-sm pt-1 border-t border-slate-100 dark:border-slate-800/80">
               <span>Payable Amount</span>
               <span className="font-mono text-lg tabular-nums">
                 ₹{finalPayableInr.toLocaleString('en-IN')}

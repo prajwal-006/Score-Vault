@@ -814,7 +814,7 @@ export function ExamQuestTree({
               exit={{ width: 0, opacity: 0 }}
               transition={{ duration: 0.2 }}
               aria-label="Exam Catalog Tree Sidebar"
-              className="hidden lg:flex lg:flex-col shrink-0 sticky top-20 max-h-[calc(100vh-6rem)] bg-white dark:bg-slate-900 border border-[#FDE68A] dark:border-slate-700 rounded-2xl overflow-hidden shadow-xs"
+              className="hidden lg:flex lg:flex-col shrink-0 sticky top-20 max-h-[calc(100dvh-6rem)] bg-white dark:bg-slate-900 border border-[#FDE68A] dark:border-slate-700 rounded-2xl overflow-hidden shadow-xs"
             >
               <div className="px-4 py-3.5 bg-[#0F172A] dark:bg-slate-950 text-white flex items-center justify-between gap-2 border-b border-transparent dark:border-slate-800">
                 <div className="flex items-center gap-2 min-w-0">
@@ -843,7 +843,7 @@ export function ExamQuestTree({
                     type="text"
                     value={treeSearch}
                     onChange={(e) => setTreeSearch(e.target.value)}
-                    placeholder="Find SBI PO, UPSC, SSC..."
+                    placeholder="Search available exams..."
                     className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#FFFDF7] dark:bg-slate-800 text-[#0F172A] dark:text-slate-100 placeholder:text-slate-400 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
                   />
                   {treeSearch && (
@@ -952,7 +952,7 @@ export function ExamQuestTree({
                       type="text"
                       value={treeSearch}
                       onChange={(e) => setTreeSearch(e.target.value)}
-                      placeholder="Find SBI PO, UPSC, SSC..."
+                      placeholder="Search available exams..."
                       className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#FFFDF7] dark:bg-slate-800 text-[#0F172A] dark:text-slate-100 placeholder:text-slate-400 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
                     />
                   </div>

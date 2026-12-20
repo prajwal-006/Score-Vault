@@ -9,6 +9,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -54,8 +55,11 @@ export function subscribeToUpscTree(
   onData: (nodes: UpscTreeNode[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
+  const treeQuery = includeUnpublished
+    ? query(collection(db, 'upscTree'), limit(500))
+    : query(collection(db, 'upscTree'), where('isPublished', '==', true), limit(500));
   return onSnapshot(
-    query(collection(db, 'upscTree'), limit(500)),
+    treeQuery,
     (snap) => {
       const list = snap.docs
         .map((d) => d.data() as UpscTreeNode)

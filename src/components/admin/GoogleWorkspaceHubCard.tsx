@@ -22,6 +22,8 @@ import {
   extractDriveOrSheetId,
   getWorkspaceAccessToken,
   getWorkspaceConnectedEmail,
+  GOOGLE_APIS_LIBRARY_URL,
+  GOOGLE_OAUTH_CONSENT_FIX_URL,
   REQUIRED_WORKSPACE_OWNER_EMAIL,
   subscribeWorkspaceSession,
 } from '../../lib/workspaceDriveService';
@@ -45,7 +47,7 @@ export function buildOwnerSheetUrl(rawUrlOrId?: string | null): string {
     const gidFragment = gidMatch?.[1] ? `#gid=${gidMatch[1]}` : '';
     return `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/edit?${OWNER_AUTH_QUERY}${gidFragment}`;
   }
-  return `https://docs.google.com/spreadsheets/u/0/?${OWNER_AUTH_QUERY}`;
+  return `https://docs.google.com/spreadsheets/?${OWNER_AUTH_QUERY}`;
 }
 
 export function buildOwnerDriveFolderUrl(rawUrlOrId?: string | null): string {
@@ -57,8 +59,8 @@ export function buildOwnerDriveFolderUrl(rawUrlOrId?: string | null): string {
   return `https://drive.google.com/drive/my-drive?${OWNER_AUTH_QUERY}`;
 }
 
-const GOOGLE_DOCS_HOME_URL = `https://docs.google.com/document/u/0/?${OWNER_AUTH_QUERY}`;
-const GOOGLE_CALENDAR_HOME_URL = `https://calendar.google.com/calendar/u/0/r?${OWNER_AUTH_QUERY}`;
+const GOOGLE_DOCS_HOME_URL = `https://docs.google.com/document/?${OWNER_AUTH_QUERY}`;
+const GOOGLE_CALENDAR_HOME_URL = `https://calendar.google.com/calendar/r?${OWNER_AUTH_QUERY}`;
 
 /**
  * Single consolidated home for all Google Workspace links and per-exam
@@ -75,6 +77,7 @@ export function GoogleWorkspaceHubCard({
   const [connecting, setConnecting] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [connectError, setConnectError] = useState<string | null>(null);
 
   useEffect(() => {
     const syncState = () => {
@@ -100,16 +103,17 @@ export function GoogleWorkspaceHubCard({
 
   const handleConnect = useCallback(async () => {
     setConnecting(true);
+    setConnectError(null);
     try {
       const session = await connectGoogleWorkspace(REQUIRED_WORKSPACE_OWNER_EMAIL);
       setWsConnected(true);
       setWsEmail(session.email);
       onNotify(`Connected strictly to ${session.email}.`);
     } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : `Could not connect ${REQUIRED_WORKSPACE_OWNER_EMAIL}.`,
-        'error'
-      );
+      const msg =
+        err instanceof Error ? err.message : `Could not connect ${REQUIRED_WORKSPACE_OWNER_EMAIL}.`;
+      setConnectError(msg);
+      onNotify(msg, 'error');
     } finally {
       setConnecting(false);
     }
@@ -122,11 +126,11 @@ export function GoogleWorkspaceHubCard({
       const res = await triggerSheetAutoSync({ force: true });
       setSyncIndicatorState('synced', res.lastSyncedAt);
       await onRefreshConfig();
-      onNotify(`Synced live from Master Google Sheet (${res.savedTests} tests checked).`);
+      onNotify(`Synced all linked exam sheets (${res.savedTests} tests checked).`);
     } catch (err) {
       setSyncIndicatorState('synced');
       onNotify(
-        err instanceof Error ? err.message : 'Master Sheet sync failed. Check Sheet link.',
+        err instanceof Error ? err.message : 'Sheet sync failed. Check Sheet links.',
         'error'
       );
     } finally {
@@ -210,19 +214,19 @@ export function GoogleWorkspaceHubCard({
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            disabled={syncing || !masterSheetId}
+            disabled={syncing || (examSources.length === 0 && !masterSheetId)}
             onClick={() => void handleSyncNow()}
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#0F766E] hover:bg-[#0D9488] dark:bg-[#FACC15] dark:hover:bg-[#FDE047] text-white dark:text-[#050914] text-xs font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap transition-colors"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap transition-colors"
           >
             {syncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-            Sync Now
+            Sync All
           </button>
 
           <button
             type="button"
             disabled={connecting}
             onClick={() => void handleConnect()}
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-[var(--sv-border)] bg-[var(--sv-surface)] hover:bg-[var(--sv-surface-soft)] text-xs font-bold text-[var(--sv-ink)] cursor-pointer disabled:opacity-50 whitespace-nowrap transition-colors"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer disabled:opacity-50 whitespace-nowrap transition-colors"
           >
             {connecting ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -237,6 +241,30 @@ export function GoogleWorkspaceHubCard({
           </button>
         </div>
       </div>
+
+      {connectError && (
+        <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3.5 py-2.5 text-xs text-rose-800 dark:text-rose-200 space-y-1.5">
+          <p>{connectError}</p>
+          <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold">
+            <a
+              href={GOOGLE_OAUTH_CONSENT_FIX_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 underline"
+            >
+              Add Test User in Cloud Console <ExternalLink className="w-3 h-3" />
+            </a>
+            <a
+              href={GOOGLE_APIS_LIBRARY_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 underline"
+            >
+              Enable Drive &amp; Sheets APIs <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+        </div>
+      )}
 
       {/* Single Grouped Strip: All 4 Google Products */}
       <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--sv-border)] border-y border-[var(--sv-border)]">
@@ -273,17 +301,16 @@ export function GoogleWorkspaceHubCard({
             <button
               type="button"
               onClick={onOpenExamSheetsTab}
-              className="text-xs font-bold text-[#0F766E] dark:text-[#38BDF8] hover:underline cursor-pointer whitespace-nowrap"
+              className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer whitespace-nowrap"
             >
-              Manage / Link Exams →
+              Manage Exams &amp; Sheets →
             </button>
           )}
         </div>
 
         {examSources.length === 0 ? (
           <p className="text-xs text-[var(--sv-ink-muted)]">
-            No exam sheets linked yet. Use <strong>Manage / Link Exams</strong> to create your
-            first exam Sheet and Drive folder.
+            No exam sheets yet. Open <strong>Exams &amp; Sheets</strong> to create a separate Google Sheet and Drive folder for each exam.
           </p>
         ) : (
           <div className="divide-y divide-[var(--sv-border)]">

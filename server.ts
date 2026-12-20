@@ -171,7 +171,7 @@ const examApiRateLimiter = rateLimit({
 
 const translateRateLimiter = rateLimit({
   windowMs: 60 * 1000,
-  limit: 40,
+  limit: 80,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   keyGenerator: buildRateLimitKey,
@@ -724,6 +724,11 @@ const pendingUnifiedOrders = new Map<
     title: string;
     amountINR: number;
     amountPaise: number;
+    originalAmountINR?: number;
+    couponId?: string;
+    couponCode?: string;
+    couponDiscountInr?: number;
+    walletUsedInr?: number;
     createdAt: number;
   }
 >();
@@ -2853,12 +2858,14 @@ async function startServer() {
       return;
     }
 
-    const { paymentType, itemId, planId, title, amountINR } = (req.body || {}) as {
+    const { paymentType, itemId, planId, title, amountINR, couponId, useWallet } = (req.body || {}) as {
       paymentType?: string;
       itemId?: string;
       planId?: string;
       title?: string;
       amountINR?: number;
+      couponId?: string;
+      useWallet?: boolean;
     };
 
     const allowedTypes = new Set(['exam_pass', 'single_unlock', 'vault_fuel', 'duel_flair']);
@@ -2868,6 +2875,12 @@ async function startServer() {
     }
 
     let authoritativeAmountINR = Math.round(Number(amountINR) || 0);
+    let originalAmountINR = authoritativeAmountINR;
+    let verifiedCouponId = '';
+    let verifiedCouponCode = '';
+    let verifiedCouponDiscountInr = 0;
+    let verifiedWalletUsedInr = 0;
+    let planAllowedCategories: string[] = [];
 
     // Authoritative fixed banking course prices + Firestore price lookup for exam_pass
     const FIXED_BANKING_COURSE_PRICES: Record<string, number> = {
@@ -2893,7 +2906,99 @@ async function startServer() {
         if (Number.isFinite(planPrice) && planPrice >= 10) {
           authoritativeAmountINR = Math.round(planPrice);
         }
+        const rawScope =
+          pricingDoc && typeof pricingDoc.accessScope === 'object' && pricingDoc.accessScope !== null
+            ? (pricingDoc.accessScope as { isAllAccess?: boolean; allowedCategories?: unknown[] })
+            : null;
+        if (rawScope && !rawScope.isAllAccess && Array.isArray(rawScope.allowedCategories)) {
+          planAllowedCategories = rawScope.allowedCategories.filter(
+            (c): c is string => typeof c === 'string' && c.length > 0
+          );
+        } else if (Array.isArray(legacyPassDoc?.allowedCategories)) {
+          planAllowedCategories = legacyPassDoc.allowedCategories.filter(
+            (c): c is string => typeof c === 'string' && c.length > 0
+          );
+        }
       }
+      originalAmountINR = authoritativeAmountINR;
+
+      // Independently verify coupon code discount against live Firestore
+      if (typeof couponId === 'string' && couponId.trim().length > 0) {
+        const cleanCouponId = sanitizeIdForFirestore(couponId.trim(), 'coupon');
+        const liveCoupon = await fetchFirestoreDocAsCaller('coupons', cleanCouponId, caller.rawToken);
+        if (!liveCoupon || liveCoupon.isActive !== true) {
+          res.status(400).json({ error: 'Coupon is invalid or currently paused.' });
+          return;
+        }
+        if (typeof liveCoupon.expiresAt === 'string' && Date.parse(liveCoupon.expiresAt) < Date.now()) {
+          res.status(400).json({ error: 'This coupon code has expired.' });
+          return;
+        }
+        const usageLimit = Math.max(0, Math.floor(Number(liveCoupon.usageLimit) || 0));
+        const usedCount = Math.max(0, Math.floor(Number(liveCoupon.usedCount) || 0));
+        if (usageLimit > 0 && usedCount >= usageLimit) {
+          res.status(400).json({ error: 'This coupon has reached its maximum usage limit.' });
+          return;
+        }
+        const minOrderInr = Math.max(0, Math.floor(Number(liveCoupon.minOrderInr) || 0));
+        if (originalAmountINR < minOrderInr) {
+          res.status(400).json({ error: `Minimum order of ₹${minOrderInr} is required for this coupon.` });
+          return;
+        }
+        const couponPlanIds = Array.isArray(liveCoupon.applicablePlanIds)
+          ? liveCoupon.applicablePlanIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+          : [];
+        if (couponPlanIds.length > 0 && !couponPlanIds.includes(cleanPlanId)) {
+          res.status(400).json({ error: 'This coupon code is not valid for the selected pass plan.' });
+          return;
+        }
+        const couponAllowedCats = Array.isArray(liveCoupon.allowedCategories)
+          ? liveCoupon.allowedCategories.filter((c): c is string => typeof c === 'string' && c.length > 0)
+          : [];
+        if (couponAllowedCats.length > 0) {
+          const matchesCat =
+            planAllowedCategories.length > 0 &&
+            planAllowedCategories.some((c) => couponAllowedCats.includes(c));
+          if (!matchesCat) {
+            res.status(400).json({ error: 'This coupon code is restricted to specific exam passes only.' });
+            return;
+          }
+        }
+        const discountType = liveCoupon.discountType === 'percent' ? 'percent' : 'flat';
+        const discountValue = Math.max(0, Math.floor(Number(liveCoupon.discountValue) || 0));
+        const maxDiscountInr = Math.max(0, Math.floor(Number(liveCoupon.maxDiscountInr) || 0));
+        let disc =
+          discountType === 'percent'
+            ? Math.floor((originalAmountINR * discountValue) / 100)
+            : discountValue;
+        if (discountType === 'percent' && maxDiscountInr > 0) {
+          disc = Math.min(disc, maxDiscountInr);
+        }
+        verifiedCouponDiscountInr = Math.max(0, Math.min(originalAmountINR, disc));
+        if (verifiedCouponDiscountInr > 0) {
+          verifiedCouponId = cleanCouponId;
+          verifiedCouponCode = String(liveCoupon.code || '').toUpperCase().slice(0, 40);
+        }
+      }
+
+      const afterCouponInr = Math.max(0, originalAmountINR - verifiedCouponDiscountInr);
+
+      // Independently verify caller's referral points wallet balance
+      if (useWallet === true && afterCouponInr > 0) {
+        const liveUser = await fetchFirestoreDocAsCaller('users', caller.uid, caller.rawToken);
+        const earned = Math.max(0, Math.floor(Number(liveUser?.walletEarnedInr) || 0));
+        const spent = Math.max(0, Math.floor(Number(liveUser?.walletSpentInr) || 0));
+        const availableWallet = Math.max(0, earned - spent);
+        const rawWallet = Math.min(availableWallet, afterCouponInr);
+        // Keep Razorpay minimum payable at ₹10 if not 100% covered
+        if (rawWallet > 0 && afterCouponInr > 10 && afterCouponInr - rawWallet > 0 && afterCouponInr - rawWallet < 10) {
+          verifiedWalletUsedInr = Math.max(0, afterCouponInr - 10);
+        } else {
+          verifiedWalletUsedInr = rawWallet;
+        }
+      }
+
+      authoritativeAmountINR = Math.max(0, afterCouponInr - verifiedWalletUsedInr);
     }
 
     if (
@@ -2921,6 +3026,7 @@ async function startServer() {
           paymentType,
           itemId: safeItemId,
           planId: planId ? String(planId).slice(0, 64) : '',
+          couponCode: verifiedCouponCode,
         },
       })) as { id?: string };
 
@@ -2938,6 +3044,11 @@ async function startServer() {
         title: safeTitle,
         amountINR: authoritativeAmountINR,
         amountPaise,
+        originalAmountINR,
+        couponId: verifiedCouponId || undefined,
+        couponCode: verifiedCouponCode || undefined,
+        couponDiscountInr: verifiedCouponDiscountInr || undefined,
+        walletUsedInr: verifiedWalletUsedInr || undefined,
         createdAt: nowMs,
       });
 
@@ -2952,6 +3063,9 @@ async function startServer() {
         order_id: order.id,
         amountINR: authoritativeAmountINR,
         amountPaise,
+        originalAmountINR,
+        couponDiscountInr: verifiedCouponDiscountInr,
+        walletUsedInr: verifiedWalletUsedInr,
         currency: 'INR',
         keyId: getPublicRazorpayKeyId(),
       });
@@ -3085,6 +3199,11 @@ async function startServer() {
       provider: 'razorpay',
       status: 'captured',
       createdAt: nowMs,
+      ...(pending?.originalAmountINR ? { originalAmountINR: pending.originalAmountINR } : {}),
+      ...(pending?.couponId ? { couponId: pending.couponId } : {}),
+      ...(pending?.couponCode ? { couponCode: pending.couponCode } : {}),
+      ...(pending?.couponDiscountInr ? { couponDiscountInr: pending.couponDiscountInr } : {}),
+      ...(pending?.walletUsedInr ? { walletUsedInr: pending.walletUsedInr } : {}),
     };
 
     const restWrites: Array<Record<string, unknown>> = [];
@@ -3200,10 +3319,19 @@ async function startServer() {
               validUntil: new Date(expiresMs),
               lastPassId: paymentId,
               hasAllAccessPass: nextHasAllAccess,
+              ...(pending?.walletUsedInr && pending.walletUsedInr > 0
+                ? { walletSpentInr: FieldValue.increment(pending.walletUsedInr) }
+                : {}),
               updatedAt: new Date(nowMs),
             },
             { merge: true }
           );
+          if (pending?.couponId && pending.couponDiscountInr && pending.couponDiscountInr > 0) {
+            adminBatch.update(adminDb.doc(`coupons/${pending.couponId}`), {
+              usedCount: FieldValue.increment(1),
+              updatedAt: new Date(nowMs),
+            });
+          }
         } else {
           restWrites.push({
             update: {
@@ -5269,6 +5397,21 @@ async function startServer() {
   // POST /api/translate
   // ---------------------------------------------------------------------------
   const serverTranslationCache = new Map<string, string>();
+  let mmActiveRequests = 0;
+  const mmQueue: Array<() => void> = [];
+  const acquireMyMemorySlot = async (): Promise<void> => {
+    if (mmActiveRequests < 6) {
+      mmActiveRequests += 1;
+      return;
+    }
+    await new Promise<void>((resolve) => mmQueue.push(resolve));
+    mmActiveRequests += 1;
+  };
+  const releaseMyMemorySlot = (): void => {
+    mmActiveRequests = Math.max(0, mmActiveRequests - 1);
+    const next = mmQueue.shift();
+    if (next) next();
+  };
   const INDIAN_TRANSLATE_LANG_NAMES: Record<string, string> = {
     en: 'English',
     hi: 'Hindi',
@@ -5297,7 +5440,7 @@ async function startServer() {
         return;
       }
       const texts = rawTexts
-        .slice(0, 60)
+        .slice(0, 100)
         .map((t) => (typeof t === 'string' ? t.trim().slice(0, 1000) : ''));
 
       if (targetLang === 'en' || texts.length === 0) {
@@ -5306,28 +5449,107 @@ async function startServer() {
       }
 
       const translations: string[] = new Array(texts.length);
+      const translatedFlags: boolean[] = new Array(texts.length).fill(false);
+      // Deduplicate identical strings so each unique phrase is translated only once
+      const uniqueIndicesByText = new Map<string, number[]>();
       const uncachedIndices: number[] = [];
 
       texts.forEach((text, idx) => {
         if (!text || text === 'Settings' || text === 'Change Language') {
           translations[idx] = text;
+          translatedFlags[idx] = true;
           return;
         }
         const hit = serverTranslationCache.get(`${targetLang}::${text}`);
-        if (hit !== undefined) {
+        if (hit !== undefined && hit.trim().length > 0 && hit.trim() !== text) {
           translations[idx] = hit;
+          translatedFlags[idx] = true;
+          return;
+        }
+        const existingGroup = uniqueIndicesByText.get(text);
+        if (existingGroup) {
+          existingGroup.push(idx);
         } else {
+          uniqueIndicesByText.set(text, [idx]);
           uncachedIndices.push(idx);
         }
       });
 
+      const applyUniqueTranslation = (srcIdx: number, value: string, ok: boolean) => {
+        const group = uniqueIndicesByText.get(texts[srcIdx]) || [srcIdx];
+        for (const gIdx of group) {
+          translations[gIdx] = value;
+          translatedFlags[gIdx] = ok;
+        }
+      };
+
       const saveCache = (src: string, translated: string) => {
-        if (!translated.trim()) return;
+        const clean = translated.trim();
+        if (!clean || clean === src) return;
         if (serverTranslationCache.size > 25000) {
           const firstKey = serverTranslationCache.keys().next().value;
           if (firstKey) serverTranslationCache.delete(firstKey);
         }
-        serverTranslationCache.set(`${targetLang}::${src}`, translated.trim());
+        serverTranslationCache.set(`${targetLang}::${src}`, clean);
+      };
+
+      const decodeHtmlEntities = (input: string): string =>
+        input
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+          .replace(/&#39;|&#x27;/gi, "'");
+
+      const callMyMemoryRaw = async (queryText: string, attempt = 0): Promise<string | null> => {
+        const cleanQuery = queryText.trim();
+        if (!cleanQuery || cleanQuery.length > 480) return null;
+        await acquireMyMemorySlot();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 7500);
+        try {
+          const contactEmail = (process.env.TRANSLATE_CONTACT_EMAIL || 'scorevault47@gmail.com').trim();
+          const url =
+            `https://api.mymemory.translated.net/get?q=${encodeURIComponent(cleanQuery)}` +
+            `&langpair=en|${encodeURIComponent(targetLang)}&mt=1` +
+            (contactEmail ? `&de=${encodeURIComponent(contactEmail)}` : '');
+          const resp = await fetch(url, {
+            signal: controller.signal,
+            headers: { 'User-Agent': 'ScoreVault/1.0' },
+          });
+          if (!resp.ok) {
+            if (attempt === 0 && (resp.status >= 500 || resp.status === 429)) {
+              clearTimeout(timer);
+              releaseMyMemorySlot();
+              await new Promise((r) => setTimeout(r, 250));
+              return callMyMemoryRaw(queryText, 1);
+            }
+            return null;
+          }
+          const json = (await resp.json()) as {
+            responseStatus?: number | string;
+            quotaFinished?: boolean;
+            responseData?: { translatedText?: string };
+          };
+          if (json.quotaFinished) return null;
+          if (Number(json.responseStatus) !== 200) return null;
+          const out = json.responseData?.translatedText;
+          if (typeof out !== 'string') return null;
+          const decoded = decodeHtmlEntities(out).trim();
+          if (!decoded || /MYMEMORY WARNING/i.test(decoded)) return null;
+          return decoded;
+        } catch {
+          if (attempt === 0) {
+            clearTimeout(timer);
+            releaseMyMemorySlot();
+            await new Promise((r) => setTimeout(r, 250));
+            return callMyMemoryRaw(queryText, 1);
+          }
+          return null;
+        } finally {
+          clearTimeout(timer);
+          releaseMyMemorySlot();
+        }
       };
 
       const callGoogleTranslateRaw = async (queryText: string): Promise<string | null> => {
@@ -5356,12 +5578,11 @@ async function startServer() {
         }
       };
 
-      // Primary path: Gemini idiomatic localization (translates by meaning, never weird literal mimicry)
+      // Primary path: Gemini idiomatic localization when GEMINI_API_KEY is configured
       const ai = getGeminiClient();
       const remainingIndices: number[] = [];
 
       if (ai && uncachedIndices.length > 0) {
-        // Group into batches of up to 35 items for fast parallel localization
         const aiBatches: number[][] = [];
         for (let i = 0; i < uncachedIndices.length; i += 35) {
           aiBatches.push(uncachedIndices.slice(i, i + 35));
@@ -5372,16 +5593,15 @@ Translate the given JSON array of English UI labels, buttons, motivational exam 
 
 CRITICAL LOCALIZATION RULES:
 1. Translate by MEANING and USER INTENT — NEVER do awkward literal word-for-word translation. Every button or heading must sound completely natural, clear, and meaningful to a native ${langName} speaker taking competitive exams.
-2. For energizing / gamified competitive-exam phrases (e.g., "Are you ready for war?", "Enter the Arena", "Start Battle", "Battle Report", "Sparring Mode", "Fuel the Education Revolution"), transcreate them into inspiring, dignified, idiomatic ${langName} phrases that carry the exact competitive spirit without sounding strange or robotic.
-3. Keep button labels crisp and compact so they fit cleanly on UI buttons.
-4. Keep official exam acronyms, codes, handles, numbers, currency symbols (₹), and brand names intact (e.g., Score Vault, UPSC, SSC, IBPS, SBI, RBI, OMR, CBT, QCAB, CSAT, GS, AI, UPI).
-5. Never translate the exact words "Settings" or "Change Language" — return them unchanged if they appear.
-6. Return ONLY a JSON array of strings with the EXACT SAME LENGTH and order as the input array.`;
+2. Keep button labels crisp and compact so they fit cleanly on UI buttons.
+3. Keep official exam acronyms, codes, handles, numbers, currency symbols (₹), and brand names intact (e.g., Score Vault, UPSC, SSC, IBPS, SBI, RBI, OMR, CBT, QCAB, CSAT, GS, AI, UPI).
+4. Never translate the exact words "Settings" or "Change Language" — return them unchanged if they appear.
+5. Return ONLY a JSON array of strings with the EXACT SAME LENGTH and order as the input array.`;
 
         await Promise.all(
           aiBatches.map(async (batchIndices) => {
             const batchPayload = batchIndices.map((idx) => texts[idx]);
-            const modelSequence = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
+            const modelSequence = ['gemini-helium', 'gemini-3.5-flash-lite'] as const;
 
             for (const modelName of modelSequence) {
               try {
@@ -5389,9 +5609,6 @@ CRITICAL LOCALIZATION RULES:
                   model: modelName,
                   input: JSON.stringify(batchPayload),
                   system_instruction: localizationInstruction,
-                  ...(modelName === 'gemini-4-hydrogen'
-                    ? { generation_config: { thinking_level: 'low' as const } }
-                    : {}),
                   response_format: {
                     type: 'text',
                     mime_type: 'application/json',
@@ -5406,9 +5623,11 @@ CRITICAL LOCALIZATION RULES:
                 if (Array.isArray(parsed) && parsed.length === batchIndices.length) {
                   batchIndices.forEach((idx, pos) => {
                     const rawTr = typeof parsed[pos] === 'string' ? parsed[pos].trim() : '';
-                    const tr = rawTr || texts[idx];
-                    translations[idx] = tr;
-                    saveCache(texts[idx], tr);
+                    if (rawTr) {
+                      translations[idx] = rawTr;
+                      translatedFlags[idx] = true;
+                      saveCache(texts[idx], rawTr);
+                    }
                   });
                   return;
                 }
@@ -5428,13 +5647,90 @@ CRITICAL LOCALIZATION RULES:
         remainingIndices.push(...uncachedIndices);
       }
 
-      // Fallback path ONLY if Gemini is unavailable or a batch mismatched
+      // Secondary path (reliable zero-key multi-language fallback): MyMemory batched translation
+      const afterMyMemory: number[] = [];
       if (remainingIndices.length > 0) {
+        const mmChunks: number[][] = [];
+        let curChunk: number[] = [];
+        let curLen = 0;
+
+        for (const idx of remainingIndices) {
+          const sanitizedLen = texts[idx].replace(/\r?\n+/g, ' ').trim().length + 2;
+          if (curChunk.length > 0 && (curLen + sanitizedLen > 430 || curChunk.length >= 22)) {
+            mmChunks.push(curChunk);
+            curChunk = [];
+            curLen = 0;
+          }
+          curChunk.push(idx);
+          curLen += sanitizedLen;
+        }
+        if (curChunk.length > 0) mmChunks.push(curChunk);
+
+        await Promise.all(
+          mmChunks.map(async (chunkIndices) => {
+            const sanitized = chunkIndices.map((idx) =>
+              texts[idx].replace(/\r?\n+/g, ' ').trim()
+            );
+            const applyLines = (lines: string[]): boolean => {
+              if (lines.length !== chunkIndices.length) return false;
+              chunkIndices.forEach((idx, pos) => {
+                const tr = lines[pos]?.trim() || '';
+                if (tr && tr !== texts[idx]) {
+                  applyUniqueTranslation(idx, tr, true);
+                  saveCache(texts[idx], tr);
+                } else if (tr) {
+                  const isAcronym = /^[A-Z0-9\s./:&+\-₹%]+$/.test(texts[idx]);
+                  applyUniqueTranslation(idx, tr, isAcronym);
+                  if (!isAcronym) afterMyMemory.push(idx);
+                } else {
+                  afterMyMemory.push(idx);
+                }
+              });
+              return true;
+            };
+
+            const joined = sanitized.join('\n');
+            if (joined.length <= 470) {
+              const mmResp = await callMyMemoryRaw(joined);
+              if (mmResp && applyLines(mmResp.split('\n'))) return;
+            }
+
+            // Second fast delimiter attempt (" || ") before per-item fallback
+            const pipeJoined = sanitized.join(' || ');
+            if (pipeJoined.length <= 470 && sanitized.every((s) => !s.includes('||'))) {
+              const pipeResp = await callMyMemoryRaw(pipeJoined);
+              if (pipeResp && applyLines(pipeResp.split(/\s*\|\|\s*/))) return;
+            }
+
+            // Individual fallback only when batch delimiters didn't align
+            await Promise.all(
+              chunkIndices.map(async (idx) => {
+                const phrase = texts[idx].replace(/\r?\n+/g, ' ').trim();
+                if (phrase.length <= 470) {
+                  const single = await callMyMemoryRaw(phrase);
+                  if (single) {
+                    const isAcronym = /^[A-Z0-9\s./:&+\-₹%]+$/.test(texts[idx]);
+                    const ok = single !== texts[idx] || isAcronym;
+                    applyUniqueTranslation(idx, single, ok);
+                    if (single !== texts[idx]) saveCache(texts[idx], single);
+                    if (!ok) afterMyMemory.push(idx);
+                    return;
+                  }
+                }
+                afterMyMemory.push(idx);
+              })
+            );
+          })
+        );
+      }
+
+      // Tertiary fallback: Google Translate endpoint (used only if both Gemini & MyMemory fail)
+      if (afterMyMemory.length > 0) {
         const chunks: number[][] = [];
         let currentChunk: number[] = [];
         let currentChars = 0;
 
-        for (const idx of remainingIndices) {
+        for (const idx of afterMyMemory) {
           const cleanLen = texts[idx].length + 2;
           if (currentChunk.length > 0 && (currentChars + cleanLen > 1600 || currentChunk.length >= 30)) {
             chunks.push(currentChunk);
@@ -5456,9 +5752,12 @@ CRITICAL LOCALIZATION RULES:
               const lines = joined.split('\n');
               if (lines.length === chunkIndices.length) {
                 chunkIndices.forEach((idx, pos) => {
-                  const tr = lines[pos]?.trim() || texts[idx];
-                  translations[idx] = tr;
-                  saveCache(texts[idx], tr);
+                  const tr = lines[pos]?.trim() || '';
+                  if (tr) {
+                    translations[idx] = tr;
+                    translatedFlags[idx] = tr !== texts[idx];
+                    saveCache(texts[idx], tr);
+                  }
                 });
                 return;
               }
@@ -5467,22 +5766,32 @@ CRITICAL LOCALIZATION RULES:
             await Promise.all(
               chunkIndices.map(async (idx) => {
                 const single = await callGoogleTranslateRaw(texts[idx]);
-                const tr = single?.trim() || texts[idx];
-                translations[idx] = tr;
-                saveCache(texts[idx], tr);
+                const tr = single?.trim() || '';
+                if (tr) {
+                  translations[idx] = tr;
+                  translatedFlags[idx] = tr !== texts[idx];
+                  saveCache(texts[idx], tr);
+                }
               })
             );
           })
         );
       }
 
+      let translatedCount = 0;
+      let failedCount = 0;
       for (let i = 0; i < texts.length; i++) {
         if (translations[i] === undefined) {
           translations[i] = texts[i];
         }
+        if (translatedFlags[i]) {
+          translatedCount += 1;
+        } else if (texts[i] && /[A-Za-z]/.test(texts[i])) {
+          failedCount += 1;
+        }
       }
 
-      res.json({ translations });
+      res.json({ translations, translatedFlags, translatedCount, failedCount });
     } catch {
       res.status(500).json({ error: 'Translation failed.' });
     }
@@ -6886,6 +7195,7 @@ CRITICAL LOCALIZATION RULES:
     label: string;
     sheetUrlOrId: string;
     driveFolderUrlOrId: string;
+    docUrlOrId?: string;
     tabNames?: string[];
     storageMode?: 'master_tab' | 'dedicated_sheet';
     examNodeId?: string;
@@ -6896,6 +7206,9 @@ CRITICAL LOCALIZATION RULES:
   interface ServerMasterSheetConfig {
     sheetUrlOrId: string;
     masterDriveFolderUrlOrId?: string;
+    controlSheetUrlOrId?: string;
+    handbookDocUrlOrId?: string;
+    googleModules?: Record<string, string>;
     tabs: string[];
     examSources: ServerExamSheetSource[];
     studentAccessTab: string;
@@ -7103,6 +7416,10 @@ CRITICAL LOCALIZATION RULES:
             ...DEFAULT_SERVER_SHEET_CONFIG,
             ...(parsed.config || {}),
             examSources: Array.isArray(parsed.config?.examSources) ? parsed.config.examSources : [],
+            googleModules:
+              parsed.config?.googleModules && typeof parsed.config.googleModules === 'object'
+                ? parsed.config.googleModules
+                : {},
             lastTabHashes: parsed.config?.lastTabHashes || {},
             lastTabEtags: parsed.config?.lastTabEtags || {},
           },
@@ -7733,6 +8050,9 @@ CRITICAL LOCALIZATION RULES:
           kind: 'sheet_config_v1',
           sheetUrlOrId: sheetState.config.sheetUrlOrId.slice(0, 400),
           masterDriveFolderUrlOrId: (sheetState.config.masterDriveFolderUrlOrId || '').slice(0, 400),
+          controlSheetUrlOrId: (sheetState.config.controlSheetUrlOrId || '').slice(0, 400),
+          handbookDocUrlOrId: (sheetState.config.handbookDocUrlOrId || '').slice(0, 400),
+          googleModules: sheetState.config.googleModules || {},
           tabs: sheetState.config.tabs.slice(0, 30),
           examSources: (sheetState.config.examSources || []).slice(0, 30),
           studentAccessTab: sheetState.config.studentAccessTab,
@@ -7783,6 +8103,69 @@ CRITICAL LOCALIZATION RULES:
       ],
       idToken
     ).catch(() => {});
+  }
+
+  let sheetConfigHydratedFromFirestore = false;
+  async function hydrateSheetConfigFromFirestore(idToken: string): Promise<void> {
+    if (sheetConfigHydratedFromFirestore) return;
+    sheetConfigHydratedFromFirestore = true;
+    try {
+      let doc: Record<string, unknown> | null = null;
+      const adminDb = getSafeAdminFirestore();
+      if (adminDb) {
+        try {
+          const snap = await adminDb.collection('upscTree').doc(SHEET_CONFIG_DOC_ID).get();
+          if (snap.exists) doc = (snap.data() || null) as Record<string, unknown> | null;
+        } catch {
+          // fallback to caller token
+        }
+      }
+      if (!doc && idToken) {
+        doc = await fetchFirestoreDocAsCaller('upscTree', SHEET_CONFIG_DOC_ID, idToken);
+      }
+      const prompts = Array.isArray(doc?.mainsPrompts) ? doc.mainsPrompts : [];
+      const saved = prompts.find(
+        (p): p is Record<string, unknown> => Boolean(p && typeof p === 'object' && (p as Record<string, unknown>).kind === 'sheet_config_v1')
+      );
+      if (!saved) return;
+
+      let changed = false;
+      if (saved.googleModules && typeof saved.googleModules === 'object' && !Array.isArray(saved.googleModules)) {
+        const merged: Record<string, string> = { ...(sheetState.config.googleModules || {}) };
+        for (const [k, v] of Object.entries(saved.googleModules as Record<string, unknown>)) {
+          if (typeof v === 'string' && v.trim() && !merged[k]) {
+            merged[k] = v.trim().slice(0, 400);
+            changed = true;
+          }
+        }
+        sheetState.config.googleModules = merged;
+      }
+      if (Array.isArray(saved.examSources) && saved.examSources.length > 0 && (!sheetState.config.examSources || sheetState.config.examSources.length === 0)) {
+        sheetState.config.examSources = saved.examSources.slice(0, 30) as ServerExamSheetSource[];
+        changed = true;
+      }
+      if (typeof saved.sheetUrlOrId === 'string' && saved.sheetUrlOrId.trim() && !sheetState.config.sheetUrlOrId) {
+        sheetState.config.sheetUrlOrId = saved.sheetUrlOrId.trim().slice(0, 400);
+        changed = true;
+      }
+      if (typeof saved.masterDriveFolderUrlOrId === 'string' && saved.masterDriveFolderUrlOrId.trim() && !sheetState.config.masterDriveFolderUrlOrId) {
+        sheetState.config.masterDriveFolderUrlOrId = saved.masterDriveFolderUrlOrId.trim().slice(0, 400);
+        changed = true;
+      }
+      if (typeof saved.controlSheetUrlOrId === 'string' && saved.controlSheetUrlOrId.trim() && !sheetState.config.controlSheetUrlOrId) {
+        sheetState.config.controlSheetUrlOrId = saved.controlSheetUrlOrId.trim().slice(0, 400);
+        changed = true;
+      }
+      if (typeof saved.handbookDocUrlOrId === 'string' && saved.handbookDocUrlOrId.trim() && !sheetState.config.handbookDocUrlOrId) {
+        sheetState.config.handbookDocUrlOrId = saved.handbookDocUrlOrId.trim().slice(0, 400);
+        changed = true;
+      }
+      if (changed) {
+        savePersistedSheetState();
+      }
+    } catch {
+      sheetConfigHydratedFromFirestore = false;
+    }
   }
 
   async function runServerAutoSync(options: {
@@ -9208,6 +9591,7 @@ CRITICAL LOCALIZATION RULES:
       res.status(403).json({ error: 'Admin sign-in required.' });
       return;
     }
+    await hydrateSheetConfigFromFirestore(admin.rawToken).catch(() => {});
     res.json({ ok: true, config: sheetState.config });
   });
 
@@ -9242,6 +9626,52 @@ CRITICAL LOCALIZATION RULES:
         }
         sheetState.config.masterDriveFolderUrlOrId = `https://drive.google.com/drive/folders/${folderId}`;
       }
+    }
+    if (typeof body.controlSheetUrlOrId === 'string') {
+      const rawControl = body.controlSheetUrlOrId.trim();
+      if (!rawControl) {
+        sheetState.config.controlSheetUrlOrId = '';
+      } else {
+        if (!parseAllowedGoogleSheetTarget(rawControl)) {
+          res.status(400).json({ error: 'Please enter a valid Google Sheet URL or ID for Website Control.' });
+          return;
+        }
+        sheetState.config.controlSheetUrlOrId = rawControl.slice(0, 400);
+      }
+    }
+    if (typeof body.handbookDocUrlOrId === 'string') {
+      const rawDoc = body.handbookDocUrlOrId.trim();
+      if (!rawDoc) {
+        sheetState.config.handbookDocUrlOrId = '';
+      } else {
+        const isDocUrl = /^https:\/\/docs\.google\.com\/document\/d\/[a-zA-Z0-9_-]+/i.test(rawDoc);
+        const isBareId = /^[a-zA-Z0-9_-]{16,120}$/.test(rawDoc);
+        if (!isDocUrl && !isBareId) {
+          res.status(400).json({ error: 'Please enter a valid Google Doc URL or ID for Admin Handbook.' });
+          return;
+        }
+        sheetState.config.handbookDocUrlOrId = rawDoc.slice(0, 400);
+      }
+    }
+    if (body.googleModules && typeof body.googleModules === 'object' && !Array.isArray(body.googleModules)) {
+      const incoming = body.googleModules as Record<string, unknown>;
+      const merged: Record<string, string> = { ...(sheetState.config.googleModules || {}) };
+      for (const [rawKey, rawVal] of Object.entries(incoming).slice(0, 40)) {
+        const key = String(rawKey || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 40);
+        if (!key) continue;
+        const val = String(rawVal ?? '').trim();
+        if (!val) {
+          delete merged[key];
+          continue;
+        }
+        const isAllowed =
+          /^https:\/\/docs\.google\.com\/(spreadsheets|document|presentation)\/d\/[a-zA-Z0-9_-]+/i.test(val) ||
+          /^https:\/\/drive\.google\.com\/drive\/folders\/[a-zA-Z0-9_-]+/i.test(val);
+        if (isAllowed) {
+          merged[key] = val.slice(0, 400);
+        }
+      }
+      sheetState.config.googleModules = merged;
     }
     if (Array.isArray(body.tabs)) {
       const nextTabs = Array.from(
@@ -9316,12 +9746,16 @@ CRITICAL LOCALIZATION RULES:
           typeof s.examNodeId === 'string' && s.examNodeId.trim()
             ? sanitizeServerShortText(s.examNodeId.trim(), 80)
             : undefined;
+        const docRaw = String(s.docUrlOrId || '').trim();
+        const docMatch = docRaw.match(/\/document\/d\/([a-zA-Z0-9_-]+)/);
+        const docId = docMatch?.[1] || (/^[a-zA-Z0-9_-]{16,120}$/.test(docRaw) ? docRaw : '');
         sanitizedSources.push({
           id: sanitizeServerShortText(String(s.id || `exam_${makeServerSlug(examKey, 28)}`), 56),
           examKey,
           label,
           sheetUrlOrId: sheetRaw.slice(0, 400),
           driveFolderUrlOrId: driveId ? `https://drive.google.com/drive/folders/${driveId}` : '',
+          ...(docId ? { docUrlOrId: `https://docs.google.com/document/d/${docId}/edit` } : {}),
           tabNames: tabNames.length > 0 ? tabNames : [examKey],
           ...(storageMode ? { storageMode } : {}),
           ...(examNodeId ? { examNodeId } : {}),
@@ -9335,6 +9769,532 @@ CRITICAL LOCALIZATION RULES:
     savePersistedSheetState();
     await saveSheetConfigToFirestore(admin.rawToken).catch(() => {});
     res.json({ ok: true, config: sheetState.config });
+  });
+
+  // 1b) Admin: Generate Exam Flow, Rules & Starter Questions via Gemini (with instant smart fallback)
+  interface GeneratedExamQuestion {
+    section: string;
+    testName: string;
+    topic: string;
+    question: string;
+    optionA: string;
+    optionB: string;
+    optionC: string;
+    optionD: string;
+    answer: 'A' | 'B' | 'C' | 'D';
+    solution: string;
+    tip: string;
+  }
+
+  interface GeneratedExamBlueprint {
+    examName: string;
+    shortCode: string;
+    description: string;
+    durationMinutes: number;
+    positiveMarks: number;
+    negativeMarks: number;
+    passPercentage: number;
+    sections: Array<{
+      name: string;
+      minutes: number;
+      questionCount: number;
+      topics: string[];
+    }>;
+    flow: string[];
+    rules: string[];
+    geminiPrompt: string;
+    questions: GeneratedExamQuestion[];
+    generatedBy: 'gemini' | 'smart_template';
+  }
+
+  function buildCopyReadyGeminiPrompt(examName: string, note: string, count = 20): string {
+    const extra = note ? ` Focus: ${note}.` : '';
+    return [
+      `Create ${count} high-quality multiple choice questions for the "${examName}" exam.${extra}`,
+      `Return them as a clean table (ready to copy-paste straight into Google Sheets) with these exact columns in order:`,
+      `Exam | Section | Test Name | Free | Visible | Minutes | Marks | Penalty | Topic | Question | Table | Image | Option A | Option B | Option C | Option D | Answer | Solution | Tip`,
+      `Rules:`,
+      `- Put "${examName}" in Exam, "Mock Test 1" in Test Name, "Yes" in Free and Visible.`,
+      `- Answer must be only A, B, C, or D.`,
+      `- Include a clear 1–2 line Solution and a crisp exam Tip for every question.`,
+      `- Do not mix questions from any other exam.`,
+    ].join('\n');
+  }
+
+  function normalizeAnswerLetter(raw: unknown): 'A' | 'B' | 'C' | 'D' {
+    const s = String(raw ?? '').trim().toUpperCase();
+    if (s === 'B' || s === '2' || s === '1') return s === '1' ? 'B' : s === '2' ? 'C' : 'B';
+    if (s === 'C' || s === '3') return 'C';
+    if (s === 'D' || s === '4') return 'D';
+    if (s.startsWith('OPTION B')) return 'B';
+    if (s.startsWith('OPTION C')) return 'C';
+    if (s.startsWith('OPTION D')) return 'D';
+    return 'A';
+  }
+
+  function buildSmartExamBlueprint(examName: string, note: string): GeneratedExamBlueprint {
+    const lower = `${examName} ${note}`.toLowerCase();
+    const shortCode = examName
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '')
+      .slice(0, 12) || 'EXAM';
+    const prompt = buildCopyReadyGeminiPrompt(examName, note, 25);
+
+    if (/\bsql\b|postgres|mysql|database|dbms/.test(lower)) {
+      return {
+        examName,
+        shortCode,
+        description: `${examName} practice tests covering queries, joins, indexing, transactions, and optimization.`,
+        durationMinutes: 45,
+        positiveMarks: 1,
+        negativeMarks: 0.25,
+        passPercentage: 60,
+        sections: [
+          { name: 'Core Queries & Joins', minutes: 15, questionCount: 15, topics: ['SELECT & Filtering', 'INNER/LEFT/SELF JOIN', 'GROUP BY & HAVING'] },
+          { name: 'Subqueries & Window Functions', minutes: 15, questionCount: 10, topics: ['CTEs', 'ROW_NUMBER / RANK', 'LAG / LEAD'] },
+          { name: 'Indexing & Transactions', minutes: 15, questionCount: 10, topics: ['B-Tree Indexes', 'ACID Properties', 'Normalization'] },
+        ],
+        flow: [
+          'Read each SQL snippet and schema carefully before picking an option.',
+          'Complete Core Queries first to lock in fast marks.',
+          'Move to Window Functions and Subqueries next.',
+          'Review flagged questions before final submission.',
+        ],
+        rules: [
+          'Each correct answer awards +1 mark; each wrong answer deducts 0.25 marks.',
+          'Unanswered questions carry 0 marks.',
+          'Total duration is 45 minutes with automatic submission on timeout.',
+          'Target 60% or above to pass the benchmark.',
+        ],
+        geminiPrompt: prompt,
+        questions: [
+          {
+            section: 'Core Queries & Joins',
+            testName: 'Mock Test 1',
+            topic: 'Filtering',
+            question: 'Which SQL clause filters groups created by GROUP BY?',
+            optionA: 'WHERE',
+            optionB: 'HAVING',
+            optionC: 'ORDER BY',
+            optionD: 'DISTINCT',
+            answer: 'B',
+            solution: 'HAVING filters aggregated groups after GROUP BY, whereas WHERE filters individual rows before grouping.',
+            tip: 'Remember order: WHERE → GROUP BY → HAVING → ORDER BY.',
+          },
+          {
+            section: 'Core Queries & Joins',
+            testName: 'Mock Test 1',
+            topic: 'Joins',
+            question: 'Which join returns all rows from the left table and matched rows from the right table?',
+            optionA: 'INNER JOIN',
+            optionB: 'RIGHT JOIN',
+            optionC: 'LEFT JOIN',
+            optionD: 'CROSS JOIN',
+            answer: 'C',
+            solution: 'LEFT JOIN preserves every row from the left table and fills unmatched right columns with NULL.',
+            tip: 'Use LEFT JOIN + WHERE right.id IS NULL to find unmatched rows.',
+          },
+          {
+            section: 'Subqueries & Window Functions',
+            testName: 'Mock Test 1',
+            topic: 'Window Functions',
+            question: 'Which window function assigns consecutive ranks with NO gaps when two rows tie?',
+            optionA: 'RANK()',
+            optionB: 'ROW_NUMBER()',
+            optionC: 'DENSE_RANK()',
+            optionD: 'NTILE()',
+            answer: 'C',
+            solution: 'DENSE_RANK() assigns identical ranks to ties without skipping the next integer (1, 1, 2).',
+            tip: 'RANK skips (1, 1, 3); DENSE_RANK never skips (1, 1, 2).',
+          },
+          {
+            section: 'Indexing & Transactions',
+            testName: 'Mock Test 1',
+            topic: 'Transactions',
+            question: 'In ACID properties, what does the "I" stand for?',
+            optionA: 'Integrity',
+            optionB: 'Isolation',
+            optionC: 'Indexing',
+            optionD: 'Iteration',
+            answer: 'B',
+            solution: 'Isolation ensures concurrent transactions execute without interfering with each other’s intermediate states.',
+            tip: 'ACID = Atomicity, Consistency, Isolation, Durability.',
+          },
+          {
+            section: 'Core Queries & Joins',
+            testName: 'Mock Test 1',
+            topic: 'Set Operations',
+            question: 'What is the main difference between UNION and UNION ALL?',
+            optionA: 'UNION sorts in reverse order',
+            optionB: 'UNION removes duplicate rows; UNION ALL keeps all rows',
+            optionC: 'UNION ALL only works on indexed columns',
+            optionD: 'There is no difference',
+            answer: 'B',
+            solution: 'UNION deduplicates the combined result set, while UNION ALL appends everything directly and is faster.',
+            tip: 'Prefer UNION ALL whenever duplicates are impossible or acceptable.',
+          },
+        ],
+        generatedBy: 'smart_template',
+      };
+    }
+
+    if (/sbi|ibps|rrb|rbi|bank|clerk|\bpo\b|nabard/.test(lower)) {
+      return {
+        examName,
+        shortCode,
+        description: `${examName} mock tests with English, Quantitative Aptitude, Reasoning, and General Awareness.`,
+        durationMinutes: 60,
+        positiveMarks: 1,
+        negativeMarks: 0.25,
+        passPercentage: 60,
+        sections: [
+          { name: 'English Language', minutes: 20, questionCount: 30, topics: ['Reading Comprehension', 'Error Spotting', 'Cloze Test'] },
+          { name: 'Quantitative Aptitude', minutes: 20, questionCount: 35, topics: ['Simplification', 'Data Interpretation', 'Arithmetic'] },
+          { name: 'Reasoning Ability', minutes: 20, questionCount: 35, topics: ['Puzzles & Seating', 'Syllogism', 'Inequalities'] },
+        ],
+        flow: [
+          'Attempt English Language first (20 minutes).',
+          'Attempt Quantitative Aptitude next (20 minutes).',
+          'Finish Reasoning Ability in the final 20 minutes.',
+          'Review accuracy and percentile after submission.',
+        ],
+        rules: [
+          '+1 mark for each correct answer, -0.25 negative marking for each wrong answer.',
+          '0 marks for unattempted questions.',
+          '60-minute timed exam with section-wise practice pacing.',
+          'Avoid random guessing to protect accuracy and net score.',
+        ],
+        geminiPrompt: prompt,
+        questions: [
+          {
+            section: 'Quantitative Aptitude',
+            testName: 'Mock Test 1',
+            topic: 'Percentages',
+            question: 'If a number is increased by 20% and then decreased by 20%, what is the net percentage change?',
+            optionA: 'No change',
+            optionB: '4% increase',
+            optionC: '4% decrease',
+            optionD: '2% decrease',
+            answer: 'C',
+            solution: 'Successive +x% and -x% change always gives -(x²/100)% = -(400/100)% = -4% (4% decrease).',
+            tip: 'Use shortcut: -(x² / 100)% for equal % increase and decrease.',
+          },
+          {
+            section: 'Reasoning Ability',
+            testName: 'Mock Test 1',
+            topic: 'Number Series',
+            question: 'Find the next number in the series: 3, 6, 12, 24, ?',
+            optionA: '36',
+            optionB: '42',
+            optionC: '48',
+            optionD: '54',
+            answer: 'C',
+            solution: 'Each term doubles the previous term: 24 × 2 = 48.',
+            tip: 'Check ratios first when numbers grow rapidly.',
+          },
+          {
+            section: 'English Language',
+            testName: 'Mock Test 1',
+            topic: 'Subject-Verb Agreement',
+            question: 'Choose the grammatically correct sentence:',
+            optionA: 'Each of the players have a jersey.',
+            optionB: 'Each of the players has a jersey.',
+            optionC: 'Each of the player has a jersey.',
+            optionD: 'Each players has a jersey.',
+            answer: 'B',
+            solution: '"Each of + plural noun" takes a singular verb ("has").',
+            tip: 'Each, Every, Either, Neither always take singular verbs.',
+          },
+        ],
+        generatedBy: 'smart_template',
+      };
+    }
+
+    return {
+      examName,
+      shortCode,
+      description: `${examName} mock tests, structured rules, and topic-wise practice questions.`,
+      durationMinutes: 60,
+      positiveMarks: 1,
+      negativeMarks: 0.25,
+      passPercentage: 50,
+      sections: [
+        { name: 'Core Concepts', minutes: 25, questionCount: 20, topics: ['Fundamentals', 'Key Principles', 'Definitions'] },
+        { name: 'Applied Practice', minutes: 25, questionCount: 20, topics: ['Scenario Questions', 'Problem Solving', 'Analysis'] },
+        { name: 'Rapid Revision', minutes: 10, questionCount: 10, topics: ['High-Yield Facts', 'Common Mistakes'] },
+      ],
+      flow: [
+        'Start with Core Concepts to build momentum.',
+        'Move to Applied Practice and flag tricky items.',
+        'Finish with Rapid Revision and review flagged questions.',
+        'Submit to inspect accuracy, time taken, and solutions.',
+      ],
+      rules: [
+        'Each correct answer earns +1 mark.',
+        'Each wrong answer carries a -0.25 penalty (edit anytime in the Rules & Flow tab).',
+        'Skipped questions award 0 marks.',
+        'Total time limit is 60 minutes.',
+      ],
+      geminiPrompt: prompt,
+      questions: [
+        {
+          section: 'Core Concepts',
+          testName: 'Mock Test 1',
+          topic: 'Starter Sample',
+          question: `Sample question for ${examName}: Replace this row or ask Gemini using the prompt in "Rules & Guide" Doc to fill 25+ questions.`,
+          optionA: 'Option A (sample)',
+          optionB: 'Option B (correct sample)',
+          optionC: 'Option C (sample)',
+          optionD: 'Option D (sample)',
+          answer: 'B',
+          solution: 'Open your ready-to-paste Gemini prompt in the Rules & Guide Google Doc to generate full real questions in seconds.',
+          tip: 'Paste Gemini’s table directly under row 2 of the Questions tab and click Sync.',
+        },
+      ],
+      generatedBy: 'smart_template',
+    };
+  }
+
+  function extractInteractionText(interaction: unknown): string {
+    if (!interaction || typeof interaction !== 'object') return '';
+    const rec = interaction as {
+      output_text?: string;
+      outputs?: Array<{ type?: string; text?: string }>;
+    };
+    if (typeof rec.output_text === 'string' && rec.output_text.trim()) {
+      return rec.output_text;
+    }
+    if (Array.isArray(rec.outputs)) {
+      const joined = rec.outputs
+        .filter((o) => o && typeof o.text === 'string')
+        .map((o) => o.text || '')
+        .join('');
+      if (joined.trim()) return joined;
+    }
+    return '';
+  }
+
+  app.post('/api/admin/exams/generate-blueprint', sheetsRateLimiter, async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions', 'manage_users']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin sign-in required.' });
+      return;
+    }
+    const body = (req.body || {}) as { examName?: unknown; note?: unknown; questionCount?: unknown };
+    const examName = sanitizeServerShortText(String(body.examName || ''), 80);
+    const note = sanitizeServerShortText(String(body.note || ''), 240);
+    const questionCount = Math.max(3, Math.min(15, Math.floor(Number(body.questionCount) || 8)));
+    if (examName.length < 2) {
+      res.status(400).json({ error: 'Please enter an exam name.' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.json({ ok: true, blueprint: buildSmartExamBlueprint(examName, note) });
+      return;
+    }
+
+    try {
+      const schema = {
+        type: 'object',
+        properties: {
+          shortCode: { type: 'string' },
+          description: { type: 'string' },
+          durationMinutes: { type: 'number' },
+          positiveMarks: { type: 'number' },
+          negativeMarks: { type: 'number' },
+          passPercentage: { type: 'number' },
+          sections: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string' },
+                minutes: { type: 'number' },
+                questionCount: { type: 'number' },
+                topics: { type: 'array', items: { type: 'string' } },
+              },
+              required: ['name', 'minutes', 'questionCount', 'topics'],
+            },
+          },
+          flow: { type: 'array', items: { type: 'string' } },
+          rules: { type: 'array', items: { type: 'string' } },
+          questions: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                section: { type: 'string' },
+                topic: { type: 'string' },
+                question: { type: 'string' },
+                optionA: { type: 'string' },
+                optionB: { type: 'string' },
+                optionC: { type: 'string' },
+                optionD: { type: 'string' },
+                answer: { type: 'string' },
+                solution: { type: 'string' },
+                tip: { type: 'string' },
+              },
+              required: ['section', 'topic', 'question', 'optionA', 'optionB', 'optionC', 'optionD', 'answer', 'solution', 'tip'],
+            },
+          },
+        },
+        required: ['shortCode', 'description', 'durationMinutes', 'positiveMarks', 'negativeMarks', 'passPercentage', 'sections', 'flow', 'rules', 'questions'],
+      };
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        store: false,
+        system_instruction:
+          'You are an expert exam designer. Return crisp, accurate, plain-English exam blueprints and realistic multiple choice questions with exactly 4 options and one unambiguous correct letter (A, B, C, or D).',
+        input: `Design a complete exam blueprint for "${examName}".${note ? ` Extra note: ${note}.` : ''} Include realistic marking rules, 3 to 4 sections, clear step-by-step exam flow, plain-English rules, and ${questionCount} realistic starter MCQs spread across the sections.`,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
+        },
+      });
+
+      const rawText = extractInteractionText(interaction);
+      const parsed = JSON.parse(rawText) as Partial<GeneratedExamBlueprint>;
+      const fallback = buildSmartExamBlueprint(examName, note);
+
+      const questions: GeneratedExamQuestion[] = Array.isArray(parsed.questions)
+        ? parsed.questions
+            .filter((q) => q && typeof q.question === 'string' && q.question.trim().length >= 5)
+            .slice(0, 20)
+            .map((q) => ({
+              section: sanitizeServerShortText(String(q.section || parsed.sections?.[0]?.name || 'General'), 60),
+              testName: 'Mock Test 1',
+              topic: sanitizeServerShortText(String(q.topic || examName), 60),
+              question: String(q.question).trim().slice(0, 600),
+              optionA: String(q.optionA || '').trim().slice(0, 240),
+              optionB: String(q.optionB || '').trim().slice(0, 240),
+              optionC: String(q.optionC || '').trim().slice(0, 240),
+              optionD: String(q.optionD || '').trim().slice(0, 240),
+              answer: normalizeAnswerLetter(q.answer),
+              solution: String(q.solution || '').trim().slice(0, 500),
+              tip: String(q.tip || '').trim().slice(0, 240),
+            }))
+        : fallback.questions;
+
+      const blueprint: GeneratedExamBlueprint = {
+        examName,
+        shortCode: String(parsed.shortCode || fallback.shortCode).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) || fallback.shortCode,
+        description: sanitizeServerShortText(String(parsed.description || fallback.description), 240),
+        durationMinutes: Math.max(10, Math.min(240, Math.round(Number(parsed.durationMinutes) || fallback.durationMinutes))),
+        positiveMarks: Math.max(0.25, Math.min(20, Number(parsed.positiveMarks) || fallback.positiveMarks)),
+        negativeMarks: Math.max(0, Math.min(10, Number(parsed.negativeMarks) ?? fallback.negativeMarks)),
+        passPercentage: Math.max(10, Math.min(95, Math.round(Number(parsed.passPercentage) || fallback.passPercentage))),
+        sections: Array.isArray(parsed.sections) && parsed.sections.length > 0 ? parsed.sections.slice(0, 6) : fallback.sections,
+        flow: Array.isArray(parsed.flow) && parsed.flow.length > 0 ? parsed.flow.map((f) => String(f).trim()).filter(Boolean).slice(0, 8) : fallback.flow,
+        rules: Array.isArray(parsed.rules) && parsed.rules.length > 0 ? parsed.rules.map((r) => String(r).trim()).filter(Boolean).slice(0, 8) : fallback.rules,
+        geminiPrompt: buildCopyReadyGeminiPrompt(examName, note, 25),
+        questions: questions.length > 0 ? questions : fallback.questions,
+        generatedBy: 'gemini',
+      };
+
+      res.json({ ok: true, blueprint });
+    } catch {
+      res.json({ ok: true, blueprint: buildSmartExamBlueprint(examName, note) });
+    }
+  });
+
+  app.post('/api/admin/exams/generate-questions', sheetsRateLimiter, async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_curriculum', 'manage_questions', 'manage_users']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin sign-in required.' });
+      return;
+    }
+    const body = (req.body || {}) as {
+      examName?: unknown;
+      note?: unknown;
+      section?: unknown;
+      testName?: unknown;
+      count?: unknown;
+    };
+    const examName = sanitizeServerShortText(String(body.examName || ''), 80);
+    const note = sanitizeServerShortText(String(body.note || ''), 240);
+    const section = sanitizeServerShortText(String(body.section || 'Mixed Topics'), 60);
+    const testName = sanitizeServerShortText(String(body.testName || 'Mock Test 1'), 60);
+    const count = Math.max(5, Math.min(20, Math.floor(Number(body.count) || 10)));
+    if (examName.length < 2) {
+      res.status(400).json({ error: 'Please provide an exam name.' });
+      return;
+    }
+
+    const prompt = buildCopyReadyGeminiPrompt(examName, note || section, count);
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.json({ ok: true, generatedBy: 'prompt_only', prompt, questions: [] });
+      return;
+    }
+
+    try {
+      const schema = {
+        type: 'object',
+        properties: {
+          questions: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                section: { type: 'string' },
+                topic: { type: 'string' },
+                question: { type: 'string' },
+                optionA: { type: 'string' },
+                optionB: { type: 'string' },
+                optionC: { type: 'string' },
+                optionD: { type: 'string' },
+                answer: { type: 'string' },
+                solution: { type: 'string' },
+                tip: { type: 'string' },
+              },
+              required: ['section', 'topic', 'question', 'optionA', 'optionB', 'optionC', 'optionD', 'answer', 'solution', 'tip'],
+            },
+          },
+        },
+        required: ['questions'],
+      };
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        store: false,
+        system_instruction:
+          'Generate accurate, exam-standard multiple choice questions with exactly 4 distinct options and a single correct letter (A, B, C, or D). Keep explanations short and crisp.',
+        input: `Create ${count} fresh, non-trivial multiple choice questions for "${examName}" (section focus: ${section}).${note ? ` Extra note: ${note}.` : ''}`,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
+        },
+      });
+
+      const parsed = JSON.parse(extractInteractionText(interaction)) as { questions?: GeneratedExamQuestion[] };
+      const questions: GeneratedExamQuestion[] = Array.isArray(parsed.questions)
+        ? parsed.questions
+            .filter((q) => q && typeof q.question === 'string' && q.question.trim().length >= 5)
+            .slice(0, 20)
+            .map((q) => ({
+              section: sanitizeServerShortText(String(q.section || section), 60),
+              testName,
+              topic: sanitizeServerShortText(String(q.topic || examName), 60),
+              question: String(q.question).trim().slice(0, 600),
+              optionA: String(q.optionA || '').trim().slice(0, 240),
+              optionB: String(q.optionB || '').trim().slice(0, 240),
+              optionC: String(q.optionC || '').trim().slice(0, 240),
+              optionD: String(q.optionD || '').trim().slice(0, 240),
+              answer: normalizeAnswerLetter(q.answer),
+              solution: String(q.solution || '').trim().slice(0, 500),
+              tip: String(q.tip || '').trim().slice(0, 240),
+            }))
+        : [];
+
+      res.json({ ok: true, generatedBy: 'gemini', prompt, questions });
+    } catch {
+      res.json({ ok: true, generatedBy: 'prompt_only', prompt, questions: [] });
+    }
   });
 
   // 2) Admin: Fast Auto-Sync with ETag/SHA-256 Diffing, Dry-Run Preview & Force Sync
@@ -10546,9 +11506,141 @@ CRITICAL LOCALIZATION RULES:
     };
   };
 
-  const injectServerSeoIntoHtml = (html: string, reqPath: string): string => {
+  const slugifyServerSeo = (value: string): string =>
+    value
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/&/g, ' and ')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .replace(/-{2,}/g, '-');
+
+  const escapeXml = (str: string): string =>
+    str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+
+  type LiveSeoEntry = {
+    id: string;
+    title: string;
+    nodeType: 'exam' | 'sub_exam' | 'test';
+    parentId: string;
+    pathSlug: string;
+    isFree?: boolean;
+  };
+  let liveSeoCache: { expiresAt: number; entries: LiveSeoEntry[] } = {
+    expiresAt: 0,
+    entries: [],
+  };
+
+  const loadLiveCatalogForSeo = async (): Promise<LiveSeoEntry[]> => {
+    if (Date.now() < liveSeoCache.expiresAt) return liveSeoCache.entries;
+    try {
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents:runQuery`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'upscTree' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'isPublished' },
+                op: 'EQUAL',
+                value: { booleanValue: true },
+              },
+            },
+            limit: 400,
+          },
+        }),
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timer));
+
+      if (!resp.ok) {
+        liveSeoCache = { expiresAt: Date.now() + 120_000, entries: liveSeoCache.entries };
+        return liveSeoCache.entries;
+      }
+
+      const rawRows = (await resp.json()) as Array<{
+        document?: { name?: string; fields?: Record<string, { stringValue?: string; booleanValue?: boolean }> };
+      }>;
+      const excludedTags = new Set(['SHEET_CONFIG', 'HUB_BUTTON', 'ACTIVE_RECALL', 'ACTIVE_RECALL_NODE']);
+      const nodeMap = new Map<string, { id: string; title: string; nodeType: string; parentId: string; isFree?: boolean }>();
+
+      for (const row of rawRows) {
+        const docFields = row.document?.fields;
+        if (!docFields) continue;
+        const secTag = docFields.sectionTag?.stringValue || '';
+        if (excludedTags.has(secTag)) continue;
+        const id = docFields.id?.stringValue || row.document?.name?.split('/').pop() || '';
+        const title = (docFields.title?.stringValue || '').trim();
+        const nodeType = docFields.nodeType?.stringValue || '';
+        const parentId = docFields.parentId?.stringValue || '';
+        if (!id || !title) continue;
+        if (parentId === 'active_recall_vault' || parentId === 'hub_buttons_root') continue;
+        nodeMap.set(id, {
+          id,
+          title,
+          nodeType,
+          parentId,
+          isFree: docFields.isFree?.booleanValue !== false,
+        });
+      }
+
+      const entries: LiveSeoEntry[] = [];
+      for (const item of nodeMap.values()) {
+        if (item.nodeType !== 'exam' && item.nodeType !== 'sub_exam' && item.nodeType !== 'test') continue;
+        if (item.nodeType === 'test') {
+          entries.push({
+            id: item.id,
+            title: item.title,
+            nodeType: 'test',
+            parentId: item.parentId,
+            pathSlug: `/mock-test/${slugifyServerSeo(item.title) || item.id}`,
+            isFree: item.isFree,
+          });
+        } else {
+          const chain: string[] = [];
+          const seen = new Set<string>();
+          let cur: typeof item | undefined = item;
+          while (cur && !seen.has(cur.id)) {
+            seen.add(cur.id);
+            if (cur.nodeType === 'board') break;
+            chain.unshift(slugifyServerSeo(cur.title) || cur.id);
+            cur = cur.parentId ? nodeMap.get(cur.parentId) : undefined;
+          }
+          if (chain.length > 0) {
+            entries.push({
+              id: item.id,
+              title: item.title,
+              nodeType: item.nodeType,
+              parentId: item.parentId,
+              pathSlug: `/exams/${chain.join('/')}`,
+            });
+          }
+        }
+      }
+
+      liveSeoCache = { expiresAt: Date.now() + 600_000, entries };
+      return entries;
+    } catch {
+      liveSeoCache = { expiresAt: Date.now() + 120_000, entries: liveSeoCache.entries };
+      return liveSeoCache.entries;
+    }
+  };
+
+  const injectServerSeoIntoHtml = (html: string, reqPath: string, activeOrigin = 'https://scorevault.web.app'): string => {
     const seo = resolveServerSeoForPath(reqPath);
     const canonicalBase = 'https://scorevault.web.app';
+    const shareOrigin = (activeOrigin || canonicalBase).replace(/\/+$/, '');
     const canonicalUrl = `${canonicalBase}${seo.canonicalPath === '/' ? '/' : seo.canonicalPath}`;
     const robotsContent = seo.noIndex
       ? 'noindex, nofollow'
@@ -10557,8 +11649,58 @@ CRITICAL LOCALIZATION RULES:
     const safeDesc = escapeHtmlAttr(seo.description);
     const safeCanon = escapeHtmlAttr(canonicalUrl);
     const safeHeading = escapeHtmlAttr(seo.heading);
+    const safeOgPoster = escapeHtmlAttr(`${shareOrigin}/og-image.jpg`);
+    const safeOgSquare = escapeHtmlAttr(`${shareOrigin}/og-square.jpg`);
 
-    return html
+    const routeJsonLd = seo.noIndex
+      ? ''
+      : (() => {
+          const lower = seo.canonicalPath.toLowerCase();
+          const baseOrg = {
+            '@type': ['Organization', 'EducationalOrganization'],
+            name: 'Score Vault',
+            url: `${canonicalBase}/`,
+            logo: `${canonicalBase}/pwa-512x512.png`,
+            email: 'scorevault47@gmail.com',
+            areaServed: 'IN',
+          };
+          if (lower.startsWith('/mock-test/')) {
+            return JSON.stringify({
+              '@context': 'https://schema.org',
+              '@graph': [
+                baseOrg,
+                {
+                  '@type': 'Quiz',
+                  name: seo.heading,
+                  description: seo.description,
+                  educationalUse: 'Exam Preparation',
+                  inLanguage: ['en', 'hi'],
+                  url: canonicalUrl,
+                  provider: baseOrg,
+                },
+              ],
+            });
+          }
+          if (lower.startsWith('/exams/') || lower.startsWith('/exam/')) {
+            return JSON.stringify({
+              '@context': 'https://schema.org',
+              '@graph': [
+                baseOrg,
+                {
+                  '@type': 'Course',
+                  name: seo.heading,
+                  description: seo.description,
+                  inLanguage: ['en', 'hi'],
+                  url: canonicalUrl,
+                  provider: baseOrg,
+                },
+              ],
+            });
+          }
+          return '';
+        })();
+
+    let out = html
       .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
       .replace(
         /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
@@ -10592,10 +11734,25 @@ CRITICAL LOCALIZATION RULES:
         /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
         `<meta name="twitter:description" content="${safeDesc}" />`
       )
+      .replace(/https:\/\/scorevault\.web\.app\/og-image\.jpg/g, safeOgPoster)
+      .replace(/https:\/\/scorevault\.web\.app\/og-square\.jpg/g, safeOgSquare)
       .replace(
-        /<h1>[\s\S]*?<\/h1>/i,
-        `<h1>${safeHeading}</h1>`
+        /<meta\s+itemprop="name"\s+content="[^"]*"\s*\/?>/i,
+        `<meta itemprop="name" content="${safeTitle}" />`
+      )
+      .replace(
+        /<meta\s+itemprop="description"\s+content="[^"]*"\s*\/?>/i,
+        `<meta itemprop="description" content="${safeDesc}" />`
+      )
+      .replace(/<h1>[\s\S]*?<\/h1>/i, `<h1>${safeHeading}</h1>`);
+
+    if (routeJsonLd) {
+      out = out.replace(
+        /<script\s+id="sv-static-seo-jsonld"[^>]*>[\s\S]*?<\/script>/i,
+        `<script id="sv-static-seo-jsonld" type="application/ld+json">${routeJsonLd}</script>`
       );
+    }
+    return out;
   };
 
   app.get('/robots.txt', (req: Request, res: Response) => {
@@ -10634,24 +11791,31 @@ CRITICAL LOCALIZATION RULES:
       'Bingbot',
       'OAI-SearchBot',
       'GPTBot',
+      'ChatGPT-User',
       'PerplexityBot',
       'ClaudeBot',
+      'Google-Extended',
       'Applebot',
+      'Amazonbot',
+      'Meta-ExternalAgent',
     ];
-    const blocks = crawlers
-      .map((ua, idx) =>
+    const socialBots = ['facebookexternalhit', 'Twitterbot', 'TelegramBot', 'WhatsApp', 'LinkedInBot', 'Discordbot'];
+    const blocks = [
+      ...crawlers.map((ua, idx) =>
         `User-agent: ${ua}\n${idx === 0 ? allowRules : 'Allow: /'}\n${disallowRules}`
-      )
-      .join('\n\n');
+      ),
+      ...socialBots.map((ua) => `User-agent: ${ua}\nAllow: /`),
+    ].join('\n\n');
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.send(
-      `# Score Vault — Search & AI Crawler Access Policy\n${blocks}\n\nSitemap: ${origin}/sitemap.xml\n# LLMs Summary: ${origin}/llms.txt\n# Extended AI Reference: ${origin}/llms-full.txt\n`
+      `# Score Vault — Search, Social & AI Crawler Access Policy\n${blocks}\n\nSitemap: ${origin}/sitemap.xml\n# LLMs Summary: ${origin}/llms.txt\n# Extended AI Reference: ${origin}/llms-full.txt\n`
     );
   });
 
-  app.get('/sitemap.xml', (req: Request, res: Response) => {
+  app.get('/sitemap.xml', async (req: Request, res: Response) => {
     const origin = resolvePublicOrigin(req);
+    const today = new Date().toISOString().slice(0, 10);
     const distSitemapPath = path.resolve(__dirname, 'dist', 'sitemap.xml');
     const publicSitemapPath = path.resolve(__dirname, 'public', 'sitemap.xml');
     const sourcePath = fs.existsSync(distSitemapPath)
@@ -10661,19 +11825,32 @@ CRITICAL LOCALIZATION RULES:
       : null;
 
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Cache-Control', 'public, max-age=1800');
+
+    const liveEntries = await loadLiveCatalogForSeo();
+    const liveUrlBlocks = liveEntries.map((entry) => {
+      const priority = entry.nodeType === 'exam' ? '0.92' : entry.nodeType === 'sub_exam' ? '0.88' : '0.82';
+      return `  <url>\n    <loc>${escapeXml(`${origin}${entry.pathSlug}`)}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>${priority}</priority>\n  </url>`;
+    });
 
     if (sourcePath) {
       const rawXml = fs.readFileSync(sourcePath, 'utf8');
-      const finalXml =
+      const baseXml =
         origin === 'https://scorevault.web.app'
           ? rawXml
           : rawXml.replace(/https:\/\/scorevault\.web\.app/g, origin);
+      const uniqueExtra = liveUrlBlocks.filter((block) => {
+        const locMatch = block.match(/<loc>(.*?)<\/loc>/);
+        return locMatch ? !baseXml.includes(`<loc>${locMatch[1]}</loc>`) : false;
+      });
+      const finalXml =
+        uniqueExtra.length > 0
+          ? baseXml.replace(/<\/urlset>\s*$/i, `${uniqueExtra.join('\n')}\n</urlset>\n`)
+          : baseXml;
       res.send(finalXml);
       return;
     }
 
-    const today = new Date().toISOString().slice(0, 10);
     const fallbackRoutes = [
       { path: '/', changefreq: 'daily', priority: '1.0' },
       { path: '/explore', changefreq: 'weekly', priority: '0.9' },
@@ -10683,17 +11860,15 @@ CRITICAL LOCALIZATION RULES:
       { path: '/passes', changefreq: 'weekly', priority: '0.95' },
       { path: '/rivals', changefreq: 'daily', priority: '0.85' },
     ];
-    const urls = fallbackRoutes
-      .map(
-        (r) => `  <url>\n    <loc>${origin}${r.path}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>${r.changefreq}</changefreq>\n    <priority>${r.priority}</priority>\n  </url>`
-      )
-      .join('\n');
+    const baseUrls = fallbackRoutes.map(
+      (r) => `  <url>\n    <loc>${escapeXml(`${origin}${r.path}`)}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>${r.changefreq}</changefreq>\n    <priority>${r.priority}</priority>\n  </url>`
+    );
     res.send(
-      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`
+      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...baseUrls, ...liveUrlBlocks].join('\n')}\n</urlset>\n`
     );
   });
 
-  const serveLlmsFile = (filename: string) => (req: Request, res: Response) => {
+  const serveLlmsFile = (filename: string) => async (req: Request, res: Response) => {
     const origin = resolvePublicOrigin(req);
     const distFile = path.resolve(__dirname, 'dist', filename);
     const publicFile = path.resolve(__dirname, 'public', filename);
@@ -10703,12 +11878,29 @@ CRITICAL LOCALIZATION RULES:
       return;
     }
     const raw = fs.readFileSync(targetPath, 'utf8');
-    const body =
+    let body =
       origin === 'https://scorevault.web.app'
         ? raw
         : raw.replace(/https:\/\/scorevault\.web\.app/g, origin);
+
+    const liveEntries = await loadLiveCatalogForSeo();
+    if (liveEntries.length > 0) {
+      const lines = liveEntries.slice(0, 120).map((entry) => {
+        const tag =
+          entry.nodeType === 'exam'
+            ? 'Exam'
+            : entry.nodeType === 'sub_exam'
+            ? 'Sub-Exam'
+            : entry.isFree
+            ? 'Free Mock Test'
+            : 'Mock Test';
+        return `- [${entry.title}](${origin}${entry.pathSlug}) (${tag})`;
+      });
+      body += `\n\n## Live Published Exams & Mock Tests\n${lines.join('\n')}\n`;
+    }
+
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Cache-Control', 'public, max-age=1800');
     res.send(body);
   };
 
@@ -10763,6 +11955,10 @@ CRITICAL LOCALIZATION RULES:
         setHeaders(res, filePath) {
           if (filePath.endsWith('.html') || filePath.endsWith('sw.js')) {
             res.setHeader('Cache-Control', 'no-cache');
+          } else if (filePath.endsWith('og-image.jpg') || filePath.endsWith('og-square.jpg')) {
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+            res.setHeader('Access-Control-Allow-Origin', '*');
+            res.setHeader('X-Content-Type-Options', 'nosniff');
           } else if (
             filePath.includes(`${path.sep}assets${path.sep}`) &&
             /-[a-zA-Z0-9_-]{6,}\.(js|css|woff2?|svg|png|webp)$/i.test(filePath)
@@ -10776,7 +11972,7 @@ CRITICAL LOCALIZATION RULES:
       res.setHeader('Cache-Control', 'no-cache');
       if (cachedDistHtml) {
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.send(injectServerSeoIntoHtml(cachedDistHtml, req.path));
+        res.send(injectServerSeoIntoHtml(cachedDistHtml, req.path, resolvePublicOrigin(req)));
         return;
       }
       res.sendFile(cachedDistIndexPath);

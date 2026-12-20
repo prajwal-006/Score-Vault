@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Clock,
   Compass,
+  FileText,
   GitBranch,
   Search,
   Sparkles,
@@ -56,10 +57,10 @@ function renderHighlightedText(text: string, query: string) {
 }
 
 /**
- * Big, Stylish Top Sub-Exam Search Spotlight (visible strictly from Page 2 onward).
- * - Indexes ONLY sub-exams from your active Exam Tree (excludes main/root exams)
- * - Rotating live placeholder hints, 1-click quick-jump suggestions & typo-tolerant matching
- * - Remembers strictly the last 2 searches for 7 days (1 full week)
+ * Top Live Search Spotlight (visible strictly from Page 2 onward).
+ * - Indexes ONLY live, published exams, sub-exams, and tests synced from Google Sheets
+ * - Hides empty/removed items automatically (including pruning stale recent searches)
+ * - Rotating live placeholder hints & typo-tolerant matching
  */
 export function QuickSubExamSearch({
   upscNodes,
@@ -106,13 +107,24 @@ export function QuickSubExamSearch({
     return picks;
   }, [subExams]);
 
-  // Rotating dynamic placeholder hints based on real sub-exams
+  // Only show saved recent searches that STILL exist in the live website catalog
+  const liveRecentSearches = useMemo(
+    () =>
+      recentSearches.filter((r) => {
+        if (r.subExamId && subExamById.has(r.subExamId)) return true;
+        const match = rankSubExamSuggestions(subExams, r.query, 1)[0];
+        return Boolean(match && !match.isFuzzyFallback);
+      }),
+    [recentSearches, subExamById, subExams]
+  );
+
+  // Rotating dynamic placeholder hints based strictly on live synced exams/tests
   const dynamicPlaceholder = useMemo(() => {
     if (subExams.length === 0) {
-      return 'Search sub-exams, stages, or test series...';
+      return 'Search exams, sub-exams, or tests...';
     }
     const sample = subExams[hintIndex % subExams.length];
-    return `Search sub-exams (e.g. "${sample.title}")...`;
+    return `Search (e.g. "${sample.title}")...`;
   }, [subExams, hintIndex]);
 
   useEffect(() => {
@@ -235,7 +247,7 @@ export function QuickSubExamSearch({
   // Inline quick-jump buttons shown directly beneath the big bar when dropdown is closed
   const inlineQuickButtons = useMemo(() => {
     const usedIds = new Set<string>();
-    const recentItems = recentSearches
+    const recentItems = liveRecentSearches
       .map((r) => {
         const match = r.subExamId ? subExamById.get(r.subExamId) : undefined;
         if (match) usedIds.add(match.id);
@@ -246,7 +258,7 @@ export function QuickSubExamSearch({
       .slice(0, Math.max(2, 4 - recentItems.length))
       .map((entry) => ({ kind: 'suggest' as const, entry }));
     return { recentItems, suggestedItems };
-  }, [recentSearches, subExamById, quickSuggestions]);
+  }, [liveRecentSearches, subExamById, quickSuggestions]);
 
   return (
     <div
@@ -299,7 +311,7 @@ export function QuickSubExamSearch({
                 }}
                 onKeyDown={handleInputKeyDown}
                 placeholder={dynamicPlaceholder}
-                aria-label="Quick search sub-exams"
+                aria-label="Quick search exams, sub-exams, and tests"
                 className="flex-1 min-w-0 h-full bg-transparent text-sm sm:text-base font-semibold text-[#0F172A] dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 placeholder:font-medium focus:outline-none"
               />
 
@@ -337,7 +349,7 @@ export function QuickSubExamSearch({
                 ) : (
                   <>
                     <span className="hidden sm:inline font-mono text-[11px] tabular-nums text-slate-400 dark:text-slate-500 whitespace-nowrap">
-                      {subExams.length} sub-exams
+                      {subExams.length} available
                     </span>
                     <kbd className="hidden md:inline-flex items-center px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-[11px] font-bold text-slate-500 dark:text-slate-400">
                       ⌘K
@@ -417,7 +429,7 @@ export function QuickSubExamSearch({
               <motion.div
                 key="search-dropdown-panel"
                 role="dialog"
-                aria-label="Sub-exam quick search suggestions"
+                aria-label="Search live exams, sub-exams, and tests"
                 initial={{ opacity: 0, y: -6, scale: 0.99 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -4, scale: 0.99 }}
@@ -426,8 +438,8 @@ export function QuickSubExamSearch({
                 onClick={(e) => e.stopPropagation()}
                 className="absolute left-0 right-0 top-full mt-2 rounded-2xl border border-[var(--sv-border)] dark:border-[#38BDF8]/30 bg-[var(--sv-surface)] dark:bg-[#0F1A33] shadow-2xl overflow-hidden z-50 divide-y divide-[var(--sv-border)]/60 dark:divide-slate-800/90"
               >
-              {/* 1. Recent Searches (Last 2 remembered for 7 days) */}
-              {!queryText.trim() && recentSearches.length > 0 && (
+              {/* 1. Recent Searches (Last 2 remembered for 7 days, only if still live on site) */}
+              {!queryText.trim() && liveRecentSearches.length > 0 && (
                 <div className="p-3.5 space-y-2 bg-slate-50/70 dark:bg-slate-900/60">
                   <div className="flex items-center justify-between px-1">
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400">
@@ -440,7 +452,7 @@ export function QuickSubExamSearch({
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {recentSearches.map((recent) => (
+                    {liveRecentSearches.map((recent) => (
                       <div
                         key={recent.id}
                         role="button"
@@ -497,10 +509,10 @@ export function QuickSubExamSearch({
                   <div className="flex items-center justify-between px-1">
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400">
                       <Sparkles className="w-3.5 h-3.5 text-[#EAB308]" />
-                      Suggested Sub-Exams
+                      Available Now
                     </span>
                     <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                      Sub-exams only
+                      Live from Sheet
                     </span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -538,13 +550,13 @@ export function QuickSubExamSearch({
                 <div className="px-2 py-1 flex items-center justify-between">
                   <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
                     {!queryText.trim()
-                      ? 'Browse Sub-Exams'
+                      ? 'Browse Available'
                       : isFuzzyMode
-                      ? 'Did you mean these sub-exams?'
-                      : `Sub-Exam Matches (${rankedHits.length})`}
+                      ? 'Did you mean?'
+                      : `Matches (${rankedHits.length})`}
                   </span>
                   <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
-                    {subExams.length} sub-exams
+                    {subExams.length} live
                   </span>
                 </div>
 
@@ -553,11 +565,11 @@ export function QuickSubExamSearch({
                     <Compass className="w-6 h-6 text-slate-300 dark:text-slate-600 mx-auto" />
                     <p className="text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-300">
                       {subExams.length === 0
-                        ? 'No sub-exams published yet.'
-                        : `No sub-exams matched "${queryText.trim()}".`}
+                        ? 'No exams or tests synced from Google Sheet yet.'
+                        : `No live exams or tests matched "${queryText.trim()}".`}
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Try searching by sub-exam title or code (main exams are excluded here).
+                      Only exams, sub-exams, and tests currently published on this website appear here.
                     </p>
                   </div>
                 ) : (
@@ -593,17 +605,31 @@ export function QuickSubExamSearch({
                                 : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                             }`}
                           >
-                            <GitBranch className="w-4 h-4" />
+                            {entry.kind === 'test' ? (
+                              <FileText className="w-4 h-4" />
+                            ) : entry.kind === 'exam' ? (
+                              <Compass className="w-4 h-4" />
+                            ) : (
+                              <GitBranch className="w-4 h-4" />
+                            )}
                           </div>
                           <div className="min-w-0">
                             <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
                               {renderHighlightedText(entry.title, queryText)}
                             </p>
                             <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+                              <span className="shrink-0 font-semibold text-slate-600 dark:text-slate-300">
+                                {entry.kind === 'test'
+                                  ? 'Test'
+                                  : entry.kind === 'exam'
+                                  ? 'Exam'
+                                  : 'Sub-Exam'}
+                              </span>
+                              <span aria-hidden="true">·</span>
                               <span className="truncate">
                                 {renderHighlightedText(entry.parentTrail, queryText)}
                               </span>
-                              {entry.testCount > 0 && (
+                              {entry.kind !== 'test' && entry.testCount > 0 && (
                                 <>
                                   <span aria-hidden="true">·</span>
                                   <span className="font-mono tabular-nums shrink-0 text-slate-600 dark:text-slate-300">
@@ -629,7 +655,7 @@ export function QuickSubExamSearch({
 
               {/* Footer Keyboard Guide */}
               <div className="px-4 py-2 bg-slate-50 dark:bg-slate-950/70 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                <span>↑ ↓ navigate · Enter to open sub-exam</span>
+                <span>↑ ↓ navigate · Enter to open</span>
                 <span className="font-mono">Esc to close</span>
               </div>
               </motion.div>

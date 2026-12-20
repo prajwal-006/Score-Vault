@@ -1,4 +1,5 @@
 import { UPSC_BOARD_ID } from './upscTreeService';
+import { extractTestExtendedMeta, resolveTestDisplayState } from './testDisplayState';
 import type { UpscTreeNode } from '../types/platform';
 
 export const RECENT_SUBEXAM_SEARCH_KEY = 'sv_recent_subexam_searches_v1';
@@ -8,6 +9,7 @@ export const RECENT_SEARCH_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days (1 full w
 export interface SubExamSearchEntry {
   id: string;
   source: 'tree';
+  kind: 'exam' | 'sub_exam' | 'test';
   title: string;
   shortCode: string;
   description: string;
@@ -15,8 +17,10 @@ export interface SubExamSearchEntry {
   rootExamTitle: string;
   testCount: number;
   subTrackCount: number;
-  /** Full ancestor path starting at the top-level exam node down to this sub-exam */
+  /** Full ancestor path starting at the top-level exam node down to this entry (excluding test/category leaves when navigating) */
   ancestorPathIds: string[];
+  /** Optional category/section node ID when jumping directly to a test */
+  categoryId?: string;
   /** Searchable normalized text for instant token matching */
   searchText: string;
 }
@@ -138,13 +142,37 @@ export function formatRecentSearchAge(timestamp: number): string {
   return `${days}d ago`;
 }
 
+const EXCLUDED_SECTION_TAGS = new Set([
+  'SHEET_CONFIG',
+  'HUB_BUTTON',
+  'ACTIVE_RECALL',
+  'ACTIVE_RECALL_NODE',
+]);
+
+function isVisibleCatalogNode(node: UpscTreeNode): boolean {
+  if (node.isPublished === false) return false;
+  if (node.sectionTag && EXCLUDED_SECTION_TAGS.has(node.sectionTag)) return false;
+  if (node.parentId === 'active_recall_vault' || node.parentId === 'hub_buttons_root') return false;
+  if (node.nodeType === 'test') {
+    const meta = extractTestExtendedMeta(node);
+    const display = resolveTestDisplayState({
+      isPublished: node.isPublished,
+      unlockDate: meta.unlockDate,
+    });
+    return display.state !== 'hidden';
+  }
+  return true;
+}
+
 /**
- * Builds an index of ONLY sub-exams (excluding all root / main exams) from the active Exam Tree.
+ * Builds a search index strictly from live, published, visible exams, sub-exams,
+ * and tests currently present in the website's Google Sheet / Firestore tree.
+ * Empty placeholder nodes with zero visible tests are excluded.
  */
 export function buildSubExamSearchIndex(
   upscNodes: UpscTreeNode[]
 ): SubExamSearchEntry[] {
-  const publishedNodes = upscNodes.filter((n) => n.isPublished !== false);
+  const publishedNodes = upscNodes.filter(isVisibleCatalogNode);
   const nodesById = new Map(publishedNodes.map((n) => [n.id, n]));
   const childrenByParent = new Map<string, UpscTreeNode[]>();
 
@@ -174,13 +202,14 @@ export function buildSubExamSearchIndex(
 
   const countSubTracks = (nodeId: string): number =>
     (childrenByParent.get(nodeId) || []).filter(
-      (k) => k.nodeType === 'sub_exam' || k.nodeType === 'exam' || k.nodeType === 'category'
+      (k) =>
+        (k.nodeType === 'sub_exam' || k.nodeType === 'exam' || k.nodeType === 'category') &&
+        countTestsUnder(k.id) > 0
     ).length;
 
   const isTopLevelMainExam = (node: UpscTreeNode): boolean =>
-    node.nodeType === 'board' ||
-    (node.nodeType === 'exam' &&
-      (node.parentId === UPSC_BOARD_ID || !node.parentId || !nodesById.has(node.parentId)));
+    node.nodeType === 'exam' &&
+    (node.parentId === UPSC_BOARD_ID || !node.parentId || !nodesById.has(node.parentId));
 
   const buildAncestorChain = (node: UpscTreeNode): UpscTreeNode[] => {
     const chain: UpscTreeNode[] = [];
@@ -197,48 +226,85 @@ export function buildSubExamSearchIndex(
   };
 
   const entries: SubExamSearchEntry[] = [];
-  const seenNormalizedTitles = new Set<string>();
+  const seenKeys = new Set<string>();
 
-  // 1. Primary Exam Tree: include strictly sub-exams (never main/top-level exams)
   for (const node of publishedNodes) {
-    if (isTopLevelMainExam(node)) continue;
-    const isSubExamNode =
-      node.nodeType === 'sub_exam' ||
-      (node.nodeType === 'exam' && Boolean(node.parentId && nodesById.has(node.parentId)));
+    if (node.nodeType === 'board' || node.nodeType === 'category') continue;
 
-    if (!isSubExamNode) continue;
+    const title = node.title.trim();
+    if (!title) continue;
 
     const chain = buildAncestorChain(node);
     const parentNodes = chain.slice(0, -1);
     const parentTrail = parentNodes.map((p) => p.title).join(' › ');
-    const rootExamTitle = parentNodes[0]?.title || 'Exam Track';
-
-    const title = node.title.trim();
-    if (!title) continue;
+    const rootExamTitle = parentNodes[0]?.title || title;
     const shortCode = (node.shortCode || '').trim();
     const description = (node.description || '').trim();
-    const normKey = `${rootExamTitle.toLowerCase()}::${title.toLowerCase()}`;
-    if (seenNormalizedTitles.has(normKey)) continue;
-    seenNormalizedTitles.add(normKey);
+
+    if (node.nodeType === 'test') {
+      const parentCategory = parentNodes[parentNodes.length - 1];
+      const branchChain = parentNodes.filter((p) => p.nodeType !== 'category');
+      if (branchChain.length === 0) continue;
+      const dedupeKey = `test::${node.id}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+
+      entries.push({
+        id: node.id,
+        source: 'tree',
+        kind: 'test',
+        title,
+        shortCode,
+        description,
+        parentTrail: parentTrail || rootExamTitle,
+        rootExamTitle,
+        testCount: 1,
+        subTrackCount: 0,
+        ancestorPathIds: branchChain.map((c) => c.id),
+        categoryId: parentCategory?.nodeType === 'category' ? parentCategory.id : undefined,
+        searchText: `${title} ${shortCode} ${parentTrail} ${node.sectionTag || ''} ${description}`.toLowerCase(),
+      });
+      continue;
+    }
+
+    const isTopExam = isTopLevelMainExam(node);
+    const isSubExamNode =
+      node.nodeType === 'sub_exam' ||
+      (node.nodeType === 'exam' && Boolean(node.parentId && nodesById.has(node.parentId)));
+
+    if (!isTopExam && !isSubExamNode) continue;
+
+    const testCount = countTestsUnder(node.id);
+    // Skip empty/stale exams or sub-exams that currently have no visible tests on the site
+    if (testCount <= 0) continue;
+
+    const kind: 'exam' | 'sub_exam' = isTopExam ? 'exam' : 'sub_exam';
+    const dedupeKey = `${kind}::${rootExamTitle.toLowerCase()}::${title.toLowerCase()}`;
+    if (seenKeys.has(dedupeKey)) continue;
+    seenKeys.add(dedupeKey);
 
     entries.push({
       id: node.id,
       source: 'tree',
+      kind,
       title,
       shortCode,
       description,
-      parentTrail: parentTrail || rootExamTitle,
+      parentTrail: isTopExam ? 'Exam Track' : parentTrail || rootExamTitle,
       rootExamTitle,
-      testCount: countTestsUnder(node.id),
+      testCount,
       subTrackCount: countSubTracks(node.id),
       ancestorPathIds: chain.map((c) => c.id),
       searchText: `${title} ${shortCode} ${parentTrail} ${description}`.toLowerCase(),
     });
   }
 
-  // Sort default suggestions: richer sub-exams with tests first, then alphabetical
+  const kindRank = (k: SubExamSearchEntry['kind']) => (k === 'sub_exam' ? 0 : k === 'exam' ? 1 : 2);
+
+  // Sort default suggestions: live sub-exams/exams with tests first, then individual tests
   return entries.sort(
     (a, b) =>
+      kindRank(a.kind) - kindRank(b.kind) ||
       b.testCount - a.testCount ||
       b.subTrackCount - a.subTrackCount ||
       a.title.localeCompare(b.title)

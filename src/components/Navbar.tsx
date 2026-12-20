@@ -8,6 +8,7 @@ import {
   Download,
   LogOut,
   Megaphone,
+  Menu,
   Moon,
   ShieldCheck,
   Sun,
@@ -55,6 +56,8 @@ interface NavbarProps {
   adminAccess?: AdminAccessContext;
   authLoading: boolean;
   walletBalanceInr: number;
+  mobileMenuOpen?: boolean;
+  showMenuButton?: boolean;
   onOpenMobileMenu: () => void;
   onSignIn: () => void;
   onSwitchAccount?: () => void;
@@ -82,6 +85,8 @@ export function Navbar({
   adminAccess,
   authLoading,
   walletBalanceInr,
+  mobileMenuOpen = false,
+  showMenuButton = true,
   onOpenMobileMenu,
   onSignIn,
   onSwitchAccount,
@@ -135,7 +140,6 @@ export function Navbar({
     navItems.push({ id: 'admin', label: 'Admin', target: { view: 'admin' } });
   }
 
-  void onOpenMobileMenu;
 
   const showAnnouncement =
     Boolean(user) &&
@@ -170,8 +174,21 @@ export function Navbar({
       {/* Constant 3-Zone Top Bar — Identical Alignment & Shapes Across Phone, Tablet, Laptop & Desktop */}
       <header className="sv-glass-header border-b transition-colors">
         <div className="max-w-[1600px] mx-auto px-3 sm:px-5 h-14 sm:h-16 grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4">
-          {/* Zone 1: Back Button (on sub-pages) + Brand Wordmark */}
-          <div className="flex items-center gap-2 min-w-0 justify-self-start">
+          {/* Zone 1: Left Menu Toggle + Back Button (on sub-pages) + Brand Wordmark */}
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 justify-self-start">
+            {showMenuButton && (
+              <button
+                type="button"
+                onClick={onOpenMobileMenu}
+                aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+                aria-expanded={mobileMenuOpen}
+                title={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+                className="h-9 w-9 sm:h-10 sm:w-10 inline-flex items-center justify-center rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[var(--sv-ink)] hover:border-[#0F766E] dark:hover:border-[#38BDF8] hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 cursor-pointer shadow-xs"
+              >
+                <Menu className="w-5 h-5 shrink-0" />
+              </button>
+            )}
+
             {canGoBack && onBack && (
               <button
                 type="button"

@@ -131,7 +131,7 @@ export function ExamScratchpad({ dark, onClose }: ExamScratchpadProps) {
 
   return (
     <div
-      className={`fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-40 w-[340px] sm:w-[400px] rounded-xl border shadow-xl overflow-hidden ${
+      className={`fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-40 w-[min(340px,calc(100vw-2rem))] sm:w-[400px] rounded-xl border shadow-xl overflow-hidden pb-safe ${
         dark
           ? 'bg-slate-900 border-slate-700 text-slate-100'
           : 'bg-white border-slate-200 text-slate-900'

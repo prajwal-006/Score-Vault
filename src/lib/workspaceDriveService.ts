@@ -1,4 +1,10 @@
-import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, type User } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  reauthenticateWithPopup,
+  signInWithPopup,
+  type User,
+} from 'firebase/auth';
 import { auth } from './firebase';
 
 /**
@@ -6,6 +12,10 @@ import { auth } from './firebase';
  * Google Drive folders and Google Sheets.
  */
 export const REQUIRED_WORKSPACE_OWNER_EMAIL = 'scorevault47@gmail.com';
+export const GOOGLE_OAUTH_CONSENT_FIX_URL =
+  'https://console.cloud.google.com/apis/credentials/consent?project=score-vault-edtech';
+export const GOOGLE_APIS_LIBRARY_URL =
+  'https://console.cloud.google.com/apis/library?project=score-vault-edtech';
 
 /**
  * Approved Google Workspace scopes for linking existing Sheets/Drive folders
@@ -29,6 +39,18 @@ export const EXAM_SHEET_SCHEMA_HEADERS = [
   'correctIndex', 'explanation', 'shortcutTip',
 ] as const;
 
+/**
+ * Simple plain-English headers used for every new separate exam Google Sheet.
+ * All names match the server parser's built-in aliases cleanly.
+ */
+export const SIMPLE_EXAM_SHEET_HEADERS = [
+  'Exam', 'Section', 'Test Name', 'Free', 'Visible',
+  'Minutes', 'Marks', 'Penalty', 'Topic',
+  'Question', 'Table', 'Image',
+  'Option A', 'Option B', 'Option C', 'Option D',
+  'Answer', 'Solution', 'Tip',
+] as const;
+
 export interface WorkspaceDriveFile {
   id: string;
   name: string;
@@ -44,10 +66,45 @@ export interface CreatedExamWorkspaceBundle {
   sheetTitle: string;
   sheetUrl: string;
   tabName: string;
+  docId?: string;
+  docTitle?: string;
+  docUrl?: string;
   folderId: string;
   folderName: string;
   folderUrl: string;
+  imagesFolderId?: string;
+  imagesFolderUrl?: string;
   sharedPublicRead: boolean;
+}
+
+export interface ExamBlueprintDocInput {
+  description?: string;
+  durationMinutes?: number;
+  positiveMarks?: number;
+  negativeMarks?: number;
+  passPercentage?: number;
+  sections?: Array<{
+    name: string;
+    minutes: number;
+    questionCount: number;
+    topics: string[];
+  }>;
+  flow?: string[];
+  rules?: string[];
+  geminiPrompt?: string;
+  questions?: Array<{
+    section: string;
+    testName: string;
+    topic: string;
+    question: string;
+    optionA: string;
+    optionB: string;
+    optionC: string;
+    optionD: string;
+    answer: 'A' | 'B' | 'C' | 'D';
+    solution: string;
+    tip: string;
+  }>;
 }
 
 export interface MasterWorkspaceBundle {
@@ -150,11 +207,42 @@ export function assertWorkspaceOwnerSession(): void {
   }
 }
 
+function formatWorkspaceAuthError(err: unknown): string {
+  const code = (err as { code?: string })?.code || '';
+  const rawMessage = err instanceof Error ? err.message : '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+  if (
+    code === 'auth/popup-closed-by-user' ||
+    code === 'auth/cancelled-popup-request'
+  ) {
+    return `Google sign-in didn't finish. If Google showed "Error 403: access_denied" or "not completed verification", add ${REQUIRED_WORKSPACE_OWNER_EMAIL} under Test users in Google Cloud Console (project score-vault-edtech → OAuth consent screen → Audience), then try again.`;
+  }
+  if (/access_denied|not completed the google verification|only be accessed by developer-approved testers/i.test(rawMessage)) {
+    return `Google blocked access (Error 403). Add ${REQUIRED_WORKSPACE_OWNER_EMAIL} as a Test user in Google Cloud Console (project score-vault-edtech → OAuth consent screen → Audience) and enable Google Drive & Sheets APIs, then retry.`;
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Your browser blocked the Google popup. Allow popups for this site and click Connect again.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return `Domain "${host}" is not authorized in Firebase Authentication. Add it under Authentication → Settings → Authorized domains.`;
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Google Sign-In is not enabled in Firebase Console → Authentication → Sign-in method.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error while connecting Google Workspace. Check your internet connection and retry.';
+  }
+  if (code === 'auth/invalid-api-key' || code === 'auth/configuration-not-found') {
+    return 'Firebase Authentication configuration is missing or mismatched for this project.';
+  }
+  return rawMessage || 'Could not connect Google Drive & Sheets. Please try again.';
+}
+
 /**
  * Triggers Google account selection & Workspace consent strictly for scorevault47@gmail.com.
  * Access token is cached strictly in memory.
  */
-export async function connectGoogleWorkspace(loginHint = REQUIRED_WORKSPACE_OWNER_EMAIL): Promise<{
+export async function connectGoogleWorkspace(_loginHint = REQUIRED_WORKSPACE_OWNER_EMAIL): Promise<{
   email: string;
   accessToken: string;
 }> {
@@ -170,10 +258,28 @@ export async function connectGoogleWorkspace(loginHint = REQUIRED_WORKSPACE_OWNE
 
   isConnectingWorkspace = true;
   try {
-    const result = await signInWithPopup(auth, provider);
+    const currentEmail = (auth.currentUser?.email || '').trim().toLowerCase();
+    let result;
+    if (auth.currentUser && currentEmail === REQUIRED_WORKSPACE_OWNER_EMAIL) {
+      try {
+        result = await reauthenticateWithPopup(auth.currentUser, provider);
+      } catch (reauthErr) {
+        const reauthCode = (reauthErr as { code?: string })?.code || '';
+        if (reauthCode === 'auth/user-mismatch' || reauthCode === 'auth/requires-recent-login') {
+          result = await signInWithPopup(auth, provider);
+        } else {
+          throw reauthErr;
+        }
+      }
+    } else {
+      result = await signInWithPopup(auth, provider);
+    }
+
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
-      throw new Error('Could not obtain Google Drive & Sheets permission. Please try again and allow access.');
+      throw new Error(
+        'Could not obtain Google Drive & Sheets permission. Please try again and keep all requested checkboxes enabled.'
+      );
     }
     const signedEmail = (result.user?.email || '').trim().toLowerCase();
     if (signedEmail !== REQUIRED_WORKSPACE_OWNER_EMAIL) {
@@ -191,6 +297,8 @@ export async function connectGoogleWorkspace(loginHint = REQUIRED_WORKSPACE_OWNE
       email: REQUIRED_WORKSPACE_OWNER_EMAIL,
       accessToken: cachedWorkspaceToken,
     };
+  } catch (err) {
+    throw new Error(formatWorkspaceAuthError(err));
   } finally {
     isConnectingWorkspace = false;
   }
@@ -234,6 +342,21 @@ async function googleApiFetch<T>(
         }
       } catch {
         // Keep generic message
+      }
+      if (res.status === 403) {
+        if (/has not been used in project|is disabled/i.test(detail)) {
+          throw new Error(
+            `${detail} Enable Google Drive API and Google Sheets API in your Google Cloud Console, then retry.`
+          );
+        }
+        if (/insufficient authentication scopes|insufficient permission/i.test(detail)) {
+          cachedWorkspaceToken = null;
+          cachedWorkspaceEmail = null;
+          emitSessionState();
+          throw new WorkspaceAuthExpiredError(
+            'Missing Drive/Sheets permissions. Please reconnect scorevault47@gmail.com and approve all checkboxes.'
+          );
+        }
       }
       throw new Error(detail);
     }
@@ -419,10 +542,10 @@ async function styleSchemaHeaderRow(sheetId: string, tabSheetId: number, tabName
                 },
                 cell: {
                   userEnteredFormat: {
-                    backgroundColor: { red: 0.059, green: 0.09, blue: 0.165 },
+                    backgroundColor: { red: 0.118, green: 0.227, blue: 0.541 },
                     textFormat: {
                       bold: true,
-                      foregroundColor: { red: 0.98, green: 0.8, blue: 0.082 },
+                      foregroundColor: { red: 1, green: 1, blue: 1 },
                     },
                   },
                 },
@@ -744,17 +867,135 @@ export async function linkExamToMasterWorkspace(params: {
   };
 }
 
+function escapeHtmlLite(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function buildExamRulesDocHtml(label: string, blueprint?: ExamBlueprintDocInput): string {
+  const duration = blueprint?.durationMinutes ?? 60;
+  const pos = blueprint?.positiveMarks ?? 1;
+  const neg = blueprint?.negativeMarks ?? 0.25;
+  const passPct = blueprint?.passPercentage ?? 50;
+  const desc = blueprint?.description || `${label} practice mock tests and question bank.`;
+  const sections = blueprint?.sections || [];
+  const flow = blueprint?.flow || [
+    'Read each question carefully.',
+    'Complete high-confidence sections first.',
+    'Review flagged items and submit.',
+  ];
+  const rules = blueprint?.rules || [
+    `+${pos} mark for each correct answer.`,
+    `-${neg} penalty for each wrong answer.`,
+    `Duration: ${duration} minutes.`,
+  ];
+  const sectionRows = sections.length
+    ? sections
+        .map(
+          (s) =>
+            `<tr><td style="padding:6px 10px;border:1px solid #cbd5e1;"><b>${escapeHtmlLite(s.name)}</b></td><td style="padding:6px 10px;border:1px solid #cbd5e1;">${s.minutes} min</td><td style="padding:6px 10px;border:1px solid #cbd5e1;">${s.questionCount} Qs</td><td style="padding:6px 10px;border:1px solid #cbd5e1;">${escapeHtmlLite((s.topics || []).join(', '))}</td></tr>`
+        )
+        .join('')
+    : `<tr><td colspan="4" style="padding:6px 10px;border:1px solid #cbd5e1;">Add your sections anytime.</td></tr>`;
+
+  return `<!DOCTYPE html>
+<html>
+<body style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.55;">
+  <h1 style="color: #1e3a8a; margin-bottom: 4px;">${escapeHtmlLite(label)} — Rules &amp; Guide</h1>
+  <p style="color: #475569; margin-top: 0;">${escapeHtmlLite(desc)}</p>
+
+  <p style="background: #eff6ff; padding: 10px 14px; border-left: 4px solid #2563eb;">
+    <b>Duration:</b> ${duration} mins &nbsp;|&nbsp; <b>Right Answer:</b> +${pos} &nbsp;|&nbsp; <b>Wrong Answer:</b> -${neg} &nbsp;|&nbsp; <b>Pass Target:</b> ${passPct}%
+  </p>
+
+  <h2 style="color: #1e3a8a;">1. Exam Flow</h2>
+  <ol>${flow.map((f) => `<li>${escapeHtmlLite(f)}</li>`).join('')}</ol>
+
+  <h2 style="color: #1e3a8a;">2. Sections &amp; Syllabus</h2>
+  <table style="border-collapse: collapse; width: 100%; font-size: 13px;">
+    <thead>
+      <tr style="background: #1e3a8a; color: #ffffff;">
+        <th style="padding:6px 10px;text-align:left;">Section</th>
+        <th style="padding:6px 10px;text-align:left;">Time</th>
+        <th style="padding:6px 10px;text-align:left;">Questions</th>
+        <th style="padding:6px 10px;text-align:left;">Topics</th>
+      </tr>
+    </thead>
+    <tbody>${sectionRows}</tbody>
+  </table>
+
+  <h2 style="color: #1e3a8a;">3. Rules</h2>
+  <ul>${rules.map((r) => `<li>${escapeHtmlLite(r)}</li>`).join('')}</ul>
+
+  <h2 style="color: #059669;">4. How To Update</h2>
+  <p style="font-size: 13px; color: #475569;">Open <b>${escapeHtmlLite(label)} - Questions</b> → Add rows under Row 1 → Click <b>Sync</b> in Score Vault.</p>
+</body>
+</html>`;
+}
+
+async function createDriveGoogleDocFromHtml(params: {
+  name: string;
+  html: string;
+  parentFolderId?: string;
+}): Promise<{ id: string; url: string }> {
+  assertWorkspaceOwnerSession();
+  const token = cachedWorkspaceToken;
+  if (!token) throw new WorkspaceAuthExpiredError();
+
+  const boundary = `sv_exam_doc_${Date.now()}`;
+  const metadata = JSON.stringify({
+    name: params.name,
+    mimeType: 'application/vnd.google-apps.document',
+    ...(params.parentFolderId ? { parents: [params.parentFolderId] } : {}),
+  });
+  const body = [
+    `--${boundary}`,
+    'Content-Type: application/json; charset=UTF-8',
+    '',
+    metadata,
+    `--${boundary}`,
+    'Content-Type: text/html; charset=UTF-8',
+    '',
+    params.html,
+    `--${boundary}--`,
+    '',
+  ].join('\r\n');
+
+  const res = await fetch('https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': `multipart/related; boundary=${boundary}`,
+    },
+    body,
+  });
+  if (res.status === 401) throw new WorkspaceAuthExpiredError();
+  if (!res.ok) {
+    throw new Error(`Could not create Rules Doc (${res.status}).`);
+  }
+  const data = (await res.json()) as { id: string; webViewLink?: string };
+  return {
+    id: data.id,
+    url: `https://docs.google.com/document/d/${encodeURIComponent(data.id)}/edit`,
+  };
+}
+
 /**
- * Creates a dedicated standalone Drive image folder + matching Google Sheet pre-filled with
- * Score Vault's exact 36-column schema (frozen bold header row).
- * Optionally nests the Drive folder inside the shared Master Drive folder when parentFolderId is passed.
- * Must be called ONLY after explicit user confirmation in UI.
+ * Creates a neatly named standalone folder structure per exam under "Score Vault - Exams":
+ *   Score Vault - <Exam>/
+ *     ├── <Exam> - Questions       (Google Sheet with Questions, Rules & Flow, How To Use)
+ *     ├── <Exam> - Rules & Guide   (Google Doc with Flow, Rules & Syllabus)
+ *     └── <Exam> - Images/         (Drive subfolder for charts/diagrams)
+ * Never mixes two exams in one file.
  */
 export async function createExamSheetAndDriveBundle(params: {
   examKey: string;
   label: string;
   makePublicReadable: boolean;
   parentFolderId?: string;
+  blueprint?: ExamBlueprintDocInput;
 }): Promise<CreatedExamWorkspaceBundle> {
   const cleanKey = params.examKey
     .trim()
@@ -762,27 +1003,66 @@ export async function createExamSheetAndDriveBundle(params: {
     .replace(/^_+|_+$/g, '')
     .slice(0, 48);
   if (!cleanKey) {
-    throw new Error('Please enter a valid Exam Key (e.g., SBI_Clerk, IBPS_PO, SSC_CGL).');
+    throw new Error('Please enter a valid exam name.');
   }
   const cleanLabel = params.label.trim() || cleanKey.replace(/_/g, ' ');
-  const folderName = `ScoreVault_${cleanKey}_Images`;
-  const sheetTitle = `SCORE_VAULT_${cleanKey}`;
-  const tabName = sanitizeTabName(cleanKey);
+  const folderName = `Score Vault - ${cleanLabel}`;
+  const sheetTitle = `${cleanLabel} - Questions`;
+  const docTitle = `${cleanLabel} - Rules & Guide`;
+  const imagesFolderName = `${cleanLabel} - Images`;
+  const tabName = 'Questions';
 
-  // 1. Create dedicated Drive folder (nested inside Master root folder if provided)
-  const folder = await googleApiFetch<{ id: string; name: string; webViewLink?: string }>(
+  const duration = params.blueprint?.durationMinutes ?? 60;
+  const pos = params.blueprint?.positiveMarks ?? 1;
+  const neg = params.blueprint?.negativeMarks ?? 0.25;
+  const passPct = params.blueprint?.passPercentage ?? 50;
+
+  // 1. Reuse or create the single tidy root folder "Score Vault - Exams"
+  let rootFolderId = params.parentFolderId;
+  if (!rootFolderId) {
+    try {
+      const rootFolder = await findOrCreateDriveFolder({ name: 'Score Vault - Exams' });
+      rootFolderId = rootFolder.id;
+    } catch {
+      // Fallback to My Drive root if search fails
+    }
+  }
+
+  // 2. Create dedicated exam folder inside "Score Vault - Exams"
+  const examFolder = await googleApiFetch<{ id: string; name: string; webViewLink?: string }>(
     'https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink',
     {
       method: 'POST',
       body: JSON.stringify({
         name: folderName,
         mimeType: 'application/vnd.google-apps.folder',
-        ...(params.parentFolderId ? { parents: [params.parentFolderId] } : {}),
+        ...(rootFolderId ? { parents: [rootFolderId] } : {}),
       }),
     }
   );
 
-  // 2. Create Google Sheet with exact tab name and frozen header row
+  // 3. Create Images subfolder inside the exam folder
+  let imagesFolderId: string | undefined;
+  let imagesFolderUrl: string | undefined;
+  try {
+    const imgFolder = await googleApiFetch<{ id: string; name: string; webViewLink?: string }>(
+      'https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: imagesFolderName,
+          mimeType: 'application/vnd.google-apps.folder',
+          parents: [examFolder.id],
+        }),
+      }
+    );
+    imagesFolderId = imgFolder.id;
+    imagesFolderUrl = imgFolder.webViewLink || `https://drive.google.com/drive/folders/${imgFolder.id}`;
+  } catch {
+    // Non-fatal
+  }
+
+  // 4. Create neatly named Google Sheet with Questions, Rules & Flow, and How To Use
   const createdSheet = await googleApiFetch<{
     spreadsheetId: string;
     spreadsheetUrl?: string;
@@ -801,8 +1081,28 @@ export async function createExamSheetAndDriveBundle(params: {
             title: tabName,
             gridProperties: {
               frozenRowCount: 1,
-              columnCount: EXAM_SHEET_SCHEMA_HEADERS.length,
-              rowCount: 200,
+              columnCount: SIMPLE_EXAM_SHEET_HEADERS.length,
+              rowCount: 300,
+            },
+          },
+        },
+        {
+          properties: {
+            title: 'Rules & Flow',
+            gridProperties: {
+              frozenRowCount: 1,
+              columnCount: 4,
+              rowCount: 60,
+            },
+          },
+        },
+        {
+          properties: {
+            title: 'How To Use',
+            gridProperties: {
+              frozenRowCount: 1,
+              columnCount: 2,
+              rowCount: 30,
             },
           },
         },
@@ -813,17 +1113,151 @@ export async function createExamSheetAndDriveBundle(params: {
   const sheetId = createdSheet.spreadsheetId;
   const firstSheetId = createdSheet.sheets?.[0]?.properties?.sheetId ?? 0;
 
-  // 3. Populate & style exact 36-column header row
-  await styleSchemaHeaderRow(sheetId, firstSheetId, tabName);
+  // Move the newly created Sheet directly inside the exam's Drive folder
+  try {
+    await googleApiFetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(sheetId)}?addParents=${encodeURIComponent(examFolder.id)}&removeParents=root&fields=id,parents`,
+      { method: 'PATCH' }
+    );
+  } catch {
+    // Keep going even if root move is ignored
+  }
 
-  // 4. Optional public link-view sharing ONLY when user explicitly opted in
+  // 5. Populate Questions (optional starter rows), Rules & Flow, and How To Use
+  const starterRows: string[][] = (params.blueprint?.questions || []).map((q) => [
+    cleanLabel,
+    q.section || 'General',
+    q.testName || 'Mock Test 1',
+    'Yes',
+    'Yes',
+    String(duration),
+    String(pos),
+    String(neg),
+    q.topic || cleanLabel,
+    q.question,
+    '',
+    '',
+    q.optionA,
+    q.optionB,
+    q.optionC,
+    q.optionD,
+    q.answer,
+    q.solution,
+    q.tip,
+  ]);
+
+  const rulesFlowRows: string[][] = [
+    ['Setting / Section', 'Details', 'Extra', 'Topics'],
+    ['Exam Name', cleanLabel, '', ''],
+    ['Duration (Minutes)', String(duration), '', ''],
+    ['Marks per Right Answer', `+${pos}`, '', ''],
+    ['Penalty per Wrong Answer', `-${neg}`, '', ''],
+    ['Pass Target', `${passPct}%`, '', ''],
+    ['', '', '', ''],
+    ['Section Name', 'Minutes', 'Questions', 'Topics'],
+    ...(params.blueprint?.sections || []).map((s) => [
+      s.name,
+      String(s.minutes),
+      String(s.questionCount),
+      (s.topics || []).join(', '),
+    ]),
+    ['', '', '', ''],
+    ['Exam Flow', 'Step', '', ''],
+    ...(params.blueprint?.flow || []).map((f, i) => [`Step ${i + 1}`, f, '', '']),
+    ['', '', '', ''],
+    ['Rules', 'Description', '', ''],
+    ...(params.blueprint?.rules || []).map((r, i) => [`Rule ${i + 1}`, r, '', '']),
+  ];
+
+  try {
+    await googleApiFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values:batchUpdate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          valueInputOption: 'RAW',
+          data: [
+            {
+              range: `'${tabName}'!A1`,
+              values: [[...SIMPLE_EXAM_SHEET_HEADERS], ...starterRows],
+            },
+            {
+              range: `'Rules & Flow'!A1`,
+              values: rulesFlowRows,
+            },
+            {
+              range: `'How To Use'!A1`,
+              values: [
+                ['Step', 'Simple Guide'],
+                ['1', `Only ${cleanLabel} questions go here → never mix another exam.`],
+                ['2', 'Open Questions tab → add 1 question per row → keep Row 1 headings unchanged.'],
+                ['3', 'Free & Visible → type Yes or No · Answer → type A, B, C, or D.'],
+                ['4', `Images → upload inside "${imagesFolderName}" → paste share link in Image column.`],
+                ['5', 'Go back to Score Vault Admin → click Sync → live on website.'],
+              ],
+            },
+          ],
+        }),
+      }
+    );
+    await googleApiFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}:batchUpdate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          requests: [
+            {
+              repeatCell: {
+                range: {
+                  sheetId: firstSheetId,
+                  startRowIndex: 0,
+                  endRowIndex: 1,
+                  startColumnIndex: 0,
+                  endColumnIndex: SIMPLE_EXAM_SHEET_HEADERS.length,
+                },
+                cell: {
+                  userEnteredFormat: {
+                    backgroundColor: { red: 0.118, green: 0.227, blue: 0.541 },
+                    textFormat: { bold: true, foregroundColor: { red: 1, green: 1, blue: 1 } },
+                  },
+                },
+                fields: 'userEnteredFormat(backgroundColor,textFormat)',
+              },
+            },
+          ],
+        }),
+      }
+    );
+  } catch {
+    // Non-fatal cosmetic styling
+  }
+
+  // 6. Create neatly formatted Google Doc ("<Exam> - Rules & Guide") inside the exam folder
+  let docId: string | undefined;
+  let docUrl: string | undefined;
+  try {
+    const doc = await createDriveGoogleDocFromHtml({
+      name: docTitle,
+      html: buildExamRulesDocHtml(cleanLabel, params.blueprint),
+      parentFolderId: examFolder.id,
+    });
+    docId = doc.id;
+    docUrl = doc.url;
+  } catch {
+    // Non-fatal if Docs HTML upload is unavailable
+  }
+
+  // 7. Set link-viewable so auto-sync & images load smoothly with zero extra clicks
   let sharedPublicRead = false;
   if (params.makePublicReadable) {
     try {
-      await Promise.all([
-        grantAnyoneReadPermission(folder.id),
+      const shareTasks: Promise<void>[] = [
+        grantAnyoneReadPermission(examFolder.id),
         grantAnyoneReadPermission(sheetId),
-      ]);
+      ];
+      if (imagesFolderId) shareTasks.push(grantAnyoneReadPermission(imagesFolderId));
+      if (docId) shareTasks.push(grantAnyoneReadPermission(docId));
+      await Promise.all(shareTasks);
       sharedPublicRead = true;
     } catch {
       sharedPublicRead = false;
@@ -837,9 +1271,352 @@ export async function createExamSheetAndDriveBundle(params: {
     sheetTitle,
     sheetUrl: buildSpreadsheetTabUrl(sheetId, firstSheetId),
     tabName,
-    folderId: folder.id,
-    folderName: folder.name || folderName,
-    folderUrl: folder.webViewLink || `https://drive.google.com/drive/folders/${folder.id}`,
+    ...(docId ? { docId, docTitle, docUrl } : {}),
+    folderId: examFolder.id,
+    folderName: examFolder.name || folderName,
+    folderUrl: examFolder.webViewLink || `https://drive.google.com/drive/folders/${examFolder.id}`,
+    ...(imagesFolderId ? { imagesFolderId, imagesFolderUrl } : {}),
     sharedPublicRead,
   };
 }
+
+/**
+ * Appends freshly generated questions straight into the bottom of an exam's Google Sheet.
+ */
+export async function appendQuestionsToExamSheet(params: {
+  sheetUrlOrId: string;
+  tabName?: string;
+  examLabel: string;
+  durationMinutes?: number;
+  positiveMarks?: number;
+  negativeMarks?: number;
+  questions: Array<{
+    section: string;
+    testName: string;
+    topic: string;
+    question: string;
+    optionA: string;
+    optionB: string;
+    optionC: string;
+    optionD: string;
+    answer: 'A' | 'B' | 'C' | 'D';
+    solution: string;
+    tip: string;
+  }>;
+}): Promise<number> {
+  assertWorkspaceOwnerSession();
+  const sheetId = extractDriveOrSheetId(params.sheetUrlOrId);
+  if (!sheetId) throw new Error('Invalid Google Sheet link for this exam.');
+  if (params.questions.length === 0) return 0;
+
+  const targetTab = params.tabName?.trim() || 'Questions';
+  const rows = params.questions.map((q) => [
+    params.examLabel,
+    q.section || 'General',
+    q.testName || 'Mock Test 1',
+    'Yes',
+    'Yes',
+    String(params.durationMinutes ?? 60),
+    String(params.positiveMarks ?? 1),
+    String(params.negativeMarks ?? 0.25),
+    q.topic || params.examLabel,
+    q.question,
+    '',
+    '',
+    q.optionA,
+    q.optionB,
+    q.optionC,
+    q.optionD,
+    q.answer,
+    q.solution,
+    q.tip,
+  ]);
+
+  const range = encodeURIComponent(`'${targetTab}'!A1`);
+  await googleApiFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ values: rows }),
+    }
+  );
+  return rows.length;
+}
+
+export interface ImportedSheetSection {
+  name: string;
+  minutes: number;
+  questionCount: number;
+  topics: string[];
+}
+
+export interface ImportedSheetQuestionRow {
+  section: string;
+  testName: string;
+  isFree: boolean;
+  isVisible: boolean;
+  durationMinutes: number;
+  positiveMarks: number;
+  negativeMarks: number;
+  topic: string;
+  prompt: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+  explanation: string;
+  shortcutTip: string;
+  imageUrl?: string;
+}
+
+export interface ImportedExamSheetFlow {
+  examTitle: string;
+  durationMinutes: number;
+  positiveMarks: number;
+  negativeMarks: number;
+  sections: ImportedSheetSection[];
+  flowSteps: string[];
+  rules: string[];
+  questions: ImportedSheetQuestionRow[];
+  testsBySection: Array<{
+    section: string;
+    testName: string;
+    isFree: boolean;
+    durationMinutes: number;
+    positiveMarks: number;
+    negativeMarks: number;
+    questions: ImportedSheetQuestionRow[];
+  }>;
+}
+
+function parseAnswerIndex(raw: string): number {
+  const s = raw.trim().toUpperCase();
+  if (s === 'B' || s === '2') return 1;
+  if (s === 'C' || s === '3') return 2;
+  if (s === 'D' || s === '4') return 3;
+  if (s === 'A' || s === '1' || s === '0') return 0;
+  return 0;
+}
+
+function parseYesNo(raw: string, fallback = true): boolean {
+  const s = raw.trim().toLowerCase();
+  if (!s) return fallback;
+  if (['no', 'n', 'false', '0', 'off', 'paid', 'hide', 'hidden'].includes(s)) return false;
+  if (['yes', 'y', 'true', '1', 'on', 'free', 'show', 'live'].includes(s)) return true;
+  return fallback;
+}
+
+/**
+ * Reads an exam's own Google Sheet ("Rules & Flow" / "Flow & Sections" + "Questions")
+ * so the website automatically builds the exact exam flow (sections) and tests from Google.
+ */
+export async function readExamFlowAndQuestionsFromSheet(
+  sheetUrlOrId: string,
+  fallbackExamName: string
+): Promise<ImportedExamSheetFlow> {
+  const sheetId = extractDriveOrSheetId(sheetUrlOrId);
+  if (!sheetId) {
+    throw new Error('This exam does not have a valid Google Sheet link yet.');
+  }
+  assertWorkspaceOwnerSession();
+
+  const meta = await googleApiFetch<{
+    sheets?: Array<{ properties?: { title?: string } }>;
+  }>(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}?fields=sheets.properties.title`);
+  const tabs = (meta.sheets || []).map((s) => s.properties?.title || '').filter(Boolean);
+
+  const flowTab =
+    tabs.find((t) => /rules.*flow|flow.*section|flow|syllabus/i.test(t)) || '';
+  const qTab =
+    tabs.find((t) => /question/i.test(t)) || tabs[0] || 'Questions';
+
+  const result: ImportedExamSheetFlow = {
+    examTitle: fallbackExamName.trim(),
+    durationMinutes: 60,
+    positiveMarks: 1,
+    negativeMarks: 0.25,
+    sections: [],
+    flowSteps: [],
+    rules: [],
+    questions: [],
+    testsBySection: [],
+  };
+
+  // 1. Parse Rules & Flow tab
+  if (flowTab) {
+    try {
+      const flowRes = await googleApiFetch<{ values?: string[][] }>(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(`'${flowTab}'!A1:F200`)}`
+      );
+      const rows = flowRes.values || [];
+      let mode: 'meta' | 'sections' | 'flow' | 'rules' = 'meta';
+      for (const row of rows) {
+        const c0 = String(row[0] || '').trim();
+        const c1 = String(row[1] || '').trim();
+        const c2 = String(row[2] || '').trim();
+        const c3 = String(row[3] || '').trim();
+        if (!c0 && !c1) continue;
+        const low0 = c0.toLowerCase();
+
+        if (low0 === 'section name' || low0 === 'section') {
+          mode = 'sections';
+          continue;
+        }
+        if (low0 === 'exam flow' || low0 === 'flow step') {
+          mode = 'flow';
+          continue;
+        }
+        if (low0 === 'rules' || low0 === 'rule') {
+          mode = 'rules';
+          continue;
+        }
+
+        if (mode === 'meta') {
+          if (low0.includes('exam name') && c1) result.examTitle = c1;
+          else if (low0.includes('duration')) {
+            const n = Number(c1.replace(/[^0-9.]/g, ''));
+            if (n > 0) result.durationMinutes = Math.round(n);
+          } else if (low0.includes('right') || low0.includes('positive') || low0.includes('marks per')) {
+            const n = Number(c1.replace(/[^0-9.]/g, ''));
+            if (n > 0) result.positiveMarks = n;
+          } else if (low0.includes('wrong') || low0.includes('negative') || low0.includes('penalty')) {
+            const n = Number(c1.replace(/[^0-9.]/g, ''));
+            if (n >= 0) result.negativeMarks = n;
+          }
+        } else if (mode === 'sections') {
+          if (c0 && !/^step\s+\d+$/i.test(c0) && !/^rule\s+\d+$/i.test(c0)) {
+            result.sections.push({
+              name: c0.slice(0, 100),
+              minutes: Math.max(5, Math.round(Number(c1.replace(/[^0-9.]/g, '')) || 20)),
+              questionCount: Math.max(0, Math.round(Number(c2.replace(/[^0-9.]/g, '')) || 0)),
+              topics: c3 ? c3.split(',').map((t) => t.trim()).filter(Boolean) : [],
+            });
+          }
+        } else if (mode === 'flow' && (c1 || c0)) {
+          result.flowSteps.push(c1 || c0);
+        } else if (mode === 'rules' && (c1 || c0)) {
+          result.rules.push(c1 || c0);
+        }
+      }
+    } catch {
+      // Keep defaults if flow tab is empty
+    }
+  }
+
+  // 2. Parse Questions tab
+  try {
+    const qRes = await googleApiFetch<{ values?: string[][] }>(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(`'${qTab}'!A1:Z5000`)}`
+    );
+    const qRows = qRes.values || [];
+    if (qRows.length > 1) {
+      const headers = qRows[0].map((h) => String(h || '').trim().toLowerCase());
+      const col = (aliases: string[], fallbackIdx: number, exclude?: string[]) => {
+        const idx = headers.findIndex(
+          (h) =>
+            aliases.some((a) => h === a || h.includes(a)) &&
+            (!exclude || !exclude.some((ex) => h.includes(ex)))
+        );
+        return idx >= 0 ? idx : fallbackIdx;
+      };
+      const iSection = col(['section'], 1);
+      const iTest = col(['test name', 'testtitle', 'test'], 2);
+      const iFree = col(['free', 'isfree'], 3);
+      const iVisible = col(['visible', 'isvisible'], 4);
+      const iMins = col(['minutes', 'duration'], 5);
+      const iPos = col(['positive marks', 'marks per correct', 'positivemarks', 'marks'], 6, ['negative', 'penalty']);
+      const iNeg = col(['penalty', 'negative marks', 'negativemarks', 'negative'], 7);
+      const iTopic = col(['topic'], 8);
+      const iPrompt = col(['question', 'prompt'], 9);
+      const iImage = col(['image', 'imageurl'], 11);
+      const iA = col(['option a', 'optiona'], 12);
+      const iB = col(['option b', 'optionb'], 13);
+      const iC = col(['option c', 'optionc'], 14);
+      const iD = col(['option d', 'optiond'], 15);
+      const iAns = col(['answer', 'correctindex'], 16);
+      const iSol = col(['solution', 'explanation'], 17);
+      const iTip = col(['tip', 'shortcuttip'], 18);
+
+      const groupMap = new Map<
+        string,
+        {
+          section: string;
+          testName: string;
+          isFree: boolean;
+          durationMinutes: number;
+          positiveMarks: number;
+          negativeMarks: number;
+          questions: ImportedSheetQuestionRow[];
+        }
+      >();
+
+      for (let r = 1; r < qRows.length; r += 1) {
+        const row = qRows[r] || [];
+        const prompt = String(row[iPrompt] || '').trim();
+        if (prompt.length < 3) continue;
+        const isVisible = parseYesNo(String(row[iVisible] ?? 'Yes'), true);
+        if (!isVisible) continue;
+
+        const section = String(row[iSection] || 'General').trim() || 'General';
+        const testName = String(row[iTest] || 'Practice Test 1').trim() || 'Practice Test 1';
+        const isFree = parseYesNo(String(row[iFree] ?? 'Yes'), true);
+        const minsRaw = String(row[iMins] ?? '').replace(/[^0-9.]/g, '');
+        const posRaw = String(row[iPos] ?? '').replace(/[^0-9.]/g, '');
+        const negRaw = String(row[iNeg] ?? '').replace(/[^0-9.]/g, '');
+        const mins = Math.max(5, Math.round(minsRaw !== '' ? Number(minsRaw) : result.durationMinutes));
+        const pos = Math.max(0.25, posRaw !== '' ? Number(posRaw) : result.positiveMarks);
+        const neg = Math.max(0, negRaw !== '' ? Number(negRaw) : result.negativeMarks);
+        const optA = String(row[iA] || 'Option A').trim();
+        const optB = String(row[iB] || 'Option B').trim();
+        const optC = String(row[iC] || 'Option C').trim();
+        const optD = String(row[iD] || 'Option D').trim();
+        const ansRaw = String(row[iAns] || 'A').trim();
+        const imgRaw = String(row[iImage] || '').trim();
+
+        const item: ImportedSheetQuestionRow = {
+          section,
+          testName,
+          isFree,
+          isVisible,
+          durationMinutes: mins,
+          positiveMarks: pos,
+          negativeMarks: neg,
+          topic: String(row[iTopic] || section).trim() || section,
+          prompt,
+          options: [optA, optB, optC, optD],
+          correctIndex: parseAnswerIndex(ansRaw),
+          explanation: String(row[iSol] || 'Refer to the solution note in Google Sheet.').trim(),
+          shortcutTip: String(row[iTip] || '').trim(),
+          ...(imgRaw ? { imageUrl: imgRaw } : {}),
+        };
+        result.questions.push(item);
+
+        const gKey = `${section.toLowerCase()}__${testName.toLowerCase()}`;
+        let group = groupMap.get(gKey);
+        if (!group) {
+          group = {
+            section,
+            testName,
+            isFree,
+            durationMinutes: mins,
+            positiveMarks: pos,
+            negativeMarks: neg,
+            questions: [],
+          };
+          groupMap.set(gKey, group);
+        }
+        group.questions.push(item);
+
+        if (!result.sections.some((s) => s.name.toLowerCase() === section.toLowerCase())) {
+          result.sections.push({ name: section, minutes: mins, questionCount: 0, topics: [] });
+        }
+      }
+
+      result.testsBySection = Array.from(groupMap.values());
+    }
+  } catch {
+    // Keep any flow sections parsed above
+  }
+
+  return result;
+}
+
+

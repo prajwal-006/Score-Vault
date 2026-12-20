@@ -178,7 +178,7 @@ export default function MainsQcabRunner({
 
   return (
     <div
-      className={`min-h-screen transition-colors ${
+      className={`min-h-[100dvh] pb-safe transition-colors ${
         isCharcoal ? 'bg-[#0B1120] text-slate-100' : 'bg-[#FAF8F5] text-[#0F172A]'
       }`}
     >

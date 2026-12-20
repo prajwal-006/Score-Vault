@@ -128,6 +128,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [infoBanner, setInfoBanner] = useState<string | null>(null);
   const [providerHint, setProviderHint] = useState<'email' | 'domain' | null>(null);
   const [copiedDomain, setCopiedDomain] = useState(false);
+  const [copiedAppLink, setCopiedAppLink] = useState(false);
+
+  const inAppBrowserName = React.useMemo(() => {
+    if (typeof navigator === 'undefined') return '';
+    const ua = navigator.userAgent || '';
+    if (/Instagram/i.test(ua)) return 'Instagram';
+    if (/Telegram/i.test(ua)) return 'Telegram';
+    if (/Twitter|X-Client/i.test(ua)) return 'X / Twitter';
+    if (/FBAN|FBAV|FB_IAB/i.test(ua)) return 'Facebook';
+    if (/LinkedInApp/i.test(ua)) return 'LinkedIn';
+    if (/musical_ly|BytedanceWebview|TikTok/i.test(ua)) return 'TikTok';
+    if (/YouTube/i.test(ua)) return 'YouTube';
+    return '';
+  }, []);
 
   const googleAttemptIdRef = useRef(0);
   const popupReturnCleanupRef = useRef<(() => void) | null>(null);
@@ -315,7 +329,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
       let profile: UserProfile;
       try {
-        profile = await ensureUserProfile(cred.user);
+        profile = await Promise.race([
+          ensureUserProfile(cred.user),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Profile sync timed out.')), 6000)
+          ),
+        ]);
       } catch {
         profile = {
           uid: cred.user.uid,
@@ -415,6 +434,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setError('Network error during sign-in. Check your mobile data or Wi-Fi and try again.');
       } else if (code === 'auth/web-storage-unsupported') {
         setError('Enable browser cookies / storage (or exit private mode) to sign in.');
+      } else if (code === 'auth/operation-not-supported-in-this-environment') {
+        setError(
+          'Google Sign-In is blocked inside this in-app browser. Open this link in Chrome or Safari, or use Email & Password below.'
+        );
       } else if (code === 'auth/invalid-api-key' || code === 'auth/configuration-not-found') {
         setError(
           `Firebase project "${FIREBASE_PROJECT_ID}" is misconfigured or Authentication is not enabled yet. Check your Firebase project setup.`
@@ -491,7 +514,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           return;
         }
 
-        const profile = await ensureUserProfile(cred.user);
+        const profile = await Promise.race([
+          ensureUserProfile(cred.user),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Profile sync timed out.')), 6000)
+          ),
+        ]);
         const loc = resolveEnteredLocationFields();
         const finalState = profile.state || loc.storedState;
         const finalCity = profile.city || loc.storedCity;
@@ -554,7 +582,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
       let profile: UserProfile;
       try {
-        profile = await ensureUserProfile(cred.user);
+        profile = await Promise.race([
+          ensureUserProfile(cred.user),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Profile sync timed out.')), 6000)
+          ),
+        ]);
       } catch {
         profile = {
           uid: cred.user.uid,
@@ -680,7 +713,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setError('Email not verified yet. Open the verification link in your inbox, then tap again.');
         return;
       }
-      const profile = await ensureUserProfile(activeUser);
+      const profile = await Promise.race([
+        ensureUserProfile(activeUser),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Profile sync timed out.')), 6000)
+        ),
+      ]);
       const finalName = pendingName || profile.displayName || activeUser.displayName || 'Aspirant';
       const loc = resolveEnteredLocationFields();
       const finalState = profile.state || loc.storedState;
@@ -759,7 +797,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setError(null);
     try {
       const loc = resolveEnteredLocationFields();
-      const baseProfile = pendingProfile || (await ensureUserProfile(targetUser));
+      const baseProfile =
+        pendingProfile ||
+        (await Promise.race([
+          ensureUserProfile(targetUser),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Profile sync timed out.')), 6000)
+          ),
+        ]));
       await completeStudentRegistration(targetUser.uid, {
         displayName: cleanName,
         authMethod:
@@ -929,6 +974,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     Create Account
                   </button>
                 </div>
+
+                {/* Helpful notice when opened inside Instagram/Telegram/Twitter/YouTube in-app browsers */}
+                {inAppBrowserName && (
+                  <div className="rounded-xl border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 space-y-2 text-xs text-amber-900 dark:text-amber-200">
+                    <p className="font-semibold leading-snug">
+                      Google blocks sign-in inside the {inAppBrowserName} browser. Open in Chrome or Safari for 1-tap Google Sign-In, or use Email below.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (typeof window !== 'undefined' && navigator.clipboard) {
+                          navigator.clipboard
+                            .writeText(window.location.href)
+                            .then(() => {
+                              setCopiedAppLink(true);
+                              window.setTimeout(() => setCopiedAppLink(false), 2500);
+                            })
+                            .catch(() => undefined);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0F172A] text-[#FACC15] text-[11px] font-bold cursor-pointer"
+                    >
+                      {copiedAppLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedAppLink ? 'Link Copied — Open in Chrome/Safari' : 'Copy Link to Open in Browser'}</span>
+                    </button>
+                  </div>
+                )}
 
                 {/* 1-Click Google Button (stops spinning immediately & glows ready when popup closes) */}
                 <button

@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import type {
   ActiveRecallGame,
   ActiveRecallTreeNode,
@@ -800,25 +799,92 @@ export function extractGoogleSheetIdClient(input: string): string | null {
 }
 
 /**
- * Downloads a multi-tab Master `.xlsx` template matching the exact Google Sheets Live Sync structure.
- * Users can upload it directly to Google Drive → Open with Google Sheets.
+ * Exact 36-column CBT schema headers shared across Google Sheets sync,
+ * Apps Script auto-creator, Drive linker, and the downloadable starter template.
  */
-export function downloadMasterGoogleSheetTemplate(): void {
+const MASTER_TEMPLATE_36_HEADERS = [
+  'category', 'domain', 'body', 'exam', 'section',
+  'sectionOrder', 'sectionDurationMins', 'sectionLockOneWay',
+  'testId', 'testTitle', 'questionOrder', 'passageId',
+  'isFree', 'isVisible', 'unlockDate', 'durationMins',
+  'positiveMarks', 'negativeMarks', 'difficulty', 'badgeText',
+  'topic', 'prompt', 'promptAltLang', 'tableData', 'imageUrl',
+  'optionA', 'optionB', 'optionC', 'optionD',
+  'optionAAlt', 'optionBAlt', 'optionCAlt', 'optionDAlt',
+  'correctIndex', 'explanation', 'shortcutTip',
+] as const;
+
+/**
+ * Lightweight RFC-4180 CSV parser so Google Sheets live sync never pulls the
+ * 271KB `xlsx` bundle into the initial modal load.
+ */
+function parseCsvToMatrix(csvText: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+  const input = csvText.charCodeAt(0) === 0xfeff ? csvText.slice(1) : csvText;
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (input[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\r') {
+      if (input[i + 1] === '\n') i++;
+      row.push(cell);
+      cell = '';
+      if (row.some((v) => v.trim().length > 0)) rows.push(row);
+      row = [];
+    } else if (ch === '\n') {
+      row.push(cell);
+      cell = '';
+      if (row.some((v) => v.trim().length > 0)) rows.push(row);
+      row = [];
+    } else {
+      cell += ch;
+    }
+  }
+  row.push(cell);
+  if (row.some((v) => v.trim().length > 0)) rows.push(row);
+  return rows;
+}
+
+/**
+ * Downloads a multi-tab Master `.xlsx` template matching the exact 36-column
+ * Google Sheets Live Sync structure. `xlsx` is dynamically imported on demand.
+ */
+export async function downloadMasterGoogleSheetTemplate(): Promise<void> {
+  const XLSX = await import('xlsx');
   const wb = XLSX.utils.book_new();
-  const headers = [...EXCEL_IMPORT_COLUMNS];
+  const headers = [...MASTER_TEMPLATE_36_HEADERS];
 
   const dashboardRows: unknown[][] = [
-    ['Score Vault — Master Question Bank (Google Sheets Template)'],
+    ['Score Vault — Master Question Bank (36-Column CBT Google Sheets Template)'],
     [''],
     ['HOW TO USE THIS MASTER SHEET:'],
     ['1. Upload this file to Google Drive → Open with Google Sheets.'],
     ['2. Or click "Copy Auto-Creator Apps Script" in the Admin Panel to create this sheet with dropdown validations built in!'],
     ['3. isVisible = No hides a test completely. unlockDate (YYYY-MM-DD) in the future shows a locked "Coming Soon" card.'],
     ['4. Defaults if blank: isVisible = Yes, unlockDate = unlocked now, durationMins = 60, positiveMarks = 1, negativeMarks = 0.25.'],
-    ['5. Click Share → General access → "Anyone with the link" (Viewer), then paste the Sheet URL in Admin Panel → Google Sheets Sync.'],
+    ['5. Optional CBT columns: sectionOrder, sectionDurationMins, sectionLockOneWay, passageId, promptAltLang, tableData, imageUrl, optionAAlt–optionDAlt.'],
+    ['6. Click Share → General access → "Anyone with the link" (Viewer), then paste the Sheet URL in Admin Panel → Google Sheets Sync.'],
     [''],
     ['Tab Name', 'Destination', 'Notes'],
-    ['SBI_Clerk', 'Test Series', 'Example: Live immediately (blank unlockDate)'],
+    ['SBI_Clerk', 'Test Series', 'Example: Live immediately (blank unlockDate) with sectional timing'],
     ['IBPS_PO', 'Test Series', 'Example: Future unlockDate (2026-12-25) shows Coming Soon'],
     ['UPSC_Prelims', 'Test Series', 'Example: Live PYQ with custom badge "PYQ 2025"'],
     ['SSC_CGL', 'Test Series', 'Example: isVisible = No (hidden draft)'],
@@ -826,7 +892,7 @@ export function downloadMasterGoogleSheetTemplate(): void {
   ];
 
   const wsDash = XLSX.utils.aoa_to_sheet(dashboardRows);
-  wsDash['!cols'] = [{ wch: 24 }, { wch: 18 }, { wch: 62 }];
+  wsDash['!cols'] = [{ wch: 24 }, { wch: 18 }, { wch: 68 }];
   XLSX.utils.book_append_sheet(wb, wsDash, 'Dashboard');
 
   const tabSamples: Array<{ name: string; rows: unknown[][] }> = [
@@ -835,22 +901,30 @@ export function downloadMasterGoogleSheetTemplate(): void {
       rows: [
         headers,
         [
-          'Test Series', 'Banking', 'SBI', 'SBI Clerk Prelims', 'Full Mock Tests',
-          'sbi_clerk_prelims_mock_01', 'SBI Clerk Prelims Mock 1', 'Yes', 'Yes', '',
-          60, 1, 0.25, 'Medium', 'New',
-          'Quantitative Aptitude',
-          'If 25% of a number is 75, what is 40% of the same number?',
-          '100', '120', '135', '150', 'B',
+          'Test Series', 'Banking', 'SBI', 'SBI Clerk Prelims', 'Quantitative Aptitude',
+          1, 20, 'Yes',
+          'sbi_clerk_prelims_mock_01', 'SBI Clerk Prelims Mock 1', 1, '',
+          'Yes', 'Yes', '', 60,
+          1, 0.25, 'Medium', 'New',
+          'Percentages',
+          'If 25% of a number is 75, what is 40% of the same number?', '', '', '',
+          '100', '120', '135', '150',
+          '', '', '', '',
+          'B',
           '25% = 75 so 100% = 300. Therefore 40% of 300 = 120.',
           'Ratio shortcut: 40/25 × 75 = 120.',
         ],
         [
-          'Test Series', 'Banking', 'SBI', 'SBI Clerk Prelims', 'Full Mock Tests',
-          'sbi_clerk_prelims_mock_01', 'SBI Clerk Prelims Mock 1', 'Yes', 'Yes', '',
-          60, 1, 0.25, 'Medium', 'New',
-          'English Language',
-          'Choose the synonym of "ABUNDANT":',
-          'Scarce', 'Plentiful', 'Fragile', 'Brief', 'B',
+          'Test Series', 'Banking', 'SBI', 'SBI Clerk Prelims', 'English Language',
+          2, 20, 'Yes',
+          'sbi_clerk_prelims_mock_01', 'SBI Clerk Prelims Mock 1', 2, '',
+          'Yes', 'Yes', '', 60,
+          1, 0.25, 'Medium', 'New',
+          'Vocabulary',
+          'Choose the synonym of "ABUNDANT":', '', '', '',
+          'Scarce', 'Plentiful', 'Fragile', 'Brief',
+          '', '', '', '',
+          'B',
           '"Abundant" means existing in large quantities — synonymous with plentiful.',
           'Eliminate opposites first.',
         ],
@@ -862,11 +936,15 @@ export function downloadMasterGoogleSheetTemplate(): void {
         headers,
         [
           'Test Series', 'Banking', 'IBPS', 'IBPS PO Prelims', 'Reasoning Drills',
-          'ibps_po_reason_01', 'IBPS PO Reasoning Drill 1', 'No', 'Yes', '2026-12-25',
-          45, 1, 0.25, 'Hard', 'Live',
+          1, 20, 'No',
+          'ibps_po_reason_01', 'IBPS PO Reasoning Drill 1', 1, '',
+          'No', 'Yes', '2026-12-25', 45,
+          1, 0.25, 'Hard', 'Live',
           'Coding-Decoding',
-          'If CAT is coded as 24, what is DOG coded as?',
-          '24', '26', '28', '30', 'B',
+          'If CAT is coded as 24, what is DOG coded as?', '', '', '',
+          '24', '26', '28', '30',
+          '', '', '', '',
+          'B',
           'C(3)+A(1)+T(20)=24. D(4)+O(15)+G(7)=26.',
           'Add alphabet positions.',
         ],
@@ -878,11 +956,15 @@ export function downloadMasterGoogleSheetTemplate(): void {
         headers,
         [
           'Test Series', 'UPSC', 'Civil Services', 'UPSC Prelims', 'Full Mock Tests',
-          'upsc_gs1_mock_01', 'UPSC GS Paper 1 Mock 1', 'Yes', 'Yes', '',
-          120, 2, 0.66, 'Hard', 'PYQ 2025',
+          1, '', 'No',
+          'upsc_gs1_mock_01', 'UPSC GS Paper 1 Mock 1', 1, '',
+          'Yes', 'Yes', '', 120,
+          2, 0.66, 'Hard', 'PYQ 2025',
           'Indian Polity',
-          'Which Article of the Indian Constitution provides for the Finance Commission?',
-          'Article 275', 'Article 280', 'Article 312', 'Article 324', 'B',
+          'Which Article of the Indian Constitution provides for the Finance Commission?', '', '', '',
+          'Article 275', 'Article 280', 'Article 312', 'Article 324',
+          '', '', '', '',
+          'B',
           'Article 280 empowers the President to constitute a Finance Commission every five years.',
           '280 = Finance Commission, 324 = Election Commission.',
         ],
@@ -894,11 +976,15 @@ export function downloadMasterGoogleSheetTemplate(): void {
         headers,
         [
           'Test Series', 'SSC', 'SSC CGL', 'Tier I', 'Quant Sectionals',
-          'ssc_cgl_quant_01', 'SSC CGL Quant Sectional 1', 'Yes', 'No', '',
-          60, 2, 0.5, 'Easy', 'Draft',
+          1, '', 'No',
+          'ssc_cgl_quant_01', 'SSC CGL Quant Sectional 1', 1, '',
+          'Yes', 'No', '', 60,
+          2, 0.5, 'Easy', 'Draft',
           'Percentages',
-          'A price rises by 20% and then drops by 20%. What is the net percentage change?',
-          'No change', '4% increase', '4% decrease', '2% decrease', 'C',
+          'A price rises by 20% and then drops by 20%. What is the net percentage change?', '', '', '',
+          'No change', '4% increase', '4% decrease', '2% decrease',
+          '', '', '', '',
+          'C',
           'Net change = 20 - 20 - (20×20)/100 = -4% (4% decrease).',
           'Successive +x% and -x% always gives -x²/100 %.',
         ],
@@ -910,11 +996,15 @@ export function downloadMasterGoogleSheetTemplate(): void {
         headers,
         [
           'Active Recall', 'UPSC', '', 'UPSC Prelims', 'Polity Flashcards',
-          'ar_upsc_polity_01', 'Key Constitutional Articles', 'Yes', 'Yes', '',
-          10, 1, 0, 'Easy', 'New',
+          1, '', 'No',
+          'ar_upsc_polity_01', 'Key Constitutional Articles', 1, '',
+          'Yes', 'Yes', '', 10,
+          1, 0, 'Easy', 'New',
           'Indian Polity',
-          'Which Article guarantees Equality before Law in India?',
-          'Article 12', 'Article 14', 'Article 17', 'Article 21', 'B',
+          'Which Article guarantees Equality before Law in India?', '', '', '',
+          'Article 12', 'Article 14', 'Article 17', 'Article 21',
+          '', '', '', '',
+          'B',
           'Article 14 guarantees equality before the law and equal protection of laws.',
           '14 = Equality, 17 = Untouchability, 21 = Life & Liberty.',
         ],
@@ -923,7 +1013,14 @@ export function downloadMasterGoogleSheetTemplate(): void {
   ];
 
   const colWidths = headers.map((h) => ({
-    wch: h === 'prompt' ? 42 : h === 'explanation' ? 36 : h === 'shortcutTip' ? 28 : 16,
+    wch:
+      h === 'prompt' || h === 'promptAltLang'
+        ? 42
+        : h === 'explanation' || h === 'tableData'
+          ? 36
+          : h === 'shortcutTip' || h === 'imageUrl'
+            ? 28
+            : 16,
   }));
 
   for (const t of tabSamples) {
@@ -1298,28 +1395,7 @@ export function parseFetchedTabsToSyncPlan(
       continue;
     }
 
-    const wb = XLSX.read(tab.csv, { type: 'string' });
-    const firstSheetName = wb.SheetNames[0];
-    const ws = firstSheetName ? wb.Sheets[firstSheetName] : undefined;
-    if (!ws) {
-      tabsSummary.push({
-        tabName: tab.tabName,
-        ok: false,
-        error: 'Could not parse CSV data from tab.',
-        totalRows: 0,
-        validRows: 0,
-        invalidRows: 0,
-        testCount: 0,
-        recallCount: 0,
-      });
-      continue;
-    }
-
-    const matrix = XLSX.utils.sheet_to_json<unknown[]>(ws, {
-      header: 1,
-      defval: '',
-      blankrows: false,
-    });
+    const matrix = parseCsvToMatrix(tab.csv);
     if (matrix.length <= 1) {
       tabsSummary.push({
         tabName: tab.tabName,

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'scorevault-shell-v7';
+const CACHE_NAME = 'scorevault-shell-v30';
 const DRIVE_IMAGE_CACHE = 'scorevault-drive-images-v1';
 const API_SWR_CACHE = 'scorevault-api-swr-v1';
 const NAV_TIMEOUT_MS = 6000;

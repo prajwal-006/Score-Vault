@@ -1,7 +1,7 @@
 import type { AccessScope, ActiveUserPass } from './accessControl';
 import { auth, getAppCheckTokenHeader } from './firebase';
 import { parseDateToIstStartMs } from './istTime';
-import { fetchWithRetry } from './resilientFetch';
+import { fetchWithRetry, fetchWithTimeout } from './resilientFetch';
 
 export interface ExamSheetSource {
   id: string;
@@ -9,6 +9,7 @@ export interface ExamSheetSource {
   label: string;
   sheetUrlOrId: string;
   driveFolderUrlOrId: string;
+  docUrlOrId?: string;
   tabNames?: string[];
   storageMode?: 'master_tab' | 'dedicated_sheet';
   examNodeId?: string;
@@ -19,6 +20,9 @@ export interface ExamSheetSource {
 export interface MasterSheetConfig {
   sheetUrlOrId: string;
   masterDriveFolderUrlOrId?: string;
+  controlSheetUrlOrId?: string;
+  handbookDocUrlOrId?: string;
+  googleModules?: Record<string, string>;
   tabs: string[];
   examSources?: ExamSheetSource[];
   studentAccessTab: string;
@@ -260,7 +264,7 @@ export async function fetchMasterSheetConfig(): Promise<MasterSheetConfig> {
       method: 'GET',
       headers,
     },
-    { timeoutMs: 7000, retries: 2, baseDelayMs: 1000 }
+    { timeoutMs: 10000, retries: 2, baseDelayMs: 1000 }
   );
   const json = (await resp.json().catch(() => ({}))) as {
     ok?: boolean;
@@ -284,7 +288,7 @@ export async function saveMasterSheetConfig(
       headers,
       body: JSON.stringify(patch),
     },
-    { timeoutMs: 7500, retries: 2, baseDelayMs: 1000 }
+    { timeoutMs: 12000, retries: 1, baseDelayMs: 1000 }
   );
   const json = (await resp.json().catch(() => ({}))) as {
     ok?: boolean;
@@ -307,14 +311,14 @@ export async function triggerSheetAutoSync(options?: {
   accessPassesTab?: string;
 }): Promise<SheetAutoSyncResult> {
   const headers = await getBearerHeaders(true);
-  const resp = await fetchWithRetry(
+  const resp = await fetchWithTimeout(
     '/api/admin/sheets/auto-sync',
     {
       method: 'POST',
       headers,
       body: JSON.stringify(options || {}),
     },
-    { timeoutMs: 8500, retries: 2, baseDelayMs: 1000 }
+    45000
   );
   const json = (await resp.json().catch(() => ({}))) as SheetAutoSyncResult & { error?: string };
   if (!resp.ok || !json.ok) {
@@ -546,3 +550,103 @@ export function parseReminderDaysInput(raw: string): number[] {
   const unique = Array.from(new Set(nums)).sort((a, b) => b - a);
   return unique.length > 0 ? unique.slice(0, 8) : [7, 1, 0];
 }
+
+export interface GeneratedExamQuestion {
+  section: string;
+  testName: string;
+  topic: string;
+  question: string;
+  optionA: string;
+  optionB: string;
+  optionC: string;
+  optionD: string;
+  answer: 'A' | 'B' | 'C' | 'D';
+  solution: string;
+  tip: string;
+}
+
+export interface GeneratedExamBlueprint {
+  examName: string;
+  shortCode: string;
+  description: string;
+  durationMinutes: number;
+  positiveMarks: number;
+  negativeMarks: number;
+  passPercentage: number;
+  sections: Array<{
+    name: string;
+    minutes: number;
+    questionCount: number;
+    topics: string[];
+  }>;
+  flow: string[];
+  rules: string[];
+  geminiPrompt: string;
+  questions: GeneratedExamQuestion[];
+  generatedBy: 'gemini' | 'smart_template';
+}
+
+export async function generateExamBlueprint(params: {
+  examName: string;
+  note?: string;
+  questionCount?: number;
+}): Promise<GeneratedExamBlueprint> {
+  const headers = await getBearerHeaders(true);
+  const resp = await fetchWithTimeout(
+    '/api/admin/exams/generate-blueprint',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(params),
+    },
+    35000
+  );
+  const json = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    blueprint?: GeneratedExamBlueprint;
+    error?: string;
+  };
+  if (!resp.ok || !json.ok || !json.blueprint) {
+    throw new Error(json.error || 'Could not generate exam blueprint.');
+  }
+  return json.blueprint;
+}
+
+export async function generateExamQuestions(params: {
+  examName: string;
+  note?: string;
+  section?: string;
+  testName?: string;
+  count?: number;
+}): Promise<{
+  generatedBy: 'gemini' | 'prompt_only';
+  prompt: string;
+  questions: GeneratedExamQuestion[];
+}> {
+  const headers = await getBearerHeaders(true);
+  const resp = await fetchWithTimeout(
+    '/api/admin/exams/generate-questions',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(params),
+    },
+    35000
+  );
+  const json = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    generatedBy?: 'gemini' | 'prompt_only';
+    prompt?: string;
+    questions?: GeneratedExamQuestion[];
+    error?: string;
+  };
+  if (!resp.ok || !json.ok) {
+    throw new Error(json.error || 'Could not generate questions.');
+  }
+  return {
+    generatedBy: json.generatedBy === 'gemini' ? 'gemini' : 'prompt_only',
+    prompt: json.prompt || '',
+    questions: Array.isArray(json.questions) ? json.questions : [],
+  };
+}
+

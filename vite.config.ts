@@ -44,7 +44,6 @@ export default defineConfig(({ mode }) => {
         'react/jsx-dev-runtime',
         'motion/react',
         'lucide-react',
-        'recharts',
         'firebase/app',
         'firebase/auth',
         'firebase/firestore',
@@ -78,13 +77,6 @@ export default defineConfig(({ mode }) => {
               return 'vendor-react';
             }
             if (
-              id.includes('/node_modules/recharts/') ||
-              id.includes('/node_modules/d3-') ||
-              id.includes('/node_modules/victory-vendor/')
-            ) {
-              return 'vendor-charts';
-            }
-            if (
               id.includes('/node_modules/motion/') ||
               id.includes('/node_modules/framer-motion/')
             ) {
@@ -95,12 +87,6 @@ export default defineConfig(({ mode }) => {
             }
             if (id.includes('/node_modules/xlsx/')) {
               return 'vendor-xlsx';
-            }
-            if (id.includes('/node_modules/qrcode/')) {
-              return 'vendor-qrcode';
-            }
-            if (id.includes('/node_modules/@vis.gl/react-google-maps/')) {
-              return 'vendor-maps';
             }
             return undefined;
           },

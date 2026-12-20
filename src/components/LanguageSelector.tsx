@@ -35,14 +35,18 @@ export function LanguageSelector({ onLanguageChanged }: LanguageSelectorProps) {
     if (code === currentCode && !switchingCode) return;
     setSwitchingCode(code);
     try {
-      await applySiteLanguage(code);
+      const result = await applySiteLanguage(code);
       const opt = getLanguageOption(code);
       if (onLanguageChanged) {
-        onLanguageChanged(
-          code === 'en'
-            ? 'Website language reset to English.'
-            : `Language changed to ${opt.name} (${opt.nativeName}).`
-        );
+        if (code === 'en') {
+          onLanguageChanged('Website language reset to English.');
+        } else if (result.failedCount > 0 && result.translatedCount === 0) {
+          onLanguageChanged(
+            `Could not load ${opt.name} translation right now. Please try again in a moment.`
+          );
+        } else {
+          onLanguageChanged(`Language changed to ${opt.name} (${opt.nativeName}).`);
+        }
       }
     } finally {
       setSwitchingCode(null);

@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 
 export const CANONICAL_ORIGIN = 'https://scorevault.web.app';
 export const DEFAULT_BRAND_NAME = 'Score Vault';
-export const DEFAULT_OG_IMAGE = `${CANONICAL_ORIGIN}/pwa-512x512.png`;
+export const DEFAULT_OG_IMAGE = `${CANONICAL_ORIGIN}/og-image.jpg`;
 export const DEFAULT_SEO_DESCRIPTION =
   'Attempt SBI Clerk, IBPS PO & UPSC mock tests, PYQs, TCS iON CBT & OMR papers with time-trap analytics & Mistake Vault on Score Vault.';
 
@@ -94,7 +94,16 @@ export function SEOHead({
   const cleanDescription = (description || DEFAULT_SEO_DESCRIPTION).trim().slice(0, 165);
   const safePath = normalizePath(canonicalPath);
   const canonicalUrl = `${CANONICAL_ORIGIN}${safePath}`;
-  const resolvedImage = ogImage.startsWith('http') ? ogImage : `${CANONICAL_ORIGIN}${ogImage.startsWith('/') ? '' : '/'}${ogImage}`;
+  const activeOrigin =
+    typeof window !== 'undefined' && window.location.origin
+      ? window.location.origin.replace(/\/+$/, '')
+      : CANONICAL_ORIGIN;
+  const resolvedImage =
+    ogImage === DEFAULT_OG_IMAGE
+      ? `${activeOrigin}/og-image.jpg`
+      : ogImage.startsWith('http')
+        ? ogImage
+        : `${activeOrigin}${ogImage.startsWith('/') ? '' : '/'}${ogImage}`;
   const jsonLdKey = structuredData ? JSON.stringify(structuredData) : '';
 
   useEffect(() => {
@@ -122,6 +131,14 @@ export function SEOHead({
     upsertMetaTag('property', 'og:description', cleanDescription);
     upsertMetaTag('property', 'og:url', canonicalUrl);
     upsertMetaTag('property', 'og:image', resolvedImage);
+    upsertMetaTag('property', 'og:image:secure_url', resolvedImage);
+    if (resolvedImage.endsWith('.jpg') || resolvedImage.endsWith('.jpeg')) {
+      upsertMetaTag('property', 'og:image:type', 'image/jpeg');
+      upsertMetaTag('property', 'og:image:width', '1200');
+      upsertMetaTag('property', 'og:image:height', '630');
+    } else if (resolvedImage.endsWith('.png')) {
+      upsertMetaTag('property', 'og:image:type', 'image/png');
+    }
     upsertMetaTag('property', 'og:image:alt', formattedTitle);
 
     // Twitter / X share cards

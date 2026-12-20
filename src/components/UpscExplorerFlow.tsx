@@ -1033,7 +1033,7 @@ export function UpscExplorerFlow({
           {view === 'hub' && (
             <div
               key="screen-hub"
-              className="min-h-[calc(100vh-20rem)] flex flex-col justify-center space-y-8 py-4"
+              className="min-h-[calc(100dvh-20rem)] flex flex-col justify-center space-y-8 py-4"
             >
               <motion.div
                 initial={{ opacity: 0, y: 12 }}
@@ -1045,7 +1045,7 @@ export function UpscExplorerFlow({
                   Explore Exams
                 </h1>
                 <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400">
-                  Choose between full mock Test Series and interactive Active Recall.
+                  Select any available track below.
                 </p>
               </motion.div>
 

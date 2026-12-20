@@ -574,7 +574,22 @@ export function ExamRunner({
         payload: { testId: test.id },
       });
       const execute = () => {
-        void onSubmit(submitPayload);
+        void onSubmit(submitPayload).catch((err) => {
+          captureMonitorEvent({
+            severity: 'CRITICAL',
+            category: 'Backend',
+            source: 'exam_submit',
+            errorCode: 'TEST_SUBMIT_FAILED',
+            summary: `Test submission failed for "${test.title}": ${err instanceof Error ? err.message : 'Unknown error'}`,
+            affected: { exam: examName || test.category, testId: test.id },
+            role: 'Student',
+            context: {
+              stack: err instanceof Error ? err.stack : undefined,
+              actionContext: 'Submitting test answers',
+              extra: `Answered ${Object.keys(submitPayload.answers).length}/${questions.length}`,
+            },
+          });
+        });
       };
       if (isCurrentlyOffline) {
         showToast('Submitted Locally — Will Sync When Online.', 'warning', 4500);
@@ -1267,7 +1282,7 @@ export function ExamRunner({
         <div className={privacyVeilActive ? 'blur-xl pointer-events-none select-none' : ''}>
           <Suspense
             fallback={
-              <div className="min-h-screen bg-[#FAF8F5] dark:bg-[#0B1120] flex items-center justify-center p-6">
+              <div className="min-h-[100dvh] bg-[#FAF8F5] dark:bg-[#0B1120] flex items-center justify-center p-6 pb-safe">
                 <div className="flex items-center gap-2.5 text-sm font-semibold text-[#0F172A] dark:text-white">
                   <Loader2 className="w-5 h-5 animate-spin text-[#EAB308]" />
                   Loading UPSC Mains QCAB Booklet...
@@ -1292,7 +1307,7 @@ export function ExamRunner({
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#FAF8F5] dark:bg-[#0B1120] flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-[#FAF8F5] dark:bg-[#0B1120] flex items-center justify-center p-6 pb-safe">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 flex items-center gap-3 text-sm font-medium text-slate-700 dark:text-slate-200">
           <Loader2 className="w-5 h-5 text-[#EAB308] animate-spin" />
           Preparing exam paper securely...
@@ -1303,7 +1318,7 @@ export function ExamRunner({
 
   if (attemptConflict) {
     return (
-      <div className="min-h-screen bg-[var(--sv-canvas)] flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-[var(--sv-canvas)] flex items-center justify-center p-6 pb-safe">
         <div className="max-w-md w-full sv-card p-7 text-center space-y-5">
           <div className="w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 flex items-center justify-center mx-auto">
             <ShieldAlert className="w-6 h-6" />
@@ -1342,7 +1357,7 @@ export function ExamRunner({
 
   if (questions.length === 0 || !currentQuestion) {
     return (
-      <div className="min-h-screen bg-[#FAF8F5] dark:bg-[#0B1120] flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-[#FAF8F5] dark:bg-[#0B1120] flex items-center justify-center p-6 pb-safe">
         <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center space-y-4">
           <h2 className="text-lg font-bold text-slate-900 dark:text-white">No questions available</h2>
           <p className="text-sm text-slate-600 dark:text-slate-400">

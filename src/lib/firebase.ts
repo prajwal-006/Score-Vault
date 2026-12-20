@@ -21,8 +21,6 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import {
-  doc,
-  getDocFromServer,
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
@@ -197,29 +195,3 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'site_settings', 'global'));
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes('the client is offline') || message.includes('does not exist')) {
-      console.warn(
-        `Firestore database "${FIRESTORE_DATABASE_ID}" in project "${FIREBASE_PROJECT_ID}" is unreachable. Create it at https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/firestore`
-      );
-    }
-  }
-}
-
-if (typeof window !== 'undefined') {
-  const scheduleCheck = () => {
-    void testConnection();
-  };
-  const win = window as Window & {
-    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-  };
-  if (typeof win.requestIdleCallback === 'function') {
-    win.requestIdleCallback(scheduleCheck, { timeout: 4500 });
-  } else {
-    window.setTimeout(scheduleCheck, 3000);
-  }
-}

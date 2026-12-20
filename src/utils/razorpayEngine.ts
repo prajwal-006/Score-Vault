@@ -553,6 +553,11 @@ export async function launchScoreVaultCheckout(
           planId: params.passConfig?.planId,
           title: safeTitle,
           amountINR: cleanAmountINR,
+          couponId:
+            typeof params.metadata?.couponId === 'string' ? params.metadata.couponId : undefined,
+          couponCode:
+            typeof params.metadata?.couponCode === 'string' ? params.metadata.couponCode : undefined,
+          useWallet: params.metadata?.useWallet === true,
           duelFrameCount: params.duelFrameCount,
           metadata: params.metadata,
         }),
