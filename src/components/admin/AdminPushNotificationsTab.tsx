@@ -7,7 +7,6 @@ import {
   Eye,
   EyeOff,
   Globe,
-  Info,
   Loader2,
   Send,
   Smartphone,
@@ -17,7 +16,6 @@ import {
 import {
   cleanupExpiredNotificationsViaApi,
   deleteAdminPushNotification,
-  fetchVapidPublicKey,
   isNotificationWithinRetention,
   MAX_NOTIFICATION_RETENTION_MONTHS,
   purgeExpiredPushNotifications,
@@ -31,6 +29,7 @@ import type {
   PushNotificationRecord,
   PushSubscriptionRecord,
 } from '../../types/platform';
+import { DoubleConfirmModal, useDoubleConfirm } from './DoubleConfirmModal';
 
 interface AdminPushNotificationsTabProps {
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
@@ -40,17 +39,17 @@ const QUICK_TEMPLATES = [
   {
     label: 'New Mock Live',
     title: 'New UPSC Prelims Mock Test is Live!',
-    body: 'Attempt the latest 2026 UPSC trend paper now and check your All-India percentile and negative marking analysis.',
+    body: 'Attempt the latest 2026 UPSC trend paper now and check your score and negative marking analysis.',
     actionUrl: '/',
     actionLabel: 'Attempt Now',
     priority: 'normal' as const,
   },
   {
-    label: 'Sunday All-India Test',
-    title: 'Sunday All-India UPSC Mock Starting Soon',
-    body: 'Paper Hall Mode is ready with OMR bubble tracking. Open Score Vault to join live before the window closes.',
+    label: 'Scheduled Test Reminder',
+    title: 'UPSC Prelims Mock Starting Soon',
+    body: 'Paper Hall Mode is ready with OMR bubble tracking. Open Score Vault to start your mock test.',
     actionUrl: '/',
-    actionLabel: 'Join Live Mock',
+    actionLabel: 'Start Test',
     priority: 'urgent' as const,
   },
   {
@@ -81,7 +80,6 @@ const DESTINATION_OPTIONS = [
 export function AdminPushNotificationsTab({ onNotify }: AdminPushNotificationsTabProps) {
   const [subscriptions, setSubscriptions] = useState<PushSubscriptionRecord[]>([]);
   const [notifications, setNotifications] = useState<PushNotificationRecord[]>([]);
-  const [configuredViaEnv, setConfiguredViaEnv] = useState<boolean | null>(null);
 
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
@@ -93,6 +91,7 @@ export function AdminPushNotificationsTab({ onNotify }: AdminPushNotificationsTa
   const [sendPhonePush, setSendPhonePush] = useState(true);
   const [sending, setSending] = useState(false);
   const [cleaningExpired, setCleaningExpired] = useState(false);
+  const { doubleConfirmRequest, requestDoubleConfirm, closeDoubleConfirm } = useDoubleConfirm();
 
   useEffect(() => {
     const unsubSubs = subscribeToAdminPushSubscriptions(
@@ -103,9 +102,6 @@ export function AdminPushNotificationsTab({ onNotify }: AdminPushNotificationsTa
       (list) => setNotifications(list),
       () => setNotifications([])
     );
-    void fetchVapidPublicKey()
-      .then((res) => setConfiguredViaEnv(res.configuredViaEnv))
-      .catch(() => setConfiguredViaEnv(null));
 
     // Auto-purge notifications older than 3 months from Firebase to reduce storage cost
     void cleanupExpiredNotificationsViaApi()
@@ -250,22 +246,6 @@ export function AdminPushNotificationsTab({ onNotify }: AdminPushNotificationsTa
           </p>
         </div>
       </section>
-
-      {configuredViaEnv === false && (
-        <div className="rounded-2xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/10 p-4 flex items-start gap-3 text-xs text-amber-950 dark:text-amber-100">
-          <Info className="w-4 h-4 text-[#CA8A04] dark:text-[#FACC15] shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <p className="font-bold">
-              Push notifications are active right now using temporary preview keys.
-            </p>
-            <p className="text-amber-900/80 dark:text-amber-200/80 leading-relaxed">
-              Before launching publicly, add permanent <code className="font-mono font-bold">VAPID_PUBLIC_KEY</code> and{' '}
-              <code className="font-mono font-bold">VAPID_PRIVATE_KEY</code> in your AI Studio Secrets (run{' '}
-              <code className="font-mono">npx web-push generate-vapid-keys</code> once) so subscribed phones stay connected across server restarts.
-            </p>
-          </div>
-        </div>
-      )}
 
       {/* Main Composer Card */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
@@ -452,7 +432,14 @@ export function AdminPushNotificationsTab({ onNotify }: AdminPushNotificationsTa
             <button
               type="button"
               disabled={cleaningExpired}
-              onClick={() => void handleCleanupExpired()}
+              onClick={() =>
+                requestDoubleConfirm({
+                  title: `${expiredNotificationsCount} Expired Notification${expiredNotificationsCount === 1 ? '' : 's'}`,
+                  message: `This will permanently delete all notifications older than ${MAX_NOTIFICATION_RETENTION_MONTHS} months.`,
+                  confirmLabel: 'Yes, Purge Expired (2/2)',
+                  onConfirm: () => handleCleanupExpired(),
+                })
+              }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 dark:bg-red-500/10 dark:hover:bg-red-500/20 text-xs font-bold text-red-700 dark:text-red-300 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
             >
               {cleaningExpired ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
@@ -548,11 +535,21 @@ export function AdminPushNotificationsTab({ onNotify }: AdminPushNotificationsTa
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        void deleteAdminPushNotification(notif.id)
-                          .then(() => onNotify('Notification deleted.', 'success'))
-                          .catch(() => onNotify('Could not delete notification.', 'error'));
-                      }}
+                      onClick={() =>
+                        requestDoubleConfirm({
+                          title: notif.title,
+                          message: `This will permanently delete the notification "${notif.title}" from the Website Bell Inbox history.`,
+                          confirmLabel: 'Yes, Delete Alert (2/2)',
+                          onConfirm: async () => {
+                            try {
+                              await deleteAdminPushNotification(notif.id);
+                              onNotify('Notification deleted.', 'success');
+                            } catch {
+                              onNotify('Could not delete notification.', 'error');
+                            }
+                          },
+                        })
+                      }
                       aria-label="Delete notification"
                       className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10 cursor-pointer"
                     >
@@ -565,6 +562,7 @@ export function AdminPushNotificationsTab({ onNotify }: AdminPushNotificationsTa
           </div>
         )}
       </section>
+      <DoubleConfirmModal request={doubleConfirmRequest} onClose={closeDoubleConfirm} />
     </div>
   );
 }

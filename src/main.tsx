@@ -5,9 +5,11 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { initSavedSiteLanguage } from './lib/siteTranslation.ts';
 import { applyFontScaleToDocument, loadUserPreferences } from './lib/userPreferences.ts';
 import { installGlobalErrorMonitoring } from './lib/errorMonitor.ts';
+import { installInspectShield } from './lib/inspectShield.ts';
 import './index.css';
 
 installGlobalErrorMonitoring();
+installInspectShield();
 
 if (typeof document !== 'undefined') {
   applyFontScaleToDocument(loadUserPreferences().fontScale);

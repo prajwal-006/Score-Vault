@@ -24,6 +24,8 @@ import {
   adminPauseSubscription,
   adminRefundPayment,
   adminResumeSubscription,
+  fetchPaymentAuditLogs,
+  type PaymentAuditLogEntry,
 } from '../../lib/billingService';
 import type {
   ScoreVaultPaymentRecord,
@@ -72,6 +74,20 @@ export const AdminPaymentsTab: React.FC<AdminPaymentsTabProps> = ({
   onNotify,
 }) => {
   const [activeView, setActiveView] = useState<LedgerViewTab>('subscriptions');
+  const [auditLogs, setAuditLogs] = useState<PaymentAuditLogEntry[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditLoaded, setAuditLoaded] = useState(false);
+
+  const loadAuditLogs = async () => {
+    setAuditLoading(true);
+    try {
+      const entries = await fetchPaymentAuditLogs();
+      setAuditLogs(entries);
+      setAuditLoaded(true);
+    } finally {
+      setAuditLoading(false);
+    }
+  };
   const [search, setSearch] = useState('');
   const [subFilter, setSubFilter] = useState<SubStatusFilter>('all');
   const [txFilter, setTxFilter] = useState<TxStatusFilter>('all');
@@ -329,6 +345,12 @@ export const AdminPaymentsTab: React.FC<AdminPaymentsTabProps> = ({
           <span>Grant Manual Access Days</span>
         </button>
       </div>
+
+      <p className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 px-4 py-2.5 text-xs text-slate-600 dark:text-slate-300">
+        If a student pauses UPI AutoPay inside their UPI app (PhonePe, GPay, Paytm, etc.), only
+        the student can resume it there — dashboard pause/resume applies only to subscriptions
+        controlled via the Razorpay API.
+      </p>
 
       {statusFeedback && (
         <div
@@ -732,6 +754,78 @@ export const AdminPaymentsTab: React.FC<AdminPaymentsTabProps> = ({
         </div>
       )}
 
+      {/* Collapsible Immutable Payment Audit Log */}
+      <details
+        onToggle={(e) => {
+          if ((e.currentTarget as HTMLDetailsElement).open && !auditLoaded && !auditLoading) {
+            void loadAuditLogs();
+          }
+        }}
+        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
+      >
+        <summary className="px-5 py-3.5 flex items-center justify-between gap-2 cursor-pointer list-none hover:bg-slate-50/70 dark:hover:bg-slate-800/40 text-xs font-bold text-slate-900 dark:text-white">
+          <span>Payment Admin Audit Log</span>
+          <span className="font-mono text-[11px] font-semibold text-slate-500">
+            {auditLoaded ? `${auditLogs.length} events` : 'Expand'}
+          </span>
+        </summary>
+        <div className="px-5 pb-4 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Immutable trail of pauses, resumes, cancellations, refunds, and manual grants.
+            </p>
+            <button
+              type="button"
+              onClick={() => void loadAuditLogs()}
+              disabled={auditLoading}
+              className="text-[11px] font-bold text-[#4A7C59] dark:text-emerald-400 hover:underline cursor-pointer disabled:opacity-50"
+            >
+              {auditLoading ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
+          {auditLoading && auditLogs.length === 0 ? (
+            <p className="text-xs text-slate-500 py-3">Loading audit log…</p>
+          ) : auditLogs.length === 0 ? (
+            <p className="text-xs text-slate-500 py-3">No admin payment actions recorded yet.</p>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left text-xs min-w-[540px]">
+                <thead className="bg-slate-50 dark:bg-slate-950/60 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                  <tr>
+                    <th className="px-3 py-2">Time</th>
+                    <th className="px-3 py-2">Admin</th>
+                    <th className="px-3 py-2">Action</th>
+                    <th className="px-3 py-2">Target</th>
+                    <th className="px-3 py-2">Reason</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {auditLogs.map((log) => (
+                    <tr key={log.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
+                      <td className="px-3 py-2 font-mono text-[11px] text-slate-500 whitespace-nowrap tabular-nums">
+                        {formatDateTime(log.createdAt)}
+                      </td>
+                      <td className="px-3 py-2 text-slate-700 dark:text-slate-300 truncate max-w-[160px]">
+                        {log.adminEmail || log.adminId}
+                      </td>
+                      <td className="px-3 py-2 font-bold text-slate-900 dark:text-white capitalize">
+                        {log.action.replace('_', ' ')}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-[11px] text-slate-600 dark:text-slate-300 truncate max-w-[160px]">
+                        {log.targetType}:{log.targetId}
+                      </td>
+                      <td className="px-3 py-2 text-slate-500 dark:text-slate-400 truncate max-w-[200px]">
+                        {log.reason || '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </details>
+
       {/* MODAL 1: Cancel Subscription (Immediate vs Cycle End) */}
       {cancelTarget && (
         <div
@@ -879,6 +973,10 @@ export const AdminPaymentsTab: React.FC<AdminPaymentsTabProps> = ({
                   className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
                 />
               </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Partial refunds and manual/comped grants preserve student access. Only a full
+                refund of a paid transaction revokes access.
+              </p>
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2">

@@ -4,7 +4,6 @@ import {
   BarChart3,
   BookOpen,
   CheckCircle2,
-  Coins,
   Globe2,
   Layers,
   MapPin,
@@ -84,8 +83,6 @@ export function AdminOverviewTab({
   tests,
   attempts,
   siteSettings,
-  seeding,
-  onSeedDemoData,
 }: AdminOverviewTabProps) {
   const [trendMetric, setTrendMetric] = useState<TrendMetric>('both');
   const [overviewSection, setOverviewSection] = useState<OverviewSection>('analytics');

@@ -178,32 +178,19 @@ export function TestCommentsSection({
     }
   };
 
-  const resolvedHeading =
-    heading ||
-    (scopeType === 'test'
-      ? 'Test Feedback & Comments'
-      : 'Comments & Feedback');
-
-  const resolvedSubtitle =
-    subtitle ||
-    (scopeType === 'test'
-      ? 'How was this paper? Share your test feedback, difficulty rating, or report any question issue.'
-      : 'Share your feedback, exam tips, or report a question issue.');
+  const resolvedHeading = heading || 'Feedback';
+  void subtitle;
+  void onOpenLegal;
 
   return (
-    <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-base font-bold text-[#0F172A] dark:text-white flex items-center gap-2">
-            <MessageSquare className="w-4 h-4 text-[#CA8A04]" />
-            {resolvedHeading}
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            {resolvedSubtitle}
-          </p>
-        </div>
+    <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-base font-bold text-[#0F172A] dark:text-white flex items-center gap-2">
+          <MessageSquare className="w-4 h-4 text-[#CA8A04]" />
+          {resolvedHeading}
+        </h2>
         <span className="font-mono text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
-          {comments.length} {comments.length === 1 ? 'comment' : 'comments'}
+          {comments.length}
         </span>
       </div>
 
@@ -263,34 +250,18 @@ export function TestCommentsSection({
               setError(null);
               setSuccessMsg(null);
             }}
-            placeholder={
-              scopeType === 'test'
-                ? 'Share your feedback on this test, paper difficulty, or flag a question issue...'
-                : 'Write your feedback, study tip, or comment...'
-            }
+            placeholder="Write details..."
             className="w-full px-3.5 py-2.5 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl text-[#0F172A] dark:text-white focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15] resize-none"
           />
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Keep comments respectful and constructive.{' '}
-              {onOpenLegal && (
-                <button
-                  type="button"
-                  onClick={() => onOpenLegal('terms')}
-                  className="underline hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-                >
-                  Community Guidelines
-                </button>
-              )}
-            </p>
+          <div className="flex items-center justify-end">
             <button
               type="submit"
               disabled={submitting || body.trim().length < 2}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] disabled:opacity-50 rounded-xl transition-colors cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
-              {submitting ? 'Posting...' : 'Post Feedback'}
+              {submitting ? 'Sending...' : 'Submit'}
             </button>
           </div>
         </form>

@@ -3,7 +3,6 @@ import type { User } from 'firebase/auth';
 import { motion } from 'motion/react';
 import {
   ArrowLeft,
-  ArrowLeftRight,
   ChevronDown,
   Download,
   LogOut,
@@ -60,7 +59,6 @@ interface NavbarProps {
   showMenuButton?: boolean;
   onOpenMobileMenu: () => void;
   onSignIn: () => void;
-  onSwitchAccount?: () => void;
   onSignOut: () => void;
   canInstallApp?: boolean;
   onInstallApp?: () => void;
@@ -89,7 +87,6 @@ export function Navbar({
   showMenuButton = true,
   onOpenMobileMenu,
   onSignIn,
-  onSwitchAccount,
   onSignOut,
   canInstallApp,
   onInstallApp,
@@ -101,6 +98,7 @@ export function Navbar({
   const [menuOpen, setMenuOpen] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  void authLoading;
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -131,14 +129,25 @@ export function Navbar({
   const officialIdentity = isAdmin ? resolveOfficialIdentityFromAdminAccess(adminAccess) : null;
   const officialTheme = officialIdentity ? getOfficialTierTheme(officialIdentity) : null;
 
-  // Minimal Top Toggle for Admin/Owner: Exams vs Admin (Courses & Pricing lives strictly in Left Sidebar)
-  const navItems: { id: AppRoute['view']; label: string; target: AppRoute; count?: number }[] = [
-    { id: 'home', label: 'Exams', target: { view: 'home' } },
-  ];
+  // Strictly show Exams/Admin switcher ONLY to verified Owner, Co-Owners, or active 3-level Sub-Admins
+  const hasStaffTier = Boolean(
+    user &&
+      isAdmin &&
+      adminAccess &&
+      (adminAccess.isRootOwner ||
+        adminAccess.level === 0 ||
+        ((adminAccess.level === 1 || adminAccess.level === 2 || adminAccess.level === 3) &&
+          Array.isArray(adminAccess.permissions) &&
+          adminAccess.permissions.length > 0))
+  );
 
-  if (isAdmin) {
-    navItems.push({ id: 'admin', label: 'Admin', target: { view: 'admin' } });
-  }
+  const navItems: { id: AppRoute['view']; label: string; target: AppRoute; count?: number }[] =
+    hasStaffTier
+      ? [
+          { id: 'home', label: 'Exams', target: { view: 'home' } },
+          { id: 'admin', label: 'Admin', target: { view: 'admin' } },
+        ]
+      : [];
 
 
   const showAnnouncement =
@@ -173,7 +182,7 @@ export function Navbar({
 
       {/* Constant 3-Zone Top Bar — Identical Alignment & Shapes Across Phone, Tablet, Laptop & Desktop */}
       <header className="sv-glass-header border-b transition-colors">
-        <div className="max-w-[1600px] mx-auto px-3 sm:px-5 h-14 sm:h-16 grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4">
+        <div className="max-w-[1600px] mx-auto px-2.5 sm:px-5 h-14 sm:h-16 flex items-center justify-between md:grid md:grid-cols-[1fr_auto_1fr] gap-2 sm:gap-4">
           {/* Zone 1: Left Menu Toggle + Back Button (on sub-pages) + Brand Wordmark */}
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 justify-self-start">
             {showMenuButton && (
@@ -183,7 +192,7 @@ export function Navbar({
                 aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
                 aria-expanded={mobileMenuOpen}
                 title={mobileMenuOpen ? 'Close menu' : 'Open menu'}
-                className="h-9 w-9 sm:h-10 sm:w-10 inline-flex items-center justify-center rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[var(--sv-ink)] hover:border-[#0F766E] dark:hover:border-[#38BDF8] hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 cursor-pointer shadow-xs"
+                className="xl:hidden h-9 w-9 sm:h-10 sm:w-10 inline-flex items-center justify-center rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[var(--sv-ink)] hover:border-[#0F766E] dark:hover:border-[#38BDF8] hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 cursor-pointer shadow-xs"
               >
                 <Menu className="w-5 h-5 shrink-0" />
               </button>
@@ -210,15 +219,15 @@ export function Navbar({
               <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-[#FACC15] text-[#0F172A] font-display font-extrabold text-xs sm:text-sm inline-flex items-center justify-center shadow-xs shrink-0">
                 SV
               </span>
-              <span className="truncate max-w-[110px] sm:max-w-none">{siteSettings.siteTitle || 'Score Vault'}</span>
+              <span className="truncate max-w-[100px] sm:max-w-none">{siteSettings.siteTitle || 'Score Vault'}</span>
             </button>
           </div>
 
-          {/* Zone 2: Dead-Center Navigation Switcher (Admin only) */}
-          {isAdmin ? (
+          {/* Zone 2: Dead-Center Navigation Switcher (Authorized Owner / Co-Owners / Sub-Admins on tablet & desktop only) */}
+          {hasStaffTier ? (
             <nav
-              aria-label="Admin & Owner quick navigation"
-              className="flex items-center justify-center justify-self-center gap-0.5 sm:gap-1 p-0.5 sm:p-1 rounded-xl bg-slate-100/90 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-xs sm:text-sm font-medium"
+              aria-label="Workspace mode switcher"
+              className="hidden md:flex items-center justify-center justify-self-center gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-sm font-medium"
             >
               {navItems.map((item) => {
                 const isActive =
@@ -232,7 +241,7 @@ export function Navbar({
                     whileHover={TACTILE_HOVER}
                     whileTap={TACTILE_TAP}
                     onClick={() => onNavigate(item.target)}
-                    className={`relative h-8 sm:h-9 px-2.5 sm:px-4 rounded-lg sm:rounded-xl inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`relative h-9 px-4 rounded-xl inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       isActive
                         ? 'text-[#0F172A] dark:text-[#0F172A] font-extrabold'
                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white font-semibold'
@@ -242,21 +251,16 @@ export function Navbar({
                       <motion.span
                         layoutId="navbar-active-tab"
                         transition={TAB_SPRING}
-                        className="absolute inset-0 rounded-lg sm:rounded-xl bg-[#FACC15] shadow-xs"
+                        className="absolute inset-0 rounded-xl bg-[#FACC15] shadow-xs"
                       />
                     )}
                     <span className="relative z-10">{item.label}</span>
-                    {item.count !== undefined && (
-                      <span className="relative z-10 font-mono text-[11px] font-bold text-[#B45309] dark:text-[#0F172A] tabular-nums">
-                        ({item.count > 9 ? '9+' : item.count})
-                      </span>
-                    )}
                   </motion.button>
                 );
               })}
             </nav>
           ) : (
-            <div aria-hidden="true" />
+            <div className="hidden md:block" aria-hidden="true" />
           )}
 
           {/* Zone 3: Symmetrical Utility Buttons + Always-Visible Login / Account Menu */}
@@ -286,7 +290,7 @@ export function Navbar({
                 onClick={onToggleTheme}
                 aria-label={effectiveTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
                 title={effectiveTheme === 'dark' ? 'Light Mode' : 'Dark Mode'}
-                className="h-9 w-9 sm:h-10 sm:w-10 inline-flex items-center justify-center rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[#0F766E] dark:text-[#FACC15] hover:border-[#EA580C] dark:hover:border-[#38BDF8] shadow-xs transition-colors shrink-0 cursor-pointer"
+                className="hidden md:inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[#0F766E] dark:text-[#FACC15] hover:border-[#EA580C] dark:hover:border-[#38BDF8] shadow-xs transition-colors shrink-0 cursor-pointer"
               >
                 {effectiveTheme === 'dark' ? (
                   <Sun className="w-4 h-4" />
@@ -301,10 +305,10 @@ export function Navbar({
                 onClick={onInstallApp}
                 title="Install App"
                 aria-label="Install App"
-                className="h-9 sm:h-10 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 text-xs font-bold text-[#0F172A] bg-[#FEF9C3] hover:bg-[#FEF08A] dark:bg-[#FACC15] dark:hover:bg-[#EAB308] border border-amber-300 dark:border-[#CA8A04] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="hidden md:inline-flex h-9 sm:h-10 items-center justify-center gap-1.5 px-2.5 sm:px-3 text-xs font-bold text-[#0F172A] bg-[#FEF9C3] hover:bg-[#FEF08A] dark:bg-[#FACC15] dark:hover:bg-[#EAB308] border border-amber-300 dark:border-[#CA8A04] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden sm:inline">Install App</span>
+                <span className="hidden lg:inline">Install App</span>
               </button>
             )}
             {!user ? (
@@ -313,8 +317,7 @@ export function Navbar({
                 onClick={onSignIn}
                 className="h-9 sm:h-10 px-2.5 sm:px-4 inline-flex items-center justify-center gap-1 text-xs sm:text-sm font-extrabold text-[#0F172A] dark:text-[#FACC15] bg-[#FACC15] dark:bg-transparent hover:bg-[#EAB308] dark:hover:bg-[#FACC15]/10 rounded-xl shadow-xs dark:shadow-none transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <span className="hidden sm:inline">{authLoading ? 'Sign In' : 'Login / Sign In'}</span>
-                <span className="sm:hidden">Sign In</span>
+                <span>Sign In</span>
               </button>
             ) : (
               <div className="relative">
@@ -322,7 +325,7 @@ export function Navbar({
                   type="button"
                   onClick={() => setMenuOpen((prev) => !prev)}
                   aria-expanded={menuOpen}
-                  className={`h-10 inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 text-xs sm:text-sm font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`h-9 sm:h-10 inline-flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 text-xs sm:text-sm font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     officialTheme
                       ? officialTheme.navChipClass
                       : 'text-slate-900 dark:text-slate-100 bg-[#FFFBEB] dark:bg-slate-900 hover:bg-[#FEF9C3] dark:hover:bg-slate-800 border border-amber-200 dark:border-slate-700'
@@ -349,7 +352,7 @@ export function Navbar({
                     </span>
                   )}
                   <span
-                    className={`inline max-w-[110px] sm:max-w-[155px] truncate ${
+                    className={`inline max-w-[78px] sm:max-w-[155px] truncate ${
                       officialIdentity
                         ? 'font-mono font-extrabold'
                         : effectiveHandle
@@ -410,7 +413,7 @@ export function Navbar({
                           <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
                             <span className="inline-flex items-center gap-1.5">
                               <Ticket className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
-                              Pass Status
+                              Pass
                             </span>
                             <span
                               className={`font-semibold ${
@@ -419,7 +422,7 @@ export function Navbar({
                                   : 'text-slate-900 dark:text-slate-100'
                               }`}
                             >
-                              {activePass ? profile?.activePassName || 'Active Pass' : 'No Active Pass'}
+                              {activePass ? profile?.activePassName || 'Active' : 'None'}
                             </span>
                           </div>
 
@@ -436,7 +439,7 @@ export function Navbar({
                             <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
                               <span className="inline-flex items-center gap-1.5">
                                 <Wallet className="w-3.5 h-3.5 text-[#059669] dark:text-emerald-400" />
-                                Referral Points
+                                Points
                               </span>
                               <span className="font-mono font-bold text-[#059669] dark:text-emerald-400 tabular-nums">
                                 {formatPoints(inrToPoints(walletBalanceInr, siteSettings))}
@@ -466,21 +469,8 @@ export function Navbar({
                       })()}
                     </div>
 
-                    {/* Account Actions: Switch Account + Sign Out */}
+                    {/* Account Action: Sign Out */}
                     <div className="pt-2.5 space-y-1.5">
-                      {onSwitchAccount && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            onSwitchAccount();
-                          }}
-                          className="w-full h-9 inline-flex items-center justify-center gap-2 px-3 text-xs font-bold text-[#0F172A] dark:text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-lg transition-colors cursor-pointer"
-                        >
-                          <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
-                          <span>Switch account</span>
-                        </button>
-                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -499,6 +489,45 @@ export function Navbar({
             )}
           </div>
         </div>
+
+        {/* Mobile-only clean second strip for authorized Owner / Co-Owners / Sub-Admins so top buttons never merge */}
+        {hasStaffTier && (
+          <div className="md:hidden border-t border-[var(--sv-border)] bg-[var(--sv-surface)]/85 px-3 py-1.5">
+            <nav
+              aria-label="Mobile workspace mode switcher"
+              className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-slate-100/90 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-xs font-semibold"
+            >
+              {navItems.map((item) => {
+                const isActive =
+                  route.view === item.id ||
+                  (item.id === 'home' &&
+                    (route.view === 'exam' || route.view === 'analysis' || route.view === 'blitz'));
+                return (
+                  <motion.button
+                    key={`mobile-${item.id}`}
+                    type="button"
+                    whileTap={TACTILE_TAP}
+                    onClick={() => onNavigate(item.target)}
+                    className={`relative h-8 rounded-lg inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap cursor-pointer ${
+                      isActive
+                        ? 'text-[#0F172A] dark:text-[#0F172A] font-extrabold'
+                        : 'text-slate-600 dark:text-slate-300 font-semibold'
+                    }`}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="navbar-mobile-active-tab"
+                        transition={TAB_SPRING}
+                        className="absolute inset-0 rounded-lg bg-[#FACC15] shadow-xs"
+                      />
+                    )}
+                    <span className="relative z-10">{item.label}</span>
+                  </motion.button>
+                );
+              })}
+            </nav>
+          </div>
+        )}
       </header>
     </div>
   );

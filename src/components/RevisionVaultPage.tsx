@@ -126,7 +126,6 @@ function toFourOptions(opts: string[]): [string, string, string, string] {
 
 export function RevisionVaultPage({
   userId,
-  onSignIn,
   onBrowseExams,
   onReattemptErrorNotebook,
 }: RevisionVaultPageProps) {

@@ -4,7 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
-  getDocFromServer,
+  getDocFromCache,
   getDocs,
   increment,
   limit,
@@ -58,12 +58,10 @@ import {
   type ExamCategory,
   type ExamMode,
   type ExamNodeType,
-  type GeneratedDraftQuestion,
   type GradedResult,
   type MockTest,
   type PassPlan,
   type PassPurchase,
-  type QuestionType,
   type ReferralRecord,
   type SanitizedQuestion,
   type SectionTimerConfig,
@@ -400,6 +398,10 @@ function normalizeUserProfileDoc(
     hasAllAccessPass:
       typeof data.hasAllAccessPass === 'boolean' ? data.hasAllAccessPass : undefined,
     referralCode: data.referralCode ?? '',
+    referralPromptSeen: Boolean(data.referralPromptSeen),
+    referralPromptDismissedAt: data.referralPromptDismissedAt ?? null,
+    referredBy: typeof data.referredBy === 'string' ? data.referredBy : '',
+    referredAt: data.referredAt ?? null,
     walletEarnedInr: Math.max(0, Math.floor(Number(data.walletEarnedInr) || 0)),
     walletSpentInr: Math.max(0, Math.floor(Number(data.walletSpentInr) || 0)),
     pointsRedeemed: Math.max(0, Math.floor(Number(data.pointsRedeemed) || 0)),
@@ -407,6 +409,76 @@ function normalizeUserProfileDoc(
     createdAt: data.createdAt,
     updatedAt: data.updatedAt,
   };
+}
+
+const REF_PROMPT_LOCAL_PREFIX = 'sv_ref_prompt_done_v1_';
+const REF_DEVICE_CLAIMED_KEY = 'sv_ref_device_claimed_v1';
+const NEW_ACCOUNT_REFERRAL_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export function hasLocalReferralPromptSeen(uid: string | null | undefined): boolean {
+  if (!uid) return true;
+  try {
+    return localStorage.getItem(`${REF_PROMPT_LOCAL_PREFIX}${uid}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markLocalReferralPromptSeen(uid: string): void {
+  if (!uid) return;
+  try {
+    localStorage.setItem(`${REF_PROMPT_LOCAL_PREFIX}${uid}`, '1');
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+export function hasAnotherAccountClaimedReferralOnDevice(uid: string | null | undefined): boolean {
+  if (!uid) return false;
+  try {
+    const claimedUid = localStorage.getItem(REF_DEVICE_CLAIMED_KEY);
+    return Boolean(claimedUid && claimedUid !== uid);
+  } catch {
+    return false;
+  }
+}
+
+function markDeviceReferralClaimed(uid: string): void {
+  if (!uid) return;
+  try {
+    localStorage.setItem(REF_DEVICE_CLAIMED_KEY, uid);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+export async function markReferralPromptSeen(uid: string): Promise<void> {
+  if (!uid) return;
+  markLocalReferralPromptSeen(uid);
+  clearFreshlyRegisteredUid(uid);
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      referralPromptSeen: true,
+      referralPromptDismissedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Never block dismissal if offline; localStorage already suppresses on this device
+  }
+}
+
+const freshlyRegisteredUids = new Set<string>();
+
+export function isFreshlyRegisteredUid(uid: string | null | undefined): boolean {
+  return Boolean(uid && freshlyRegisteredUids.has(uid));
+}
+
+export function clearFreshlyRegisteredUid(uid?: string | null): void {
+  if (!uid) {
+    freshlyRegisteredUids.clear();
+    return;
+  }
+  freshlyRegisteredUids.delete(uid);
 }
 
 export async function ensureUserProfile(user: User): Promise<UserProfile> {
@@ -475,7 +547,22 @@ async function ensureUserProfileInternal(user: User): Promise<UserProfile> {
         snap = await getDoc(userRef);
       } catch (retryErr) {
         if (isTransientNet) {
-          // Do not block the signed-in session if Firestore is momentarily unreachable on mobile
+          // Do not block the signed-in session if Firestore is momentarily unreachable; prefer cached profile if available
+          try {
+            const cachedSnap = await getDocFromCache(userRef);
+            if (cachedSnap.exists()) {
+              return normalizeUserProfileDoc(
+                user,
+                cachedSnap.data() as Partial<UserProfile>,
+                safeName,
+                safePhoto,
+                safePhone,
+                detectedAuthMethod
+              );
+            }
+          } catch {
+            // No cached profile available
+          }
           return normalizeUserProfileDoc(
             user,
             {},
@@ -529,23 +616,28 @@ async function ensureUserProfileInternal(user: User): Promise<UserProfile> {
     hasAllAccessPass: false,
     walletEarnedInr: registrationWelcomeInr,
     walletSpentInr: 0,
+    referralPromptSeen: false,
+    referralPromptDismissedAt: null,
+    referredBy: '',
+    referredAt: null,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
 
   try {
     await setDoc(userRef, payload);
-    const created = await getDoc(userRef);
-    return created.exists()
-      ? normalizeUserProfileDoc(
-          user,
-          created.data() as Partial<UserProfile>,
-          safeName,
-          safePhoto,
-          safePhone,
-          detectedAuthMethod
-        )
-      : normalizeUserProfileDoc(user, {}, safeName, safePhoto, safePhone, detectedAuthMethod);
+    freshlyRegisteredUids.add(user.uid);
+    const localPayload = { ...payload };
+    delete localPayload.createdAt;
+    delete localPayload.updatedAt;
+    return normalizeUserProfileDoc(
+      user,
+      localPayload as Partial<UserProfile>,
+      safeName,
+      safePhoto,
+      safePhone,
+      detectedAuthMethod
+    );
   } catch (error) {
     // If another tab or listener created the profile milliseconds earlier, read it cleanly instead of failing login
     try {
@@ -589,19 +681,6 @@ function normalizeValidTargetExam(cat: ExamCategory | string | undefined): ExamC
   }
   return 'banking';
 }
-
-const VALID_USER_DOC_KEYS = new Set([
-  'uid', 'email', 'displayName', 'username', 'usernameLower', 'photoUrl', 'phone', 'authMethod',
-  'state', 'city', 'targetExam', 'qualification', 'registrationCompleted',
-  'notes', 'activePassPlanId', 'activePassName', 'validUntil', 'lastPassId', 'passExpiresAt',
-  'enrolledCategories', 'hasAllAccessPass',
-  'referralCode', 'walletEarnedInr', 'walletSpentInr',
-  'pointsRedeemed', 'pointsCashEarnedInr',
-  'xp', 'level', 'currentStreakDays', 'longestStreakDays', 'lastActiveDate',
-  'streakShields', 'badges', 'dailyQuestProgress', 'dailyDoubtUsage', 'lastSessionState',
-  'totalStudySeconds',
-  'createdAt', 'updatedAt',
-]);
 
 async function updateOwnUserProfileWithRetry(
   uid: string,
@@ -666,17 +745,7 @@ async function updateOwnUserProfileWithRetry(
         return;
       }
       if (snap.exists()) {
-        const data = snap.data() as Record<string, unknown>;
-        const extraKeys = Object.keys(data).filter((k) => !VALID_USER_DOC_KEYS.has(k));
-        if (extraKeys.length > 0) {
-          console.warn(
-            `Profile doc users/${uid} contains unexpected legacy fields blocking rules validation: ${extraKeys.join(', ')}`
-          );
-        } else {
-          console.warn(
-            `Profile update blocked by live Firestore rules on users/${uid}. Deploy latest firestore.rules via Firebase CLI: firebase deploy --only firestore:rules`
-          );
-        }
+        // Legacy extra keys or rules mismatch will fall through to structured error handling below
       }
     } catch {
       // Fall through to structured error reporting below
@@ -830,22 +899,22 @@ export async function convertPointsToWalletCash(params: {
       ? (settingsSnap.data() as Partial<SiteSettings>)
       : DEFAULT_SITE_SETTINGS;
 
-    const enabled = false;
+    const enabled = rawSettings.pointsToCashEnabled !== false;
     if (!enabled) {
-      throw new Error('Points-to-cash conversion is disabled.');
+      throw new Error('Points-to-money conversion is currently disabled.');
     }
 
     const pointsPerUnit = Math.max(
-      10,
-      Math.min(10000, Math.floor(Number(rawSettings.pointsPerCashUnit) || 100))
+      1,
+      Math.min(10000, Math.floor(Number(rawSettings.pointsPerCashUnit) || 10))
     );
     const rupeesPerUnit = Math.max(
       1,
-      Math.min(1000, Math.floor(Number(rawSettings.rupeesPerCashUnit) || 10))
+      Math.min(1000, Math.floor(Number(rawSettings.rupeesPerCashUnit) || 1))
     );
     const minPoints = Math.max(
-      10,
-      Math.min(50000, Math.floor(Number(rawSettings.minPointsToConvert) || 100))
+      1,
+      Math.min(50000, Math.floor(Number(rawSettings.minPointsToConvert) || pointsPerUnit))
     );
     const maxCapInr = Math.max(
       10,
@@ -1522,7 +1591,7 @@ export async function prepareServerExamSession(
         expectedCutoff: test.expectedCutoff ?? 0,
         benchmarkAvgScore: test.benchmarkAvgScore,
         benchmarkTopperScore: test.benchmarkTopperScore,
-        questions: rawQuestions.map((q) => ({
+        questions: rawQuestions.map((q, idx) => ({
           id: q.id,
           topic: q.topic,
           questionType: q.questionType,
@@ -1535,6 +1604,27 @@ export async function prepareServerExamSession(
           shortcutTip: q.shortcutTip,
           difficulty: q.difficulty,
           pyqTag: q.pyqTag,
+          ...(q.sectionName ? { sectionName: q.sectionName } : {}),
+          ...(typeof q.sectionOrder === 'number' && q.sectionOrder > 0 ? { sectionOrder: q.sectionOrder } : {}),
+          ...(typeof q.sectionDurationMins === 'number' && q.sectionDurationMins > 0
+            ? { sectionDurationMins: q.sectionDurationMins }
+            : {}),
+          ...(q.sectionLockOneWay ? { sectionLockOneWay: true } : {}),
+          questionOrder:
+            typeof q.questionOrder === 'number' && q.questionOrder > 0
+              ? q.questionOrder
+              : typeof q.orderIndex === 'number' && q.orderIndex > 0
+              ? q.orderIndex
+              : idx + 1,
+          ...(typeof q.passageId === 'string' && q.passageId.trim() ? { passageId: q.passageId.trim() } : {}),
+          ...(typeof q.tableData === 'string' && q.tableData.trim() ? { tableData: q.tableData.trim() } : {}),
+          ...(typeof q.imageUrl === 'string' && q.imageUrl.trim() ? { imageUrl: q.imageUrl.trim() } : {}),
+          ...(typeof q.promptAltLang === 'string' && q.promptAltLang.trim()
+            ? { promptAltLang: q.promptAltLang.trim() }
+            : {}),
+          ...(Array.isArray(q.optionsAlt) && q.optionsAlt.some((o) => String(o ?? '').trim())
+            ? { optionsAlt: q.optionsAlt }
+            : {}),
         })),
       }),
     },
@@ -2133,10 +2223,15 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       advanceWithoutPassing: settings.advanceWithoutPassing !== false,
       pointsPerLevel: safeInt(settings.pointsPerLevel, 150, 50, 5000),
       totalTrackLevels: safeInt(settings.totalTrackLevels, 10, 5, 20),
-      pointsToCashEnabled: false,
-      pointsPerCashUnit: safeInt(settings.pointsPerCashUnit, 10, 10, 10000),
+      pointsToCashEnabled: settings.pointsToCashEnabled !== false,
+      pointsPerCashUnit: safeInt(settings.pointsPerCashUnit, 10, 1, 10000),
       rupeesPerCashUnit: safeInt(settings.rupeesPerCashUnit, 1, 1, 1000),
-      minPointsToConvert: safeInt(settings.pointsPerCashUnit, 10, 10, 50000),
+      minPointsToConvert: safeInt(
+        settings.minPointsToConvert,
+        safeInt(settings.pointsPerCashUnit, 10, 1, 10000),
+        1,
+        50000
+      ),
       maxMonthlyCashoutInr: safeInt(settings.maxMonthlyCashoutInr, 1000, 10, 50000),
       requireMicPrePrompt: settings.requireMicPrePrompt !== false,
       voiceInputEnabled: settings.voiceInputEnabled !== false,
@@ -2157,30 +2252,6 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       )
         .trim()
         .slice(0, 320),
-      monthlyFreeMockEnabled: settings.monthlyFreeMockEnabled !== false,
-      monthlyFreeMockStatus: (['scheduled', 'live', 'archived'] as const).includes(
-        settings.monthlyFreeMockStatus ?? 'scheduled'
-      )
-        ? settings.monthlyFreeMockStatus ?? 'scheduled'
-        : 'scheduled',
-      monthlyFreeMockTestId: (settings.monthlyFreeMockTestId || '').trim().slice(0, 128),
-      monthlyFreeMockExamName: (
-        settings.monthlyFreeMockExamName ??
-        DEFAULT_SITE_SETTINGS.monthlyFreeMockExamName ??
-        'SBI & IBPS Banking Combined Prelims'
-      )
-        .trim()
-        .slice(0, 140),
-      monthlyFreeMockTitle: (
-        settings.monthlyFreeMockTitle ??
-        DEFAULT_SITE_SETTINGS.monthlyFreeMockTitle ??
-        'Monthly Free All-India Live Mock Test'
-      )
-        .trim()
-        .slice(0, 140),
-      monthlyFreeMockOpenAt: (settings.monthlyFreeMockOpenAt || '').trim().slice(0, 40),
-      monthlyFreeMockCloseAt: (settings.monthlyFreeMockCloseAt || '').trim().slice(0, 40),
-      monthlyFreeMockResultsVisible: settings.monthlyFreeMockResultsVisible !== false,
       businessBrandName: (
         settings.businessBrandName ??
         DEFAULT_SITE_SETTINGS.businessBrandName ??
@@ -2238,6 +2309,7 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
       faqDrawerEnabled: settings.faqDrawerEnabled !== false,
       queryWidgetEnabled: settings.queryWidgetEnabled !== false,
       notificationsEnabled: settings.notificationsEnabled !== false,
+      maxAttemptsPerTest: safeInt(settings.maxAttemptsPerTest, 3, 1, 20),
       updatedAt: serverTimestamp(),
     });
     const refCfg = resolveReferralPointsConfig(settings);
@@ -3337,8 +3409,7 @@ export function subscribeToCoupons(
         });
       onData(list);
     },
-    (error) => {
-      console.warn('Coupons subscription notice:', error.message);
+    () => {
       onData([]);
     }
   );
@@ -3607,6 +3678,26 @@ export async function claimReferralCode(
     throw new Error('The Refer & Earn program is currently paused by the administrator.');
   }
 
+  // Strict one-time new-account eligibility checks
+  if (profile.referralPromptSeen === true || (profile.referredBy && profile.referredBy.trim() !== '')) {
+    throw new Error('Referral codes can only be applied once during new account setup.');
+  }
+
+  const createdMs =
+    profile.createdAt && typeof profile.createdAt.toMillis === 'function'
+      ? profile.createdAt.toMillis()
+      : 0;
+  const isWithinFreshWindow =
+    isFreshlyRegisteredUid(profile.uid) ||
+    (createdMs > 0 && Date.now() - createdMs <= NEW_ACCOUNT_REFERRAL_WINDOW_MS);
+  if (!isWithinFreshWindow) {
+    throw new Error('Referral codes are only valid for newly registered accounts.');
+  }
+
+  if (hasAnotherAccountClaimedReferralOnDevice(profile.uid)) {
+    throw new Error('A referral code has already been redeemed on this device.');
+  }
+
   const normalized = rawCode
     .trim()
     .toUpperCase()
@@ -3620,7 +3711,27 @@ export async function claimReferralCode(
   // Check if user already claimed a referral code
   const existingClaimSnap = await getDoc(doc(db, 'referrals', profile.uid));
   if (existingClaimSnap.exists()) {
+    await markReferralPromptSeen(profile.uid);
     throw new Error('You have already applied a referral code on this account.');
+  }
+
+  // Double-check live user record on server (blocks cache-cleared / re-login bypasses)
+  const userSnap = await getDoc(doc(db, 'users', profile.uid));
+  if (userSnap.exists()) {
+    const liveUser = userSnap.data() as Partial<UserProfile>;
+    if (liveUser.referralPromptSeen === true || (liveUser.referredBy && liveUser.referredBy.trim() !== '')) {
+      markLocalReferralPromptSeen(profile.uid);
+      clearFreshlyRegisteredUid(profile.uid);
+      throw new Error('Referral codes can only be applied once during new account setup.');
+    }
+    const liveCreatedMs =
+      liveUser.createdAt && typeof liveUser.createdAt.toMillis === 'function'
+        ? liveUser.createdAt.toMillis()
+        : 0;
+    if (liveCreatedMs > 0 && Date.now() - liveCreatedMs > NEW_ACCOUNT_REFERRAL_WINDOW_MS) {
+      await markReferralPromptSeen(profile.uid);
+      throw new Error('Referral codes are only valid for newly registered accounts.');
+    }
   }
 
   // Lookup public code document (works seamlessly across different phones/accounts)
@@ -3675,7 +3786,7 @@ export async function claimReferralCode(
   };
 
   try {
-    // Atomic 3-op batch: record immutable claim + credit BOTH referrer AND new user equally
+    // Atomic batch: record immutable claim + credit BOTH referrer & new user + permanently lock prompt
     const batch = writeBatch(db);
     batch.set(doc(db, 'referrals', profile.uid), recordData);
     if (referrerRewardInr > 0) {
@@ -3683,12 +3794,20 @@ export async function claimReferralCode(
         walletEarnedInr: increment(referrerRewardInr),
         updatedAt: serverTimestamp(),
       });
-      batch.update(doc(db, 'users', profile.uid), {
-        walletEarnedInr: increment(refereeRewardInr),
-        updatedAt: serverTimestamp(),
-      });
     }
+    batch.update(doc(db, 'users', profile.uid), {
+      ...(refereeRewardInr > 0 ? { walletEarnedInr: increment(refereeRewardInr) } : {}),
+      referralPromptSeen: true,
+      referralPromptDismissedAt: serverTimestamp(),
+      referredBy: entry.ownerUid,
+      referredAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
     await batch.commit();
+
+    markLocalReferralPromptSeen(profile.uid);
+    markDeviceReferralClaimed(profile.uid);
+    clearFreshlyRegisteredUid(profile.uid);
 
     return {
       ...recordData,
@@ -3940,8 +4059,7 @@ export function subscribeToAdminHierarchyTree(
           .sort((a, b) => a.level - b.level || a.email.localeCompare(b.email));
         onData(list);
       },
-      (err) => {
-        console.warn('Admin hierarchy subscription notice:', err.message);
+      () => {
         onData([]);
       }
     );
@@ -4035,8 +4153,13 @@ export async function upsertAdminHierarchyMember(params: {
   parentMember?: AdminHierarchyMember | null;
 }): Promise<void> {
   const targetEmail = params.email.trim().toLowerCase();
-  if (!targetEmail || !targetEmail.includes('@')) {
-    throw new Error('Please enter a valid Google email address.');
+  if (
+    !targetEmail ||
+    targetEmail.length < 5 ||
+    targetEmail.length > 200 ||
+    !/^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/.test(targetEmail)
+  ) {
+    throw new Error(`Invalid email address "${targetEmail || 'empty'}". Please enter a full email like name@gmail.com.`);
   }
   if (isBootstrapAdminEmail(targetEmail)) {
     throw new Error('Ultimate Owner account cannot be modified or downgraded.');
@@ -4190,6 +4313,14 @@ export async function upsertAdminHierarchyMember(params: {
 
 export async function deleteAdminHierarchyMember(email: string): Promise<void> {
   const targetEmail = email.trim().toLowerCase();
+  if (
+    !targetEmail ||
+    targetEmail.length < 5 ||
+    targetEmail.length > 200 ||
+    !/^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/.test(targetEmail)
+  ) {
+    throw new Error(`Invalid email address "${targetEmail || 'empty'}".`);
+  }
   if (isBootstrapAdminEmail(targetEmail)) {
     throw new Error('Ultimate Owner cannot be removed.');
   }
@@ -4312,7 +4443,7 @@ export const DEFAULT_BROADCAST_BANNERS: Array<
     slot: 'top_bar',
     badgeText: 'LIVE UPDATE',
     title: 'SBI Clerk & IBPS PO 2026 Mock Series is LIVE — Try Free Preview Questions!',
-    message: 'New sectional & full-length mocks added with instant All-India Rank analytics.',
+    message: 'New sectional & full-length mocks added with instant score and accuracy analysis.',
     ctaLabel: 'Explore Tests',
     ctaAction: 'exams',
     highlightCode: '',
@@ -4356,8 +4487,7 @@ export function subscribeToBroadcastBanners(
         .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
       onData(list);
     },
-    (error) => {
-      console.warn('Broadcast banners subscription notice:', error.message);
+    () => {
       onData([]);
     }
   );
@@ -4371,6 +4501,8 @@ export async function upsertBroadcastBanner(params: {
   message: string;
   ctaLabel: string;
   ctaAction: BannerCtaAction;
+  ctaUrl?: string;
+  imageUrl?: string;
   highlightCode?: string;
   theme: BannerTheme;
   audience: BannerAudience;
@@ -4385,7 +4517,15 @@ export async function upsertBroadcastBanner(params: {
     throw new Error('Banner headline must be at least 2 characters.');
   }
   const cleanMessage = (params.message.trim() || cleanTitle).slice(0, 360);
-
+  const sanitizeSafeUrl = (raw?: string): string => {
+    const val = (raw || '').trim().slice(0, 500);
+    if (!val) return '';
+    if (/^https?:\/\//i.test(val)) return val;
+    if (val.startsWith('/') && !val.startsWith('//')) return val;
+    return '';
+  };
+  const cleanCtaUrl = sanitizeSafeUrl(params.ctaUrl);
+  const cleanImageUrl = sanitizeSafeUrl(params.imageUrl);
   try {
     const ref = doc(db, 'broadcast_banners', bannerId);
     const snap = await getDoc(ref);
@@ -4398,6 +4538,8 @@ export async function upsertBroadcastBanner(params: {
       message: cleanMessage,
       ctaLabel: params.ctaLabel.trim().slice(0, 40),
       ctaAction: params.ctaAction,
+      ...(cleanCtaUrl ? { ctaUrl: cleanCtaUrl } : { ctaUrl: '' }),
+      ...(cleanImageUrl ? { imageUrl: cleanImageUrl } : { imageUrl: '' }),
       highlightCode: (params.highlightCode || '')
         .trim()
         .toUpperCase()
@@ -4489,8 +4631,7 @@ export function subscribeToScopeComments(
         });
       onData(list);
     },
-    (error) => {
-      console.warn('Comments subscription notice:', error.message);
+    () => {
       onData([]);
     }
   );
@@ -4508,8 +4649,7 @@ export function subscribeToAllCommentsAdmin(
         .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
       onData(list);
     },
-    (error) => {
-      console.warn('Admin comments subscription notice:', error.message);
+    () => {
       onData([]);
     }
   );
@@ -4617,8 +4757,7 @@ export function subscribeToAllDonationsAdmin(
         .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
       onData(list);
     },
-    (error) => {
-      console.warn('Admin donations subscription notice:', error.message);
+    () => {
       onData([]);
     }
   );

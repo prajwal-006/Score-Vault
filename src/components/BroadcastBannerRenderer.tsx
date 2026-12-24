@@ -25,7 +25,16 @@ interface BroadcastBannerRendererProps {
   attemptCount: number;
   variant: 'bars' | 'spotlight' | 'overlays';
   onAction: (action: BannerCtaAction, couponCode?: string) => void;
+  onNavigatePath?: (path: string) => void;
   onNotify?: (msg: string) => void;
+}
+
+function sanitizeBannerUrl(raw?: string): string {
+  const val = (raw || '').trim();
+  if (!val) return '';
+  if (/^https?:\/\//i.test(val)) return val;
+  if (val.startsWith('/') && !val.startsWith('//')) return val;
+  return '';
 }
 
 const DISMISS_STORAGE_KEY = 'scorevault_dismissed_banners_v1';
@@ -110,6 +119,7 @@ export function BroadcastBannerRenderer({
   attemptCount,
   variant,
   onAction,
+  onNavigatePath,
   onNotify,
 }: BroadcastBannerRendererProps) {
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => loadDismissedSet());
@@ -368,107 +378,156 @@ export function BroadcastBannerRenderer({
 
   return (
     <>
-      {/* New-User Entry Advertisement Popup */}
+      {/* Front-Page Entry Banner Popup (admin-controlled — X cross & button both open the fed link if configured) */}
       <AnimatePresence>
-        {welcomeBanner && welcomeReady && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="welcome-ad-title"
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96, y: 12 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 8 }}
-              transition={{ duration: 0.2 }}
-              className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
+        {welcomeBanner && welcomeReady && (() => {
+          const safeUrl = sanitizeBannerUrl(welcomeBanner.ctaUrl);
+          const safeImageUrl = sanitizeBannerUrl(welcomeBanner.imageUrl);
+          const isExternalUrl = /^https?:\/\//i.test(safeUrl);
+          const triggerBannerLink = () => {
+            dismissBanner(welcomeBanner);
+            if (safeUrl && !isExternalUrl) {
+              if (onNavigatePath) onNavigatePath(safeUrl);
+            } else if (!safeUrl) {
+              onAction(welcomeBanner.ctaAction, welcomeBanner.highlightCode);
+            }
+          };
+
+          return (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 pb-safe bg-slate-950/65 backdrop-blur-[2px]"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="welcome-ad-title"
             >
-              <div
-                className={`px-6 py-5 relative ${
-                  BAR_THEME_STYLES[welcomeBanner.theme || 'slate']
-                }`}
+              <motion.div
+                initial={{ opacity: 0, scale: 0.96, y: 12 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: 8 }}
+                transition={{ duration: 0.2 }}
+                className="relative w-full max-w-md max-h-[90dvh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
               >
-                <button
-                  type="button"
-                  onClick={() => dismissBanner(welcomeBanner)}
-                  aria-label="Close welcome advertisement"
-                  className="absolute top-3.5 right-3.5 p-1.5 rounded-lg bg-white/15 hover:bg-white/25 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold opacity-85">
-                  <Gift className="w-3.5 h-3.5" />
-                  {welcomeBanner.badgeText || 'Notice'}
-                </span>
-                <h2 id="welcome-ad-title" className="mt-2 text-xl font-bold leading-snug pr-6">
-                  {welcomeBanner.title}
-                </h2>
-              </div>
-
-              <div className="p-6 space-y-5">
-                {welcomeBanner.message && (
-                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                    {welcomeBanner.message}
-                  </p>
-                )}
-
-                {welcomeBanner.highlightCode && (
-                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-dashed border-[#1D4ED8]/50 flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Use Promo Code at Checkout
-                      </p>
-                      <p className="font-mono text-lg font-bold text-[#1D4ED8] dark:text-blue-400 tracking-wider">
-                        {welcomeBanner.highlightCode}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyCode(welcomeBanner.highlightCode)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] dark:text-[#0F172A] rounded-lg cursor-pointer"
-                    >
-                      {copiedCode === welcomeBanner.highlightCode ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-700" />
-                          Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          Copy Code
-                        </>
-                      )}
-                    </button>
-                  </div>
-                )}
-
-                <div className="flex items-center justify-end gap-2.5 pt-1">
+                {/* Cross (X) button — closes popup and opens fed link directly when configured */}
+                {safeUrl && isExternalUrl ? (
+                  <a
+                    href={safeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => dismissBanner(welcomeBanner)}
+                    aria-label="Close banner and open link"
+                    title="Close"
+                    className="absolute top-3 right-3 z-20 w-8 h-8 rounded-full bg-slate-950/75 hover:bg-slate-950 text-white flex items-center justify-center shadow-md cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </a>
+                ) : (
                   <button
                     type="button"
-                    onClick={() => dismissBanner(welcomeBanner)}
-                    className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    onClick={() => {
+                      dismissBanner(welcomeBanner);
+                      if (safeUrl && !isExternalUrl && onNavigatePath) {
+                        onNavigatePath(safeUrl);
+                      }
+                    }}
+                    aria-label="Close welcome advertisement"
+                    title="Close"
+                    className="absolute top-3 right-3 z-20 w-8 h-8 rounded-full bg-slate-950/75 hover:bg-slate-950 text-white flex items-center justify-center shadow-md cursor-pointer"
                   >
-                    Maybe Later
+                    <X className="w-4 h-4" />
                   </button>
-                  {welcomeBanner.ctaAction !== 'none' && welcomeBanner.ctaLabel && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        dismissBanner(welcomeBanner);
-                        onAction(welcomeBanner.ctaAction, welcomeBanner.highlightCode);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
-                    >
-                      {welcomeBanner.ctaLabel}
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                )}
+
+                <div className="flex-1 min-h-0 overflow-y-auto sv-scroll-pane">
+                  {safeImageUrl ? (
+                    <div className="relative w-full bg-slate-950">
+                      <img
+                        src={safeImageUrl}
+                        alt={welcomeBanner.title}
+                        className="w-full max-h-52 object-cover"
+                      />
+                    </div>
+                  ) : null}
+
+                  <div
+                    className={`px-6 py-5 relative ${
+                      BAR_THEME_STYLES[welcomeBanner.theme || 'slate']
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold opacity-85">
+                      <Gift className="w-3.5 h-3.5" />
+                      {welcomeBanner.badgeText || 'Announcement'}
+                    </span>
+                    <h2 id="welcome-ad-title" className="mt-2 text-xl font-bold leading-snug pr-8">
+                      {welcomeBanner.title}
+                    </h2>
+                  </div>
+
+                  <div className="p-5 sm:p-6 space-y-4">
+                    {welcomeBanner.message && (
+                      <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                        {welcomeBanner.message}
+                      </p>
+                    )}
+
+                    {welcomeBanner.highlightCode && (
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-dashed border-[#1D4ED8]/50 flex items-center justify-between gap-3">
+                        <div>
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            Use Promo Code at Checkout
+                          </p>
+                          <p className="font-mono text-lg font-bold text-[#1D4ED8] dark:text-blue-400 tracking-wider">
+                            {welcomeBanner.highlightCode}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyCode(welcomeBanner.highlightCode)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] dark:text-[#0F172A] rounded-lg cursor-pointer"
+                        >
+                          {copiedCode === welcomeBanner.highlightCode ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-700" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              Copy Code
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2.5 pt-1">
+                      {safeUrl && isExternalUrl ? (
+                        <a
+                          href={safeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => dismissBanner(welcomeBanner)}
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-5 py-2.5 text-xs font-bold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-xl cursor-pointer"
+                        >
+                          {welcomeBanner.ctaLabel || 'Open Offer'}
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </a>
+                      ) : (safeUrl || (welcomeBanner.ctaAction !== 'none' && welcomeBanner.ctaLabel)) ? (
+                        <button
+                          type="button"
+                          onClick={triggerBannerLink}
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-5 py-2.5 text-xs font-bold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-xl cursor-pointer"
+                        >
+                          {welcomeBanner.ctaLabel || 'Open Offer'}
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </motion.div>
-          </div>
-        )}
+              </motion.div>
+            </div>
+          );
+        })()}
       </AnimatePresence>
 
       {/* Bottom-Left Floating Corner Offer Card (never overlaps bottom-right chatbot) */}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { DoubleConfirmModal, useDoubleConfirm } from './DoubleConfirmModal';
 import {
   CheckCircle2,
   Eye,
@@ -99,7 +100,7 @@ export function AdminCommentsTab({
   const [replyingId, setReplyingId] = useState<string | null>(null);
   const [replyDraft, setReplyDraft] = useState('');
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const { doubleConfirmRequest, requestDoubleConfirm, closeDoubleConfirm } = useDoubleConfirm();
 
   useEffect(() => {
     setShowSidebarFeedback(siteSettings.showSidebarFeedbackButton !== false);
@@ -266,7 +267,6 @@ export function AdminCommentsTab({
   const handleDelete = async (comment: TestComment) => {
     try {
       await deleteTestComment(comment.id, true, `${comment.scopeTitle} · ${comment.authorName}`);
-      setConfirmDeleteId(null);
       onNotify('Comment removed.');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not delete comment.', 'error');
@@ -484,7 +484,14 @@ export function AdminCommentsTab({
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => void handleDeleteSiteFeedback(entry.id)}
+                          onClick={() =>
+                            requestDoubleConfirm({
+                              title: 'Site Feedback',
+                              message: 'This will permanently delete this feedback entry.',
+                              confirmLabel: 'Yes, Delete Feedback (2/2)',
+                              onConfirm: () => handleDeleteSiteFeedback(entry.id),
+                            })
+                          }
                           title="Delete feedback"
                           className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 cursor-pointer"
                         >
@@ -667,34 +674,21 @@ export function AdminCommentsTab({
                         >
                           <Pin className="w-3.5 h-3.5" />
                         </button>
-                        {confirmDeleteId === c.id ? (
-                          <div className="inline-flex items-center gap-1 px-2 py-1 text-[11px] bg-red-50 border border-red-200 rounded-lg">
-                            <button
-                              type="button"
-                              onClick={() => void handleDelete(c)}
-                              className="font-semibold text-[#DC2626] cursor-pointer"
-                            >
-                              Confirm
-                            </button>
-                            <span className="text-slate-300">|</span>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="text-slate-600 cursor-pointer"
-                            >
-                              No
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(c.id)}
-                            className="p-1.5 text-slate-400 hover:text-[#DC2626] rounded-lg cursor-pointer"
-                            title="Delete comment"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            requestDoubleConfirm({
+                              title: `${c.authorName || 'Student'} comment`,
+                              message: 'This will permanently delete this comment.',
+                              confirmLabel: 'Yes, Delete Comment (2/2)',
+                              onConfirm: () => handleDelete(c),
+                            })
+                          }
+                          className="p-1.5 text-slate-400 hover:text-[#DC2626] rounded-lg cursor-pointer"
+                          title="Delete comment"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
 
@@ -745,6 +739,7 @@ export function AdminCommentsTab({
           </div>
         </div>
       )}
+      <DoubleConfirmModal request={doubleConfirmRequest} onClose={closeDoubleConfirm} />
     </div>
   );
 }

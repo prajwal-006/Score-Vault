@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, type MouseEvent } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { ArrowRight } from 'lucide-react';
+import { HERO_VISUAL_ASSETS } from '../lib/visualAssets';
 
 interface VaultHeroStageProps {
   brandName: string;
@@ -97,7 +98,7 @@ export function VaultHeroStage({
         transition={{ duration: prefersReducedMotion ? 0.01 : 0.55, ease: STAGE_EASE }}
         onMouseMove={handlePointerMove}
         onMouseLeave={handlePointerLeave}
-        className="relative w-full rounded-3xl bg-gradient-to-br from-[#FFFDF8]/96 via-[#FCF8F0]/94 to-[#F1F6F5]/92 dark:from-[#0C1529]/95 dark:via-[#080F20]/94 dark:to-[#050914]/96 backdrop-blur-xl border border-[#E5DDD0]/95 dark:border-[#38BDF8]/18 overflow-hidden shadow-[0_30px_80px_-28px_rgba(15,118,110,0.2),0_14px_34px_-20px_rgba(234,88,12,0.12)] dark:shadow-[0_38px_96px_-28px_rgba(0,0,0,0.92),0_0_72px_-28px_rgba(56,189,248,0.28)]"
+        className="relative w-full rounded-[28px] bg-[#FFFEFB] dark:bg-[#070C18] border border-[var(--sv-border)] dark:border-slate-700/70 overflow-hidden shadow-[0_28px_72px_-28px_rgba(24,28,38,0.16),0_10px_28px_-18px_rgba(15,118,110,0.14)] dark:shadow-[0_38px_96px_-28px_rgba(0,0,0,0.9),0_0_64px_-32px_rgba(56,189,248,0.22)]"
       >
         {/* Cursor-Tracking Specular Rim (Teal/Terracotta in Daylight · Sapphire/Gold in Darklight) */}
         <div
@@ -121,31 +122,50 @@ export function VaultHeroStage({
           className="pointer-events-none absolute inset-x-20 sm:inset-x-36 bottom-0 h-[1.5px] origin-center bg-gradient-to-r from-transparent via-[#0F766E]/60 dark:via-[#FACC15]/60 to-transparent"
         />
 
-        {/* Mode-Specific Lighting, Orbital Rings & Translucent Geometric Prisms */}
+        {/* Architectural Photography Backdrop + Mode-Specific Lighting & Scrims */}
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-          <div className="sv-hero-stage-light absolute inset-0" />
-          <div className="sv-hero-beam absolute inset-x-0 -top-12 h-[66%]" />
-          <div className="sv-hero-beam-secondary absolute inset-x-0 -bottom-10 h-[50%]" />
-          <div className="sv-hero-cursor-glow absolute inset-0 transition-opacity duration-300" />
-          {/* Light: delicate warm linen crosshatch · Dark: crisp observatory dot-matrix */}
-          <div className="absolute inset-0 sv-daylight-grid opacity-55 dark:hidden" />
-          <div className="hidden dark:block absolute inset-0 opacity-[0.26] bg-[radial-gradient(#7dd3fc_1px,transparent_1px)] [background-size:28px_28px] [mask-image:radial-gradient(ellipse_68%_62%_at_50%_48%,#000_18%,transparent_100%)]" />
+          <motion.img
+            src={HERO_VISUAL_ASSETS.daylight}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            initial={prefersReducedMotion ? { scale: 1, opacity: 0.92 } : { scale: 1.045, opacity: 0.72 }}
+            animate={{ scale: 1, opacity: 0.92 }}
+            transition={{ duration: prefersReducedMotion ? 0.01 : 0.9, ease: STAGE_EASE }}
+            className="w-full h-full object-cover object-center dark:hidden will-change-transform"
+          />
+          <motion.img
+            src={HERO_VISUAL_ASSETS.darklight}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            initial={prefersReducedMotion ? { scale: 1, opacity: 0.86 } : { scale: 1.045, opacity: 0.65 }}
+            animate={{ scale: 1, opacity: 0.86 }}
+            transition={{ duration: prefersReducedMotion ? 0.01 : 0.9, ease: STAGE_EASE }}
+            className="hidden dark:block w-full h-full object-cover object-center will-change-transform"
+          />
 
-          {/* Counter-Rotating Hairline Orbital Geometry behind Wordmark */}
+          {/* Measured contrast scrims keeping text razor-sharp (>7:1 contrast) */}
+          <div className="absolute inset-0 bg-gradient-to-b from-[#FFFEFB]/78 via-[#FFFEFB]/64 to-[#ECE8E0]/82 dark:from-[#070C18]/74 dark:via-[#070C18]/58 dark:to-[#070C18]/84" />
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_60%_56%_at_50%_48%,rgba(255,254,251,0.52),transparent_78%)] dark:bg-[radial-gradient(ellipse_60%_56%_at_50%_48%,rgba(7,12,24,0.45),transparent_78%)]" />
+
+          <div className="sv-hero-stage-light absolute inset-0 opacity-65" />
+          <div className="sv-hero-beam absolute inset-x-0 -top-12 h-[60%] opacity-55" />
+          <div className="sv-hero-cursor-glow absolute inset-0 transition-opacity duration-300 opacity-75" />
+
+          {/* Calm Hairline Orbital Geometry behind Wordmark */}
           <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[260px] h-[260px] sm:w-[440px] sm:h-[440px] lg:w-[540px] lg:h-[540px]">
-            <div className="sv-orbit-cw absolute inset-0 rounded-full border border-[#0F766E]/[0.18] dark:border-[#38BDF8]/[0.2]">
-              <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#0F766E]/75 dark:bg-[#38BDF8]/85 shadow-[0_0_12px_rgba(15,118,110,0.45)] dark:shadow-[0_0_16px_rgba(56,189,248,0.8)]" />
+            <div className="sv-orbit-cw absolute inset-0 rounded-full border border-[#0F766E]/[0.14] dark:border-[#38BDF8]/[0.16]">
+              <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#0F766E]/65 dark:bg-[#38BDF8]/75" />
             </div>
-            <div className="sv-orbit-ccw absolute inset-8 sm:inset-14 rounded-full border border-dashed border-[#EA580C]/[0.28] dark:border-[#FACC15]/[0.24]">
-              <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#EA580C]/75 dark:bg-[#FACC15]/85 shadow-[0_0_12px_rgba(234,88,12,0.45)] dark:shadow-[0_0_14px_rgba(250,204,21,0.75)]" />
+            <div className="sv-orbit-ccw absolute inset-8 sm:inset-14 rounded-full border border-dashed border-[#C26A27]/[0.2] dark:border-[#FACC15]/[0.18]">
+              <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#C26A27]/65 dark:bg-[#FACC15]/75" />
             </div>
           </div>
 
-          {/* Softly Drifting Translucent Geometric Prisms */}
-          <div className="sv-float-a absolute top-6 left-5 sm:top-9 sm:left-9 lg:left-12 w-11 h-11 sm:w-16 sm:h-16 lg:w-20 lg:h-20 rounded-2xl border border-[#EA580C]/25 dark:border-[#38BDF8]/25 bg-gradient-to-br from-[#FFF7ED]/85 to-[#FED7AA]/40 dark:from-[#0C2540]/55 dark:to-[#1E1B4B]/30 backdrop-blur-sm shadow-[0_12px_28px_-14px_rgba(234,88,12,0.3)] dark:shadow-[0_12px_30px_-14px_rgba(56,189,248,0.32)]" />
-          <div className="sv-float-b absolute bottom-6 right-5 sm:bottom-9 sm:right-9 lg:right-12 w-14 h-10 sm:w-24 sm:h-16 rounded-2xl border border-[#0F766E]/25 dark:border-[#FACC15]/25 bg-gradient-to-tr from-[#ECFDF5]/85 to-[#CCFBF1]/45 dark:from-[#1E293B]/45 dark:to-amber-500/[0.12] backdrop-blur-sm shadow-[0_12px_28px_-14px_rgba(15,118,110,0.28)] dark:shadow-[0_12px_30px_-14px_rgba(250,204,21,0.22)]" />
-          <div className="sv-float-c hidden sm:block absolute bottom-12 left-12 lg:left-20 w-7 h-7 lg:w-9 lg:h-9 rounded-lg rotate-12 border border-[#D97706]/30 dark:border-[#818CF8]/30 bg-gradient-to-br from-[#FEF3C7]/80 to-white/50 dark:from-indigo-500/[0.18] dark:to-transparent" />
-          <div className="sv-float-c hidden sm:block absolute top-14 right-14 lg:right-24 w-5 h-5 lg:w-6 lg:h-6 rounded-full border border-[#4338CA]/25 dark:border-[#38BDF8]/30 bg-[#EEF2FF]/80 dark:bg-sky-400/[0.16]" />
+          {/* Soft Translucent Corner Shapes */}
+          <div className="sv-float-a hidden sm:block absolute top-8 left-8 lg:left-12 w-14 h-14 lg:w-18 lg:h-18 rounded-[20px] border border-white/60 dark:border-sky-300/15 bg-white/35 dark:bg-slate-900/35 backdrop-blur-md" />
+          <div className="sv-float-b hidden sm:block absolute bottom-8 right-8 lg:right-12 w-20 h-14 rounded-[20px] border border-white/60 dark:border-amber-200/15 bg-[#0F766E]/[0.08] dark:bg-amber-400/[0.06] backdrop-blur-md" />
         </div>
 
         {/* Centered Focal Stage Content — Strictly Name + Tagline + Explore Exams */}
@@ -233,7 +253,7 @@ export function VaultHeroStage({
               whileTap={prefersReducedMotion ? undefined : { scale: 0.978 }}
               transition={{ type: 'spring', stiffness: 420, damping: 26 }}
               onClick={onExploreExams}
-              className="group relative inline-flex items-center justify-center gap-2.5 h-12 sm:h-13 px-8 sm:px-10 rounded-xl bg-gradient-to-r from-[#0F766E] via-[#0D9488] to-[#1D4ED8] dark:from-[#FACC15] dark:via-[#FDE047] dark:to-[#F59E0B] text-white dark:text-[#050914] font-display font-bold text-sm sm:text-base tracking-tight shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_14px_34px_-10px_rgba(15,118,110,0.48)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.58),0_16px_38px_-10px_rgba(250,204,21,0.42)] transition-shadow duration-200 cursor-pointer whitespace-nowrap overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] dark:focus-visible:ring-[#FACC15] focus-visible:ring-offset-2 focus-visible:ring-offset-[#FAF7F2] dark:focus-visible:ring-offset-[#050914]"
+              className="group relative inline-flex items-center justify-center gap-2.5 h-12 sm:h-13 px-8 sm:px-10 rounded-xl bg-gradient-to-r from-[#0F766E] via-[#0D9488] to-[#1D4ED8] dark:from-[#FACC15] dark:via-[#FDE047] dark:to-[#F59E0B] text-white dark:text-[#050914] font-display font-bold text-sm sm:text-base tracking-tight shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_14px_34px_-10px_rgba(15,118,110,0.42)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.58),0_16px_38px_-10px_rgba(250,204,21,0.38)] transition-shadow duration-200 cursor-pointer whitespace-nowrap overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] dark:focus-visible:ring-[#FACC15] focus-visible:ring-offset-2 focus-visible:ring-offset-[#ECE8E0] dark:focus-visible:ring-offset-[#070C18]"
             >
               <span
                 aria-hidden="true"

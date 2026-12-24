@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { ComingSoonState } from './ComingSoonState';
 import {
   ArrowRight,
   ArrowUpRight,
   Clock,
   Compass,
-  FileText,
   GitBranch,
   Search,
   Sparkles,
@@ -15,7 +15,9 @@ import { SOFT_EASE, TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
 import {
   buildSubExamSearchIndex,
   formatRecentSearchAge,
+  isRecentSearchLive,
   loadRecentSubExamSearches,
+  pruneStaleRecentSubExamSearches,
   rankSubExamSuggestions,
   removeRecentSubExamSearch,
   saveRecentSubExamSearch,
@@ -107,21 +109,25 @@ export function QuickSubExamSearch({
     return picks;
   }, [subExams]);
 
-  // Only show saved recent searches that STILL exist in the live website catalog
+  // Only show saved recent searches that STILL exist by exact ID (or exact title/code) in the live website catalog
   const liveRecentSearches = useMemo(
-    () =>
-      recentSearches.filter((r) => {
-        if (r.subExamId && subExamById.has(r.subExamId)) return true;
-        const match = rankSubExamSuggestions(subExams, r.query, 1)[0];
-        return Boolean(match && !match.isFuzzyFallback);
-      }),
+    () => recentSearches.filter((r) => isRecentSearchLive(r, subExams, subExamById)),
     [recentSearches, subExamById, subExams]
   );
 
-  // Rotating dynamic placeholder hints based strictly on live synced exams/tests
+  // Immediately prune removed/deleted/unpublished exams from localStorage once catalog data is loaded
+  useEffect(() => {
+    if (upscNodes.length === 0) return;
+    const pruned = pruneStaleRecentSubExamSearches(subExams);
+    if (pruned.length !== recentSearches.length) {
+      setRecentSearches(pruned);
+    }
+  }, [upscNodes.length, subExams, recentSearches.length]);
+
+  // Rotating dynamic placeholder hints based strictly on live categories and exams
   const dynamicPlaceholder = useMemo(() => {
     if (subExams.length === 0) {
-      return 'Search exams, sub-exams, or tests...';
+      return 'Search categories or exams...';
     }
     const sample = subExams[hintIndex % subExams.length];
     return `Search (e.g. "${sample.title}")...`;
@@ -135,12 +141,16 @@ export function QuickSubExamSearch({
     return () => window.clearInterval(timer);
   }, [subExams.length, open, queryText]);
 
-  // Refresh 7-day history whenever panel opens so expired entries (>7 days) drop cleanly
+  // Refresh 7-day history whenever panel opens and prune any expired or removed exams
   useEffect(() => {
     if (open) {
-      setRecentSearches(loadRecentSubExamSearches());
+      setRecentSearches(
+        upscNodes.length > 0
+          ? pruneStaleRecentSubExamSearches(subExams)
+          : loadRecentSubExamSearches()
+      );
     }
-  }, [open]);
+  }, [open, upscNodes.length, subExams]);
 
   // Respond to external Ctrl+K / Cmd+K focus trigger
   useEffect(() => {
@@ -197,14 +207,20 @@ export function QuickSubExamSearch({
       commitSubExamSelection(directMatch, recent.query);
       return;
     }
-    const fallbackHit = rankSubExamSuggestions(subExams, recent.query, 1)[0];
-    if (fallbackHit) {
-      commitSubExamSelection(fallbackHit.entry, recent.query);
-      return;
+    if (!recent.subExamId) {
+      const q = recent.query.trim().toLowerCase();
+      const exactMatch = subExams.find(
+        (entry) =>
+          entry.title.trim().toLowerCase() === q ||
+          (entry.shortCode && entry.shortCode.trim().toLowerCase() === q)
+      );
+      if (exactMatch) {
+        commitSubExamSelection(exactMatch, recent.query);
+        return;
+      }
     }
-    setQueryText(recent.query);
-    setOpen(true);
-    inputRef.current?.focus();
+    // Exam no longer exists on the website — remove it immediately instead of showing or opening another exam
+    setRecentSearches(removeRecentSubExamSearch(recent.id));
   };
 
   const handleRemoveRecent = (e: React.MouseEvent, id: string) => {
@@ -218,13 +234,11 @@ export function QuickSubExamSearch({
       commitSubExamSelection(rankedHits[activeIndex].entry);
     } else if (rankedHits[0]) {
       commitSubExamSelection(rankedHits[0].entry);
-    } else if (queryText.trim()) {
-      const saved = saveRecentSubExamSearch({ query: queryText.trim() });
-      setRecentSearches(saved);
-    } else {
+    } else if (!queryText.trim()) {
       setOpen(true);
       inputRef.current?.focus();
     }
+    // Never save unmatched / non-existent exams into recent searches
   };
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -311,7 +325,7 @@ export function QuickSubExamSearch({
                 }}
                 onKeyDown={handleInputKeyDown}
                 placeholder={dynamicPlaceholder}
-                aria-label="Quick search exams, sub-exams, and tests"
+                aria-label="Quick search categories and exams"
                 className="flex-1 min-w-0 h-full bg-transparent text-sm sm:text-base font-semibold text-[#0F172A] dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 placeholder:font-medium focus:outline-none"
               />
 
@@ -429,7 +443,7 @@ export function QuickSubExamSearch({
               <motion.div
                 key="search-dropdown-panel"
                 role="dialog"
-                aria-label="Search live exams, sub-exams, and tests"
+                aria-label="Search live categories and exams"
                 initial={{ opacity: 0, y: -6, scale: 0.99 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -4, scale: 0.99 }}
@@ -561,17 +575,18 @@ export function QuickSubExamSearch({
                 </div>
 
                 {rankedHits.length === 0 ? (
-                  <div className="px-4 py-8 text-center space-y-2">
-                    <Compass className="w-6 h-6 text-slate-300 dark:text-slate-600 mx-auto" />
-                    <p className="text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-300">
-                      {subExams.length === 0
-                        ? 'No exams or tests synced from Google Sheet yet.'
-                        : `No live exams or tests matched "${queryText.trim()}".`}
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Only exams, sub-exams, and tests currently published on this website appear here.
-                    </p>
-                  </div>
+                  subExams.length === 0 ? (
+                    <div className="p-4">
+                      <ComingSoonState compact label="Exam Catalog" />
+                    </div>
+                  ) : (
+                    <div className="px-4 py-8 text-center space-y-1.5">
+                      <Compass className="w-6 h-6 text-slate-300 dark:text-slate-600 mx-auto" />
+                      <p className="text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-300">
+                        {`No match for "${queryText.trim()}"`}
+                      </p>
+                    </div>
+                  )
                 ) : (
                   rankedHits.map(({ entry }, idx) => {
                     const isSelected = idx === activeIndex;
@@ -605,9 +620,7 @@ export function QuickSubExamSearch({
                                 : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                             }`}
                           >
-                            {entry.kind === 'test' ? (
-                              <FileText className="w-4 h-4" />
-                            ) : entry.kind === 'exam' ? (
+                            {entry.kind === 'category' ? (
                               <Compass className="w-4 h-4" />
                             ) : (
                               <GitBranch className="w-4 h-4" />
@@ -619,21 +632,13 @@ export function QuickSubExamSearch({
                             </p>
                             <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 truncate">
                               <span className="shrink-0 font-semibold text-slate-600 dark:text-slate-300">
-                                {entry.kind === 'test'
-                                  ? 'Test'
-                                  : entry.kind === 'exam'
-                                  ? 'Exam'
-                                  : 'Sub-Exam'}
+                                {entry.kind === 'category' ? 'Category' : 'Exam'}
                               </span>
-                              <span aria-hidden="true">·</span>
-                              <span className="truncate">
-                                {renderHighlightedText(entry.parentTrail, queryText)}
-                              </span>
-                              {entry.kind !== 'test' && entry.testCount > 0 && (
+                              {entry.kind !== 'category' && entry.parentTrail && entry.parentTrail !== 'Exam' && (
                                 <>
                                   <span aria-hidden="true">·</span>
-                                  <span className="font-mono tabular-nums shrink-0 text-slate-600 dark:text-slate-300">
-                                    {entry.testCount} {entry.testCount === 1 ? 'test' : 'tests'}
+                                  <span className="truncate">
+                                    {renderHighlightedText(entry.parentTrail, queryText)}
                                   </span>
                                 </>
                               )}

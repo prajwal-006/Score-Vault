@@ -53,7 +53,7 @@ interface NotificationsPageProps {
 }
 
 type InboxSection = 'alerts' | 'requests';
-type NotificationFilter = 'all' | 'urgent' | 'exams';
+type NotificationFilter = 'all' | 'personal' | 'urgent' | 'exams';
 
 export function NotificationsPage({
   userId,
@@ -110,6 +110,11 @@ export function NotificationsPage({
     };
   }, [userId]);
 
+  const personalCount = useMemo(
+    () => notifications.filter((n) => Boolean(n.isPersonal)).length,
+    [notifications]
+  );
+
   const urgentCount = useMemo(
     () => notifications.filter((n) => n.priority === 'urgent').length,
     [notifications]
@@ -147,6 +152,7 @@ export function NotificationsPage({
   const filteredNotifications = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return notifications.filter((notif) => {
+      if (filter === 'personal' && !notif.isPersonal) return false;
       if (filter === 'urgent' && notif.priority !== 'urgent') return false;
       if (filter === 'exams' && !notif.examCategory) return false;
       if (!q) return true;
@@ -344,6 +350,9 @@ export function NotificationsPage({
                   {(
                     [
                       { id: 'all', label: 'All', count: notifications.length },
+                      ...(personalCount > 0
+                        ? [{ id: 'personal' as const, label: 'For You', count: personalCount }]
+                        : []),
                       { id: 'exams', label: 'Exam Alerts', count: examScopedCount },
                       { id: 'urgent', label: 'Urgent', count: urgentCount },
                     ] as const
@@ -450,8 +459,18 @@ export function NotificationsPage({
                         </div>
                       </div>
 
-                      {(notif.examCategory || isUrgent) && (
+                      {(notif.isPersonal || notif.examCategory || isUrgent) && (
                         <div className="flex flex-wrap items-center gap-2 text-xs">
+                          {notif.isPersonal && (
+                            <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                              Personal
+                            </span>
+                          )}
+                          {notif.isPersonal && (notif.examCategory || isUrgent) && (
+                            <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                              ·
+                            </span>
+                          )}
                           {notif.examCategory && (
                             <span className="font-semibold text-amber-800 dark:text-[#FACC15]">
                               {EXAM_CATEGORY_LABELS[notif.examCategory]}

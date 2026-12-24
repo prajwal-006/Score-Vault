@@ -11,7 +11,6 @@ import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAppCheck } from 'firebase-admin/app-check';
 import { getAuth } from 'firebase-admin/auth';
 import * as webPush from 'web-push';
-import nodemailer from 'nodemailer';
 import Razorpay from 'razorpay';
 import { FieldValue, getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
 
@@ -24,7 +23,8 @@ const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf-8')) 
   projectId: string;
   firestoreDatabaseId?: string;
 };
-const FIRESTORE_DB_ID = firebaseConfig.firestoreDatabaseId || '(default)';
+const FIRESTORE_DB_ID =
+  firebaseConfig.firestoreDatabaseId?.trim() || '(default)';
 
 const adminApp = getApps().length
   ? getApp()
@@ -88,10 +88,6 @@ function isDisposableEmailServer(email?: string): boolean {
 
 function isAppCheckEnforced(): boolean {
   return process.env.ENFORCE_APP_CHECK === 'true';
-}
-
-function getRecaptchaProvider(): 'enterprise' | 'v3' {
-  return process.env.VITE_RECAPTCHA_PROVIDER?.trim().toLowerCase() === 'v3' ? 'v3' : 'enterprise';
 }
 
 async function verifyAppCheckMiddleware(
@@ -377,55 +373,6 @@ function getFirestoreDocResourceName(relativePath: string): string {
   return `projects/${firebaseConfig.projectId}/databases/${FIRESTORE_DB_ID}/documents/${relativePath}`;
 }
 
-async function listSubcollectionDocsAsCaller(
-  parentCollection: string,
-  parentId: string,
-  subcollection: string,
-  idToken: string,
-  maxDocs = 1200
-): Promise<Record<string, unknown>[]> {
-  const safeParent = parentCollection.replace(/[^a-zA-Z0-9_]/g, '');
-  const safeSub = subcollection.replace(/[^a-zA-Z0-9_]/g, '');
-  if (!safeParent || !safeSub || !parentId || parentId.includes('/') || parentId.includes('..')) {
-    return [];
-  }
-  const results: Record<string, unknown>[] = [];
-  let pageToken = '';
-  const baseUrl = `${getFirestoreDocumentsBaseUrl()}/${safeParent}/${encodeURIComponent(
-    parentId
-  )}/${safeSub}`;
-
-  while (results.length < maxDocs) {
-    const url = pageToken
-      ? `${baseUrl}?pageSize=300&pageToken=${encodeURIComponent(pageToken)}`
-      : `${baseUrl}?pageSize=300`;
-    try {
-      const resp = await fetch(url, {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
-      if (!resp.ok) break;
-      const json = (await resp.json()) as {
-        documents?: Array<{ fields?: Record<string, FirestoreRestValue> }>;
-        nextPageToken?: string;
-      };
-      for (const docItem of json.documents || []) {
-        if (!docItem.fields) continue;
-        const decoded: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(docItem.fields)) {
-          decoded[k] = decodeFirestoreValue(v);
-        }
-        results.push(decoded);
-      }
-      if (!json.nextPageToken) break;
-      pageToken = json.nextPageToken;
-    } catch {
-      break;
-    }
-  }
-  return results;
-}
-
 async function listCollectionDocsAsCaller(
   collectionName: string,
   idToken: string,
@@ -519,27 +466,32 @@ async function commitFirestoreWritesAsCaller(
 ): Promise<{ ok: boolean; error?: string }> {
   if (writes.length === 0) return { ok: true };
   const url = `${getFirestoreDocumentsBaseUrl()}:commit`;
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ writes }),
-  });
-  if (!resp.ok) {
-    const errText = await resp.text().catch(() => '');
-    return { ok: false, error: `Firestore commit failed (${resp.status}): ${errText.slice(0, 260)}` };
+  const delays = [0, 600, 1400, 2600];
+  let lastError = 'Firestore commit failed.';
+  for (let attempt = 0; attempt < delays.length; attempt += 1) {
+    if (delays[attempt] > 0) {
+      await new Promise((r) => setTimeout(r, delays[attempt]));
+    }
+    try {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ writes }),
+      });
+      if (resp.ok) return { ok: true };
+      const errText = await resp.text().catch(() => '');
+      lastError = `Firestore commit failed (${resp.status}): ${errText.slice(0, 260)}`;
+      if (resp.status !== 429 && resp.status < 500) {
+        return { ok: false, error: lastError };
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : 'Network error committing to Firestore.';
+    }
   }
-  return { ok: true };
-}
-
-function normalizePromptKey(prompt: string): string {
-  return prompt
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-    .slice(0, 160);
+  return { ok: false, error: lastError };
 }
 
 async function verifyOptionalBearer(
@@ -572,13 +524,13 @@ async function verifyOptionalBearer(
 async function verifyAdminBearer(
   req: Request,
   requiredPermission?: string | string[]
-): Promise<{ uid: string; email: string; rawToken: string } | null> {
+): Promise<{ uid: string; email: string; rawToken: string; isOwnerLevel: boolean } | null> {
   const user = await verifyOptionalBearer(req);
   if (!user || !user.email || !user.emailVerified) return null;
   const emailLower = user.email.toLowerCase();
   const allowed = getConfiguredAdminEmails();
   if (allowed.has(emailLower)) {
-    return { uid: user.uid, email: user.email, rawToken: user.rawToken };
+    return { uid: user.uid, email: user.email, rawToken: user.rawToken, isOwnerLevel: true };
   }
 
   // Check delegated multi-level admin_hierarchy doc using caller's own verified token
@@ -586,13 +538,13 @@ async function verifyAdminBearer(
   if (!member) {
     // Built-in Co-Owner (prajwal.gkvk@gmail.com) is active by default unless explicitly deactivated by Ultimate Owner
     if (emailLower === BOOTSTRAP_CO_OWNER_EMAIL.toLowerCase()) {
-      return { uid: user.uid, email: user.email, rawToken: user.rawToken };
+      return { uid: user.uid, email: user.email, rawToken: user.rawToken, isOwnerLevel: true };
     }
     return null;
   }
   if (member.isActive !== true) return null;
   if (member.level === 0) {
-    return { uid: user.uid, email: user.email, rawToken: user.rawToken };
+    return { uid: user.uid, email: user.email, rawToken: user.rawToken, isOwnerLevel: true };
   }
   const perms = Array.isArray(member.permissions) ? (member.permissions as string[]) : [];
   if (requiredPermission) {
@@ -603,7 +555,7 @@ async function verifyAdminBearer(
       return null;
     }
   }
-  return { uid: user.uid, email: user.email, rawToken: user.rawToken };
+  return { uid: user.uid, email: user.email, rawToken: user.rawToken, isOwnerLevel: false };
 }
 
 interface StoredQuestionKey {
@@ -619,6 +571,16 @@ interface StoredQuestionKey {
   shortcutTip?: string;
   difficulty?: 'easy' | 'moderate' | 'hard';
   pyqTag?: string;
+  sectionName?: string;
+  sectionOrder?: number;
+  sectionDurationMins?: number;
+  sectionLockOneWay?: boolean;
+  questionOrder?: number;
+  passageId?: string;
+  tableData?: string;
+  imageUrl?: string;
+  promptAltLang?: string;
+  optionsAlt?: [string, string, string, string];
 }
 
 interface ExamSessionRecord {
@@ -713,6 +675,50 @@ const SERVER_BILLING_PLANS: Record<string, ServerBillingPlan> = {
 
 const cachedRazorpayPlanIds = new Map<string, string>();
 const processedWebhookEventIds = new Map<string, number>();
+const inFlightWebhookEventIds = new Set<string>();
+
+type PaymentAuditAction = 'pause' | 'resume' | 'cancel' | 'refund' | 'manual_grant';
+type PaymentAuditTargetType = 'subscription' | 'payment' | 'user';
+
+function buildPaymentAuditLogWrite(params: {
+  adminId: string;
+  adminEmail: string;
+  action: PaymentAuditAction;
+  targetType: PaymentAuditTargetType;
+  targetId: string;
+  reason?: string;
+  metadata?: Record<string, string | number | boolean>;
+  nowMs?: number;
+}) {
+  const ts = params.nowMs ?? Date.now();
+  const logId = sanitizeIdForFirestore(
+    `pal_${params.action}_${ts}_${crypto.randomBytes(3).toString('hex')}`,
+    'pal'
+  );
+  const safeReason = String(params.reason || '').trim().slice(0, 300);
+  const docData: Record<string, unknown> = {
+    id: logId,
+    adminId: String(params.adminId || '').slice(0, 128),
+    adminEmail: String(params.adminEmail || '').slice(0, 200),
+    action: params.action,
+    targetType: params.targetType,
+    targetId: String(params.targetId || '').slice(0, 128),
+    reason: safeReason,
+    createdAt: ts,
+  };
+  if (params.metadata && Object.keys(params.metadata).length > 0) {
+    docData.metadata = params.metadata;
+  }
+  return {
+    logId,
+    write: {
+      update: {
+        name: getFirestoreDocResourceName(`payment_audit_logs/${logId}`),
+        fields: encodeDocumentFields(docData),
+      },
+    },
+  };
+}
 const pendingUnifiedOrders = new Map<
   string,
   {
@@ -829,7 +835,9 @@ function encodeDocumentFields(obj: Record<string, unknown>): Record<string, Fire
 
 function getSafeAdminFirestore() {
   try {
-    return getAdminFirestore(adminApp, FIRESTORE_DB_ID);
+    return FIRESTORE_DB_ID && FIRESTORE_DB_ID !== '(default)'
+      ? getAdminFirestore(adminApp, FIRESTORE_DB_ID)
+      : getAdminFirestore(adminApp);
   } catch {
     return null;
   }
@@ -874,27 +882,6 @@ function buildRevisionAdvice(topic: string, accuracyPct: number): string {
   return `You are close to proficiency in ${topic}. Focus on avoiding negative-marking traps and revising edge-case statements.`;
 }
 
-async function generateWithRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T> {
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    try {
-      return await fn();
-    } catch (err) {
-      lastError = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      // Do not burn 30s+ retrying hard 503/overload/auth errors when a fallback model is available
-      if (/503|service_unavailable|high demand|overloaded|403|PERMISSION_DENIED|API_KEY_INVALID/i.test(msg)) {
-        throw err;
-      }
-      if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 600 * attempt));
-      }
-    }
-  }
-  throw lastError;
-}
-
-
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
@@ -911,29 +898,38 @@ async function startServer() {
       },
     })
   );
-  app.use((_req: Request, res: Response, next: NextFunction) => {
+  app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), geolocation=(self)');
+    res.removeHeader('X-Powered-By');
+    const reqPath = (req.path || '').toLowerCase();
+    const isProd = process.env.NODE_ENV === 'production';
+    if (
+      reqPath.startsWith('/.env') ||
+      (isProd &&
+        (reqPath.endsWith('.map') ||
+          reqPath === '/package.json' ||
+          reqPath === '/package-lock.json' ||
+          reqPath === '/tsconfig.json' ||
+          reqPath === '/vite.config.ts' ||
+          reqPath === '/firebase-applet-config.json' ||
+          reqPath === '/firestore.rules' ||
+          reqPath === '/server.ts'))
+    ) {
+      res.status(404).end();
+      return;
+    }
     next();
   });
 
   // ---------------------------------------------------------------------------
-  // 0. Health Check (Cloud Run readiness / liveness)
+  // 0. Health Check (Cloud Run readiness / liveness — minimal non-leaking payload)
   // ---------------------------------------------------------------------------
   app.get('/api/health', (_req: Request, res: Response) => {
     res.status(200).json({
       status: 'ok',
       service: 'scorevault',
-      domain: (process.env.PUBLIC_SITE_URL || 'https://scorevault.web.app').replace(/^https?:\/\//i, ''),
-      razorpayConfigured: isRazorpayConfigured(),
-      aiConfigured: Boolean(getGeminiClient()),
-      appCheckConfigured: Boolean(
-        process.env.VITE_RECAPTCHA_SITE_KEY?.trim() ||
-          (firebaseConfig as { recaptchaSiteKey?: string }).recaptchaSiteKey?.trim()
-      ),
-      appCheckEnforced: isAppCheckEnforced(),
-      recaptchaProvider: getRecaptchaProvider(),
       timestamp: new Date().toISOString(),
     });
   });
@@ -1021,31 +1017,40 @@ async function startServer() {
         if (nowMs - ts > 7 * 24 * 60 * 60 * 1000) processedWebhookEventIds.delete(k);
       }
 
-      if (processedWebhookEventIds.has(eventId)) {
+      if (processedWebhookEventIds.has(eventId) || inFlightWebhookEventIds.has(eventId)) {
         res.status(200).json({ received: true, verified: true, duplicate: true, eventId });
         return;
       }
 
+      inFlightWebhookEventIds.add(eventId);
+      let releaseLockInFinally = true;
       const adminDb = getSafeAdminFirestore();
       if (adminDb) {
         try {
-          const evtRef = adminDb.collection('webhook_events').doc(sanitizeIdForFirestore(eventId, 'evt'));
-          const evtSnap = await evtRef.get();
-          if (evtSnap.exists) {
-            processedWebhookEventIds.set(eventId, nowMs);
-            res.status(200).json({ received: true, verified: true, duplicate: true, eventId });
-            return;
-          }
-          await evtRef.set({
+          const evtRef = adminDb
+            .collection('webhook_events')
+            .doc(sanitizeIdForFirestore(eventId, 'evt'));
+          // Atomic unique-document constraint: concurrent retries fail with ALREADY_EXISTS (code 6)
+          await evtRef.create({
             eventId,
             event: eventName,
             processedAt: nowMs,
           });
-        } catch {
-          // Non-fatal on environments without Admin IAM; in-memory dedupe still guards replays
+        } catch (err) {
+          const code = (err as { code?: number | string })?.code;
+          const msg = err instanceof Error ? err.message : String(err);
+          if (code === 6 || code === 'already-exists' || /ALREADY_EXISTS|already exists/i.test(msg)) {
+            processedWebhookEventIds.set(eventId, nowMs);
+            inFlightWebhookEventIds.delete(eventId);
+            releaseLockInFinally = false;
+            res.status(200).json({ received: true, verified: true, duplicate: true, eventId });
+            return;
+          }
+          // Non-fatal on environments without Admin IAM; in-memory lock still guards replays
         }
       }
       processedWebhookEventIds.set(eventId, nowMs);
+      try {
 
       // 1A. Legacy order/payment capture tracking
       if (
@@ -1096,6 +1101,7 @@ async function startServer() {
                 billingType: 'autopay',
                 status: 'active',
                 currentPeriodEnd: periodEndMs,
+                proAccessUntil: periodEndMs,
                 graceUntil: null,
                 cancelAtCycleEnd: false,
                 amountPaise: payEntity?.amount || planMeta.amountPaise,
@@ -1115,6 +1121,7 @@ async function startServer() {
                     activePassPlanId: planMeta.id,
                     activePassName: planMeta.name,
                     validUntil: new Date(periodEndMs),
+                    proAccessUntil: new Date(periodEndMs),
                     hasAllAccessPass: true,
                     updatedAt: new Date(nowMs),
                   },
@@ -1151,7 +1158,17 @@ async function startServer() {
               );
             }
           } catch (err) {
-            console.warn('Webhook Firestore sync skipped (no IAM):', err instanceof Error ? err.message : err);
+            const msg = err instanceof Error ? err.message : String(err);
+            const code = (err as { code?: number | string })?.code;
+            const isIamOrCredError =
+              code === 7 ||
+              code === 'permission-denied' ||
+              /PERMISSION_DENIED|insufficient permissions|Missing or insufficient|Could not load the default credentials|UNAUTHENTICATED/i.test(
+                msg
+              );
+            if (!isIamOrCredError) {
+              console.error('Webhook Firestore sync error:', msg);
+            }
           }
         }
       }
@@ -1197,23 +1214,47 @@ async function startServer() {
             : undefined;
         if (adminDb) {
           try {
-            await adminDb.collection('subscriptions').doc(subId).set(
+            const subRef = adminDb.collection('subscriptions').doc(subId);
+            const existingSnap = await subRef.get();
+            const existingData = existingSnap.data() || {};
+            const resolvedUserId =
+              subEntity.notes?.userId || String(existingData.userId || existingData.uid || '');
+            const isHalted = mappedStatus === 'halted';
+            const effectivePeriodEnd = isHalted
+              ? nowMs
+              : periodEndMs ?? Number(existingData.currentPeriodEnd || nowMs);
+            await subRef.set(
               {
                 status: mappedStatus,
-                ...(periodEndMs ? { currentPeriodEnd: periodEndMs } : {}),
+                currentPeriodEnd: effectivePeriodEnd,
+                proAccessUntil: effectivePeriodEnd,
                 graceUntil: null,
                 webhookEventId: eventId,
                 updatedAt: nowMs,
               },
               { merge: true }
             );
+            if (resolvedUserId && isHalted) {
+              await adminDb
+                .collection('users')
+                .doc(resolvedUserId)
+                .set(
+                  {
+                    validUntil: new Date(nowMs),
+                    proAccessUntil: new Date(nowMs),
+                    hasAllAccessPass: false,
+                    updatedAt: new Date(nowMs),
+                  },
+                  { merge: true }
+                );
+            }
           } catch {
             // Non-fatal
           }
         }
       }
 
-      // 1E. payment.refunded -> mark payment refunded and log refund ID
+      // 1E. payment.refunded -> mark payment refunded; NEVER revoke on partial refunds or manual grants
       if (eventName === 'payment.refunded' && (refundEntity?.payment_id || payEntity?.id)) {
         const targetPaymentId = sanitizeIdForFirestore(
           refundEntity?.payment_id || payEntity?.id || '',
@@ -1227,16 +1268,75 @@ async function startServer() {
 
         if (adminDb) {
           try {
-            await adminDb.collection('payments').doc(targetPaymentId).set(
+            const payRef = adminDb.collection('payments').doc(targetPaymentId);
+            const paySnap = await payRef.get();
+            const payData = paySnap.data() || {};
+            const storedTotalPaise =
+              Number(payData.amountPaise) ||
+              Math.round((Number(payData.amountINR) || 0) * 100) ||
+              totalPaymentPaise;
+            const prevRefunded = Number(payData.refundedAmountPaise) || 0;
+            const combinedRefundedPaise = Math.min(
+              storedTotalPaise || refundAmountPaise,
+              Math.max(refundAmountPaise, prevRefunded)
+            );
+            const effectivePartial =
+              isPartial || (storedTotalPaise > 0 && combinedRefundedPaise < storedTotalPaise);
+            const isManualOrZero =
+              payData.planId === 'manual_grant' ||
+              payData.provider === 'admin_grant' ||
+              storedTotalPaise <= 0;
+
+            await payRef.set(
               {
-                status: isPartial ? 'partially_refunded' : 'refunded',
+                status: effectivePartial ? 'partially_refunded' : 'refunded',
                 refundId,
-                refundedAmountPaise: refundAmountPaise,
+                refundedAmountPaise: combinedRefundedPaise,
                 webhookEventId: eventId,
                 updatedAt: nowMs,
               },
               { merge: true }
             );
+
+            // Partial-Refund Guard: only revoke on FULL refund of paid non-manual transaction
+            if (!effectivePartial && !isManualOrZero) {
+              const linkedSubId = String(payData.razorpaySubscriptionId || '').trim();
+              const linkedUserId = String(payData.userId || payData.uid || '').trim();
+              if (linkedSubId) {
+                const subRef = adminDb
+                  .collection('subscriptions')
+                  .doc(sanitizeIdForFirestore(linkedSubId, 'sub'));
+                const subSnap = await subRef.get();
+                const subData = subSnap.data() || {};
+                if (subSnap.exists && subData.planId !== 'manual_grant') {
+                  await subRef.set(
+                    {
+                      status: 'cancelled',
+                      currentPeriodEnd: nowMs,
+                      proAccessUntil: nowMs,
+                      graceUntil: null,
+                      webhookEventId: eventId,
+                      updatedAt: nowMs,
+                    },
+                    { merge: true }
+                  );
+                }
+              }
+              if (linkedUserId) {
+                await adminDb
+                  .collection('users')
+                  .doc(linkedUserId)
+                  .set(
+                    {
+                      validUntil: new Date(nowMs),
+                      proAccessUntil: new Date(nowMs),
+                      hasAllAccessPass: false,
+                      updatedAt: new Date(nowMs),
+                    },
+                    { merge: true }
+                  );
+              }
+            }
           } catch {
             // Non-fatal
           }
@@ -1244,6 +1344,11 @@ async function startServer() {
       }
 
       res.status(200).json({ received: true, verified: true, event: eventName, eventId });
+      } finally {
+        if (releaseLockInFinally) {
+          inFlightWebhookEventIds.delete(eventId);
+        }
+      }
     } catch {
       res.status(400).json({ error: 'Malformed webhook payload.' });
     }
@@ -1859,6 +1964,197 @@ async function startServer() {
   );
 
   app.post(
+    '/api/billing/verify-order',
+    paymentOrderRateLimiter,
+    async (req: Request, res: Response) => {
+      const user = await verifyOptionalBearer(req);
+      if (!user) {
+        res.status(401).json({ error: 'Please sign in to verify your exam pack purchase.' });
+        return;
+      }
+
+      const body = (req.body || {}) as {
+        razorpay_order_id?: string;
+        razorpay_payment_id?: string;
+        razorpay_signature?: string;
+        planId?: string;
+        planTitle?: string;
+        validityDays?: number;
+        accessScope?: {
+          isAllAccess?: boolean;
+          allowedCategories?: string[];
+          allowedExams?: string[];
+        };
+      };
+
+      const rawOrderId = typeof body.razorpay_order_id === 'string' ? body.razorpay_order_id.trim() : '';
+      const rawPayId = typeof body.razorpay_payment_id === 'string' ? body.razorpay_payment_id.trim() : '';
+      const rawSig = typeof body.razorpay_signature === 'string' ? body.razorpay_signature.trim() : '';
+
+      if (!rawOrderId || !rawPayId || !rawSig) {
+        res.status(400).json({ error: 'Order ID, payment ID, and signature are required.' });
+        return;
+      }
+
+      const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim() || '';
+      if (!keySecret) {
+        res.status(503).json({ error: 'Razorpay secret is not configured on the server.' });
+        return;
+      }
+
+      // Timing-safe HMAC-SHA256 verification of order_id|payment_id
+      const expectedSig = crypto
+        .createHmac('sha256', keySecret)
+        .update(`${rawOrderId}|${rawPayId}`)
+        .digest('hex');
+
+      if (!timingSafeHexEqual(expectedSig, rawSig)) {
+        res.status(400).json({ error: 'Invalid Razorpay order signature.' });
+        return;
+      }
+
+      const pending = pendingUnifiedOrders.get(rawOrderId);
+      if (pending && pending.uid !== user.uid) {
+        res.status(403).json({ error: 'This order does not belong to your account.' });
+        return;
+      }
+
+      const safePayId = sanitizeIdForFirestore(rawPayId, 'pay');
+      const nowMs = Date.now();
+      const cached = recentlyVerifiedPaymentIds.get(safePayId);
+      if (cached) {
+        res.json({
+          verified: true,
+          alreadyProcessed: true,
+          orderId: rawOrderId,
+          paymentId: rawPayId,
+          expiresAt: cached.periodEndMs,
+        });
+        return;
+      }
+
+      const cleanPlanId = sanitizeIdForFirestore(
+        pending?.planId || body.planId || 'exam_pack',
+        'plan'
+      );
+      const cleanTitle = String(pending?.title || body.planTitle || 'Exam Pack').slice(0, 100);
+      const amountPaise = pending?.amountPaise || 0;
+      const amountINR = pending?.amountINR || Math.round(amountPaise / 100);
+      const validityDays = Math.max(1, Math.min(3650, Math.floor(Number(body.validityDays) || 180)));
+      const expiresAtMs = nowMs + validityDays * 24 * 60 * 60 * 1000;
+
+      const accessScope = {
+        isAllAccess: Boolean(body.accessScope?.isAllAccess ?? true),
+        allowedCategories: Array.isArray(body.accessScope?.allowedCategories)
+          ? body.accessScope.allowedCategories.slice(0, 20)
+          : [],
+        allowedExams: Array.isArray(body.accessScope?.allowedExams)
+          ? body.accessScope.allowedExams.slice(0, 50)
+          : [],
+      };
+
+      const commitRes = await commitFirestoreWritesAsCaller(
+        [
+          {
+            update: {
+              name: getFirestoreDocResourceName(`payments/${safePayId}`),
+              fields: encodeDocumentFields({
+                id: safePayId,
+                paymentId: safePayId,
+                razorpayPaymentId: rawPayId,
+                orderId: rawOrderId,
+                uid: user.uid,
+                userId: user.uid,
+                userEmail: user.email || '',
+                paymentType: 'exam_pass',
+                billingType: 'one_time',
+                itemId: cleanPlanId,
+                planId: cleanPlanId,
+                planTitle: cleanTitle,
+                title: cleanTitle,
+                amountINR,
+                amountPaise,
+                currency: 'INR',
+                provider: 'razorpay',
+                status: 'captured',
+                createdAt: nowMs,
+              }),
+            },
+          },
+          {
+            update: {
+              name: getFirestoreDocResourceName(`users/${user.uid}/active_passes/${safePayId}`),
+              fields: {
+                ...encodeDocumentFields({
+                  id: safePayId,
+                  paymentId: safePayId,
+                  orderId: rawOrderId,
+                  planId: cleanPlanId,
+                  planTitle: cleanTitle,
+                  accessScope,
+                  amountINR,
+                  status: 'active',
+                }),
+                purchasedAt: { timestampValue: new Date(nowMs).toISOString() },
+                expiresAt: { timestampValue: new Date(expiresAtMs).toISOString() },
+              },
+            },
+          },
+          {
+            update: {
+              name: getFirestoreDocResourceName(`users/${user.uid}`),
+              fields: {
+                ...encodeDocumentFields({
+                  activePassPlanId: cleanPlanId,
+                  activePassName: cleanTitle,
+                  lastPassId: safePayId,
+                  hasAllAccessPass: accessScope.isAllAccess,
+                }),
+                validUntil: { timestampValue: new Date(expiresAtMs).toISOString() },
+                proAccessUntil: { timestampValue: new Date(expiresAtMs).toISOString() },
+              },
+            },
+            updateMask: {
+              fieldPaths: [
+                'activePassPlanId',
+                'activePassName',
+                'validUntil',
+                'proAccessUntil',
+                'lastPassId',
+                'hasAllAccessPass',
+                'updatedAt',
+              ],
+            },
+            updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+          },
+        ],
+        user.rawToken
+      );
+
+      if (!commitRes.ok) {
+        res.status(500).json({ error: commitRes.error || 'Could not record verified exam pack.' });
+        return;
+      }
+
+      pendingUnifiedOrders.delete(rawOrderId);
+      recentlyVerifiedPaymentIds.set(safePayId, {
+        uid: user.uid,
+        orderId: rawOrderId,
+        periodEndMs: expiresAtMs,
+        verifiedAt: nowMs,
+      });
+
+      res.json({
+        verified: true,
+        alreadyProcessed: false,
+        orderId: rawOrderId,
+        paymentId: rawPayId,
+        expiresAt: expiresAtMs,
+      });
+    }
+  );
+
+  app.post(
     '/api/billing/cancel-subscription',
     async (req: Request, res: Response) => {
       const user = await verifyOptionalBearer(req);
@@ -1923,7 +2219,135 @@ async function startServer() {
         ok: true,
         subscriptionId: safeSubId,
         currentPeriodEnd,
+        proAccessUntil: currentPeriodEnd,
         message: 'AutoPay cancelled. Your access stays active until the current billing cycle ends.',
+      });
+    }
+  );
+
+  // Student self-serve: pause own AutoPay mandate
+  app.post(
+    '/api/billing/pause-subscription',
+    async (req: Request, res: Response) => {
+      const user = await verifyOptionalBearer(req);
+      if (!user) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const { subscriptionId } = req.body as { subscriptionId?: string };
+      if (!subscriptionId || typeof subscriptionId !== 'string') {
+        res.status(400).json({ error: 'Subscription ID is required.' });
+        return;
+      }
+      const safeSubId = sanitizeIdForFirestore(subscriptionId, 'sub');
+      const existing = await fetchFirestoreDocAsCaller('subscriptions', safeSubId, user.rawToken);
+      if (!existing) {
+        res.status(404).json({ error: 'Subscription not found.' });
+        return;
+      }
+      if (String(existing.userId || existing.uid || '') !== user.uid) {
+        res.status(403).json({ error: 'You can only pause your own subscription.' });
+        return;
+      }
+      const rzp = getRazorpayClient();
+      const rzpSubId = String(existing.razorpaySubscriptionId || subscriptionId);
+      if (rzp && rzpSubId.startsWith('sub_') && !rzpSubId.startsWith('sub_test_')) {
+        try {
+          await rzp.subscriptions.pause(rzpSubId, { pause_at: 'now' });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Razorpay pause failed.';
+          res.status(502).json({ error: msg });
+          return;
+        }
+      }
+      const nowMs = Date.now();
+      const commitRes = await commitFirestoreWritesAsCaller(
+        [
+          {
+            update: {
+              name: getFirestoreDocResourceName(`subscriptions/${safeSubId}`),
+              fields: encodeDocumentFields({
+                ...existing,
+                status: 'paused',
+                updatedAt: nowMs,
+              }),
+            },
+          },
+        ],
+        user.rawToken
+      );
+      if (!commitRes.ok) {
+        res.status(500).json({ error: commitRes.error || 'Could not pause subscription.' });
+        return;
+      }
+      res.json({
+        ok: true,
+        subscriptionId: safeSubId,
+        message: 'AutoPay paused. You can resume anytime from your profile.',
+      });
+    }
+  );
+
+  // Student self-serve: resume own paused AutoPay mandate
+  app.post(
+    '/api/billing/resume-subscription',
+    async (req: Request, res: Response) => {
+      const user = await verifyOptionalBearer(req);
+      if (!user) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const { subscriptionId } = req.body as { subscriptionId?: string };
+      if (!subscriptionId || typeof subscriptionId !== 'string') {
+        res.status(400).json({ error: 'Subscription ID is required.' });
+        return;
+      }
+      const safeSubId = sanitizeIdForFirestore(subscriptionId, 'sub');
+      const existing = await fetchFirestoreDocAsCaller('subscriptions', safeSubId, user.rawToken);
+      if (!existing) {
+        res.status(404).json({ error: 'Subscription not found.' });
+        return;
+      }
+      if (String(existing.userId || existing.uid || '') !== user.uid) {
+        res.status(403).json({ error: 'You can only resume your own subscription.' });
+        return;
+      }
+      const rzp = getRazorpayClient();
+      const rzpSubId = String(existing.razorpaySubscriptionId || subscriptionId);
+      if (rzp && rzpSubId.startsWith('sub_') && !rzpSubId.startsWith('sub_test_')) {
+        try {
+          await rzp.subscriptions.resume(rzpSubId, { resume_at: 'now' });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Razorpay resume failed.';
+          res.status(502).json({ error: msg });
+          return;
+        }
+      }
+      const nowMs = Date.now();
+      const commitRes = await commitFirestoreWritesAsCaller(
+        [
+          {
+            update: {
+              name: getFirestoreDocResourceName(`subscriptions/${safeSubId}`),
+              fields: encodeDocumentFields({
+                ...existing,
+                status: 'active',
+                graceUntil: null,
+                updatedAt: nowMs,
+              }),
+            },
+          },
+        ],
+        user.rawToken
+      );
+      if (!commitRes.ok) {
+        res.status(500).json({ error: commitRes.error || 'Could not resume subscription.' });
+        return;
+      }
+      res.json({
+        ok: true,
+        subscriptionId: safeSubId,
+        message: 'AutoPay resumed.',
       });
     }
   );
@@ -1935,7 +2359,7 @@ async function startServer() {
   app.post(
     '/api/admin/payments/subscriptions/:subscriptionId/pause',
     async (req: Request, res: Response) => {
-      const admin = await verifyAdminBearer(req, ['manage_plans', 'manage_users', 'view_overview']);
+      const admin = await verifyAdminBearer(req, ['manage_plans', 'manage_users']);
       if (!admin) {
         res.status(403).json({ error: 'Admin permission required.' });
         return;
@@ -1960,6 +2384,25 @@ async function startServer() {
         }
       }
 
+      const nowMs = Date.now();
+      const reasonText =
+        typeof (req.body as { reason?: string })?.reason === 'string'
+          ? (req.body as { reason?: string }).reason!.trim().slice(0, 300)
+          : 'Paused via Admin Payments panel';
+      const audit = buildPaymentAuditLogWrite({
+        adminId: admin.uid,
+        adminEmail: admin.email,
+        action: 'pause',
+        targetType: 'subscription',
+        targetId: safeSubId,
+        reason: reasonText,
+        metadata: {
+          previousStatus: String(existing.status || 'active'),
+          userId: String(existing.userId || existing.uid || ''),
+        },
+        nowMs,
+      });
+
       const commitRes = await commitFirestoreWritesAsCaller(
         [
           {
@@ -1968,10 +2411,11 @@ async function startServer() {
               fields: encodeDocumentFields({
                 ...existing,
                 status: 'paused',
-                updatedAt: Date.now(),
+                updatedAt: nowMs,
               }),
             },
           },
+          audit.write,
         ],
         admin.rawToken
       );
@@ -1979,14 +2423,14 @@ async function startServer() {
         res.status(500).json({ error: commitRes.error || 'Failed to save paused state.' });
         return;
       }
-      res.json({ ok: true, status: 'paused', message: 'Subscription paused successfully.' });
+      res.json({ ok: true, status: 'paused', auditLogId: audit.logId, message: 'Subscription paused successfully.' });
     }
   );
 
   app.post(
     '/api/admin/payments/subscriptions/:subscriptionId/resume',
     async (req: Request, res: Response) => {
-      const admin = await verifyAdminBearer(req, ['manage_plans', 'manage_users', 'view_overview']);
+      const admin = await verifyAdminBearer(req, ['manage_plans', 'manage_users']);
       if (!admin) {
         res.status(403).json({ error: 'Admin permission required.' });
         return;
@@ -2015,6 +2459,24 @@ async function startServer() {
       const currentEnd = Number(existing.currentPeriodEnd) || 0;
       const nextPeriodEnd = currentEnd > nowMs ? currentEnd : nowMs + 30 * 24 * 60 * 60 * 1000;
 
+      const reasonText =
+        typeof (req.body as { reason?: string })?.reason === 'string'
+          ? (req.body as { reason?: string }).reason!.trim().slice(0, 300)
+          : 'Resumed via Admin Payments panel';
+      const audit = buildPaymentAuditLogWrite({
+        adminId: admin.uid,
+        adminEmail: admin.email,
+        action: 'resume',
+        targetType: 'subscription',
+        targetId: safeSubId,
+        reason: reasonText,
+        metadata: {
+          previousStatus: String(existing.status || 'paused'),
+          userId: String(existing.userId || existing.uid || ''),
+        },
+        nowMs,
+      });
+
       const commitRes = await commitFirestoreWritesAsCaller(
         [
           {
@@ -2025,10 +2487,12 @@ async function startServer() {
                 status: 'active',
                 cancelAtCycleEnd: false,
                 currentPeriodEnd: nextPeriodEnd,
+                proAccessUntil: nextPeriodEnd,
                 updatedAt: nowMs,
               }),
             },
           },
+          audit.write,
         ],
         admin.rawToken
       );
@@ -2036,14 +2500,14 @@ async function startServer() {
         res.status(500).json({ error: commitRes.error || 'Failed to save active state.' });
         return;
       }
-      res.json({ ok: true, status: 'active', message: 'Subscription resumed successfully.' });
+      res.json({ ok: true, status: 'active', auditLogId: audit.logId, message: 'Subscription resumed successfully.' });
     }
   );
 
   app.post(
     '/api/admin/payments/subscriptions/:subscriptionId/cancel',
     async (req: Request, res: Response) => {
-      const admin = await verifyAdminBearer(req, ['manage_plans', 'manage_users', 'view_overview']);
+      const admin = await verifyAdminBearer(req, ['manage_plans', 'manage_users']);
       if (!admin) {
         res.status(403).json({ error: 'Admin permission required.' });
         return;
@@ -2074,6 +2538,26 @@ async function startServer() {
         ? Number(existing.currentPeriodEnd) || nowMs
         : nowMs;
 
+      const reasonText =
+        typeof (req.body as { reason?: string })?.reason === 'string'
+          ? (req.body as { reason?: string }).reason!.trim().slice(0, 300)
+          : cancelAtCycleEnd
+          ? 'Cancelled at cycle end via Admin Payments panel'
+          : 'Cancelled immediately via Admin Payments panel';
+      const audit = buildPaymentAuditLogWrite({
+        adminId: admin.uid,
+        adminEmail: admin.email,
+        action: 'cancel',
+        targetType: 'subscription',
+        targetId: safeSubId,
+        reason: reasonText,
+        metadata: {
+          cancelAtCycleEnd,
+          userId: String(existing.userId || existing.uid || ''),
+        },
+        nowMs,
+      });
+
       const commitRes = await commitFirestoreWritesAsCaller(
         [
           {
@@ -2084,11 +2568,13 @@ async function startServer() {
                 status: 'cancelled',
                 cancelAtCycleEnd,
                 currentPeriodEnd: nextPeriodEnd,
+                proAccessUntil: nextPeriodEnd,
                 graceUntil: null,
                 updatedAt: nowMs,
               }),
             },
           },
+          audit.write,
         ],
         admin.rawToken
       );
@@ -2101,6 +2587,7 @@ async function startServer() {
         ok: true,
         status: 'cancelled',
         cancelAtCycleEnd,
+        auditLogId: audit.logId,
         message: cancelAtCycleEnd
           ? 'Subscription will cancel at the end of the current cycle.'
           : 'Subscription cancelled immediately and access revoked.',
@@ -2109,7 +2596,7 @@ async function startServer() {
   );
 
   app.post('/api/admin/payments/refund', async (req: Request, res: Response) => {
-    const admin = await verifyAdminBearer(req, ['manage_plans', 'manage_users', 'view_overview']);
+    const admin = await verifyAdminBearer(req, ['manage_plans', 'manage_users']);
     if (!admin) {
       res.status(403).json({ error: 'Admin permission required.' });
       return;
@@ -2175,27 +2662,96 @@ async function startServer() {
       }
     }
 
+    const nowMs = Date.now();
     const prevRefunded = Number(existing.refundedAmountPaise) || 0;
     const totalRefundedPaise = Math.min(totalPaise, prevRefunded + requestedPaise);
     const nextStatus = totalRefundedPaise >= totalPaise ? 'refunded' : 'partially_refunded';
+    const isManualOrComped =
+      existing.planId === 'manual_grant' || existing.provider === 'admin_grant';
+    const shouldRevokeAccess = nextStatus === 'refunded' && !isManualOrComped;
 
-    const commitRes = await commitFirestoreWritesAsCaller(
-      [
-        {
-          update: {
-            name: getFirestoreDocResourceName(`payments/${safePayId}`),
-            fields: encodeDocumentFields({
-              ...existing,
-              status: nextStatus,
-              refundId,
-              refundedAmountPaise: totalRefundedPaise,
-              updatedAt: Date.now(),
-            }),
-          },
+    const audit = buildPaymentAuditLogWrite({
+      adminId: admin.uid,
+      adminEmail: admin.email,
+      action: 'refund',
+      targetType: 'payment',
+      targetId: safePayId,
+      reason: String(reason || (nextStatus === 'refunded' ? 'Full refund' : 'Partial refund')).slice(0, 300),
+      metadata: {
+        refundId,
+        amountPaise: requestedPaise,
+        totalRefundedPaise,
+        isPartial: nextStatus === 'partially_refunded',
+        revokedAccess: shouldRevokeAccess,
+        userId: String(existing.userId || existing.uid || ''),
+      },
+      nowMs,
+    });
+
+    const writes: Array<Record<string, unknown>> = [
+      {
+        update: {
+          name: getFirestoreDocResourceName(`payments/${safePayId}`),
+          fields: encodeDocumentFields({
+            ...existing,
+            status: nextStatus,
+            refundId,
+            refundedAmountPaise: totalRefundedPaise,
+            updatedAt: nowMs,
+          }),
         },
-      ],
-      admin.rawToken
-    );
+      },
+      audit.write,
+    ];
+
+    // Partial-Refund Guard: ONLY revoke access on FULL refund of paid non-manual pass
+    if (shouldRevokeAccess) {
+      const linkedSubId = String(existing.razorpaySubscriptionId || '').trim();
+      if (linkedSubId) {
+        const subDoc = await fetchFirestoreDocAsCaller(
+          'subscriptions',
+          sanitizeIdForFirestore(linkedSubId, 'sub'),
+          admin.rawToken
+        );
+        if (subDoc && subDoc.planId !== 'manual_grant') {
+          const safeLinkedSubId = sanitizeIdForFirestore(linkedSubId, 'sub');
+          writes.push({
+            update: {
+              name: getFirestoreDocResourceName(`subscriptions/${safeLinkedSubId}`),
+              fields: encodeDocumentFields({
+                ...subDoc,
+                status: 'cancelled',
+                currentPeriodEnd: nowMs,
+                proAccessUntil: nowMs,
+                graceUntil: null,
+                updatedAt: nowMs,
+              }),
+            },
+          });
+        }
+      }
+      const linkedUid = String(existing.userId || existing.uid || '').trim();
+      if (linkedUid && !linkedUid.includes('/')) {
+        writes.push({
+          update: {
+            name: getFirestoreDocResourceName(`users/${linkedUid}`),
+            fields: {
+              ...encodeDocumentFields({
+                hasAllAccessPass: false,
+              }),
+              validUntil: { timestampValue: new Date(nowMs).toISOString() },
+              proAccessUntil: { timestampValue: new Date(nowMs).toISOString() },
+            },
+          },
+          updateMask: {
+            fieldPaths: ['hasAllAccessPass', 'validUntil', 'proAccessUntil', 'updatedAt'],
+          },
+          updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+        });
+      }
+    }
+
+    const commitRes = await commitFirestoreWritesAsCaller(writes, admin.rawToken);
 
     if (!commitRes.ok) {
       res.status(500).json({ error: commitRes.error || 'Could not record refund.' });
@@ -2207,15 +2763,19 @@ async function startServer() {
       refundId,
       refundedAmountPaise: totalRefundedPaise,
       status: nextStatus,
+      revokedAccess: shouldRevokeAccess,
+      auditLogId: audit.logId,
       message:
         nextStatus === 'refunded'
-          ? `Full refund of ₹${Math.round(requestedPaise / 100)} issued (${refundId}).`
-          : `Partial refund of ₹${Math.round(requestedPaise / 100)} issued (${refundId}).`,
+          ? `Full refund of ₹${Math.round(requestedPaise / 100)} issued (${refundId})${
+              shouldRevokeAccess ? ' and access revoked.' : '.'
+            }`
+          : `Partial refund of ₹${Math.round(requestedPaise / 100)} issued (${refundId}). Student access preserved.`,
     });
   });
 
   app.post('/api/admin/payments/grant-access', async (req: Request, res: Response) => {
-    const admin = await verifyAdminBearer(req, ['manage_plans', 'manage_users', 'view_overview']);
+    const admin = await verifyAdminBearer(req, ['manage_plans', 'manage_users']);
     if (!admin) {
       res.status(403).json({ error: 'Admin permission required.' });
       return;
@@ -2319,6 +2879,20 @@ async function startServer() {
             }),
           },
         },
+        buildPaymentAuditLogWrite({
+          adminId: admin.uid,
+          adminEmail: admin.email,
+          action: 'manual_grant',
+          targetType: 'user',
+          targetId: cleanUid,
+          reason: safeNote,
+          metadata: {
+            grantId,
+            days: cleanDays,
+            planTitle: safeTitle,
+          },
+          nowMs,
+        }).write,
       ],
       admin.rawToken
     );
@@ -2386,6 +2960,79 @@ async function startServer() {
       expiresAt: expiresAtMs,
       message: `Granted ${cleanDays} days of All-Access without charge.`,
     });
+  });
+
+  app.get('/api/admin/payments/audit-logs', async (req: Request, res: Response) => {
+    const admin = await verifyAdminBearer(req, ['manage_plans', 'manage_users', 'view_overview']);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin permission required.' });
+      return;
+    }
+
+    const adminDb = getSafeAdminFirestore();
+    if (adminDb) {
+      try {
+        const snap = await adminDb
+          .collection('payment_audit_logs')
+          .orderBy('createdAt', 'desc')
+          .limit(50)
+          .get();
+        const logs = snap.docs.map((d) => d.data());
+        res.json({ logs });
+        return;
+      } catch {
+        // Fall through to caller-token REST query
+      }
+    }
+
+    try {
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/${encodeURIComponent(
+        FIRESTORE_DB_ID
+      )}/documents:runQuery`;
+      const queryResp = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${admin.rawToken}`,
+        },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'payment_audit_logs' }],
+            orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }],
+            limit: 50,
+          },
+        }),
+      });
+      if (!queryResp.ok) {
+        res.json({ logs: [] });
+        return;
+      }
+      const rows = (await queryResp.json()) as Array<{
+        document?: { fields?: Record<string, Record<string, unknown>> };
+      }>;
+      const logs = rows
+        .map((r) => r.document?.fields)
+        .filter((f): f is Record<string, Record<string, unknown>> => Boolean(f))
+        .map((fields) => {
+          const readStr = (k: string) => String(fields[k]?.stringValue || '');
+          const readInt = (k: string) => Number(fields[k]?.integerValue || 0);
+          return {
+            id: readStr('id'),
+            adminId: readStr('adminId'),
+            adminEmail: readStr('adminEmail'),
+            action: readStr('action'),
+            targetType: readStr('targetType'),
+            targetId: readStr('targetId'),
+            reason: readStr('reason'),
+            createdAt: readInt('createdAt'),
+          };
+        });
+      res.json({ logs });
+    } catch {
+      res.json({ logs: [] });
+    }
   });
 
   // ---------------------------------------------------------------------------
@@ -2852,8 +3499,7 @@ async function startServer() {
     const rzp = getRazorpayClient();
     if (!rzp) {
       res.status(503).json({
-        error:
-          'Server Razorpay credentials (RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET) are not configured.',
+        error: 'Razorpay is not active yet. Please use UPI QR payment.',
       });
       return;
     }
@@ -3448,15 +4094,6 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // 2b. Education Revolution Donation Orders & Verification
   // ---------------------------------------------------------------------------
-  function escapeHtmlServer(raw: string): string {
-    return raw
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
   async function verifySignedInDonationUser(
     req: Request
   ): Promise<{ uid: string; email: string; displayName: string } | null> {
@@ -3476,175 +4113,6 @@ async function startServer() {
     } catch {
       return null;
     }
-  }
-
-  async function sendDonationConfirmationEmail(params: {
-    to: string;
-    donorName: string;
-    amountInr: number;
-    receiptId: string;
-    orderId: string;
-    paymentId?: string;
-    provider: 'razorpay' | 'demo';
-    message: string;
-    createdAtIso: string;
-  }): Promise<{ sent: boolean; channel: string; note?: string }> {
-    const recipient = params.to.trim();
-    if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
-      return {
-        sent: false,
-        channel: 'none',
-        note: 'No verified Gmail/email address found on your account.',
-      };
-    }
-
-    const formattedTimestamp = new Date(params.createdAtIso).toLocaleString('en-IN', {
-      timeZone: 'Asia/Kolkata',
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: true,
-    });
-
-    const displayRecipientName =
-      params.donorName.trim() && !params.donorName.includes('@')
-        ? params.donorName.trim()
-        : 'Supporter';
-    const safeName = escapeHtmlServer(displayRecipientName);
-    const safeReceipt = escapeHtmlServer(params.receiptId);
-    const safeMessage = escapeHtmlServer(params.message);
-    const formattedAmount = `₹${params.amountInr.toLocaleString('en-IN')}`;
-    const subject = `Contribution Confirmation (${formattedAmount})`;
-
-    const textBody = [
-      `Hi ${displayRecipientName},`,
-      '',
-      `Thank you for your contribution of ${formattedAmount}.`,
-      '',
-      `Receipt ID: ${params.receiptId}`,
-      `Date (IST): ${formattedTimestamp}`,
-      ...(params.message ? [`Note: ${params.message}`] : []),
-      '',
-      '— Score Vault',
-    ].join('\n');
-
-    const htmlBody = `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; padding: 20px; color: #0F172A; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 12px;">
-        <p style="margin: 0 0 12px; font-size: 14px;">Hi ${safeName},</p>
-        <p style="margin: 0 0 16px; font-size: 14px; color: #334155;">
-          Thank you for your contribution of <strong>${formattedAmount}</strong>.
-        </p>
-        <table style="width: 100%; border-collapse: collapse; font-size: 13px; background: #F8FAFC; border-radius: 8px; overflow: hidden;">
-          <tr>
-            <td style="padding: 8px 12px; color: #64748B; border-bottom: 1px solid #E2E8F0;">Receipt ID</td>
-            <td style="padding: 8px 12px; font-weight: 700; text-align: right; border-bottom: 1px solid #E2E8F0; font-family: monospace;">${safeReceipt}</td>
-          </tr>
-          <tr>
-            <td style="padding: 8px 12px; color: #64748B;${params.message ? ' border-bottom: 1px solid #E2E8F0;' : ''}">Date (IST)</td>
-            <td style="padding: 8px 12px; font-weight: 600; text-align: right;${params.message ? ' border-bottom: 1px solid #E2E8F0;' : ''}">${escapeHtmlServer(formattedTimestamp)}</td>
-          </tr>
-          ${
-            params.message
-              ? `<tr><td style="padding: 8px 12px; color: #64748B;">Note</td><td style="padding: 8px 12px; text-align: right;">${safeMessage}</td></tr>`
-              : ''
-          }
-        </table>
-        <p style="margin: 16px 0 0; font-size: 12px; color: #64748B;">— Score Vault</p>
-      </div>
-    `;
-
-    // Option 1: Gmail SMTP (GMAIL_USER + GMAIL_APP_PASSWORD)
-    const gmailUser = process.env.GMAIL_USER?.trim();
-    const gmailPass = process.env.GMAIL_APP_PASSWORD?.trim();
-    if (gmailUser && gmailPass) {
-      try {
-        const transporter = nodemailer.createTransport({
-          service: 'gmail',
-          auth: { user: gmailUser, pass: gmailPass },
-        });
-        await transporter.sendMail({
-          from: process.env.SMTP_FROM?.trim() || `"Score Vault" <${gmailUser}>`,
-          to: recipient,
-          subject,
-          text: textBody,
-          html: htmlBody,
-        });
-        return { sent: true, channel: 'gmail_smtp' };
-      } catch (err) {
-        console.warn('Gmail confirmation email failed:', err instanceof Error ? err.message : err);
-        return {
-          sent: false,
-          channel: 'gmail_smtp',
-          note: 'Receipt saved, but Gmail SMTP delivery failed. Please verify GMAIL_USER and GMAIL_APP_PASSWORD.',
-        };
-      }
-    }
-
-    // Option 2: Generic SMTP (SMTP_HOST + SMTP_USER + SMTP_PASS)
-    const smtpHost = process.env.SMTP_HOST?.trim();
-    const smtpUser = process.env.SMTP_USER?.trim();
-    const smtpPass = process.env.SMTP_PASS?.trim();
-    if (smtpHost && smtpUser && smtpPass) {
-      try {
-        const port = Number(process.env.SMTP_PORT) || 587;
-        const transporter = nodemailer.createTransport({
-          host: smtpHost,
-          port,
-          secure: port === 465,
-          auth: { user: smtpUser, pass: smtpPass },
-        });
-        await transporter.sendMail({
-          from: process.env.SMTP_FROM?.trim() || `"Score Vault" <${smtpUser}>`,
-          to: recipient,
-          subject,
-          text: textBody,
-          html: htmlBody,
-        });
-        return { sent: true, channel: 'smtp' };
-      } catch (err) {
-        console.warn('SMTP confirmation email failed:', err instanceof Error ? err.message : err);
-        return {
-          sent: false,
-          channel: 'smtp',
-          note: 'Receipt saved, but SMTP email delivery failed.',
-        };
-      }
-    }
-
-    // Option 3: Resend HTTPS API (RESEND_API_KEY)
-    const resendKey = process.env.RESEND_API_KEY?.trim();
-    if (resendKey) {
-      try {
-        const resendRes = await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${resendKey}`,
-          },
-          body: JSON.stringify({
-            from: process.env.SMTP_FROM?.trim() || 'Score Vault <onboarding@resend.dev>',
-            to: [recipient],
-            subject,
-            text: textBody,
-            html: htmlBody,
-          }),
-        });
-        if (resendRes.ok) {
-          return { sent: true, channel: 'resend' };
-        }
-      } catch (err) {
-        console.warn('Resend confirmation email failed:', err instanceof Error ? err.message : err);
-      }
-    }
-
-    return {
-      sent: false,
-      channel: 'unconfigured',
-      note: 'Donation recorded! Email receipts are disabled until SMTP or Resend is configured on the server.',
-    };
   }
 
   const pendingDonationOrders = new Map<
@@ -3819,16 +4287,6 @@ async function startServer() {
       }
       pendingDonationOrders.delete(orderId);
       const receiptId = `SV-REV-${Date.now().toString(36).toUpperCase()}`;
-      const emailResult = await sendDonationConfirmationEmail({
-        to: pending.donorEmail || authed.email,
-        donorName: pending.donorName,
-        amountInr: pending.amountInr,
-        receiptId,
-        orderId,
-        provider: 'demo',
-        message: pending.message,
-        createdAtIso,
-      });
       res.json({
         verified: true,
         provider: 'demo',
@@ -3839,8 +4297,8 @@ async function startServer() {
         donorEmail: pending.donorEmail || authed.email,
         message: pending.message,
         createdAtIso,
-        emailSent: emailResult.sent,
-        emailNote: emailResult.note || '',
+        emailSent: false,
+        emailNote: '',
       });
       return;
     }
@@ -3867,17 +4325,6 @@ async function startServer() {
 
     pendingDonationOrders.delete(orderId);
     const receiptId = `SV-REV-${paymentId.slice(-8).toUpperCase()}`;
-    const emailResult = await sendDonationConfirmationEmail({
-      to: pending.donorEmail || authed.email,
-      donorName: pending.donorName,
-      amountInr: pending.amountInr,
-      receiptId,
-      orderId,
-      paymentId,
-      provider: 'razorpay',
-      message: pending.message,
-      createdAtIso,
-    });
     res.json({
       verified: true,
       provider: 'razorpay',
@@ -3889,8 +4336,8 @@ async function startServer() {
       donorEmail: pending.donorEmail || authed.email,
       message: pending.message,
       createdAtIso,
-      emailSent: emailResult.sent,
-      emailNote: emailResult.note || '',
+      emailSent: false,
+      emailNote: '',
     });
   });
 
@@ -3931,31 +4378,63 @@ async function startServer() {
     }
 
     const sessionId = `sess_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
-    const normalized: StoredQuestionKey[] = questions.slice(0, 500).map((q) => ({
-      id: String(q.id),
-      topic: String(q.topic || 'General'),
-      prompt: String(q.prompt || ''),
-      options: [
-        String(q.options?.[0] ?? ''),
-        String(q.options?.[1] ?? ''),
-        String(q.options?.[2] ?? ''),
-        String(q.options?.[3] ?? ''),
-      ],
-      correctIndex: Math.max(0, Math.min(3, Math.floor(Number(q.correctIndex) || 0))),
-      explanation: String(q.explanation || ''),
-      ...(q.questionType ? { questionType: q.questionType } : {}),
-      ...(typeof q.passageOrSetData === 'string' && q.passageOrSetData.trim()
-        ? { passageOrSetData: q.passageOrSetData.trim() }
-        : {}),
-      ...(Array.isArray(q.statements) && q.statements.length > 0
-        ? { statements: q.statements.map((s) => String(s)) }
-        : {}),
-      ...(typeof q.shortcutTip === 'string' && q.shortcutTip.trim()
-        ? { shortcutTip: q.shortcutTip.trim() }
-        : {}),
-      ...(q.difficulty ? { difficulty: q.difficulty } : {}),
-      ...(typeof q.pyqTag === 'string' && q.pyqTag.trim() ? { pyqTag: q.pyqTag.trim() } : {}),
-    }));
+    const normalized: StoredQuestionKey[] = questions
+      .slice(0, 2000)
+      .map((q, idx) => {
+        const rawOrder = Number((q as { questionOrder?: unknown; orderIndex?: unknown }).questionOrder ?? (q as { orderIndex?: unknown }).orderIndex);
+        const safeOrder = Number.isFinite(rawOrder) && rawOrder > 0 ? Math.floor(rawOrder) : idx + 1;
+        const safeTable = typeof q.tableData === 'string' && q.tableData.trim() ? q.tableData.trim().slice(0, 8000) : '';
+        const safeImage = typeof q.imageUrl === 'string' && q.imageUrl.trim() ? q.imageUrl.trim().slice(0, 1000) : '';
+        const safePassageId = typeof q.passageId === 'string' && q.passageId.trim() ? q.passageId.trim().slice(0, 80) : '';
+        const safeSecName = typeof q.sectionName === 'string' && q.sectionName.trim() ? q.sectionName.trim().slice(0, 80) : '';
+        const safePromptAlt = typeof q.promptAltLang === 'string' && q.promptAltLang.trim() ? q.promptAltLang.trim() : '';
+        const rawSecOrder = Number(q.sectionOrder);
+        const rawSecDur = Number(q.sectionDurationMins);
+        const rawOptsAlt = Array.isArray(q.optionsAlt) && q.optionsAlt.some((o) => String(o ?? '').trim())
+          ? ([
+              String(q.optionsAlt[0] ?? ''),
+              String(q.optionsAlt[1] ?? ''),
+              String(q.optionsAlt[2] ?? ''),
+              String(q.optionsAlt[3] ?? ''),
+            ] as [string, string, string, string])
+          : undefined;
+        return {
+          id: String(q.id || `q_${idx + 1}`),
+          topic: String(q.topic || 'General'),
+          prompt: String(q.prompt || ''),
+          options: [
+            String(q.options?.[0] ?? ''),
+            String(q.options?.[1] ?? ''),
+            String(q.options?.[2] ?? ''),
+            String(q.options?.[3] ?? ''),
+          ] as [string, string, string, string],
+          correctIndex: Math.max(0, Math.min(3, Math.floor(Number(q.correctIndex) || 0))),
+          explanation: String(q.explanation || ''),
+          questionOrder: safeOrder,
+          ...(q.questionType ? { questionType: q.questionType } : {}),
+          ...(typeof q.passageOrSetData === 'string' && q.passageOrSetData.trim()
+            ? { passageOrSetData: q.passageOrSetData.trim() }
+            : {}),
+          ...(Array.isArray(q.statements) && q.statements.length > 0
+            ? { statements: q.statements.map((s) => String(s)) }
+            : {}),
+          ...(typeof q.shortcutTip === 'string' && q.shortcutTip.trim()
+            ? { shortcutTip: q.shortcutTip.trim() }
+            : {}),
+          ...(q.difficulty ? { difficulty: q.difficulty } : {}),
+          ...(typeof q.pyqTag === 'string' && q.pyqTag.trim() ? { pyqTag: q.pyqTag.trim() } : {}),
+          ...(safeSecName ? { sectionName: safeSecName } : {}),
+          ...(Number.isFinite(rawSecOrder) && rawSecOrder > 0 ? { sectionOrder: Math.floor(rawSecOrder) } : {}),
+          ...(Number.isFinite(rawSecDur) && rawSecDur > 0 ? { sectionDurationMins: rawSecDur } : {}),
+          ...(q.sectionLockOneWay ? { sectionLockOneWay: true } : {}),
+          ...(safePassageId ? { passageId: safePassageId } : {}),
+          ...(safeTable ? { tableData: safeTable } : {}),
+          ...(safeImage ? { imageUrl: safeImage } : {}),
+          ...(safePromptAlt ? { promptAltLang: safePromptAlt } : {}),
+          ...(rawOptsAlt ? { optionsAlt: rawOptsAlt } : {}),
+        };
+      })
+      .sort((a, b) => (a.questionOrder ?? 0) - (b.questionOrder ?? 0));
 
     const posMarks = Number(positiveMarks) > 0 ? Number(positiveMarks) : 2;
     const maxScore = Number((normalized.length * posMarks).toFixed(2));
@@ -3982,7 +4461,27 @@ async function startServer() {
 
     // Strip correctIndex, explanation, and shortcutTip before sending to the exam runner
     const sanitizedQuestions = normalized.map(
-      ({ id, topic, prompt, options, questionType, passageOrSetData, statements, difficulty, pyqTag }) => ({
+      ({
+        id,
+        topic,
+        prompt,
+        options,
+        questionType,
+        passageOrSetData,
+        statements,
+        difficulty,
+        pyqTag,
+        sectionName,
+        sectionOrder,
+        sectionDurationMins,
+        sectionLockOneWay,
+        questionOrder,
+        passageId,
+        tableData,
+        imageUrl,
+        promptAltLang,
+        optionsAlt,
+      }) => ({
         id,
         topic,
         prompt,
@@ -3992,6 +4491,16 @@ async function startServer() {
         ...(statements ? { statements } : {}),
         ...(difficulty ? { difficulty } : {}),
         ...(pyqTag ? { pyqTag } : {}),
+        ...(sectionName ? { sectionName } : {}),
+        ...(sectionOrder ? { sectionOrder } : {}),
+        ...(sectionDurationMins ? { sectionDurationMins } : {}),
+        ...(sectionLockOneWay ? { sectionLockOneWay: true } : {}),
+        ...(questionOrder ? { questionOrder } : {}),
+        ...(passageId ? { passageId } : {}),
+        ...(tableData ? { tableData } : {}),
+        ...(imageUrl ? { imageUrl } : {}),
+        ...(promptAltLang ? { promptAltLang } : {}),
+        ...(optionsAlt ? { optionsAlt } : {}),
       })
     );
 
@@ -5177,65 +5686,6 @@ async function startServer() {
       return;
     }
 
-    const mapsApiKey = (
-      process.env.GOOGLE_MAPS_API_KEY ||
-      process.env.VITE_GOOGLE_MAPS_API_KEY ||
-      ''
-    ).trim();
-
-    let googleQuotaExceeded = false;
-
-    if (mapsApiKey) {
-      try {
-        const gController = new AbortController();
-        const gTimer = setTimeout(() => gController.abort(), 3500);
-        try {
-          const gResp = await fetch(
-            `https://www.googleapis.com/geolocation/v1/geolocate?key=${encodeURIComponent(mapsApiKey)}`,
-            {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
-              },
-              body: JSON.stringify({ considerIp: true }),
-              signal: gController.signal,
-            }
-          );
-          if (gResp.status === 429) {
-            googleQuotaExceeded = true;
-          } else if (gResp.ok) {
-            const gData = (await gResp.json().catch(() => ({}))) as {
-              location?: { lat?: number; lng?: number };
-              accuracy?: number;
-            };
-            const gLat = Number(gData.location?.lat);
-            const gLng = Number(gData.location?.lng);
-            if (
-              Number.isFinite(gLat) &&
-              Number.isFinite(gLng) &&
-              (gLat !== 0 || gLng !== 0)
-            ) {
-              res.json({
-                lat: Number(gLat.toFixed(6)),
-                lng: Number(gLng.toFixed(6)),
-                accuracyMeters: Math.max(
-                  1,
-                  Math.min(100000, Math.round(Number(gData.accuracy) || 1500))
-                ),
-                source: 'google_geolocation',
-              });
-              return;
-            }
-          }
-        } finally {
-          clearTimeout(gTimer);
-        }
-      } catch {
-        // Fall through to IP geolocation providers
-      }
-    }
-
     const xff = req.headers['x-forwarded-for'];
     const rawXff = Array.isArray(xff) ? xff[0] : typeof xff === 'string' ? xff : '';
     const candidates = rawXff
@@ -5264,6 +5714,23 @@ async function startServer() {
       }
     }
 
+    // CRITICAL: Never query IP geolocation or Google considerIp without a real public client IP,
+    // otherwise Cloud Run's own datacenter location gets recorded as the user's location.
+    if (!clientIp) {
+      res.status(422).json({
+        error: 'Exact location requires browser GPS permission.',
+      });
+      return;
+    }
+
+    const mapsApiKey = (
+      process.env.GOOGLE_MAPS_API_KEY ||
+      process.env.VITE_GOOGLE_MAPS_API_KEY ||
+      ''
+    ).trim();
+
+    let googleQuotaExceeded = false;
+
     const fetchWithTimeout = async (url: string, timeoutMs = 5000) => {
       const controller = new AbortController();
       const t = setTimeout(() => controller.abort(), timeoutMs);
@@ -5278,10 +5745,8 @@ async function startServer() {
     };
 
     try {
-      // Primary IP geolocation provider: ipwho.is (HTTPS, reliable, supports IPv4 & IPv6)
-      const ipWhoUrl = clientIp
-        ? `https://ipwho.is/${encodeURIComponent(clientIp)}`
-        : 'https://ipwho.is/';
+      // Primary public-client IP lookup (never called without an explicit public clientIp)
+      const ipWhoUrl = `https://ipwho.is/${encodeURIComponent(clientIp)}`;
       const resp = await fetchWithTimeout(ipWhoUrl, 5000);
       if (resp.ok) {
         const data = (await resp.json()) as {
@@ -5309,7 +5774,7 @@ async function startServer() {
           res.json({
             lat: Number(data.latitude.toFixed(6)),
             lng: Number(data.longitude.toFixed(6)),
-            accuracyMeters: 5000,
+            accuracyMeters: 15000,
             source: 'network',
             ...(googleQuotaExceeded ? { quotaExceeded: true } : {}),
             geoHint: {
@@ -5327,11 +5792,14 @@ async function startServer() {
       // Fall through to secondary provider
     }
 
+    if (mapsApiKey) {
+      // Keep mapsApiKey referenced cleanly for future Wi-Fi/cell payload support
+      void googleQuotaExceeded;
+    }
+
     try {
-      // Secondary IP geolocation provider: ipapi.co
-      const ipApiUrl = clientIp
-        ? `https://ipapi.co/${encodeURIComponent(clientIp)}/json/`
-        : 'https://ipapi.co/json/';
+      // Secondary public-client IP lookup (never called without an explicit public clientIp)
+      const ipApiUrl = `https://ipapi.co/${encodeURIComponent(clientIp)}/json/`;
       const resp2 = await fetchWithTimeout(ipApiUrl, 5000);
       if (resp2.ok) {
         const data2 = (await resp2.json()) as {
@@ -6409,13 +6877,7 @@ CRITICAL LOCALIZATION RULES:
     },
   });
 
-  const DEFAULT_MASTER_SHEET_TABS = [
-    'SBI_Clerk',
-    'IBPS_PO',
-    'UPSC_Prelims',
-    'SSC_CGL',
-    'Active_Recall',
-  ];
+  const DEFAULT_MASTER_SHEET_TABS: string[] = [];
 
   const VALID_NODE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
   const SAFE_SHEET_ID_RE = /^[a-zA-Z0-9_-]{20,80}$/;
@@ -7331,6 +7793,18 @@ CRITICAL LOCALIZATION RULES:
       missingHeaders: string[];
       reason: string;
     }>;
+    lastDiagnostics?: Array<{
+      examSourceId?: string;
+      label: string;
+      spreadsheetId: string;
+      spreadsheetTitle: string;
+      discoveredTabs: string[];
+      catalogFound: boolean;
+      rowsPerTab: Array<{ tabName: string; rows: number; ok: boolean; error?: string }>;
+      warnings: string[];
+      errors: string[];
+      syncedAt: string;
+    }>;
     lastDefaultsAppliedCount: number;
     lastDiffSummary?: {
       added: number;
@@ -7446,6 +7920,9 @@ CRITICAL LOCALIZATION RULES:
           lastHeaderLockErrors: Array.isArray(parsed.lastHeaderLockErrors)
             ? parsed.lastHeaderLockErrors.slice(0, 30)
             : [],
+          lastDiagnostics: Array.isArray(parsed.lastDiagnostics)
+            ? parsed.lastDiagnostics.slice(0, 30)
+            : [],
           lastDefaultsAppliedCount:
             typeof parsed.lastDefaultsAppliedCount === 'number' ? parsed.lastDefaultsAppliedCount : 0,
           lastDiffSummary:
@@ -7481,8 +7958,8 @@ CRITICAL LOCALIZATION RULES:
   function savePersistedSheetState(): void {
     try {
       fs.writeFileSync(SHEET_STATE_FILE, JSON.stringify(sheetState, null, 2), 'utf8');
-    } catch (err) {
-      console.warn('Could not persist sheet state file:', err instanceof Error ? err.message : err);
+    } catch {
+      // Ephemeral/read-only container filesystem — in-memory sheetState remains active
     }
   }
 
@@ -7547,10 +8024,10 @@ CRITICAL LOCALIZATION RULES:
   function parseBoolYesNo(raw: unknown, defaultVal = true): boolean {
     const s = String(raw ?? '').trim().toLowerCase();
     if (!s) return defaultVal;
-    if (['no', 'n', 'false', '0', 'inactive', 'revoked', 'off', 'disabled', 'hidden'].includes(s)) {
+    if (['no', 'n', 'false', '0', 'inactive', 'revoked', 'off', 'disabled', 'hidden', 'paid', 'locked', 'pro', 'premium'].includes(s)) {
       return false;
     }
-    if (['yes', 'y', 'true', '1', 'active', 'on', 'enabled', 'visible', 'live', 'show'].includes(s)) {
+    if (['yes', 'y', 'true', '1', 'active', 'on', 'enabled', 'visible', 'live', 'show', 'free', 'open', 'sample', 'demo', 'trial'].includes(s)) {
       return true;
     }
     return defaultVal;
@@ -7826,109 +8303,7 @@ CRITICAL LOCALIZATION RULES:
     }
   }
 
-  function isEmailChannelConfigured(): boolean {
-    return Boolean(
-      (process.env.GMAIL_USER?.trim() && process.env.GMAIL_APP_PASSWORD?.trim()) ||
-        (process.env.SMTP_HOST?.trim() &&
-          process.env.SMTP_USER?.trim() &&
-          process.env.SMTP_PASS?.trim()) ||
-        process.env.RESEND_API_KEY?.trim()
-    );
-  }
-
-  async function sendGenericEmail(params: {
-    to: string;
-    subject: string;
-    text: string;
-    html: string;
-  }): Promise<{ sent: boolean; channel: string; note?: string }> {
-    const recipient = params.to.trim().toLowerCase();
-    const gmailUser = process.env.GMAIL_USER?.trim();
-    const gmailPass = process.env.GMAIL_APP_PASSWORD?.trim();
-    if (gmailUser && gmailPass) {
-      try {
-        const transporter = nodemailer.createTransport({
-          service: 'gmail',
-          auth: { user: gmailUser, pass: gmailPass },
-        });
-        await transporter.sendMail({
-          from: process.env.SMTP_FROM?.trim() || `"Score Vault" <${gmailUser}>`,
-          to: recipient,
-          subject: params.subject,
-          text: params.text,
-          html: params.html,
-        });
-        return { sent: true, channel: 'gmail_smtp' };
-      } catch (err) {
-        return {
-          sent: false,
-          channel: 'gmail_smtp',
-          note: err instanceof Error ? err.message : 'Gmail SMTP delivery failed.',
-        };
-      }
-    }
-
-    const smtpHost = process.env.SMTP_HOST?.trim();
-    const smtpUser = process.env.SMTP_USER?.trim();
-    const smtpPass = process.env.SMTP_PASS?.trim();
-    if (smtpHost && smtpUser && smtpPass) {
-      try {
-        const port = Number(process.env.SMTP_PORT) || 587;
-        const transporter = nodemailer.createTransport({
-          host: smtpHost,
-          port,
-          secure: port === 465,
-          auth: { user: smtpUser, pass: smtpPass },
-        });
-        await transporter.sendMail({
-          from: process.env.SMTP_FROM?.trim() || `"Score Vault" <${smtpUser}>`,
-          to: recipient,
-          subject: params.subject,
-          text: params.text,
-          html: params.html,
-        });
-        return { sent: true, channel: 'smtp' };
-      } catch (err) {
-        return {
-          sent: false,
-          channel: 'smtp',
-          note: err instanceof Error ? err.message : 'SMTP delivery failed.',
-        };
-      }
-    }
-
-    const resendKey = process.env.RESEND_API_KEY?.trim();
-    if (resendKey) {
-      try {
-        const resp = await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${resendKey}`,
-          },
-          body: JSON.stringify({
-            from: process.env.SMTP_FROM?.trim() || 'Score Vault <onboarding@resend.dev>',
-            to: [recipient],
-            subject: params.subject,
-            text: params.text,
-            html: params.html,
-          }),
-        });
-        if (resp.ok) return { sent: true, channel: 'resend' };
-      } catch (err) {
-        return {
-          sent: false,
-          channel: 'resend',
-          note: err instanceof Error ? err.message : 'Resend delivery failed.',
-        };
-      }
-    }
-    return {
-      sent: false,
-      channel: 'unconfigured',
-      note: 'SMTP / Gmail / Resend credentials not set. Use the free Google Apps Script trigger inside your Sheet.',
-    };
-  }
+  // Email notification channels removed; personalized alerts are delivered in-app.
 
   // Fast in-flight deduplication so concurrent Sheet sync checks share one upstream fetch
   const inFlightSheetFetches = new Map<
@@ -8168,10 +8543,308 @@ CRITICAL LOCALIZATION RULES:
     }
   }
 
+  interface ServerExamCatalogRow {
+    category: string;
+    exam: string;
+    subExam: string;
+    stage: string;
+    division: string;
+    testId: string;
+    testName: string;
+    sheetTabName: string;
+    access: 'Open' | 'Locked';
+    displayOrder: number;
+    status: 'live' | 'coming_soon' | 'hidden' | 'draft';
+  }
+
+  function isExamCatalogMatrixServer(matrix: string[][]): boolean {
+    if (matrix.length === 0 || !matrix[0]?.length) return false;
+    const hdr = matrix[0].map(normSheetHeader);
+    const has = (aliases: string[]) => hdr.some((h) => aliases.includes(h));
+    const hasQuestionCols = has(['question', 'prompt', 'questiontext', 'stem']) && has(['optiona', 'opta', 'option1']);
+    if (hasQuestionCols) return false;
+    const catalogHits = [
+      has(['category', 'examcategory']),
+      has(['subexam', 'subexamname']),
+      has(['stage', 'examstage']),
+      has(['division', 'testtype']),
+      has(['sheettabname', 'sheettab', 'tabname']),
+      has(['displayorder', 'sortorder']),
+    ].filter(Boolean).length;
+    return catalogHits >= 2 || has(['sheettabname', 'sheettab']);
+  }
+
+  const UNIVERSAL_STAGE_TOKEN_SERVER =
+    '(?:prelims?|pre|mains?|main|tier\\s*[-–]?\\s*(?:[1-9]|i{1,3}|iv|v)|paper\\s*[-–]?\\s*(?:[1-9]|i{1,3}|iv|v)|phase\\s*[-–]?\\s*(?:[1-9]|i{1,3}|iv|v)|cbt\\s*[-–]?\\s*(?:[1-9]|i{1,3}|iv|v)|stage\\s*[-–]?\\s*(?:[1-9]|i{1,3}|iv|v)|part\\s*[-–]?\\s*(?:[1-9]|i{1,3}|iv|v)|session\\s*[-–]?\\s*[1-9]|slot\\s*[-–]?\\s*[1-9]|round\\s*[-–]?\\s*[1-9]|level\\s*[-–]?\\s*[1-9]|module\\s*[-–]?\\s*[1-9]|shift\\s*[-–]?\\s*[1-9]|interview|descriptive|skill\\s*test|typing(?:\\s*test)?|essay|gs(?:\\s*[-–]?\\s*(?:[1-4]|i{1,3}|iv))?|csat|optional)(?:\\s+(?:19|20)\\d{2})?';
+
+  function splitSubExamAndStageServer(rawSub: string, explicitStage: string): { subExam: string; stage: string } {
+    const cleanExp = (explicitStage || '').trim();
+    const cleanSub = (rawSub || '').trim();
+    if (cleanExp) return { subExam: (cleanSub || 'Tests').slice(0, 80), stage: cleanExp.slice(0, 48) };
+    const sepRe = new RegExp(`^(.+?)\\s*[-–—:|/]\\s*(${UNIVERSAL_STAGE_TOKEN_SERVER})$`, 'i');
+    const sepMatch = cleanSub.match(sepRe);
+    if (sepMatch?.[1] && sepMatch?.[2]) {
+      return { subExam: sepMatch[1].trim().slice(0, 80), stage: sepMatch[2].trim().slice(0, 48) };
+    }
+    const parenRe = new RegExp(`^(.+?)\\s*\\(\\s*(${UNIVERSAL_STAGE_TOKEN_SERVER})\\s*\\)\\s*$`, 'i');
+    const parenMatch = cleanSub.match(parenRe);
+    if (parenMatch?.[1] && parenMatch?.[2]) {
+      return { subExam: parenMatch[1].trim().slice(0, 80), stage: parenMatch[2].trim().slice(0, 48) };
+    }
+    return { subExam: cleanSub.slice(0, 80), stage: '' };
+  }
+
+  function parseExamCatalogMatrixServer(matrix: string[][], fallbackExamName: string): {
+    entries: ServerExamCatalogRow[];
+    warnings: string[];
+  } {
+    const entries: ServerExamCatalogRow[] = [];
+    const warnings: string[] = [];
+    if (matrix.length <= 1) return { entries, warnings };
+    const hdr = matrix[0].map(normSheetHeader);
+    const findIdx = (aliases: string[], exclude: number[] = []) =>
+      hdr.findIndex((h, idx) => !exclude.includes(idx) && aliases.includes(h));
+    const iCat = findIdx(['category', 'examcategory', 'maincategory', 'track', 'stream']);
+    const iExam = findIdx(['exam', 'examname', 'parentexam', 'exambody', 'org'], [iCat]);
+    const iSub = findIdx(['subexam', 'subexamname', 'subexamstage', 'post', 'cadre'], [iCat, iExam]);
+    const iStage = findIdx(['stage', 'examstage', 'phase', 'round', 'tier'], [iCat, iExam, iSub]);
+    const iDiv = findIdx(['division', 'section', 'sectionname', 'testtype', 'type', 'series'], [iCat, iExam, iSub, iStage]);
+    const iTid = findIdx(['testid', 'testcode', 'paperid', 'slug', 'id'], [iCat, iExam, iSub, iStage, iDiv]);
+    const iTName = findIdx(['testname', 'testtitle', 'title', 'papertitle', 'name'], [iCat, iExam, iSub, iStage, iDiv, iTid]);
+    const iTab = findIdx(['sheettabname', 'sheettab', 'tabname', 'tab', 'worksheet', 'sheetname'], [iCat, iExam, iSub, iStage, iDiv, iTid, iTName]);
+    const iAccess = findIdx(['access', 'free', 'isfree', 'paid', 'pricing', 'tieraccess'], [iCat, iExam, iSub, iStage, iDiv, iTid, iTName, iTab]);
+    const iOrder = findIdx(['displayorder', 'order', 'sortorder', 'rank', 'position', 'seq']);
+    const iStatus = findIdx(['status', 'state', 'visibility']);
+
+    const seen = new Set<string>();
+    let lastCat = '';
+    let lastExam = '';
+    let lastSub = '';
+    let lastStage = '';
+    let lastDiv = '';
+    for (let r = 1; r < matrix.length; r += 1) {
+      const row = matrix[r] || [];
+      const rawCat = iCat >= 0 ? String(row[iCat] ?? '').trim() : '';
+      const rawExam = iExam >= 0 ? String(row[iExam] ?? '').trim() : '';
+      const rawSub = iSub >= 0 ? String(row[iSub] ?? '').trim() : '';
+      const rawStage = iStage >= 0 ? String(row[iStage] ?? '').trim() : '';
+      const rawDiv = iDiv >= 0 ? String(row[iDiv] ?? '').trim() : '';
+      const rawTid = iTid >= 0 ? String(row[iTid] ?? '').trim() : '';
+      const testName = iTName >= 0 ? String(row[iTName] ?? '').trim() : '';
+      const sheetTabName = iTab >= 0 ? String(row[iTab] ?? '').trim() : '';
+      const accessRaw = iAccess >= 0 ? String(row[iAccess] ?? '').trim().toLowerCase() : '';
+      const orderRaw = iOrder >= 0 ? String(row[iOrder] ?? '').trim() : '';
+      const statusRaw = iStatus >= 0 ? String(row[iStatus] ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_') : '';
+
+      const testId = rawTid || sheetTabName || testName;
+      if (!testId && !rawCat && !rawExam && !rawSub && !sheetTabName) continue;
+      if (!testId) continue;
+
+      if (rawCat && rawCat.toLowerCase() !== lastCat.toLowerCase()) { lastExam = ''; lastSub = ''; lastStage = ''; lastDiv = ''; }
+      if (rawExam && rawExam.toLowerCase() !== lastExam.toLowerCase()) { lastSub = ''; lastStage = ''; lastDiv = ''; }
+      if (rawSub && rawSub.toLowerCase() !== lastSub.toLowerCase()) { lastStage = ''; lastDiv = ''; }
+      if (rawStage && rawStage.toLowerCase() !== lastStage.toLowerCase()) { lastDiv = ''; }
+
+      const effCat = rawCat || lastCat || 'General';
+      const effExam = rawExam || lastExam || fallbackExamName;
+      const effSubRaw = rawSub || (!rawExam ? lastSub : '');
+      const effStageRaw = rawStage || (!rawSub && !rawExam ? lastStage : '');
+      const effDiv = rawDiv || (!rawSub && !rawExam && !rawStage ? lastDiv : '') || 'General';
+      const parsedPair = splitSubExamAndStageServer(effSubRaw, effStageRaw);
+
+      if (rawCat || effCat) lastCat = effCat;
+      if (rawExam || effExam) lastExam = effExam;
+      if (effSubRaw) lastSub = effSubRaw;
+      if (effStageRaw) lastStage = effStageRaw;
+      if (effDiv) lastDiv = effDiv;
+
+      const key = testId.toLowerCase();
+      if (seen.has(key)) {
+        warnings.push(`Exam Catalog duplicate Test ID "${testId}" skipped.`);
+        continue;
+      }
+      seen.add(key);
+
+      const access: 'Open' | 'Locked' = ['locked', 'paid', 'no', 'n', 'false', '0', 'off', 'pro', 'premium'].includes(accessRaw)
+        ? 'Locked'
+        : 'Open';
+      const status: ServerExamCatalogRow['status'] =
+        ['hidden', 'hide', 'archived', 'off', 'no'].includes(statusRaw)
+          ? 'hidden'
+          : ['draft', 'wip', 'pending'].includes(statusRaw)
+          ? 'draft'
+          : ['planned', 'upcoming', 'coming_soon', 'soon', 'scheduled'].includes(statusRaw)
+          ? 'coming_soon'
+          : 'live';
+      const parsedOrder = Number(orderRaw.replace(/[^0-9]/g, ''));
+
+      entries.push({
+        category: effCat.slice(0, 64),
+        exam: effExam.slice(0, 80),
+        subExam: parsedPair.subExam,
+        stage: parsedPair.stage,
+        division: effDiv.slice(0, 48),
+        testId: testId.slice(0, 80),
+        testName: (testName || sheetTabName || testId).slice(0, 120),
+        sheetTabName: sheetTabName.slice(0, 100),
+        access,
+        displayOrder: Number.isFinite(parsedOrder) && parsedOrder > 0 ? Math.floor(parsedOrder) : r,
+        status,
+      });
+    }
+    return { entries, warnings };
+  }
+
+  function decodeHtmlEntitiesServer(raw: string): string {
+    return raw
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'");
+  }
+
+  function matrixToCsvServer(rows: string[][]): string {
+    const esc = (val: unknown) => {
+      const s = String(val ?? '');
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    return rows.map((r) => r.map(esc).join(',')).join('\n');
+  }
+
+  async function fetchWorkbookMetaServer(
+    sheetId: string,
+    workspaceToken?: string
+  ): Promise<{ title: string; tabs: string[]; error?: string }> {
+    if (workspaceToken) {
+      try {
+        const resp = await fetch(
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}?fields=properties.title,sheets.properties.title`,
+          {
+            headers: { Authorization: `Bearer ${workspaceToken}` },
+            signal: AbortSignal.timeout(10_000),
+          }
+        );
+        if (resp.ok) {
+          const json = (await resp.json()) as {
+            properties?: { title?: string };
+            sheets?: Array<{ properties?: { title?: string } }>;
+          };
+          return {
+            title: String(json.properties?.title || '').trim(),
+            tabs: (json.sheets || []).map((s) => String(s.properties?.title || '').trim()).filter(Boolean),
+          };
+        }
+        if (resp.status === 403 || resp.status === 401) {
+          return {
+            title: '',
+            tabs: [],
+            error: `Google Sheets API HTTP ${resp.status}: permission denied for spreadsheet ${sheetId}.`,
+          };
+        }
+      } catch {
+        // Fall through to public HTML metadata check
+      }
+    }
+    try {
+      const resp = await fetch(`https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/edit`, {
+        redirect: 'follow',
+        signal: AbortSignal.timeout(8_000),
+        headers: { Accept: 'text/html' },
+      });
+      if (resp.status === 403 || resp.status === 401) {
+        return {
+          title: '',
+          tabs: [],
+          error: `Google Sheets returned HTTP ${resp.status} for ${sheetId} — share as "Anyone with the link → Viewer" or reconnect Google Workspace.`,
+        };
+      }
+      if (resp.url && resp.url.includes('accounts.google.com')) {
+        return {
+          title: '',
+          tabs: [],
+          error: `Spreadsheet ${sheetId} is private (login redirect). Share as "Anyone with the link → Viewer" or reconnect Google Workspace.`,
+        };
+      }
+      const html = await resp.text();
+      const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
+      const rawTitle = titleMatch ? decodeHtmlEntitiesServer(titleMatch[1]) : '';
+      const cleanTitle = rawTitle.replace(/\s*[-–—]\s*Google\s+[^-–—]+$/i, '').trim();
+      return { title: cleanTitle, tabs: [] };
+    } catch (err) {
+      return {
+        title: '',
+        tabs: [],
+        error: err instanceof Error ? err.message : `Could not read workbook ${sheetId} metadata.`,
+      };
+    }
+  }
+
+  async function fetchSheetTabWithTokenFallback(
+    sheetId: string,
+    tabName: string,
+    prevEtag: string | undefined,
+    workspaceToken?: string
+  ): Promise<{
+    tabName: string;
+    ok: boolean;
+    notModified: boolean;
+    csv: string;
+    hash: string;
+    etag: string;
+    error?: string;
+  }> {
+    if (workspaceToken) {
+      try {
+        const range = `'${tabName.replace(/'/g, "''")}'!A:Z`;
+        const resp = await fetch(
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(range)}?valueRenderOption=FORMATTED_VALUE`,
+          {
+            headers: { Authorization: `Bearer ${workspaceToken}` },
+            signal: AbortSignal.timeout(15_000),
+          }
+        );
+        if (resp.ok) {
+          const json = (await resp.json()) as { values?: string[][] };
+          const csv = matrixToCsvServer(Array.isArray(json.values) ? json.values : []);
+          const hash = crypto.createHash('sha256').update(csv).digest('hex');
+          return { tabName, ok: true, notModified: false, csv, hash, etag: '' };
+        }
+        if (resp.status === 403 || resp.status === 401) {
+          return {
+            tabName,
+            ok: false,
+            notModified: false,
+            csv: '',
+            hash: '',
+            etag: '',
+            error: `Google Sheets API HTTP ${resp.status} (permission denied) reading "${tabName}" in ${sheetId}.`,
+          };
+        }
+        if (resp.status === 400 || resp.status === 404) {
+          return {
+            tabName,
+            ok: false,
+            notModified: false,
+            csv: '',
+            hash: '',
+            etag: '',
+            error: `Tab "${tabName}" not found in spreadsheet ${sheetId}.`,
+          };
+        }
+      } catch {
+        // Fallback to public gviz CSV read
+      }
+    }
+    return fetchSheetTabCsvWithHash(sheetId, tabName, prevEtag);
+  }
+
   async function runServerAutoSync(options: {
     force?: boolean;
     dryRun?: boolean;
+    backgroundOnly?: boolean;
     adminToken?: string;
+    workspaceToken?: string;
     sheetUrlOrId?: string;
     tabs?: string[];
     examSources?: ServerExamSheetSource[];
@@ -8190,6 +8863,8 @@ CRITICAL LOCALIZATION RULES:
 
     const dryRun = Boolean(options.dryRun);
     const force = Boolean(options.force) || dryRun;
+    const prevTabHashesSnapshot = { ...sheetState.config.lastTabHashes };
+    const prevTabEtagsSnapshot = { ...sheetState.config.lastTabEtags };
 
     // Respect Pause Auto-Sync timer for non-forced background syncs
     if (!options.force && !dryRun && sheetState.config.autoSyncPausedUntil) {
@@ -8213,6 +8888,7 @@ CRITICAL LOCALIZATION RULES:
           schemaWarnings: [],
           healthWarnings: sheetState.lastHealthWarnings || [],
           defaultsAppliedCount: sheetState.lastDefaultsAppliedCount || 0,
+          diagnostics: sheetState.lastDiagnostics || [],
           lastSyncedAt: sheetState.config.lastSyncedAt || '',
           tabSummaries: [],
           note: 'Auto-sync is paused.',
@@ -8238,6 +8914,18 @@ CRITICAL LOCALIZATION RULES:
       tabName: string;
       role: 'content' | 'student_access' | 'access_passes';
       examSourceId?: string;
+      examNodeId?: string;
+      examLabel?: string;
+      catalogEntry?: ServerExamCatalogRow;
+      prefetchedRes?: {
+        tabName: string;
+        ok: boolean;
+        notModified: boolean;
+        csv: string;
+        hash: string;
+        etag: string;
+        error?: string;
+      };
     }
     const jobs: SyncFetchJob[] = [];
     const seenJobTargets = new Set<string>();
@@ -8247,6 +8935,13 @@ CRITICAL LOCALIZATION RULES:
       seenJobTargets.add(targetKey);
       jobs.push(job);
     };
+
+    const diagnosticsBySourceId = new Map<
+      string,
+      NonNullable<PersistedSheetState['lastDiagnostics']>[number]
+    >();
+    const nowDiagIso = new Date().toISOString();
+    const examCatalogSkipRe = /^(exam[\s_-]*catalog|rules.*flow|flow.*section|syllabus|instructions?|guide|readme|summary|notes?|config|settings?)$/i;
 
     if (masterTarget && masterTarget.mode === 'sheet_id') {
       for (const tabName of contentTabs) {
@@ -8274,35 +8969,191 @@ CRITICAL LOCALIZATION RULES:
       });
     }
 
+    // Dynamically inspect EVERY connected exam workbook (ZERO hardcoded tab names like "Questions" or "Full Test 2"!)
     for (const src of examSources) {
       const t = parseAllowedGoogleSheetTarget(src.sheetUrlOrId);
       if (!t || t.mode !== 'sheet_id') continue;
-      const srcTabs =
-        Array.isArray(src.tabNames) && src.tabNames.length > 0
-          ? src.tabNames.map((x) => String(x).trim()).filter(Boolean)
-          : [src.examKey || 'Sheet1'];
-      for (const tabName of srcTabs.slice(0, 8)) {
+      const srcLabel = src.label || src.examKey;
+      const diag: NonNullable<PersistedSheetState['lastDiagnostics']>[number] = {
+        examSourceId: src.id,
+        label: srcLabel,
+        spreadsheetId: t.sheetId,
+        spreadsheetTitle: srcLabel,
+        discoveredTabs: [],
+        catalogFound: false,
+        rowsPerTab: [],
+        warnings: [],
+        errors: [],
+        syncedAt: nowDiagIso,
+      };
+      diagnosticsBySourceId.set(src.id, diag);
+
+      const meta = await fetchWorkbookMetaServer(t.sheetId, options.workspaceToken);
+      if (meta.title) diag.spreadsheetTitle = meta.title;
+      if (meta.tabs.length > 0) diag.discoveredTabs = [...meta.tabs];
+      if (meta.error) {
+        diag.errors.push(meta.error);
+      }
+
+      const catalogTabName =
+        meta.tabs.find((tn) => /^exam[\s_-]*catalog$/i.test(tn.trim())) ||
+        meta.tabs.find((tn) => /^(exam|test)[\s_-]*(catalog|catalogue|directory|index)\b/i.test(tn.trim())) ||
+        (meta.tabs.length === 0 ? 'Exam Catalog' : '');
+
+      let catalogEntries: ServerExamCatalogRow[] = [];
+      let fallbackFirstTabRes:
+        | { tabName: string; ok: boolean; notModified: boolean; csv: string; hash: string; etag: string; error?: string }
+        | undefined;
+
+      if (catalogTabName) {
+        const catRes = await fetchSheetTabWithTokenFallback(
+          t.sheetId,
+          catalogTabName,
+          undefined,
+          options.workspaceToken
+        );
+        if (!catRes.ok) {
+          if (/401|403|permission|private|login/i.test(catRes.error || '')) {
+            diag.errors.push(catRes.error || `Permission error reading ${catalogTabName}.`);
+          }
+        } else {
+          const catMatrix = parseCsvMatrix(catRes.csv);
+          if (isExamCatalogMatrixServer(catMatrix)) {
+            diag.catalogFound = true;
+            if (!diag.discoveredTabs.some((x) => x.toLowerCase() === catalogTabName.toLowerCase())) {
+              diag.discoveredTabs.unshift(catalogTabName);
+            }
+            const parsedCat = parseExamCatalogMatrixServer(catMatrix, srcLabel);
+            catalogEntries = parsedCat.entries;
+            if (parsedCat.warnings.length > 0) diag.warnings.push(...parsedCat.warnings);
+          } else {
+            // Google gviz returned the workbook's default question tab because there is no Exam Catalog tab
+            fallbackFirstTabRes = catRes;
+          }
+        }
+      }
+
+      if (diag.catalogFound && catalogEntries.length > 0) {
+        const tabSet = new Set<string>(diag.discoveredTabs.map((x) => x.toLowerCase()));
+        for (const entry of catalogEntries) {
+          if (entry.status === 'hidden') continue;
+          const targetTab = entry.sheetTabName.trim();
+          if (!targetTab) {
+            if (entry.status === 'live') {
+              diag.errors.push(`Exam Catalog row "${entry.testId}" (${entry.testName}) is missing Sheet Tab Name.`);
+            }
+            continue;
+          }
+          if (!tabSet.has(targetTab.toLowerCase())) {
+            diag.discoveredTabs.push(targetTab);
+            tabSet.add(targetTab.toLowerCase());
+          }
+          if (meta.tabs.length > 0) {
+            const matchedActual = meta.tabs.find((x) => x.trim().toLowerCase() === targetTab.toLowerCase());
+            if (!matchedActual) {
+              diag.errors.push(
+                `Tab "${targetTab}" listed in Exam Catalog for "${entry.testName}" was not found in "${diag.spreadsheetTitle}" (${t.sheetId}).`
+              );
+              continue;
+            }
+            pushJob({
+              cacheKey: `exam::${src.id}::${matchedActual}`,
+              displayName: `${srcLabel} (${matchedActual})`,
+              sheetId: t.sheetId,
+              tabName: matchedActual,
+              role: 'content',
+              examSourceId: src.id,
+              examNodeId: src.examNodeId,
+              examLabel: srcLabel,
+              catalogEntry: entry,
+            });
+          } else {
+            pushJob({
+              cacheKey: `exam::${src.id}::${targetTab}`,
+              displayName: `${srcLabel} (${targetTab})`,
+              sheetId: t.sheetId,
+              tabName: targetTab,
+              role: 'content',
+              examSourceId: src.id,
+              examNodeId: src.examNodeId,
+              examLabel: srcLabel,
+              catalogEntry: entry,
+            });
+          }
+        }
+      } else if (meta.tabs.length > 0) {
+        const dataTabs = meta.tabs.filter((tn) => !examCatalogSkipRe.test(tn.trim()));
+        if (dataTabs.length === 0) {
+          diag.warnings.push(`No question tabs found in "${diag.spreadsheetTitle}" (${t.sheetId}).`);
+        }
+        for (const tn of dataTabs.slice(0, 60)) {
+          pushJob({
+            cacheKey: `exam::${src.id}::${tn}`,
+            displayName: `${srcLabel} (${tn})`,
+            sheetId: t.sheetId,
+            tabName: tn,
+            role: 'content',
+            examSourceId: src.id,
+            examNodeId: src.examNodeId,
+            examLabel: srcLabel,
+          });
+        }
+      } else if (fallbackFirstTabRes && fallbackFirstTabRes.ok) {
+        const fallbackLabel = 'Default Tab';
+        if (diag.discoveredTabs.length === 0) diag.discoveredTabs.push(fallbackLabel);
+        diag.warnings.push(
+          `No "Exam Catalog" tab in "${diag.spreadsheetTitle}" (${t.sheetId}) — synced workbook's first tab.`
+        );
         pushJob({
-          cacheKey: `exam::${src.id}::${tabName}`,
-          displayName: `${src.label || src.examKey} (${tabName})`,
+          cacheKey: `exam::${src.id}::default_tab`,
+          displayName: `${srcLabel} (${fallbackLabel})`,
           sheetId: t.sheetId,
-          tabName,
+          tabName: fallbackLabel,
           role: 'content',
           examSourceId: src.id,
+          examNodeId: src.examNodeId,
+          examLabel: srcLabel,
+          prefetchedRes: { ...fallbackFirstTabRes, tabName: fallbackLabel },
         });
+      } else if (diag.errors.length === 0) {
+        diag.errors.push(
+          `No "Exam Catalog" tab or readable tabs found in "${diag.spreadsheetTitle}" (${t.sheetId}).`
+        );
       }
     }
 
-    const fetched = await Promise.all(
-      jobs.map(async (job) => ({
-        job,
-        res: await fetchSheetTabCsvWithHash(
-          job.sheetId,
-          job.tabName,
-          force ? undefined : sheetState.config.lastTabEtags[job.cacheKey]
-        ),
-      }))
-    );
+    // Throttled concurrency pool (max 4 simultaneous tab reads) so 1000+ question workbooks never trip 429 quotas
+    const fetched: Array<{
+      job: SyncFetchJob;
+      res: {
+        tabName: string;
+        ok: boolean;
+        notModified: boolean;
+        csv: string;
+        hash: string;
+        etag: string;
+        error?: string;
+      };
+    }> = new Array(jobs.length);
+    const maxConcurrency = Math.min(4, Math.max(1, jobs.length));
+    let nextJobIdx = 0;
+    const fetchWorker = async () => {
+      while (true) {
+        const idx = nextJobIdx++;
+        if (idx >= jobs.length) break;
+        const job = jobs[idx];
+        const res =
+          job.prefetchedRes ||
+          (await fetchSheetTabWithTokenFallback(
+            job.sheetId,
+            job.tabName,
+            force ? undefined : sheetState.config.lastTabEtags[job.cacheKey],
+            options.workspaceToken
+          ));
+        fetched[idx] = { job, res };
+      }
+    };
+    await Promise.all(Array.from({ length: maxConcurrency }, () => fetchWorker()));
 
     const skippedTabs: string[] = [];
     const updatedTabs: string[] = [];
@@ -8347,34 +9198,42 @@ CRITICAL LOCALIZATION RULES:
         if (!hasAny(['maxuses', 'limit', 'usagelimit', 'max'])) missing.push('maxUses');
         if (!hasAny(['expiresat', 'expiry', 'expirydate', 'validuntil'])) missing.push('expiresAt');
       } else {
-        if (!hasAny(['prompt', 'question', 'questiontext', 'stem', 'front'])) missing.push('prompt');
-        if (!hasAny(['optiona', 'opta', 'a', 'choicea'])) missing.push('optionA');
-        if (!hasAny(['optionb', 'optb', 'b', 'choiceb'])) missing.push('optionB');
-        if (!hasAny(['optionc', 'optc', 'c', 'choicec'])) missing.push('optionC');
-        if (!hasAny(['optiond', 'optd', 'd', 'choiced'])) missing.push('optionD');
-        if (!hasAny(['correctindex', 'correctanswer', 'correctoption', 'answer', 'ans', 'correct'])) {
-          missing.push('correctIndex');
+        if (!hasAny(['testname', 'testtitle', 'papertitle', 'title', 'setname'])) missing.push('Test Name');
+        if (!hasAny(['section', 'tab', 'series', 'testseries', 'sectionname'])) missing.push('Section');
+        if (!hasAny(['prompt', 'question', 'questiontext', 'stem', 'front'])) missing.push('Question');
+        if (!hasAny(['optiona', 'opta', 'a', 'choicea', 'option1', 'opt1'])) missing.push('Option A');
+        if (!hasAny(['optionb', 'optb', 'b', 'choiceb', 'option2', 'opt2'])) missing.push('Option B');
+        if (!hasAny(['optionc', 'optc', 'c', 'choicec', 'option3', 'opt3'])) missing.push('Option C');
+        if (!hasAny(['optiond', 'optd', 'd', 'choiced', 'option4', 'opt4'])) missing.push('Option D');
+        if (!hasAny(['correctindex', 'correctanswer', 'correctoption', 'answer', 'ans', 'correct', 'rightanswer', 'answerkey', 'key'])) {
+          missing.push('Answer');
         }
       }
       return missing;
     };
 
     for (const { job, res } of fetched) {
+      const diag = job.examSourceId ? diagnosticsBySourceId.get(job.examSourceId) : undefined;
       if (!res.ok) {
         if (job.role === 'content') hasAbortedContentTab = true;
         abortedTabs.push(job.displayName);
+        const errMsg = res.error || `Expected tab "${job.tabName}" is missing or unreadable. Live data preserved.`;
+        if (diag) {
+          diag.errors.push(errMsg);
+          diag.rowsPerTab.push({ tabName: job.tabName, rows: 0, ok: false, error: errMsg });
+        }
         headerLockErrors.push({
           tabName: job.displayName,
           missingHeaders: [],
-          reason: res.error || `Expected tab "${job.tabName}" is missing or unreadable. Live data preserved.`,
+          reason: errMsg,
         });
         void recordServerMonitorEvent({
-          severity: 'WARNING',
-          category: 'Network',
+          severity: /401|403|permission/i.test(errMsg) ? 'CRITICAL' : 'WARNING',
+          category: 'Sheet',
           source: 'sheet_fetch',
-          errorCode: 'SHEET_TAB_FETCH_FAIL',
-          summary: res.error || `Expected tab "${job.tabName}" could not be fetched. Live data preserved.`,
-          affected: { tabName: job.displayName },
+          errorCode: /401|403|permission/i.test(errMsg) ? 'SHEET_PERMISSION_403' : 'SHEET_TAB_FETCH_FAIL',
+          summary: `${diag ? `${diag.spreadsheetTitle} (${diag.spreadsheetId}): ` : ''}${errMsg}`,
+          affected: { tabName: job.displayName, exam: job.examLabel },
           role: 'System',
         });
         tabSummaries.push({
@@ -8382,13 +9241,45 @@ CRITICAL LOCALIZATION RULES:
           ok: false,
           changed: false,
           rows: 0,
-          error: res.error,
+          error: errMsg,
         });
         continue;
       }
       if (res.notModified) {
         skippedTabs.push(job.displayName);
         tabSummaries.push({ tabName: job.displayName, ok: true, changed: false, rows: 0 });
+        continue;
+      }
+      // Detect when Google gviz silently returned Exam Catalog instead of a missing/renamed tab
+      const rawMatrix = parseCsvMatrix(res.csv);
+      if (job.role === 'content' && job.catalogEntry && isExamCatalogMatrixServer(rawMatrix)) {
+        hasAbortedContentTab = true;
+        lockedContentTabKeys.add(job.cacheKey);
+        abortedTabs.push(job.displayName);
+        const missingMsg = `Tab "${job.tabName}" not found in "${diag?.spreadsheetTitle || job.sheetId}" (${job.sheetId}) — Google Sheets returned Exam Catalog instead.`;
+        if (diag) {
+          diag.errors.push(missingMsg);
+          diag.rowsPerTab.push({ tabName: job.tabName, rows: 0, ok: false, error: missingMsg });
+        }
+        headerLockErrors.push({ tabName: job.displayName, missingHeaders: [], reason: missingMsg });
+        schemaWarnings.push(missingMsg);
+        void recordServerMonitorEvent({
+          severity: 'WARNING',
+          category: 'Sheet',
+          source: 'sheet_sync',
+          errorCode: 'SHEET_TAB_NOT_FOUND',
+          summary: missingMsg,
+          affected: { tabName: job.displayName, exam: job.examLabel },
+          role: 'System',
+        });
+        tabSummaries.push({
+          tabName: job.displayName,
+          ok: false,
+          changed: false,
+          rows: 0,
+          error: missingMsg,
+          warnings: [missingMsg],
+        });
         continue;
       }
       // STRICT HEADER LOCK: abort & skip tab if any required column header is renamed/missing
@@ -8399,13 +9290,29 @@ CRITICAL LOCALIZATION RULES:
           lockedContentTabKeys.add(job.cacheKey);
         }
         abortedTabs.push(job.displayName);
-        const msg = `Header lock aborted "${job.displayName}": missing/renamed ${missingHeaders.join(', ')}. Live tests preserved.`;
+        const msg =
+          job.role === 'content'
+            ? `Header lock aborted "${job.displayName}": missing/renamed ${missingHeaders.join(', ')}. Live tests preserved.`
+            : `Tab "${job.displayName}" missing or mismatched headers (${missingHeaders.join(', ')}). Existing access rows preserved.`;
+        if (diag) {
+          diag.errors.push(msg);
+          diag.rowsPerTab.push({ tabName: job.tabName, rows: 0, ok: false, error: msg });
+        }
         headerLockErrors.push({
           tabName: job.displayName,
           missingHeaders,
           reason: msg,
         });
         schemaWarnings.push(msg);
+        void recordServerMonitorEvent({
+          severity: 'WARNING',
+          category: 'Sheet',
+          source: 'sheet_sync',
+          errorCode: 'SHEET_HEADER_MISMATCH',
+          summary: `${diag ? `${diag.spreadsheetTitle} (${diag.spreadsheetId}): ` : ''}${msg}`,
+          affected: { tabName: job.displayName, exam: job.examLabel },
+          role: 'System',
+        });
         tabSummaries.push({
           tabName: job.displayName,
           ok: false,
@@ -8418,8 +9325,15 @@ CRITICAL LOCALIZATION RULES:
       }
 
       const prevHash = sheetState.config.lastTabHashes[job.cacheKey];
-      const changed = force || !prevHash || prevHash !== res.hash;
-      const rows = Math.max(0, parseCsvMatrix(res.csv).length - 1);
+      const changed =
+        force ||
+        !prevHash ||
+        prevHash !== res.hash ||
+        (job.role === 'content' && (sheetState.syncedTestIds || []).length === 0);
+      const rows = Math.max(0, rawMatrix.length - 1);
+      if (diag) {
+        diag.rowsPerTab.push({ tabName: job.tabName, rows, ok: true });
+      }
       tabSummaries.push({ tabName: job.displayName, ok: true, changed, rows });
       if (!changed) {
         skippedTabs.push(job.displayName);
@@ -8452,7 +9366,10 @@ CRITICAL LOCALIZATION RULES:
     const healthWarnings: PersistedSheetState['lastHealthWarnings'] = [];
     let note: string | undefined;
 
-    if (contentChanged && (options.adminToken || dryRun)) {
+    if (
+      contentChanged &&
+      (options.adminToken || dryRun || Boolean(options.backgroundOnly && getSafeAdminFirestore()))
+    ) {
       const contentResults = fetched.filter(
         ({ job, res }) =>
           job.role === 'content' &&
@@ -8487,13 +9404,18 @@ CRITICAL LOCALIZATION RULES:
         }
       >();
 
+      const clampNodeTitle = (raw: string, fallback: string): string => {
+        const t = sanitizeServerShortText(raw, 140) || fallback;
+        return t.length >= 2 ? t.slice(0, 140) : `${t} Exam`.slice(0, 140);
+      };
+
       const ensureNode = (
         parentId: string,
         nodeType: 'exam' | 'sub_exam' | 'category',
         titleRaw: string,
         catType?: 'full' | 'sectional' | 'pyp'
       ): string => {
-        const cleanTitle = sanitizeServerShortText(titleRaw, 120) || 'General';
+        const cleanTitle = clampNodeTitle(titleRaw, 'General');
         const prefix = nodeType === 'exam' ? 'dom' : nodeType === 'sub_exam' ? 'sub' : 'sec';
         const id = makeServerDetId(prefix, `${parentId}__${cleanTitle}`);
         if (!nodesMap.has(id)) {
@@ -8503,7 +9425,7 @@ CRITICAL LOCALIZATION RULES:
             parentId,
             title: cleanTitle,
             shortCode: cleanTitle.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 10) || 'EX',
-            description: `${cleanTitle} — synced from Google Sheets.`,
+            description: `${cleanTitle} — synced from Google Sheets.`.slice(0, 400),
             ...(nodeType === 'category' ? { categoryType: catType || 'full' } : {}),
             ...(nodeType !== 'category'
               ? {
@@ -8514,7 +9436,7 @@ CRITICAL LOCALIZATION RULES:
                 }
               : {}),
             isPublished: true,
-            sortOrder: nodesMap.size + 1,
+            sortOrder: Math.min(10000, nodesMap.size + 1),
           });
         }
         return id;
@@ -8525,7 +9447,7 @@ CRITICAL LOCALIZATION RULES:
         nodeType: 'exam' | 'sub_exam' | 'category',
         titleRaw: string
       ): string => {
-        const cleanTitle = sanitizeServerShortText(titleRaw, 120) || 'General';
+        const cleanTitle = clampNodeTitle(titleRaw, 'General');
         const prefix = nodeType === 'exam' ? 'ar_ex' : nodeType === 'category' ? 'ar_sec' : 'ar_sub';
         const id = makeServerDetId(prefix, `${parentId}__${cleanTitle}`);
         if (!recallNodesMap.has(id)) {
@@ -8535,10 +9457,10 @@ CRITICAL LOCALIZATION RULES:
             parentId,
             title: cleanTitle,
             shortCode: cleanTitle.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 10) || 'AR',
-            description: `${cleanTitle} recall flashcards and study sheets.`,
+            description: `${cleanTitle} recall flashcards and study sheets.`.slice(0, 400),
             sectionTag: 'ACTIVE_RECALL_NODE',
             isPublished: true,
-            sortOrder: recallNodesMap.size + 1,
+            sortOrder: Math.min(10000, recallNodesMap.size + 1),
             mainsPrompts: [{ kind: 'active_recall_node_v1', arNodePublished: true }],
           });
         }
@@ -8560,9 +9482,9 @@ CRITICAL LOCALIZATION RULES:
         const iSecLock = col(['sectionlockoneway', 'onelock', 'strictsectionlock', 'sectionlock']);
         const iTid = col(['testid', 'testcode', 'paperid', 'setid', 'slug', 'uniqueid']);
         const iTitle = col(['testtitle', 'testname', 'papertitle', 'title', 'setname']);
-        const iQOrder = col(['questionorder', 'qorder', 'qno', 'orderindex']);
+        const iQOrder = col(['questionorder', 'qorder', 'qno', 'orderindex', 'questionno', 'srno', 'sno', 'qnumber', 'questionnumber']);
         const iPassageId = col(['passageid', 'setid', 'diid', 'groupid']);
-        const iFree = col(['isfree', 'free', 'access', 'tier']);
+        const iFree = col(['isfree', 'free', 'access', 'tier', 'type', 'paid', 'freetier', 'accesslevel']);
         const iVis = col(['isvisible', 'visible', 'show', 'published', 'ispublished']);
         const iUnlock = col(['unlockdate', 'releasedate', 'availablefrom', 'golivedate']);
         const iDur = col(['durationmins', 'durationminutes', 'duration', 'minutes']);
@@ -8575,15 +9497,15 @@ CRITICAL LOCALIZATION RULES:
         const iPromptAlt = col(['promptaltlang', 'promptalt', 'prompthi', 'questionalt', 'stemhi']);
         const iTable = col(['tabledata', 'table', 'ditable', 'passagetable']);
         const iImg = col(['imageurl', 'image', 'diagramurl', 'charturl', 'imgurl']);
-        const iA = col(['optiona', 'opta', 'a', 'choicea']);
-        const iB = col(['optionb', 'optb', 'b', 'choiceb']);
-        const iC = col(['optionc', 'optc', 'c', 'choicec']);
-        const iD = col(['optiond', 'optd', 'd', 'choiced']);
+        const iA = col(['optiona', 'opta', 'a', 'choicea', 'option1', 'opt1']);
+        const iB = col(['optionb', 'optb', 'b', 'choiceb', 'option2', 'opt2']);
+        const iC = col(['optionc', 'optc', 'c', 'choicec', 'option3', 'opt3']);
+        const iD = col(['optiond', 'optd', 'd', 'choiced', 'option4', 'opt4']);
         const iAAlt = col(['optionaalt', 'optaalt', 'optionahi', 'aalt']);
         const iBAlt = col(['optionbalt', 'optbalt', 'optionbhi', 'balt']);
         const iCAlt = col(['optioncalt', 'optcalt', 'optionchi', 'calt']);
         const iDAlt = col(['optiondalt', 'optdalt', 'optiondhi', 'dalt']);
-        const iCorrect = col(['correctindex', 'correctanswer', 'correctoption', 'answer', 'ans', 'correct']);
+        const iCorrect = col(['correctindex', 'correctanswer', 'correctoption', 'answer', 'ans', 'correct', 'rightanswer', 'answerkey', 'key']);
         const iExp = col(['explanation', 'solution', 'rationale', 'back']);
         const iTip = col(['shortcuttip', 'shortcut', 'tip', 'trick', 'hint']);
 
@@ -8676,6 +9598,7 @@ CRITICAL LOCALIZATION RULES:
 
           const domain =
             (iDom >= 0 ? sanitizeServerShortText(r[iDom], 100) : '') ||
+            job.displayName.replace(/\s*[-–|].*$/, '').trim() ||
             job.tabName.replace(/_/g, ' ');
           const body = iBody >= 0 ? sanitizeServerShortText(r[iBody], 100) : '';
           const exam = iExam >= 0 ? sanitizeServerShortText(r[iExam], 100) : '';
@@ -8840,19 +9763,37 @@ CRITICAL LOCALIZATION RULES:
               }
               continue;
             }
-            const domId = ensureNode(btnRootId, 'exam', domain);
-            let cur = domId;
-            if (body) cur = ensureNode(cur, 'sub_exam', body);
-            if (exam && exam.toLowerCase() !== body.toLowerCase()) cur = ensureNode(cur, 'sub_exam', exam);
-            const secType: 'full' | 'sectional' | 'pyp' = section.toLowerCase().includes('pyq')
-              ? 'pyp'
-              : section.toLowerCase().includes('section') || section.toLowerCase().includes('drill')
-              ? 'sectional'
-              : 'full';
-            const secId = ensureNode(cur, 'category', section, secType);
-            const tid = rawTestId
-              ? makeServerDetId('test', rawTestId)
-              : makeServerDetId('test', `${domain}_${body}_${exam}_${section}_${testTitle}`);
+            const catEntry = job.catalogEntry;
+            const useExamNodeParent = Boolean(job.examNodeId);
+            const effSectionLabel = catEntry?.division || section;
+            let secId: string;
+            if (useExamNodeParent && job.examNodeId) {
+              secId = ensureNode(job.examNodeId, 'category', effSectionLabel, effSectionLabel.toLowerCase().includes('pyq') ? 'pyp' : effSectionLabel.toLowerCase().includes('section') ? 'sectional' : 'full');
+            } else {
+              const domId = ensureNode(btnRootId, 'exam', domain);
+              let cur = domId;
+              if (body) cur = ensureNode(cur, 'sub_exam', body);
+              if (exam && exam.toLowerCase() !== body.toLowerCase()) cur = ensureNode(cur, 'sub_exam', exam);
+              const secType: 'full' | 'sectional' | 'pyp' = effSectionLabel.toLowerCase().includes('pyq')
+                ? 'pyp'
+                : effSectionLabel.toLowerCase().includes('section') || effSectionLabel.toLowerCase().includes('drill')
+                ? 'sectional'
+                : 'full';
+              secId = ensureNode(cur, 'category', effSectionLabel, secType);
+            }
+            const safeTestSlug = (catEntry?.testId || rawTestId || testTitle)
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '_')
+              .replace(/^_+|_+$/g, '')
+              .slice(0, 64);
+            const tid =
+              useExamNodeParent && job.examNodeId && safeTestSlug
+                ? `tst_${job.examNodeId.slice(0, 20)}_${safeTestSlug}`.slice(0, 100)
+                : rawTestId
+                ? makeServerDetId('test', rawTestId)
+                : makeServerDetId('test', `${domain}_${body}_${exam}_${section}_${testTitle}`);
+            const effIsFree = catEntry ? catEntry.access === 'Open' : isFree;
+            const effIsPublished = catEntry ? catEntry.status !== 'hidden' && isVisible : isVisible;
             let grp = testsMap.get(tid);
             if (!grp) {
               const durRaw = iDur >= 0 ? String(r[iDur] ?? '').trim() : '';
@@ -8880,24 +9821,36 @@ CRITICAL LOCALIZATION RULES:
               grp = {
                 id: tid,
                 parentId: secId,
-                title: testTitle,
-                sectionTag: section,
+                title: catEntry?.testName || testTitle,
+                sectionTag: effSectionLabel,
                 durationMinutes,
                 marksPerCorrect,
                 negativeMarks,
-                isFree,
-                isPublished: isVisible,
+                isFree: effIsFree,
+                isPublished: effIsPublished,
                 unlockDate: unlockRaw,
                 difficulty,
                 badgeText,
                 sectionLockOneWay,
-                sortOrder: testsMap.size + 1,
+                sortOrder: catEntry?.displayOrder ?? testsMap.size + 1,
+                ...(catEntry
+                  ? {
+                      catalogCategory: catEntry.category,
+                      catalogExam: catEntry.exam,
+                      catalogSubExam: catEntry.subExam,
+                      catalogStage: catEntry.stage,
+                      catalogDivision: catEntry.division,
+                      catalogAccess: catEntry.access,
+                      catalogDisplayOrder: catEntry.displayOrder,
+                      catalogStatus: catEntry.status,
+                    }
+                  : {}),
                 questions: [],
               };
               testsMap.set(tid, grp);
             } else {
-              if (!isFree) grp.isFree = false;
-              if (!isVisible) grp.isPublished = false;
+              if (!effIsFree) grp.isFree = false;
+              if (!effIsPublished) grp.isPublished = false;
               if (!grp.unlockDate && unlockRaw) grp.unlockDate = unlockRaw;
               if (sectionLockOneWay) grp.sectionLockOneWay = true;
             }
@@ -8959,6 +9912,36 @@ CRITICAL LOCALIZATION RULES:
         if (tabSkipped > 0) {
           const sum = tabSummaries.find((s) => s.tabName === job.displayName);
           if (sum) sum.skippedRows = tabSkipped;
+        }
+      }
+
+      // Deterministic sort: Section -> Q No ascending + Passage ID table/image propagation
+      for (const grp of testsMap.values()) {
+        grp.questions.sort((a, b) => {
+          const sa = String(a.sectionName || '');
+          const sb = String(b.sectionName || '');
+          const secCmp = sa.localeCompare(sb);
+          if (secCmp !== 0) return secCmp;
+          return (Number(a.questionOrder) || 0) - (Number(b.questionOrder) || 0);
+        });
+        const pRef = new Map<string, { tableData?: string; imageUrl?: string }>();
+        for (const q of grp.questions) {
+          const pid = String(q.passageId || '').trim();
+          if (!pid) continue;
+          const prev = pRef.get(pid) || {};
+          if (q.tableData && !prev.tableData) prev.tableData = String(q.tableData);
+          if (q.imageUrl && !prev.imageUrl) prev.imageUrl = String(q.imageUrl);
+          pRef.set(pid, prev);
+        }
+        for (let qi = 0; qi < grp.questions.length; qi += 1) {
+          const q = grp.questions[qi];
+          q.id = `q_${qi + 1}`;
+          const pid = String(q.passageId || '').trim();
+          if (pid) {
+            const ref = pRef.get(pid);
+            if (ref?.tableData && !q.tableData) q.tableData = ref.tableData;
+            if (ref?.imageUrl && !q.imageUrl) q.imageUrl = ref.imageUrl;
+          }
         }
       }
 
@@ -9027,59 +10010,57 @@ CRITICAL LOCALIZATION RULES:
           if (sa !== sb) return sa - sb;
           return Number(a.questionOrder || 1) - Number(b.questionOrder || 1);
         });
-        if (sortedQs.length > 150) {
+        if (sortedQs.length > 195) {
           healthWarnings.push({
             severity: 'warning',
             kind: 'question_cap',
             tabName: String(grp.sectionTag || grp.title || 'Sheet'),
             rowNumber: 1,
             testId: String(grp.id),
-            message: `Test "${grp.title}" has ${sortedQs.length} questions; only the first 150 were synced. Split into Part 1 / Part 2 testIds to include all questions.`,
+            message: `Test "${grp.title}" has ${sortedQs.length} questions; only the first 195 were synced (Firestore doc limit is 200). Split into multiple Test IDs to include all questions.`,
           });
         }
-        const qs = sortedQs.slice(0, 150).map((q, idx) => ({ ...q, id: `q_${idx + 1}` }));
-        const secMap = new Map<string, { sectionKey: string; label: string; durationMinutes: number; questionCount: number }>();
-        for (const q of qs) {
-          const qr = q as Record<string, unknown>;
-          const label = String(qr.sectionName || qr.topic || 'General');
-          const key = makeServerSlug(label, 28);
-          const dur = Number(qr.sectionDurationMins || 0);
-          const cur = secMap.get(key);
-          if (!cur) {
-            secMap.set(key, { sectionKey: key, label, durationMinutes: dur, questionCount: 1 });
-          } else {
-            cur.questionCount += 1;
-            if (!cur.durationMinutes && dur > 0) cur.durationMinutes = dur;
-          }
-        }
-        const sectionalTimers = Array.from(secMap.values()).filter((s) => s.durationMinutes > 0);
+        const qs = sortedQs.slice(0, 195).map((q, idx) => ({ ...q, id: `q_${idx + 1}` }));
         const isOneWayLocked = Boolean(grp.sectionLockOneWay);
         const marksPer = Number(grp.marksPerCorrect || 1);
-        const meta: Record<string, string> = { kind: 'test_meta_v1', syncedFromSheet: 'true' };
+        const safeTestTitle = clampNodeTitle(String(grp.title || grp.id), 'Mock Test');
+        const safeSectionTag = sanitizeServerShortText(String(grp.sectionTag || 'Full Length'), 80) || 'Full Length';
+        const safeParentId = String(grp.parentId || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+        const safeDocId = String(grp.id || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+        const safeSortOrder = Math.max(0, Math.min(10000, Math.round(Number(grp.sortOrder) || 0)));
+        const meta: Record<string, string | number> = { kind: 'test_meta_v1', syncedFromSheet: 'true' };
         if (grp.unlockDate) meta.unlockDate = String(grp.unlockDate);
         if (grp.difficulty) meta.difficulty = String(grp.difficulty);
         if (grp.badgeText) meta.badgeText = String(grp.badgeText);
         if (isOneWayLocked) meta.sectionLockOneWay = 'true';
+        if (grp.catalogCategory) meta.catalogCategory = String(grp.catalogCategory);
+        if (grp.catalogExam) meta.catalogExam = String(grp.catalogExam);
+        if (grp.catalogSubExam) meta.catalogSubExam = String(grp.catalogSubExam);
+        if (grp.catalogStage) meta.catalogStage = String(grp.catalogStage);
+        if (grp.catalogDivision) meta.catalogDivision = String(grp.catalogDivision);
+        if (grp.catalogAccess) meta.catalogAccess = String(grp.catalogAccess);
+        if (typeof grp.catalogDisplayOrder === 'number') meta.catalogDisplayOrder = grp.catalogDisplayOrder;
+        if (grp.catalogStatus) meta.catalogStatus = String(grp.catalogStatus);
+        // NOTE: Do NOT write top-level allowSectionSwitching / sectionLockOneWay / sectionalTimers
+        // because firestore.rules isValidUpscTreeNode hasOnly(...) rejects them.
+        // Those settings are preserved in mainsPrompts[0].sectionLockOneWay and on each question.
         upsertDocs.push({
-          docId: String(grp.id),
+          docId: safeDocId,
           data: {
-            id: grp.id,
+            id: safeDocId,
             nodeType: 'test',
-            parentId: grp.parentId,
-            title: grp.title,
-            description: `${grp.title} (${qs.length} questions).`,
-            sectionTag: grp.sectionTag,
+            parentId: safeParentId,
+            title: safeTestTitle,
+            description: `${safeTestTitle} (${qs.length} questions).`.slice(0, 400),
+            sectionTag: safeSectionTag,
             testStage: 'prelims_mcq',
-            durationMinutes: grp.durationMinutes,
+            durationMinutes: Math.max(1, Math.min(360, Math.round(Number(grp.durationMinutes) || 60))),
             totalMarks: Math.min(10000, Number((qs.length * marksPer).toFixed(2))),
-            marksPerCorrect: marksPer,
-            negativeMarks: grp.negativeMarks,
-            isFree: grp.isFree,
-            isPublished: grp.isPublished,
-            allowSectionSwitching: !isOneWayLocked,
-            sectionLockOneWay: isOneWayLocked,
-            ...(sectionalTimers.length > 0 ? { sectionalTimers } : {}),
-            sortOrder: grp.sortOrder,
+            marksPerCorrect: Math.max(0.25, Math.min(20, marksPer)),
+            negativeMarks: Math.max(0, Math.min(10, Number(grp.negativeMarks) || 0)),
+            isFree: Boolean(grp.isFree),
+            isPublished: Boolean(grp.isPublished),
+            sortOrder: safeSortOrder,
             questions: qs,
             mainsPrompts: [meta],
           },
@@ -9220,12 +10201,20 @@ CRITICAL LOCALIZATION RULES:
         };
       }
 
-      // Save rolling rollback snapshot (max 3) before applying changes
+      // Save rolling rollback snapshot (bounded by count & byte weight for 1000+ Q syncs)
       if (newTestDocs.length > 0 && options.adminToken) {
         const prevSnapshotTests =
           sheetState.syncSnapshots[0]?.testsData || newTestDocs;
         const snapId = `snap_${Date.now()}`;
         const snapSummary = `+${diffSummary.added} / ~${diffSummary.edited} / -${diffSummary.removed} (${newTestDocs.length} tests)`;
+        const snapDocs: typeof newTestDocs = [];
+        let snapBytes = 0;
+        for (const docItem of newTestDocs.slice(0, 60)) {
+          const itemBytes = Buffer.byteLength(JSON.stringify(docItem), 'utf8');
+          if (snapDocs.length > 0 && snapBytes + itemBytes > 3_200_000) break;
+          snapDocs.push(docItem);
+          snapBytes += itemBytes;
+        }
         sheetState.syncSnapshots = [
           {
             id: snapId,
@@ -9233,11 +10222,11 @@ CRITICAL LOCALIZATION RULES:
             summary: snapSummary,
             testCount: prevSnapshotTests.length,
             recallCount: savedRecallSheets,
-            testsData: newTestDocs.slice(0, 60),
+            testsData: snapDocs,
             archivedTestIds: sheetState.archivedTests.map((a) => a.id).slice(0, 200),
           },
           ...(sheetState.syncSnapshots || []),
-        ].slice(0, 3);
+        ].slice(0, snapBytes > 1_200_000 ? 2 : 3);
       }
 
       // SOFT-ARCHIVE removed tests (never hard-delete tests from UI/sync!)
@@ -9285,42 +10274,168 @@ CRITICAL LOCALIZATION RULES:
       let wroteViaAdmin = false;
       if (adminDb && (upsertDocs.length > 0 || staleArchiveWrites.length > 0 || staleRecallIds.length > 0)) {
         try {
-          const batch = adminDb.batch();
-          for (const d of upsertDocs) {
-            batch.set(adminDb.collection('upscTree').doc(d.docId), {
-              ...d.data,
-              createdAt: FieldValue.serverTimestamp(),
-              updatedAt: FieldValue.serverTimestamp(),
-            }, { merge: true });
+          // Chunk Admin SDK writes so 1000+ question syncs never exceed Firestore 500-op / 10 MiB batch caps
+          const allOps: Array<{ docId: string; payload: Record<string, unknown> }> = [
+            ...upsertDocs.map((d) => ({
+              docId: d.docId,
+              payload: {
+                ...d.data,
+                createdAt: FieldValue.serverTimestamp(),
+                updatedAt: FieldValue.serverTimestamp(),
+              },
+            })),
+            ...staleArchiveWrites.map((arch) => ({
+              docId: arch.docId,
+              payload: {
+                ...arch.patch,
+                updatedAt: FieldValue.serverTimestamp(),
+              },
+            })),
+            ...staleRecallIds.map((recallId) => ({
+              docId: recallId,
+              payload: {
+                isPublished: false,
+                updatedAt: FieldValue.serverTimestamp(),
+              },
+            })),
+          ];
+          const ADMIN_CHUNK_SIZE = 15;
+          for (let i = 0; i < allOps.length; i += ADMIN_CHUNK_SIZE) {
+            const batch = adminDb.batch();
+            for (const op of allOps.slice(i, i + ADMIN_CHUNK_SIZE)) {
+              batch.set(adminDb.collection('upscTree').doc(op.docId), op.payload, { merge: true });
+            }
+            await batch.commit();
           }
-          for (const arch of staleArchiveWrites) {
-            batch.set(adminDb.collection('upscTree').doc(arch.docId), {
-              ...arch.patch,
-              updatedAt: FieldValue.serverTimestamp(),
-            }, { merge: true });
-          }
-          for (const recallId of staleRecallIds) {
-            batch.set(adminDb.collection('upscTree').doc(recallId), {
-              isPublished: false,
-              updatedAt: FieldValue.serverTimestamp(),
-            }, { merge: true });
-          }
-          await batch.commit();
           wroteViaAdmin = true;
-        } catch {
-          note = 'Saved via verified admin caller token.';
+        } catch (adminErr) {
+          const adminErrMsg =
+            adminErr instanceof Error ? adminErr.message : String(adminErr || 'Admin SDK write failed');
+          note = options.adminToken
+            ? `Admin SDK unavailable (${adminErrMsg.slice(0, 120)}); saved via verified admin caller token.`
+            : adminErrMsg.slice(0, 180);
         }
       }
 
+      if (options.backgroundOnly && !wroteViaAdmin && (upsertDocs.length > 0 || staleArchiveWrites.length > 0 || staleRecallIds.length > 0)) {
+        // Restore hashes/etags so no Sheet edit is skipped until Admin SDK write succeeds
+        sheetState.config.lastTabHashes = prevTabHashesSnapshot;
+        sheetState.config.lastTabEtags = prevTabEtagsSnapshot;
+        return {
+          ok: false,
+          backgroundSkipped: true,
+          reason: 'admin_sdk_unavailable',
+          dryRun: false,
+          changed: false,
+          diff: diffSummary || sheetState.lastDiffSummary,
+          skippedTabs,
+          updatedTabs: [],
+          generatedButtonsCount: 0,
+          savedTests: 0,
+          savedRecallSheets: 0,
+          removedTests: 0,
+          removedRecallSheets: 0,
+          studentAccessCount: sheetState.studentAccessRows.length,
+          accessPassesCount: sheetState.accessPassRows.length,
+          skippedMalformedRows,
+          defaultsAppliedCount,
+          healthWarnings: sheetState.lastHealthWarnings,
+          headerLockErrors,
+          abortedTabs,
+          schemaWarnings: schemaWarnings.slice(0, 20),
+          lastSyncedAt: sheetState.config.lastSyncedAt || '',
+        };
+      }
+
+      let firestoreCommitError = '';
       if (!wroteViaAdmin && options.adminToken && (upsertDocs.length > 0 || staleArchiveWrites.length > 0 || staleRecallIds.length > 0)) {
-        for (let i = 0; i < upsertDocs.length; i += 40) {
-          const chunk = upsertDocs.slice(i, i + 40);
+        // Ensure every referenced exam root node exists in Firestore so synced categories/tests are never orphaned
+        const referencedExams = new Map<string, string>();
+        for (const { job } of contentResults) {
+          const eid = String(job.examNodeId || '').trim();
+          if (eid && /^[a-zA-Z0-9_-]{1,128}$/.test(eid) && !referencedExams.has(eid)) {
+            referencedExams.set(eid, clampNodeTitle(job.examLabel || eid, 'Exam'));
+          }
+        }
+        for (const [eid, eTitle] of referencedExams.entries()) {
+          if (upsertDocs.some((d) => d.docId === eid)) continue;
+          const existingExam = await fetchRawFirestoreDocFieldsAsCaller('upscTree', eid, options.adminToken);
+          if (!existingExam) {
+            upsertDocs.unshift({
+              docId: eid,
+              data: {
+                id: eid,
+                nodeType: 'exam',
+                parentId: 'upsc_board',
+                title: eTitle,
+                shortCode: eTitle.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 12) || 'EXAM',
+                description: `${eTitle} — synced from Google Sheets.`.slice(0, 400),
+                defaultMarking: { positive: 1, negative: 0.25 },
+                isPublished: true,
+                sortOrder: 1,
+              },
+            });
+          }
+        }
+        const sanitizedUpserts = upsertDocs.filter((d) =>
+          /^[a-zA-Z0-9_-]{1,128}$/.test(d.docId)
+        );
+        const invalidIdCount = upsertDocs.length - sanitizedUpserts.length;
+        if (invalidIdCount > 0) {
+          schemaWarnings.push(`Skipped ${invalidIdCount} item(s) with invalid Firestore IDs.`);
+        }
+        // Group into small batches so 100-question tests never exceed Firestore REST commit payload limits
+        const batches: Array<typeof sanitizedUpserts> = [];
+        let currentBatch: typeof sanitizedUpserts = [];
+        let currentWeight = 0;
+        for (const item of sanitizedUpserts) {
+          const qCount = Array.isArray(item.data.questions) ? item.data.questions.length : 0;
+          const isLargeDoc = qCount >= 25;
+          if (isLargeDoc) {
+            if (currentBatch.length > 0) {
+              batches.push(currentBatch);
+              currentBatch = [];
+              currentWeight = 0;
+            }
+            batches.push([item]);
+            continue;
+          }
+          if (currentBatch.length >= 8 || currentWeight + Math.max(1, qCount) >= 25) {
+            batches.push(currentBatch);
+            currentBatch = [];
+            currentWeight = 0;
+          }
+          currentBatch.push(item);
+          currentWeight += Math.max(1, qCount);
+        }
+        if (currentBatch.length > 0) batches.push(currentBatch);
+
+        for (const chunk of batches) {
           const existingList = await Promise.all(
             chunk.map((d) => fetchRawFirestoreDocFieldsAsCaller('upscTree', d.docId, options.adminToken!))
           );
           const restWrites = chunk.map((d, idx) => {
             const existingFields = existingList[idx];
-            const payloadObj = { ...d.data };
+            const payloadObj: Record<string, unknown> = { ...d.data };
+            delete payloadObj.allowSectionSwitching;
+            delete payloadObj.sectionLockOneWay;
+            delete payloadObj.sectionalTimers;
+            if (typeof payloadObj.title === 'string') {
+              const t = payloadObj.title.trim();
+              payloadObj.title = t.length >= 2 ? t.slice(0, 140) : `${t || 'Exam'} Test`.slice(0, 140);
+            }
+            if (typeof payloadObj.description === 'string') {
+              payloadObj.description = payloadObj.description.slice(0, 400);
+            }
+            if (typeof payloadObj.shortCode === 'string') {
+              payloadObj.shortCode = payloadObj.shortCode.slice(0, 24);
+            }
+            if (typeof payloadObj.sectionTag === 'string') {
+              payloadObj.sectionTag = payloadObj.sectionTag.slice(0, 80);
+            }
+            if (typeof payloadObj.sortOrder === 'number') {
+              payloadObj.sortOrder = Math.max(0, Math.min(10000, Math.round(payloadObj.sortOrder)));
+            }
             if (existingFields?.nodeType?.stringValue) {
               payloadObj.nodeType = existingFields.nodeType.stringValue;
             }
@@ -9341,10 +10456,17 @@ CRITICAL LOCALIZATION RULES:
               updateTransforms: fieldTransforms,
             };
           });
-          await commitFirestoreWritesAsCaller(restWrites, options.adminToken);
+          const commitRes = await commitFirestoreWritesAsCaller(restWrites, options.adminToken);
+          if (!commitRes.ok) {
+            firestoreCommitError =
+              commitRes.error ||
+              `Firestore rejected batch (${chunk.map((c) => c.docId).join(', ')}).`;
+            break;
+          }
         }
+
         const softUnpublishIds = Array.from(new Set([...staleTestIds, ...staleRecallIds]));
-        if (softUnpublishIds.length > 0) {
+        if (!firestoreCommitError && softUnpublishIds.length > 0) {
           const patchWrites = softUnpublishIds.map((archId) => ({
             update: {
               name: getFirestoreDocResourceName(`upscTree/${archId}`),
@@ -9353,8 +10475,60 @@ CRITICAL LOCALIZATION RULES:
             updateMask: { fieldPaths: ['isPublished'] },
             updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
           }));
-          await commitFirestoreWritesAsCaller(patchWrites, options.adminToken);
+          const patchRes = await commitFirestoreWritesAsCaller(patchWrites, options.adminToken);
+          if (!patchRes.ok) {
+            firestoreCommitError = patchRes.error || 'Firestore rejected archiving stale tests.';
+          }
         }
+      }
+
+      if (firestoreCommitError) {
+        // Restore hashes/etags so the next Sync Now retries cleanly and never pretends it saved
+        sheetState.config.lastTabHashes = prevTabHashesSnapshot;
+        sheetState.config.lastTabEtags = prevTabEtagsSnapshot;
+        schemaWarnings.push(firestoreCommitError);
+        const firstDiag = Array.from(diagnosticsBySourceId.values())[0];
+        if (firstDiag) {
+          firstDiag.errors.push(firestoreCommitError);
+        }
+        sheetState.lastDiagnostics = Array.from(diagnosticsBySourceId.values()).slice(0, 30);
+        sheetState.lastHealthWarnings = healthWarnings.slice(0, 80);
+        sheetState.lastHeaderLockErrors = headerLockErrors.slice(0, 30);
+        savePersistedSheetState();
+        void recordServerMonitorEvent({
+          severity: 'CRITICAL',
+          category: 'Backend',
+          source: 'sheet_firestore_commit',
+          errorCode: 'FIRESTORE_SYNC_COMMIT_FAILED',
+          summary: firestoreCommitError.slice(0, 320),
+          role: 'Admin',
+        });
+        return {
+          ok: false,
+          error: firestoreCommitError,
+          dryRun: false,
+          changed: false,
+          diff: diffSummary || sheetState.lastDiffSummary,
+          skippedTabs,
+          updatedTabs: [],
+          generatedButtonsCount: 0,
+          savedTests: 0,
+          savedRecallSheets: 0,
+          removedTests: 0,
+          removedRecallSheets: 0,
+          studentAccessCount: sheetState.studentAccessRows.length,
+          accessPassesCount: sheetState.accessPassRows.length,
+          skippedMalformedRows,
+          defaultsAppliedCount,
+          healthWarnings: healthWarnings.slice(0, 80),
+          headerLockErrors,
+          abortedTabs,
+          schemaWarnings: schemaWarnings.slice(0, 20),
+          diagnostics: sheetState.lastDiagnostics,
+          lastSyncedAt: sheetState.config.lastSyncedAt || '',
+          tabSummaries,
+          note: firestoreCommitError,
+        };
       }
 
       sheetState.syncedTestIds = Array.from(new Set([...newTestIds, ...staleTestIds]));
@@ -9368,11 +10542,62 @@ CRITICAL LOCALIZATION RULES:
       sheetState.lastHealthWarnings = healthWarnings.slice(0, 80);
       sheetState.lastDefaultsAppliedCount = defaultsAppliedCount;
       sheetState.lastDiffSummary = diffSummary;
+    } else if (contentChanged && !dryRun) {
+      // Never fake "100% synced" or advance tab hashes/lastSyncedAt when tests were NOT written to Firestore
+      sheetState.config.lastTabHashes = prevTabHashesSnapshot;
+      sheetState.config.lastTabEtags = prevTabEtagsSnapshot;
+      const reasonMsg = options.backgroundOnly
+        ? 'Background sync skipped writing tests (Admin SDK unavailable). Click Sync Now while signed in as admin.'
+        : 'Admin sign-in token required to write synced tests to Firestore.';
+      return {
+        ok: false,
+        backgroundSkipped: Boolean(options.backgroundOnly),
+        reason: options.backgroundOnly ? 'admin_sdk_unavailable' : 'admin_token_required',
+        error: reasonMsg,
+        dryRun: false,
+        changed: false,
+        diff: diffSummary || sheetState.lastDiffSummary,
+        skippedTabs,
+        updatedTabs: [],
+        generatedButtonsCount: 0,
+        savedTests: 0,
+        savedRecallSheets: 0,
+        removedTests: 0,
+        removedRecallSheets: 0,
+        studentAccessCount: sheetState.studentAccessRows.length,
+        accessPassesCount: sheetState.accessPassRows.length,
+        skippedMalformedRows,
+        defaultsAppliedCount,
+        healthWarnings: sheetState.lastHealthWarnings,
+        headerLockErrors,
+        abortedTabs,
+        schemaWarnings: schemaWarnings.slice(0, 20),
+        diagnostics: Array.from(diagnosticsBySourceId.values()).slice(0, 30),
+        lastSyncedAt: sheetState.config.lastSyncedAt || '',
+        tabSummaries,
+        note: reasonMsg,
+      };
+    }
+
+    const diagnostics = Array.from(diagnosticsBySourceId.values());
+    for (const d of diagnostics) {
+      if (d.errors.length > 0) {
+        void recordServerMonitorEvent({
+          severity: d.errors.some((e) => /401|403|permission/i.test(e)) ? 'CRITICAL' : 'WARNING',
+          category: 'Sheet',
+          source: 'sheet_diagnostics',
+          errorCode: 'WORKBOOK_SYNC_DIAGNOSTIC_ERROR',
+          summary: `${d.spreadsheetTitle} (${d.spreadsheetId}): ${d.errors.join(' · ').slice(0, 320)}`,
+          affected: { exam: d.label },
+          role: 'System',
+        });
+      }
     }
 
     const nowIso = new Date().toISOString();
     if (!dryRun) {
       sheetState.lastHeaderLockErrors = headerLockErrors.slice(0, 30);
+      sheetState.lastDiagnostics = diagnostics.slice(0, 30);
       sheetState.config.sheetUrlOrId = rawUrl;
       sheetState.config.tabs = contentTabs;
       sheetState.config.examSources = examSources.map((src) => ({
@@ -9412,148 +10637,14 @@ CRITICAL LOCALIZATION RULES:
       headerLockErrors,
       abortedTabs,
       schemaWarnings: schemaWarnings.slice(0, 20),
+      diagnostics,
       lastSyncedAt: dryRun ? sheetState.config.lastSyncedAt || '' : nowIso,
       tabSummaries,
       note,
     };
   }
 
-  async function runExpiryRemindersJob(): Promise<{
-    ok: boolean;
-    sentCount: number;
-    skippedCount: number;
-    failedCount: number;
-    emailConfigured: boolean;
-    details: Array<{ email: string; scope: string; tag: string; status: 'sent' | 'skipped' | 'failed'; reason?: string }>;
-    note?: string;
-  }> {
-    const daysThresholds = Array.from(
-      new Set((sheetState.config.reminderDaysBefore || [7, 1, 0]).map((n) => Math.max(0, Math.floor(Number(n)))))
-    ).sort((a, b) => b - a);
-    const emailConfigured = isEmailChannelConfigured();
-    const details: Array<{
-      email: string;
-      scope: string;
-      tag: string;
-      status: 'sent' | 'skipped' | 'failed';
-      reason?: string;
-    }> = [];
-    let sentCount = 0;
-    let skippedCount = 0;
-    let failedCount = 0;
-
-    const nowMs = Date.now();
-    const activeRows = sortStudentAccessAsc(
-      sheetState.studentAccessRows.map(buildStudentAccessView)
-    ).filter((r) => r.isActive && r.expiresAtMs > 0);
-
-    for (const row of activeRows) {
-      const daysLeft = Math.floor((row.expiresAtMs - nowMs) / 86_400_000);
-      const matchedDay = daysThresholds.find((threshold) =>
-        threshold === 0 ? daysLeft <= 0 : daysLeft <= threshold && daysLeft > 0
-      );
-      if (matchedDay === undefined) continue;
-
-      const tag = matchedDay === 0 ? 'EXPIRED_SENT' : `${matchedDay}D_SENT`;
-      if (row.reminderSent.includes(tag)) {
-        skippedCount++;
-        details.push({ email: row.studentEmail, scope: row.scope, tag, status: 'skipped', reason: 'Already sent' });
-        continue;
-      }
-
-      if (!emailConfigured) {
-        skippedCount++;
-        details.push({
-          email: row.studentEmail,
-          scope: row.scope,
-          tag,
-          status: 'skipped',
-          reason: 'Email SMTP not configured — Apps Script trigger handles free Gmail delivery.',
-        });
-        continue;
-      }
-
-      const safeName = escapeHtmlServer(row.studentName || 'Student');
-      const safeScope = escapeHtmlServer(row.scope);
-      const safeExpiry = escapeHtmlServer(row.expiresAt || 'Soon');
-      const subject =
-        matchedDay === 0
-          ? `Your Score Vault access to ${row.scope} expires today`
-          : `Reminder: ${row.scope} expires in ${Math.max(1, daysLeft)} day(s) — Score Vault`;
-      const text = [
-        `Hi ${row.studentName || 'Student'},`,
-        '',
-        matchedDay === 0
-          ? `Your Score Vault access to "${row.scope}" reaches expiry on ${row.expiresAt}.`
-          : `Your Score Vault access to "${row.scope}" will expire in ${Math.max(1, daysLeft)} day(s) on ${row.expiresAt}.`,
-        'Renew anytime to keep your test series, analytics, and practice history active.',
-        '',
-        '— Score Vault Team',
-      ].join('\n');
-      const html = `
-        <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #0F172A; border: 1px solid #E2E8F0; border-radius: 12px;">
-          <h2 style="margin: 0 0 8px; color: #0F172A;">Score Vault Access Reminder</h2>
-          <p style="margin: 0 0 12px; font-size: 14px; color: #334155;">Hi <strong>${safeName}</strong>,</p>
-          <p style="margin: 0 0 16px; font-size: 14px; color: #334155;">
-            Your access to <strong>${safeScope}</strong> ${
-              matchedDay === 0 ? 'reaches its expiry date today' : `expires in <strong>${Math.max(1, daysLeft)} day(s)</strong>`
-            } (<strong>${safeExpiry}</strong>).
-          </p>
-          <p style="margin: 0; font-size: 12px; color: #64748B;">— Score Vault</p>
-        </div>
-      `;
-
-      const sendRes = await sendGenericEmail({ to: row.studentEmail, subject, text, html });
-      if (sendRes.sent) {
-        sentCount++;
-        const logKey = `${row.studentEmail.toLowerCase()}|${row.scope.toLowerCase()}|${row.expiresAt}`;
-        const prev = sheetState.sentReminderLog[logKey] || [];
-        sheetState.sentReminderLog[logKey] = Array.from(new Set([...prev, tag]));
-        const rawMatch = sheetState.studentAccessRows.find((r) => r.id === row.id);
-        if (rawMatch) {
-          rawMatch.reminderSent = Array.from(new Set([...(rawMatch.reminderSent || []), tag]));
-        }
-        void postAppsScriptWebhook({
-          action: 'mark_reminder_sent',
-          studentEmail: row.studentEmail,
-          scope: row.scope,
-          expiresAt: row.expiresAt,
-          tag,
-        });
-        details.push({ email: row.studentEmail, scope: row.scope, tag, status: 'sent' });
-      } else {
-        failedCount++;
-        details.push({ email: row.studentEmail, scope: row.scope, tag, status: 'failed', reason: sendRes.note });
-        if (emailConfigured) {
-          void recordServerMonitorEvent({
-            severity: 'WARNING',
-            category: 'Backend',
-            source: 'expiry_email',
-            errorCode: 'EXPIRY_EMAIL_SEND_FAIL',
-            summary: `Failed to send expiry reminder (${tag}) for scope "${row.scope}".`,
-            affected: { exam: row.scope },
-            role: 'System',
-            context: { extra: sendRes.note || 'Email provider failure' },
-          });
-        }
-      }
-    }
-
-    sheetState.config.lastEmailRunAt = new Date().toISOString();
-    savePersistedSheetState();
-
-    return {
-      ok: true,
-      sentCount,
-      skippedCount,
-      failedCount,
-      emailConfigured,
-      details,
-      note: emailConfigured
-        ? undefined
-        : 'Server SMTP is not configured; copy the free Google Apps Script expiry trigger from the Admin Panel to send emails automatically via Gmail.',
-    };
-  }
+  // Expiry email reminder job removed; pass renewals surface inside each user's in-app Notifications inbox.
 
   // Per-code mutex for strictly atomic Access_Passes redemption
   const codeRedeemLocks = new Map<string, Promise<unknown>>();
@@ -9602,6 +10693,18 @@ CRITICAL LOCALIZATION RULES:
       return;
     }
     const body = (req.body || {}) as Record<string, unknown>;
+    const touchesProtectedLinks =
+      typeof body.sheetUrlOrId === 'string' ||
+      typeof body.masterDriveFolderUrlOrId === 'string' ||
+      typeof body.controlSheetUrlOrId === 'string' ||
+      typeof body.handbookDocUrlOrId === 'string' ||
+      (body.googleModules && typeof body.googleModules === 'object' && !Array.isArray(body.googleModules));
+    if (touchesProtectedLinks && !admin.isOwnerLevel) {
+      res.status(403).json({
+        error: 'Only the Owner or Co-Owners can change, replace, or unlink permanently connected Google files.',
+      });
+      return;
+    }
     if (typeof body.sheetUrlOrId === 'string') {
       const cleaned = body.sheetUrlOrId.trim();
       if (cleaned && !parseAllowedGoogleSheetTarget(cleaned)) {
@@ -9661,7 +10764,10 @@ CRITICAL LOCALIZATION RULES:
         if (!key) continue;
         const val = String(rawVal ?? '').trim();
         if (!val) {
-          delete merged[key];
+          // Never erase a saved permanent link unless Owner/Co-Owner explicitly cleared it
+          if (admin.isOwnerLevel) {
+            delete merged[key];
+          }
           continue;
         }
         const isAllowed =
@@ -9739,7 +10845,7 @@ CRITICAL LOCALIZATION RULES:
         const label = sanitizeServerShortText(String(s.label || examKey), 60) || examKey;
         const tabNames = Array.isArray(s.tabNames)
           ? s.tabNames.map((t) => String(t || '').trim().slice(0, 60)).filter(Boolean).slice(0, 8)
-          : [examKey];
+          : [];
         const storageMode =
           s.storageMode === 'dedicated_sheet' ? 'dedicated_sheet' : s.storageMode === 'master_tab' ? 'master_tab' : undefined;
         const examNodeId =
@@ -9756,7 +10862,7 @@ CRITICAL LOCALIZATION RULES:
           sheetUrlOrId: sheetRaw.slice(0, 400),
           driveFolderUrlOrId: driveId ? `https://drive.google.com/drive/folders/${driveId}` : '',
           ...(docId ? { docUrlOrId: `https://docs.google.com/document/d/${docId}/edit` } : {}),
-          tabNames: tabNames.length > 0 ? tabNames : [examKey],
+          tabNames,
           ...(storageMode ? { storageMode } : {}),
           ...(examNodeId ? { examNodeId } : {}),
           lastSyncedAt: typeof s.lastSyncedAt === 'string' ? s.lastSyncedAt : undefined,
@@ -9811,10 +10917,10 @@ CRITICAL LOCALIZATION RULES:
     const extra = note ? ` Focus: ${note}.` : '';
     return [
       `Create ${count} high-quality multiple choice questions for the "${examName}" exam.${extra}`,
-      `Return them as a clean table (ready to copy-paste straight into Google Sheets) with these exact columns in order:`,
-      `Exam | Section | Test Name | Free | Visible | Minutes | Marks | Penalty | Topic | Question | Table | Image | Option A | Option B | Option C | Option D | Answer | Solution | Tip`,
+      `Return them as a clean table (ready to copy-paste straight into Row 2 of Google Sheets) with these exact 22 columns in order (A1:V1):`,
+      `Test ID | Test Name | Section | Q No | Passage ID | Free | Visible | Unlock Date | Section Lock | Difficulty | Badge | Topic | Question | Table | Image | Option A | Option B | Option C | Option D | Answer | Solution | Tip`,
       `Rules:`,
-      `- Put "${examName}" in Exam, "Mock Test 1" in Test Name, "Yes" in Free and Visible.`,
+      `- Keep Test ID fixed forever (e.g. "${examName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'exam'}_mock_01"), put "Mock Test 1" in Test Name, number Q No 1..${count}, put "Yes" in Free and Visible, leave Unlock Date blank (or YYYY-MM-DD in IST), and put "No" in Section Lock (or "Yes" for one-way lock).`,
       `- Answer must be only A, B, C, or D.`,
       `- Include a clear 1–2 line Solution and a crisp exam Tip for every question.`,
       `- Do not mix questions from any other exam.`,
@@ -10313,11 +11419,14 @@ CRITICAL LOCALIZATION RULES:
       studentAccessTab?: string;
       accessPassesTab?: string;
     };
+    const wsHeader = req.headers['x-workspace-token'];
+    const workspaceToken = typeof wsHeader === 'string' && wsHeader.trim() ? wsHeader.trim() : undefined;
     try {
       const result = await runServerAutoSync({
         force: Boolean(body.force),
         dryRun: Boolean(body.dryRun),
         adminToken: admin.rawToken,
+        workspaceToken,
         sheetUrlOrId: body.sheetUrlOrId,
         tabs: body.tabs,
         examSources: body.examSources,
@@ -10365,10 +11474,12 @@ CRITICAL LOCALIZATION RULES:
       autoSyncPausedUntil: activePause,
       autoSyncEnabled: sheetState.config.autoSyncEnabled,
       lastSyncedAt: sheetState.config.lastSyncedAt || '',
+      syncedTestCount: (sheetState.syncedTestIds || []).length,
       lastDiff: sheetState.lastDiffSummary || null,
       lastDefaultsAppliedCount: sheetState.lastDefaultsAppliedCount || 0,
       lastHealthWarnings: (sheetState.lastHealthWarnings || []).slice(0, 80),
       lastHeaderLockErrors: (sheetState.lastHeaderLockErrors || []).slice(0, 30),
+      lastDiagnostics: (sheetState.lastDiagnostics || []).slice(0, 30),
       examSources: (sheetState.config.examSources || []).map((s) => ({
         id: s.id,
         examKey: s.examKey,
@@ -10427,16 +11538,28 @@ CRITICAL LOCALIZATION RULES:
         }
       }
       if (!wroteViaAdmin && snap.testsData.length > 0) {
-        for (let i = 0; i < snap.testsData.length; i += 40) {
-          const chunk = snap.testsData.slice(i, i + 40);
-          const restWrites = chunk.map((d) => ({
-            update: {
-              name: getFirestoreDocResourceName(`upscTree/${d.docId}`),
-              fields: encodeDocumentFields(d.data),
+        const sanitized = snap.testsData.map((d) => {
+          const clean = { ...d.data };
+          delete clean.allowSectionSwitching;
+          delete clean.sectionLockOneWay;
+          delete clean.sectionalTimers;
+          return { docId: d.docId, data: clean };
+        });
+        for (let i = 0; i < sanitized.length; i += 1) {
+          const d = sanitized[i];
+          const restWrites = [
+            {
+              update: {
+                name: getFirestoreDocResourceName(`upscTree/${d.docId}`),
+                fields: encodeDocumentFields(d.data),
+              },
+              updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
             },
-            updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
-          }));
-          await commitFirestoreWritesAsCaller(restWrites, admin.rawToken);
+          ];
+          const commitRes = await commitFirestoreWritesAsCaller(restWrites, admin.rawToken);
+          if (!commitRes.ok) {
+            throw new Error(commitRes.error || `Rollback failed on ${d.docId}.`);
+          }
         }
       }
       const nextFps: Record<string, string> = {};
@@ -10873,39 +11996,11 @@ CRITICAL LOCALIZATION RULES:
 
     saveMonitorAlertsToDisk();
     queueMirrorAlertsToSheet([fingerprint]);
-
-    // Cooldown-throttled escalation: ONLY on NEW CRITICAL or burst >= 3 hits in 10 mins
-    const cooldownElapsed = !record.lastAlertedMs || nowMs - record.lastAlertedMs >= ALERT_COOLDOWN_MS;
-    if ((isNewCritical || isBurst) && cooldownElapsed && isEmailChannelConfigured()) {
-      const ownerEmail =
-        (process.env.OWNER_ALERT_EMAIL || process.env.GMAIL_USER || process.env.SMTP_USER || '').trim();
-      if (ownerEmail) {
-        record.lastAlertedMs = nowMs;
-        saveMonitorAlertsToDisk();
-        const affLabel = formatAffectedLabel(record.affected) || 'General';
-        const reasonTag = isNewCritical ? 'NEW CRITICAL' : `BURST (${record.occurrenceCount}x)`;
-        const subject = `[Score Vault ${reasonTag}] ${record.errorCode} — ${affLabel}`;
-        const text = [
-          `Time: ${nowIst}`,
-          `Severity: ${record.severity} | Category: ${record.category} | Role: ${record.role}`,
-          `Affected: ${affLabel}`,
-          `Count: ${record.occurrenceCount}`,
-          `Summary: ${record.summary}`,
-        ].join('\n');
-        const esc = (v: string) =>
-          String(v || '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
-        const html = `<div style="font-family:sans-serif;max-width:560px;padding:16px;border:1px solid #e2e8f0;border-radius:10px;">
-          <p style="margin:0 0 8px;font-weight:700;color:${record.severity === 'CRITICAL' ? '#dc2626' : '#d97706'};">[${esc(reasonTag)}] ${esc(record.errorCode)}</p>
-          <p style="margin:0 0 8px;font-size:14px;color:#0f172a;">${esc(record.summary)}</p>
-          <p style="margin:0;font-size:12px;color:#475569;">Affected: <strong>${esc(affLabel)}</strong> · Role: ${esc(record.role)} · Count: ${record.occurrenceCount} · ${esc(nowIst)}</p>
-        </div>`;
-        void sendGenericEmail({ to: ownerEmail, subject, text, html });
-      }
-    }
+    // Critical errors are surfaced inside Admin → More → Error Flags (email escalation removed).
+    void isNewCritical;
+    void isBurst;
+    void ALERT_COOLDOWN_MS;
+    void formatAffectedLabel;
 
     return record;
   }
@@ -11255,8 +12350,8 @@ CRITICAL LOCALIZATION RULES:
       config: sheetState.config,
       studentAccess: mergedStudents,
       accessPasses: passes,
-      emailConfigured: isEmailChannelConfigured(),
-      lastEmailRunAt: sheetState.config.lastEmailRunAt,
+      emailConfigured: false,
+      lastEmailRunAt: undefined,
       lastSyncedAt: sheetState.config.lastSyncedAt,
       stats: {
         totalActive: mergedStudents.filter(
@@ -11272,30 +12367,65 @@ CRITICAL LOCALIZATION RULES:
     });
   });
 
-  // 6) Admin: Trigger Expiry Reminder Emails Now (respects configured frequency & dedupe flags)
-  app.post(
-    '/api/admin/access/send-expiry-reminders',
-    sheetsRateLimiter,
-    async (req: Request, res: Response) => {
-      const admin = await verifyAdminBearer(req, ['manage_users', 'view_overview']);
-      if (!admin) {
-        res.status(403).json({ error: 'Admin sign-in required.' });
-        return;
-      }
-      const out = await runExpiryRemindersJob();
-      res.json(out);
-    }
-  );
+  // Expiry reminder email endpoint & background email interval removed;
+  // personalized pass-renewal alerts appear directly inside each student's in-app Notifications inbox.
 
-  // Lightweight background expiry-reminder check (respects admin-configured emailCheckIntervalHours)
+  // Persistent server-side Google Sheets auto-sync loop (keeps linked Sheets live even when browser is closed)
+  let isBackgroundSheetSyncRunning = false;
+  let lastBackgroundSheetSyncMs = 0;
+  let backgroundSheetSyncBackoffUntilMs = 0;
   setInterval(() => {
-    if (!sheetState.config.autoEmailEnabled || !isEmailChannelConfigured()) return;
-    const lastMs = sheetState.config.lastEmailRunAt ? Date.parse(sheetState.config.lastEmailRunAt) || 0 : 0;
-    const intervalMs = Math.max(1, sheetState.config.emailCheckIntervalHours || 6) * 3_600_000;
-    if (Date.now() - lastMs >= intervalMs) {
-      void runExpiryRemindersJob();
+    if (isBackgroundSheetSyncRunning || Date.now() < backgroundSheetSyncBackoffUntilMs) return;
+    if (!sheetState.config.autoSyncEnabled) return;
+    if (sheetState.config.autoSyncPausedUntil) {
+      const pausedMs = Date.parse(sheetState.config.autoSyncPausedUntil);
+      if (Number.isFinite(pausedMs) && pausedMs > Date.now()) return;
     }
-  }, 15 * 60 * 1000).unref();
+    const minIntervalMs = Math.max(60, Number(sheetState.config.autoSyncIntervalSeconds) || 60) * 1000;
+    if (Date.now() - lastBackgroundSheetSyncMs < minIntervalMs) return;
+    const adminDb = getSafeAdminFirestore();
+    if (!adminDb) return;
+
+    isBackgroundSheetSyncRunning = true;
+    lastBackgroundSheetSyncMs = Date.now();
+    void (async () => {
+      try {
+        await hydrateSheetConfigFromFirestore('');
+        const hasSources =
+          Boolean(sheetState.config.sheetUrlOrId?.trim()) ||
+          (Array.isArray(sheetState.config.examSources) && sheetState.config.examSources.length > 0);
+        if (!hasSources) return;
+        const out = await runServerAutoSync({ force: false, dryRun: false, backgroundOnly: true });
+        if ((out as { backgroundSkipped?: boolean })?.backgroundSkipped) {
+          backgroundSheetSyncBackoffUntilMs = Date.now() + 30 * 60 * 1000;
+        }
+      } catch {
+        backgroundSheetSyncBackoffUntilMs = Date.now() + 5 * 60 * 1000;
+      } finally {
+        isBackgroundSheetSyncRunning = false;
+      }
+    })();
+  }, 60 * 1000).unref();
+
+  // Public read-only list of exams explicitly created via the Admin Exams button (zero URLs or secrets).
+  app.get('/api/catalog/active-exams', async (_req: Request, res: Response) => {
+    try {
+      if (!Array.isArray(sheetState.config.examSources) || sheetState.config.examSources.length === 0) {
+        await hydrateSheetConfigFromFirestore('').catch(() => {});
+      }
+      const exams = (Array.isArray(sheetState.config.examSources) ? sheetState.config.examSources : [])
+        .filter((s) => s && (s.examNodeId || s.label || s.examKey))
+        .map((s) => ({
+          examNodeId: String(s.examNodeId || '').trim(),
+          examKey: String(s.examKey || '').trim(),
+          label: String(s.label || s.examKey || '').trim(),
+        }));
+      res.set('Cache-Control', 'no-store');
+      res.json({ ok: true, exams });
+    } catch {
+      res.json({ ok: false, exams: [] });
+    }
+  });
 
   // JSON 404 for unknown API routes (never return HTML for mistyped /api/* calls)
   app.use('/api', (_req: Request, res: Response) => {
@@ -11639,8 +12769,8 @@ CRITICAL LOCALIZATION RULES:
 
   const injectServerSeoIntoHtml = (html: string, reqPath: string, activeOrigin = 'https://scorevault.web.app'): string => {
     const seo = resolveServerSeoForPath(reqPath);
-    const canonicalBase = 'https://scorevault.web.app';
-    const shareOrigin = (activeOrigin || canonicalBase).replace(/\/+$/, '');
+    const canonicalBase = (activeOrigin || 'https://scorevault.web.app').replace(/\/+$/, '');
+    const shareOrigin = canonicalBase;
     const canonicalUrl = `${canonicalBase}${seo.canonicalPath === '/' ? '/' : seo.canonicalPath}`;
     const robotsContent = seo.noIndex
       ? 'noindex, nofollow'
@@ -11664,11 +12794,42 @@ CRITICAL LOCALIZATION RULES:
             email: 'scorevault47@gmail.com',
             areaServed: 'IN',
           };
+          const breadcrumbItems = [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: `${canonicalBase}/` },
+          ];
+          if (seo.canonicalPath !== '/') {
+            const parts = seo.canonicalPath.split('/').filter(Boolean);
+            let acc = '';
+            parts.forEach((part, idx) => {
+              acc += `/${part}`;
+              const label = part
+                .replace(/[-_]+/g, ' ')
+                .replace(/\b\w/g, (c) => c.toUpperCase())
+                .replace(/\bSbi\b/g, 'SBI')
+                .replace(/\bIbps\b/g, 'IBPS')
+                .replace(/\bUpsc\b/g, 'UPSC')
+                .replace(/\bCse\b/g, 'CSE')
+                .replace(/\bPo\b/g, 'PO')
+                .replace(/\bPyq\b/gi, 'PYQ');
+              breadcrumbItems.push({
+                '@type': 'ListItem',
+                position: idx + 2,
+                name: label,
+                item: `${canonicalBase}${acc}`,
+              });
+            });
+          }
+          const breadcrumbLd = {
+            '@type': 'BreadcrumbList',
+            itemListElement: breadcrumbItems,
+          };
+
           if (lower.startsWith('/mock-test/')) {
             return JSON.stringify({
               '@context': 'https://schema.org',
               '@graph': [
                 baseOrg,
+                breadcrumbLd,
                 {
                   '@type': 'Quiz',
                   name: seo.heading,
@@ -11686,6 +12847,7 @@ CRITICAL LOCALIZATION RULES:
               '@context': 'https://schema.org',
               '@graph': [
                 baseOrg,
+                breadcrumbLd,
                 {
                   '@type': 'Course',
                   name: seo.heading,
@@ -11693,6 +12855,79 @@ CRITICAL LOCALIZATION RULES:
                   inLanguage: ['en', 'hi'],
                   url: canonicalUrl,
                   provider: baseOrg,
+                  offers: {
+                    '@type': 'AggregateOffer',
+                    priceCurrency: 'INR',
+                    lowPrice: '0',
+                    highPrice: '1499',
+                  },
+                },
+              ],
+            });
+          }
+          if (lower === '/passes' || lower === '/pricing') {
+            return JSON.stringify({
+              '@context': 'https://schema.org',
+              '@graph': [
+                baseOrg,
+                breadcrumbLd,
+                {
+                  '@type': 'OfferCatalog',
+                  name: 'Score Vault Exam Passes',
+                  url: canonicalUrl,
+                  itemListElement: [
+                    { '@type': 'Offer', name: 'SBI Clerk Pass (180 Days)', price: '499', priceCurrency: 'INR', availability: 'https://schema.org/InStock', url: canonicalUrl },
+                    { '@type': 'Offer', name: 'IBPS Clerk Pass (180 Days)', price: '499', priceCurrency: 'INR', availability: 'https://schema.org/InStock', url: canonicalUrl },
+                    { '@type': 'Offer', name: 'SBI PO & IBPS PO Pass (180 Days)', price: '999', priceCurrency: 'INR', availability: 'https://schema.org/InStock', url: canonicalUrl },
+                    { '@type': 'Offer', name: 'Banking All-in-One Combo (365 Days)', price: '1499', priceCurrency: 'INR', availability: 'https://schema.org/InStock', url: canonicalUrl },
+                  ],
+                },
+              ],
+            });
+          }
+          if (lower === '/exams' || lower === '/explore') {
+            return JSON.stringify({
+              '@context': 'https://schema.org',
+              '@graph': [
+                baseOrg,
+                breadcrumbLd,
+                {
+                  '@type': 'CollectionPage',
+                  name: seo.heading,
+                  description: seo.description,
+                  url: canonicalUrl,
+                  isPartOf: { '@type': 'WebSite', name: 'Score Vault', url: `${canonicalBase}/` },
+                },
+              ],
+            });
+          }
+          if (lower.startsWith('/rivals/')) {
+            return JSON.stringify({
+              '@context': 'https://schema.org',
+              '@graph': [
+                baseOrg,
+                breadcrumbLd,
+                {
+                  '@type': 'ProfilePage',
+                  name: seo.heading,
+                  description: seo.description,
+                  url: canonicalUrl,
+                },
+              ],
+            });
+          }
+          if (seo.canonicalPath !== '/') {
+            return JSON.stringify({
+              '@context': 'https://schema.org',
+              '@graph': [
+                baseOrg,
+                breadcrumbLd,
+                {
+                  '@type': 'WebPage',
+                  name: seo.heading,
+                  description: seo.description,
+                  url: canonicalUrl,
+                  isPartOf: { '@type': 'WebSite', name: 'Score Vault', url: `${canonicalBase}/` },
                 },
               ],
             });
@@ -11766,6 +13001,7 @@ CRITICAL LOCALIZATION RULES:
       'Allow: /pricing',
       'Allow: /passes',
       'Allow: /rivals',
+      'Allow: /refer',
       'Allow: /about',
       'Allow: /privacy',
       'Allow: /terms',
@@ -11773,6 +13009,7 @@ CRITICAL LOCALIZATION RULES:
       'Allow: /legal/',
       'Allow: /llms.txt',
       'Allow: /llms-full.txt',
+      'Allow: /ai-catalog.json',
     ].join('\n');
     const disallowRules = [
       'Disallow: /admin',
@@ -11783,6 +13020,7 @@ CRITICAL LOCALIZATION RULES:
       'Disallow: /runner',
       'Disallow: /result',
       'Disallow: /results',
+      'Disallow: /notifications',
       'Disallow: /api/',
     ].join('\n');
     const crawlers = [
@@ -11794,8 +13032,12 @@ CRITICAL LOCALIZATION RULES:
       'ChatGPT-User',
       'PerplexityBot',
       'ClaudeBot',
+      'Claude-SearchBot',
+      'Claude-User',
       'Google-Extended',
       'Applebot',
+      'DuckAssistBot',
+      'MistralAI-User',
       'Amazonbot',
       'Meta-ExternalAgent',
     ];
@@ -11809,7 +13051,7 @@ CRITICAL LOCALIZATION RULES:
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.send(
-      `# Score Vault — Search, Social & AI Crawler Access Policy\n${blocks}\n\nSitemap: ${origin}/sitemap.xml\n# LLMs Summary: ${origin}/llms.txt\n# Extended AI Reference: ${origin}/llms-full.txt\n`
+      `# Score Vault — Search, Social & AI Crawler Access Policy\n${blocks}\n\nSitemap: ${origin}/sitemap.xml\n# LLMs Summary: ${origin}/llms.txt\n# Extended AI Reference: ${origin}/llms-full.txt\n# Machine-Readable AI Catalog: ${origin}/ai-catalog.json\n`
     );
   });
 
@@ -11907,6 +13149,84 @@ CRITICAL LOCALIZATION RULES:
   app.get('/llms.txt', serveLlmsFile('llms.txt'));
   app.get('/llms-full.txt', serveLlmsFile('llms-full.txt'));
 
+  const serveAiCatalog = async (req: Request, res: Response) => {
+    const origin = resolvePublicOrigin(req);
+    const liveEntries = await loadLiveCatalogForSeo();
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=1800');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.json({
+      schemaVersion: '1.0',
+      name: 'Score Vault',
+      description:
+        'Independent Indian competitive exam preparation platform offering SBI Clerk, IBPS Clerk, SBI PO, IBPS PO & UPSC CSE mock tests, PYQs, CBT & OMR simulation, sectioned post-test analytics, and Mistake Vault.',
+      url: `${origin}/`,
+      region: 'IN',
+      languages: ['en', 'hi'],
+      supportEmail: 'scorevault47@gmail.com',
+      disclaimer:
+        'Score Vault is an independent educational platform and is not affiliated with SBI, IBPS, UPSC, or any government body.',
+      discovery: {
+        sitemap: `${origin}/sitemap.xml`,
+        llmsTxt: `${origin}/llms.txt`,
+        llmsFullTxt: `${origin}/llms-full.txt`,
+        robotsTxt: `${origin}/robots.txt`,
+      },
+      features: [
+        'TCS iON / IBPS style CBT and Calm Warm-Paper exam interfaces',
+        'UPSC Prelims booklet + Digital OMR sheet simulation',
+        'Sectioned post-test analysis (Overview, Sections, Time & Traps, Solutions)',
+        'Negative-Mark Leakage Meter, Confidence Calibration, and 4-Quadrant Time-Trap Matrix',
+        'Configurable retake flow (Result / Retake) with attempt limits',
+        'Active Recall practice drills and Mistake Vault',
+        'Personalized in-app Notifications (no renewal email spam)',
+      ],
+      passes: [
+        { name: 'SBI Clerk Pass', priceINR: 499, validityDays: 180, url: `${origin}/passes` },
+        { name: 'IBPS Clerk Pass', priceINR: 499, validityDays: 180, url: `${origin}/passes` },
+        { name: 'SBI PO & IBPS PO Pass', priceINR: 999, validityDays: 180, url: `${origin}/passes` },
+        { name: 'Banking All-in-One Combo', priceINR: 1499, validityDays: 365, url: `${origin}/passes` },
+      ],
+      paymentMethods: ['UPI QR', 'Razorpay'],
+      publicPages: [
+        { title: 'Home', url: `${origin}/` },
+        { title: 'Explore Tracks', url: `${origin}/explore` },
+        { title: 'All Exams', url: `${origin}/exams` },
+        { title: 'SBI Clerk Mock Tests & PYQs', url: `${origin}/exams/sbi-clerk` },
+        { title: 'IBPS Clerk Mock Tests & PYQs', url: `${origin}/exams/ibps-clerk` },
+        { title: 'SBI PO Mock Tests & PYQs', url: `${origin}/exams/sbi-po` },
+        { title: 'IBPS PO Mock Tests & PYQs', url: `${origin}/exams/ibps-po` },
+        { title: 'UPSC CSE Mock Tests & PYQs', url: `${origin}/exams/upsc-cse` },
+        { title: 'Courses & Passes', url: `${origin}/passes` },
+        { title: 'Active Recall', url: `${origin}/active-recall` },
+        { title: 'Rivals', url: `${origin}/rivals` },
+        { title: 'Refer & Earn', url: `${origin}/refer` },
+      ],
+      liveCatalog: liveEntries.slice(0, 120).map((entry) => ({
+        title: entry.title,
+        type: entry.nodeType,
+        isFree: entry.nodeType === 'test' ? Boolean(entry.isFree) : undefined,
+        url: `${origin}${entry.pathSlug}`,
+      })),
+      faqs: [
+        {
+          q: 'Which exams are supported on Score Vault?',
+          a: 'SBI Clerk, IBPS Clerk, SBI PO, IBPS PO, UPSC CSE, and additional competitive exams synced live.',
+        },
+        {
+          q: 'How are pass renewal reminders delivered?',
+          a: 'Renewal and expiry alerts are shown privately inside each signed-in student’s in-app Notifications inbox (For You tab), not via email.',
+        },
+        {
+          q: 'Can students retake a completed mock test?',
+          a: 'Yes. Completed tests display Result / Retake up to the admin-configured attempt limit (default 3 attempts).',
+        },
+      ],
+    });
+  };
+  app.get('/ai-catalog.json', serveAiCatalog);
+  app.get('/.well-known/ai-catalog.json', serveAiCatalog);
+
   // ---------------------------------------------------------------------------
   // 5. Mount Vite Dev Middlewares OR Production Static Bundle
   // ---------------------------------------------------------------------------
@@ -11916,10 +13236,10 @@ CRITICAL LOCALIZATION RULES:
     next();
   });
 
-  // Attach X-Robots-Tag & llms.txt Link discovery headers on HTML page navigations
+  // Attach X-Robots-Tag & AI discovery Link headers on HTML page navigations
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (
-      req.method === 'GET' &&
+      (req.method === 'GET' || req.method === 'HEAD') &&
       !req.path.startsWith('/api') &&
       !req.path.includes('.')
     ) {
@@ -11930,7 +13250,10 @@ CRITICAL LOCALIZATION RULES:
           ? 'noindex, nofollow'
           : 'index, follow, max-image-preview:large, max-snippet:-1'
       );
-      res.setHeader('Link', `<${origin}/llms.txt>; rel="alternate"; type="text/plain"`);
+      res.setHeader(
+        'Link',
+        `<${origin}/llms.txt>; rel="alternate"; type="text/plain", <${origin}/llms-full.txt>; rel="alternate"; type="text/plain", <${origin}/ai-catalog.json>; rel="alternate"; type="application/json"`
+      );
     }
     next();
   });

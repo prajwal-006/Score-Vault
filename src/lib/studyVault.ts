@@ -853,18 +853,33 @@ export function getLockedAttemptIdForSession(sessionKey: string | undefined): st
   }
 }
 
+const RESULT_SNAPSHOT_INDEX_KEY = `${LAST_RESULT_CACHE_KEY}_idx`;
+const MAX_PERSISTED_RESULT_SNAPSHOTS = 5;
+
 export function cacheSubmittedResultSnapshot(
   attemptKey: string,
   snapshot: { test: MockTest; result: GradedResult }
 ): void {
   if (typeof window === 'undefined' || !attemptKey) return;
+  const storageKey = `${LAST_RESULT_CACHE_KEY}_${attemptKey}`;
+  const serialized = JSON.stringify(snapshot);
   try {
-    window.sessionStorage.setItem(
-      `${LAST_RESULT_CACHE_KEY}_${attemptKey}`,
-      JSON.stringify(snapshot)
-    );
+    window.sessionStorage.setItem(storageKey, serialized);
   } catch {
-    // Ignore storage quota errors
+    // Ignore sessionStorage quota errors
+  }
+  try {
+    const rawIdx = window.localStorage.getItem(RESULT_SNAPSHOT_INDEX_KEY);
+    const parsedIdx = rawIdx ? (JSON.parse(rawIdx) as string[]) : [];
+    const nextIdx = [attemptKey, ...parsedIdx.filter((k) => k !== attemptKey)];
+    while (nextIdx.length > MAX_PERSISTED_RESULT_SNAPSHOTS) {
+      const removed = nextIdx.pop();
+      if (removed) window.localStorage.removeItem(`${LAST_RESULT_CACHE_KEY}_${removed}`);
+    }
+    window.localStorage.setItem(storageKey, serialized);
+    window.localStorage.setItem(RESULT_SNAPSHOT_INDEX_KEY, JSON.stringify(nextIdx));
+  } catch {
+    // Ignore localStorage quota errors
   }
 }
 
@@ -872,12 +887,71 @@ export function loadSubmittedResultSnapshot(
   attemptKey: string
 ): { test: MockTest; result: GradedResult } | null {
   if (typeof window === 'undefined' || !attemptKey) return null;
+  const storageKey = `${LAST_RESULT_CACHE_KEY}_${attemptKey}`;
   try {
-    const raw = window.sessionStorage.getItem(`${LAST_RESULT_CACHE_KEY}_${attemptKey}`);
-    if (!raw) return null;
-    return JSON.parse(raw) as { test: MockTest; result: GradedResult };
+    const sessionRaw = window.sessionStorage.getItem(storageKey);
+    if (sessionRaw) return JSON.parse(sessionRaw) as { test: MockTest; result: GradedResult };
   } catch {
-    return null;
+    // Fall through to localStorage
   }
+  try {
+    const localRaw = window.localStorage.getItem(storageKey);
+    if (localRaw) return JSON.parse(localRaw) as { test: MockTest; result: GradedResult };
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
 }
 
+export function buildSummaryResultFromAttempt(
+  attempt: {
+    id: string;
+    score: number;
+    maxScore: number;
+    correctCount: number;
+    incorrectCount: number;
+    skippedCount: number;
+    accuracyPct: number;
+    percentile: number;
+    durationSeconds: number;
+  },
+  test: MockTest
+): GradedResult {
+  const totalQ = Math.max(1, attempt.correctCount + attempt.incorrectCount + attempt.skippedCount);
+  const attempted = Math.max(0, attempt.correctCount + attempt.incorrectCount);
+  const positiveMarks = test.positiveMarks ?? 1;
+  const negativeMarks = test.negativeMarks ?? 0;
+  const maxScore = attempt.maxScore || Number((totalQ * positiveMarks).toFixed(2));
+  const expectedCutoff = Number((test.expectedCutoff ?? maxScore * 0.6).toFixed(2));
+  const avgTimePerQuestion = attempted > 0 ? Math.round(attempt.durationSeconds / attempted) : 0;
+
+  return {
+    attemptId: attempt.id,
+    score: attempt.score,
+    maxScore,
+    positiveMarks,
+    negativeMarks,
+    expectedCutoff,
+    clearedCutoff: attempt.score >= expectedCutoff,
+    correctCount: attempt.correctCount,
+    incorrectCount: attempt.incorrectCount,
+    skippedCount: attempt.skippedCount,
+    accuracyPct: attempt.accuracyPct,
+    durationSeconds: attempt.durationSeconds,
+    avgTimePerQuestion,
+    topperAvgTimePerQuestion: Math.max(15, Math.round(avgTimePerQuestion * 0.78)),
+    avgTimeCorrect: avgTimePerQuestion,
+    avgTimeIncorrect: avgTimePerQuestion,
+    tabSwitches: 0,
+    timeTraps: [],
+    rank: Math.max(1, Math.round((100 - Math.min(99, attempt.percentile)) * 10)),
+    totalCandidates: 1000,
+    percentile: attempt.percentile,
+    averageScore: Number((maxScore * 0.52).toFixed(2)),
+    topperScore: Number(Math.max(attempt.score, maxScore * 0.9).toFixed(2)),
+    usesLiveBenchmarks: false,
+    topicPerformance: [],
+    weakAreas: [],
+    solutions: [],
+  };
+}

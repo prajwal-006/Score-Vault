@@ -28,8 +28,8 @@ export const HUB_BUTTONS_SECTION_TAG = 'HUB_BUTTON';
 export const DEFAULT_HUB_BUTTONS: HubButtonConfig[] = [
   {
     id: 'hub_btn_test_series',
-    title: 'Test Series',
-    subtitle: 'Real CBT & OMR exam mocks',
+    title: 'All Exams',
+    subtitle: 'Category, Exam & Division mocks',
     badgeText: 'Mocks',
     iconKey: 'target',
     targetType: 'test_series',

@@ -28,6 +28,12 @@ import {
   normalizeUnlockDate,
   type TestDifficultyLabel,
 } from './testDisplayState';
+import {
+  completeSyncJob,
+  failSyncJob,
+  startSyncJob,
+  updateSyncJob,
+} from './syncProgress';
 
 export const EXCEL_IMPORT_COLUMNS = [
   'category',
@@ -322,21 +328,6 @@ function inferCategoryType(sectionName: string, categoryHint = ''): UpscCategory
     return 'sectional';
   }
   return 'full';
-}
-
-function inferDefaultMarking(domain: string, exam: string): {
-  positive: number;
-  negative: number;
-  durationMinutes: number;
-} {
-  const s = `${domain} ${exam}`.toLowerCase();
-  if (s.includes('upsc') || s.includes('civil service') || s.includes('cse')) {
-    return { positive: 2, negative: 0.66, durationMinutes: 120 };
-  }
-  if (s.includes('ssc')) {
-    return { positive: 2, negative: 0.5, durationMinutes: 60 };
-  }
-  return { positive: 1, negative: 0.25, durationMinutes: 60 };
 }
 
 export function normalizeIsFree(raw: unknown): { value: boolean; recognized: boolean } {
@@ -849,7 +840,6 @@ export async function parseExcelWorkbookForTestsAsync(
               'test',
               buildFallbackGroupKey(resolvedDomain, resolvedBody, resolvedExam, section, resolvedTestTitle)
             );
-        const marking = inferDefaultMarking(resolvedDomain, resolvedExam || resolvedBody);
         group = {
           groupKey,
           firestoreId,
@@ -970,6 +960,14 @@ export async function commitExcelTestsPlanAsync(
   const totalOps = Math.max(1, 1 + plan.newNodes.length + plan.tests.length);
   let completed = 0;
 
+  startSyncJob({
+    id: 'csv_upload',
+    label: 'Question Import',
+    stage: 'Uploading Questions',
+    total: totalOps,
+    unit: 'items',
+  });
+
   // 1. Ensure Test Series root board exists (never overwrites existing createdAt)
   onProgress?.({
     percent: 2,
@@ -1054,28 +1052,43 @@ export async function commitExcelTestsPlanAsync(
       stage: `${prev ? 'Updating' : 'Publishing'} ${test.testTitle}`,
       detail: `${test.questions.length} question${test.questions.length === 1 ? '' : 's'} · ${test.isFree ? 'Free' : 'Paid'}`,
     });
-
-    const chunkResult = await saveUpscTestNodeChunked({
-      id: test.firestoreId,
-      parentId: test.sectionParentId,
-      title: test.testTitle,
-      description: `${test.testTitle} (${test.questions.length} questions).`,
-      sectionTag: test.section,
-      durationMinutes: test.durationMinutes,
-      marksPerCorrect: test.marksPerCorrect,
-      negativeMarks: test.negativeMarks,
-      isFree: test.isFree,
-      isPublished,
-      sortOrder: nextOrder,
-      questions: test.questions,
-      existingCreatedAt: prev?.createdAt,
+    updateSyncJob('csv_upload', {
+      stage: `Uploading ${test.testTitle}`,
+      completed,
+      total: totalOps,
+      unit: 'items',
+      percent: Math.round((completed / totalOps) * 100),
     });
 
-    totalQuestions += chunkResult.totalQuestions;
-    totalParts += chunkResult.totalParts;
-    if (prev) updatedTests++;
-    else savedTests++;
-    completed++;
+    try {
+      const chunkResult = await saveUpscTestNodeChunked({
+        id: test.firestoreId,
+        parentId: test.sectionParentId,
+        title: test.testTitle,
+        description: `${test.testTitle} (${test.questions.length} questions).`,
+        sectionTag: test.section,
+        durationMinutes: test.durationMinutes,
+        marksPerCorrect: test.marksPerCorrect,
+        negativeMarks: test.negativeMarks,
+        isFree: test.isFree,
+        isPublished,
+        sortOrder: nextOrder,
+        questions: test.questions,
+        existingCreatedAt: prev?.createdAt,
+      });
+
+      totalQuestions += chunkResult.totalQuestions;
+      totalParts += chunkResult.totalParts;
+      if (prev) updatedTests++;
+      else savedTests++;
+      completed++;
+    } catch (err) {
+      failSyncJob('csv_upload', err instanceof Error ? err.message : 'Question upload failed.', {
+        partial: savedTests + updatedTests > 0,
+        stage: `Failed on ${test.testTitle}`,
+      });
+      throw err;
+    }
   }
 
   onProgress?.({
@@ -1083,6 +1096,7 @@ export async function commitExcelTestsPlanAsync(
     stage: 'Excel import complete!',
     detail: `${savedTests} new, ${updatedTests} updated, ${totalQuestions.toLocaleString('en-IN')} questions`,
   });
+  completeSyncJob('csv_upload', 'Sync Complete', totalOps, totalOps);
 
   return {
     createdNodes: sortedNewNodes.length,

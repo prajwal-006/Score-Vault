@@ -842,20 +842,11 @@ export function AdminHierarchyTab({
           className="bg-white dark:bg-slate-900 border-2 border-[#FACC15] rounded-2xl p-5 sm:p-6 space-y-5"
         >
           <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
-            <div>
-              <h3 className="text-sm font-extrabold text-[#0F172A] dark:text-white">
-                {draft.existingMember
-                  ? `Edit Member: ${draft.existingMember.email}`
-                  : `Add ${getGovernanceTierMeta(draft.targetLevel, false).shortBadge} to Organization Tree`}
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {draft.existingMember
-                  ? 'Update authority tier, permissions, or active status.'
-                  : draft.parentMember
-                  ? `Reporting directly under ${draft.parentMember.displayName} (${draft.parentMember.email}).`
-                  : 'They sign in with this Google or verified Email account and automatically receive access.'}
-              </p>
-            </div>
+            <h3 className="text-sm font-bold text-[#0F172A] dark:text-white">
+              {draft.existingMember
+                ? `Edit: ${draft.existingMember.email}`
+                : `Add ${getGovernanceTierMeta(draft.targetLevel, false).shortBadge}`}
+            </h3>
             <button
               type="button"
               onClick={() => setDraft(null)}

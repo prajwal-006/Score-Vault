@@ -415,6 +415,8 @@ export interface BroadcastBanner {
   message: string;
   ctaLabel: string;
   ctaAction: BannerCtaAction;
+  ctaUrl?: string; // optional https:// or /internal link (also triggered on X close when configured)
+  imageUrl?: string; // optional banner image URL
   highlightCode: string; // optional coupon/promo code badge
   dismissible: boolean;
   priority: number;
@@ -535,19 +537,11 @@ export interface SiteSettings {
   requireMicPrePrompt?: boolean;
   voiceInputEnabled?: boolean;
   allowAdminsViewUserLocations?: boolean;
-  // Permanent Free Sample & Monthly Free All-India Live Mock Scheduler
+  // Permanent Free Sample Mock
   freeSampleEnabled?: boolean;
   freeSampleTestId?: string;
   freeSampleTitle?: string;
   freeSampleSubtitle?: string;
-  monthlyFreeMockEnabled?: boolean;
-  monthlyFreeMockStatus?: 'scheduled' | 'live' | 'archived';
-  monthlyFreeMockTestId?: string;
-  monthlyFreeMockExamName?: string;
-  monthlyFreeMockTitle?: string;
-  monthlyFreeMockOpenAt?: string;
-  monthlyFreeMockCloseAt?: string;
-  monthlyFreeMockResultsVisible?: boolean;
   // Centralized Business, Payment Gateway & Policy Settings
   businessBrandName?: string;
   businessProprietor?: string;
@@ -575,6 +569,7 @@ export interface SiteSettings {
   faqDrawerEnabled?: boolean;
   queryWidgetEnabled?: boolean;
   notificationsEnabled?: boolean;
+  maxAttemptsPerTest?: number;
   updatedAt?: Timestamp;
 }
 
@@ -910,7 +905,7 @@ export interface UpscTreeQuestion {
 export interface LiveMockWindow {
   startsAt: string; // ISO-8601 timestamp
   endsAt: string; // ISO-8601 timestamp
-  resultsReleaseAt: string; // ISO-8601 timestamp (simultaneous All-India percentile release)
+  resultsReleaseAt: string; // ISO-8601 timestamp (scheduled results release)
 }
 
 export interface UpscTreeNode {
@@ -978,6 +973,10 @@ export interface UserProfile {
   enrolledCategories?: ExamCategory[];
   hasAllAccessPass?: boolean;
   referralCode?: string;
+  referralPromptSeen?: boolean;
+  referralPromptDismissedAt?: Timestamp | null;
+  referredBy?: string;
+  referredAt?: Timestamp | null;
   walletEarnedInr?: number;
   walletSpentInr?: number;
   pointsRedeemed?: number;
@@ -1767,6 +1766,7 @@ export interface PushNotificationRecord {
   deliveredCount: number;
   failedCount: number;
   isActive: boolean;
+  isPersonal?: boolean;
   createdAt?: Timestamp;
 }
 
@@ -2000,6 +2000,7 @@ export interface UserSubscriptionRecord {
   billingType: BillingType;
   status: SubscriptionStatus;
   currentPeriodEnd: number; // epoch ms
+  proAccessUntil?: number; // epoch ms mirror for entitlement parity
   graceUntil?: number | null; // epoch ms (3-day grace window when status === 'pending')
   cancelAtCycleEnd?: boolean;
   amountPaise: number;

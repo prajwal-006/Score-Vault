@@ -27,6 +27,12 @@ import {
   REQUIRED_WORKSPACE_OWNER_EMAIL,
   subscribeWorkspaceSession,
 } from '../../lib/workspaceDriveService';
+import {
+  buildExactDocUrl,
+  buildExactFolderUrl,
+  buildExactSheetUrl,
+  GOOGLE_PRODUCT_LINKS,
+} from '../../lib/googleProductLinks';
 import { setSyncIndicatorState } from '../../lib/offlineCbtStore';
 import { formatIstDateTime } from '../../lib/istTime';
 
@@ -37,30 +43,16 @@ interface GoogleWorkspaceHubCardProps {
   onNotify: (message: string, tone?: 'success' | 'error') => void;
 }
 
-const OWNER_AUTH_QUERY = `authuser=${encodeURIComponent(REQUIRED_WORKSPACE_OWNER_EMAIL)}`;
-
 export function buildOwnerSheetUrl(rawUrlOrId?: string | null): string {
-  const cleaned = (rawUrlOrId || '').trim();
-  const id = extractDriveOrSheetId(cleaned);
-  if (id) {
-    const gidMatch = cleaned.match(/[#&?]gid=(\d+)/i);
-    const gidFragment = gidMatch?.[1] ? `#gid=${gidMatch[1]}` : '';
-    return `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/edit?${OWNER_AUTH_QUERY}${gidFragment}`;
-  }
-  return `https://docs.google.com/spreadsheets/?${OWNER_AUTH_QUERY}`;
+  return buildExactSheetUrl(rawUrlOrId) || GOOGLE_PRODUCT_LINKS.sheetsHome;
 }
 
 export function buildOwnerDriveFolderUrl(rawUrlOrId?: string | null): string {
-  const cleaned = (rawUrlOrId || '').trim();
-  const id = extractDriveOrSheetId(cleaned);
-  if (id) {
-    return `https://drive.google.com/drive/folders/${encodeURIComponent(id)}?${OWNER_AUTH_QUERY}`;
-  }
-  return `https://drive.google.com/drive/my-drive?${OWNER_AUTH_QUERY}`;
+  return buildExactFolderUrl(rawUrlOrId) || GOOGLE_PRODUCT_LINKS.driveHome;
 }
 
-const GOOGLE_DOCS_HOME_URL = `https://docs.google.com/document/?${OWNER_AUTH_QUERY}`;
-const GOOGLE_CALENDAR_HOME_URL = `https://calendar.google.com/calendar/r?${OWNER_AUTH_QUERY}`;
+const GOOGLE_DOCS_HOME_URL = GOOGLE_PRODUCT_LINKS.docsHome;
+const GOOGLE_CALENDAR_HOME_URL = GOOGLE_PRODUCT_LINKS.calendar;
 
 /**
  * Single consolidated home for all Google Workspace links and per-exam
@@ -172,8 +164,11 @@ export function GoogleWorkspaceHubCard({
     {
       id: 'google-docs',
       label: 'Google Docs',
-      sub: 'Notes & policies',
-      href: GOOGLE_DOCS_HOME_URL,
+      sub: masterConfig?.handbookDocUrlOrId ? 'Handbook & policies' : 'Notes & policies',
+      href:
+        buildExactDocUrl(
+          masterConfig?.handbookDocUrlOrId || masterConfig?.googleModules?.handbook_doc
+        ) || GOOGLE_DOCS_HOME_URL,
       icon: FileText,
       tone: 'text-sky-700 dark:text-sky-300',
     },

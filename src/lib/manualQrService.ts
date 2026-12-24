@@ -208,8 +208,8 @@ export async function approveManualQrVerificationAdmin(params: {
         walletSpentInr: increment(walletUsed),
         updatedAt: serverTimestamp(),
       });
-    } catch (err) {
-      console.warn('Manual QR wallet deduction update failed:', err);
+    } catch {
+      // Wallet deduction failure is non-fatal when pass unlock already succeeded
     }
   }
 
@@ -223,8 +223,8 @@ export async function approveManualQrVerificationAdmin(params: {
           usedCount: increment(1),
           updatedAt: serverTimestamp(),
         });
-      } catch (err) {
-        console.warn('Manual QR coupon increment failed:', err);
+      } catch {
+        // Coupon usage increment failure is non-fatal when pass unlock already succeeded
       }
     }
   }

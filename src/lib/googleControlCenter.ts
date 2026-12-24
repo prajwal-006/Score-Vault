@@ -7,8 +7,11 @@ import {
 import { savePricingPlan } from './pricingService';
 import {
   assertWorkspaceOwnerSession,
+  disconnectGoogleWorkspace,
+  ensureCoOwnerEditorAccess,
   extractDriveOrSheetId,
   getWorkspaceAccessToken,
+  markWorkspaceConsentNeeded,
   REQUIRED_WORKSPACE_OWNER_EMAIL,
   WorkspaceAuthExpiredError,
 } from './workspaceDriveService';
@@ -242,30 +245,55 @@ async function createGoogleDocFromHtml(title: string, html: string): Promise<{ i
     '',
   ].join('\r\n');
 
-  const res = await fetch('https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': `multipart/related; boundary=${boundary}`,
-    },
-    body: multipartBody,
-  });
-  if (res.status === 401) throw new WorkspaceAuthExpiredError();
-  if (!res.ok) {
-    let msg = `Could not create Google Doc (${res.status}).`;
-    try {
-      const err = await res.json();
-      if (err?.error?.message) msg = String(err.error.message);
-    } catch {
-      // keep fallback
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink',
+      {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body: multipartBody,
+      }
+    );
+    if (res.status === 401) {
+      disconnectGoogleWorkspace();
+      throw new WorkspaceAuthExpiredError();
     }
-    throw new Error(msg);
+    if (!res.ok) {
+      let msg = `Could not create Google Doc (${res.status}).`;
+      try {
+        const err = await res.json();
+        if (err?.error?.message) msg = String(err.error.message);
+      } catch {
+        // keep fallback
+      }
+      if (res.status === 403 && /insufficient authentication scopes|insufficient permission/i.test(msg)) {
+        markWorkspaceConsentNeeded();
+        disconnectGoogleWorkspace(false);
+        throw new WorkspaceAuthExpiredError(
+          `Missing Drive permission. Reconnect ${REQUIRED_WORKSPACE_OWNER_EMAIL} and approve all checkboxes.`
+        );
+      }
+      throw new Error(msg);
+    }
+    const data = (await res.json()) as { id: string; webViewLink?: string };
+    return {
+      id: data.id,
+      url: data.webViewLink || buildOwnerDocUrl(data.id),
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Creating Google Doc timed out. Check your internet and retry.');
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
   }
-  const data = (await res.json()) as { id: string; webViewLink?: string };
-  return {
-    id: data.id,
-    url: data.webViewLink || buildOwnerDocUrl(data.id),
-  };
 }
 
 /**
@@ -292,7 +320,7 @@ export async function createGoogleControlFiles(params: {
     body: JSON.stringify({
       properties: {
         title: CONTROL_SHEET_TITLE,
-        locale: 'en_IN',
+        locale: 'en_US',
         timeZone: 'Asia/Kolkata',
       },
       sheets: [
@@ -385,7 +413,6 @@ export async function createGoogleControlFiles(params: {
     ['Points & Levels', siteSettings.gamificationEnabled !== false ? 'On' : 'Off', 'XP track & levels'],
     ['Convert Points to Cash', siteSettings.pointsToCashEnabled ? 'On' : 'Off', 'Let points discount passes'],
     ['Free Sample Test', siteSettings.freeSampleEnabled !== false ? 'On' : 'Off', 'Always-free sample mock'],
-    ['Monthly Live Mock', siteSettings.monthlyFreeMockEnabled ? 'On' : 'Off', 'All-India free mock window'],
     ['Razorpay Payments', siteSettings.razorpayEnabled !== false ? 'On' : 'Off', 'Online card/UPI checkout'],
     ['Manual QR Payments', siteSettings.manualQrModeEnabled ? 'On' : 'Off', 'Scan UPI QR + enter UTR'],
     ['Maintenance Mode', siteSettings.maintenanceMode ? 'On' : 'Off', 'On hides site temporarily'],
@@ -511,6 +538,12 @@ export async function createGoogleControlFiles(params: {
 
   // 2. Create the plain-English Google Doc Handbook & Policies
   const doc = await createGoogleDocFromHtml(HANDBOOK_DOC_TITLE, buildHandbookHtml(siteSettings));
+
+  // 3. Grant prajwal.gkvk@gmail.com Editor access to both files
+  await Promise.allSettled([
+    ensureCoOwnerEditorAccess(sheetId),
+    ensureCoOwnerEditorAccess(doc.id),
+  ]);
 
   return {
     sheetId,
@@ -887,7 +920,6 @@ export async function syncAllFromGoogleControl(params: {
         'points & levels': 'gamificationEnabled',
         'convert points to cash': 'pointsToCashEnabled',
         'free sample test': 'freeSampleEnabled',
-        'monthly live mock': 'monthlyFreeMockEnabled',
         'razorpay payments': 'razorpayEnabled',
         'manual qr payments': 'manualQrModeEnabled',
         'maintenance mode': 'maintenanceMode',
@@ -922,7 +954,11 @@ export async function syncAllFromGoogleControl(params: {
           const role = String(r[2] || 'Admin').trim();
           const rawLevel = Math.round(toNumber(r[3], 3));
           const active = isYes(r[4], true);
-          if (!email || !email.includes('@') || email === 'helper@example.com') continue;
+          if (!email || email === 'helper@example.com' || email.endsWith('@example.com')) continue;
+          if (!/^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/.test(email)) {
+            summary.warnings.push(`Skipped invalid email "${email}" in Team tab.`);
+            continue;
+          }
           if (email === REQUIRED_WORKSPACE_OWNER_EMAIL || email === params.actor.email.toLowerCase()) {
             continue;
           }

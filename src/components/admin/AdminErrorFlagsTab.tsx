@@ -33,6 +33,7 @@ import {
   updateSupportQueryTicket,
 } from '../../lib/supportQueriesService';
 import { fetchSyncStatusOverview } from '../../lib/sheetAccessService';
+import { buildExactSheetUrl } from '../../lib/googleProductLinks';
 import { auth, getAppCheckTokenHeader } from '../../lib/firebase';
 import {
   buildMonitorCopyReport,
@@ -51,6 +52,7 @@ import {
 } from '../../lib/errorMonitor';
 import { formatIstTimestampExact, getTodayIsoIST } from '../../lib/istTime';
 import type { MockTest, SupportQueryTicket, UpscTreeNode } from '../../types/platform';
+import { DoubleConfirmModal, useDoubleConfirm } from './DoubleConfirmModal';
 
 interface AdminErrorFlagsTabProps {
   adminEmail: string;
@@ -155,6 +157,7 @@ export function AdminErrorFlagsTab({
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [inspectRow, setInspectRow] = useState<UnifiedRow | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { doubleConfirmRequest, requestDoubleConfirm, closeDoubleConfirm } = useDoubleConfirm();
 
   const loadServerAlerts = useCallback(async () => {
     setLoading(true);
@@ -398,9 +401,7 @@ export function AdminErrorFlagsTab({
           (treeNode?.title || '').toLowerCase().includes(s.examKey.toLowerCase())
       ) || sheetSources[0];
     const sheetHref = sheetMatch?.sheetUrlOrId
-      ? sheetMatch.sheetUrlOrId.startsWith('https://')
-        ? sheetMatch.sheetUrlOrId
-        : `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetMatch.sheetUrlOrId)}/edit`
+      ? buildExactSheetUrl(sheetMatch.sheetUrlOrId)
       : '';
     const qNum = qIdx >= 0 ? qIdx + 1 : row.affected.questionNumber;
     return {
@@ -639,7 +640,14 @@ export function AdminErrorFlagsTab({
             </button>
             <button
               type="button"
-              onClick={() => void handleClearResolved()}
+              onClick={() =>
+                requestDoubleConfirm({
+                  title: 'Resolved Error Logs',
+                  message: 'This will permanently clear all resolved and ignored audit entries from local and server error history.',
+                  confirmLabel: 'Yes, Clear Logs (2/2)',
+                  onConfirm: () => handleClearResolved(),
+                })
+              }
               className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] hover:bg-[var(--sv-surface-soft)] text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -759,11 +767,8 @@ export function AdminErrorFlagsTab({
                 <tr>
                   <td colSpan={8} className="px-4 py-10 text-center space-y-1">
                     <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto" />
-                    <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
-                      All clear — no matching audit alerts.
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      Runtime, network, Drive chart, Sheet audit, and user flags appear here automatically.
+                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                      All clear.
                     </p>
                   </td>
                 </tr>
@@ -1059,6 +1064,7 @@ export function AdminErrorFlagsTab({
           </div>
         </div>
       )}
+      <DoubleConfirmModal request={doubleConfirmRequest} onClose={closeDoubleConfirm} />
     </div>
   );
 }

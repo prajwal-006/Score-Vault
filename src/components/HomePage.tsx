@@ -31,6 +31,7 @@ interface HomePageProps {
   legacyExams?: Exam[];
   scheduledTests?: ScheduledTestEvent[];
   activeRecallGames?: ActiveRecallGame[];
+  allowedExamKeys?: Set<string> | null;
   userAttempts: TestAttempt[];
   userPasses: PassPurchase[];
   activeUserPasses?: ActiveUserPass[];
@@ -77,7 +78,6 @@ interface HomePageProps {
   onUnlockTest?: (descriptor: TestAccessDescriptor) => void;
   onSeedUpscTree: () => void;
   onStartFreeSample?: () => void;
-  onStartMonthlyMock?: () => void;
   onNotify?: (message: string, tone?: 'success' | 'error') => void;
 }
 
@@ -90,6 +90,7 @@ export function HomePage({
   legacyExams = [],
   scheduledTests = [],
   activeRecallGames = [],
+  allowedExamKeys = null,
   userAttempts,
   userPasses,
   activeUserPasses = [],
@@ -133,7 +134,6 @@ export function HomePage({
   onUnlockTest,
   onSeedUpscTree,
   onStartFreeSample,
-  onStartMonthlyMock,
   onNotify,
 }: HomePageProps) {
   return (
@@ -147,6 +147,7 @@ export function HomePage({
         legacyExams={legacyExams}
         scheduledTests={scheduledTests}
         activeRecallGames={activeRecallGames}
+        allowedExamKeys={allowedExamKeys}
         userId={user?.uid ?? null}
         loading={loading}
         userAttempts={userAttempts}
@@ -190,7 +191,6 @@ export function HomePage({
         onUnlockTest={onUnlockTest}
         onSeedUpscTree={onSeedUpscTree}
         onStartFreeSample={onStartFreeSample}
-        onStartMonthlyMock={onStartMonthlyMock}
         onNotify={onNotify}
       />
     </div>

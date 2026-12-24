@@ -1,43 +1,42 @@
 # Score Vault
 
-> Online competitive exam preparation platform for Indian banking and government exam aspirants, offering full-length mock tests, sectional drills, previous year question papers (PYQs), exam-hall CBT & Digital OMR simulators, Performance Autopsy analytics, and structured exam passes.
+> Independent Indian competitive exam preparation platform for banking and government exams (SBI Clerk, IBPS Clerk, SBI PO, IBPS PO, UPSC CSE). Offers full-length mock tests, sectional drills, previous year question papers (PYQs), realistic CBT & Digital OMR exam-hall modes, sectioned post-test analytics, Mistake Vault, and personalized in-app study notifications.
 
-## Entity & Official Details
+## Official Details
 - Brand Name: Score Vault
 - Platform Type: Independent Online Exam Preparation Platform
 - Region: India
 - Support Email: scorevault47@gmail.com
-- Independence Notice: Score Vault is an independent private educational preparation platform and is not affiliated with SBI, IBPS, UPSC, or any government body.
-- Extended AI Search Reference: [llms-full.txt](https://scorevault.web.app/llms-full.txt)
+- Independence Notice: Score Vault is an independent private educational platform and is not affiliated with SBI, IBPS, UPSC, or any government body.
+- Extended AI Reference: [llms-full.txt](https://scorevault.web.app/llms-full.txt)
+- Machine-Readable Catalog (JSON): [ai-catalog.json](https://scorevault.web.app/ai-catalog.json)
+- Sitemap: [sitemap.xml](https://scorevault.web.app/sitemap.xml)
 
-## Key Platform Capabilities
-- **Exam-Hall Test Engine**: Dual theme switcher (Real Exam-Hall TCS iON / IBPS CBT & Calm Warm-Paper), UPSC Prelims Paper Booklet + Digital OMR bubble strip with Booklet Seal countdown, Mains QCAB mode, strict sectional timers, 5-state question palette, bilingual EN/HI toggle, option strike-through elimination, 3-level confidence tagging (100% Sure / 50:50 Logic / Guess), calculator, digital scratchpad, and continuous auto-save crash recovery.
-- **Post-Test Performance Autopsy**: Cutoff benchmark status, Percentile & Rank vs Cohort, Negative-Mark Leakage Meter (Actual vs Disciplined score), Confidence Calibration breakdown, 4-Quadrant Time-Trap vs Speed Matrix, Subject-wise Accuracy bars, Test Leaderboard, and 1-click Re-Attempt Mistakes drill.
-- **Solutions & Mistake Vault**: 6 smart filters (All, Wrong, Time-Traps, Guesses, Skipped, Correct), per-question pace vs target & quadrant badges, detailed explanations + shortcut tips, 5 mistake-classification tags, personal notes, and 1-click Error Notebook / Revision Vault sync.
+## Key Features
+- **Realistic Exam-Hall Test Engine**: Dual CBT styles (TCS iON / IBPS style and Calm Warm-Paper), UPSC Prelims Paper Booklet with Digital OMR sheet, Mains QCAB mode, strict edge-to-edge countdown timer, sectional timers & locks, bilingual EN/HI switch, option strike-through, confidence tags, calculator, scratchpad, and offline-safe auto-save recovery.
+- **Sectioned Post-Test Analysis**: Clean 4-section autopsy (`Overview`, `Sections`, `Time & Traps`, `Solutions`) featuring cutoff comparison, percentile & rank, Negative-Mark Leakage Meter, 4-Quadrant Time-Trap matrix, confidence calibration, topper pace comparison, and 1-click Mistake Vault revision drills.
+- **Configurable Retakes & Progress**: Retake eligible tests with `Result / Retake` options (admin-controlled repeat-attempt limit) while preserving past attempt analytics.
+- **Personalized In-App Notifications**: Pass-expiry, renewal, exam-release, and study request alerts appear directly inside the user's private Notifications inbox (no email spam).
+- **Refer & Earn**: Simple referral points wallet with live points-to-rupee conversion applied at pass checkout.
 
 ## Exam Passes & Pricing (INR)
-- [SBI Clerk Pass](https://scorevault.web.app/passes): ₹499 (Single Exam, 180 Days Validity) — Complete SBI Clerk Prelims & Mains Full-Length Mocks, Sectional Tests, Previous Year Papers (PYQs), and detailed step-by-step solutions with performance analytics.
-- [IBPS Clerk Pass](https://scorevault.web.app/passes): ₹499 (Single Exam, 180 Days Validity) — Complete IBPS Clerk Prelims & Mains Full-Length Mocks, Sectional Tests, Previous Year Papers (PYQs), and detailed step-by-step solutions with performance analytics.
-- [SBI PO & IBPS PO Pass](https://scorevault.web.app/passes): ₹999 (Multiple Exam, 180 Days Validity) — Complete SBI PO & IBPS PO Prelims + Mains Full-Length Mocks, High-Level Sectional & DI/Reasoning Tests, PO Previous Year Papers (PYQs), and instant analytics.
-- [Banking All-in-One Combo](https://scorevault.web.app/passes): ₹1,499 (Combo, 365 Days Validity) — Full access to SBI Clerk, IBPS Clerk, SBI PO & IBPS PO test series, all Prelims & Mains Full-Length, Sectional & PYQ papers, and 1-year validity.
+- [SBI Clerk Pass](https://scorevault.web.app/passes): ₹499 (180 days) — Prelims & Mains full-length mocks, sectionals, PYQs, solutions & analytics.
+- [IBPS Clerk Pass](https://scorevault.web.app/passes): ₹499 (180 days) — Prelims & Mains full-length mocks, sectionals, PYQs, solutions & analytics.
+- [SBI PO & IBPS PO Pass](https://scorevault.web.app/passes): ₹999 (180 days) — Prelims & Mains full mocks, high-level DI/Reasoning drills & PO PYQs.
+- [Banking All-in-One Combo](https://scorevault.web.app/passes): ₹1,499 (365 days) — Full access to SBI Clerk, IBPS Clerk, SBI PO & IBPS PO test series.
+- **Payment Options**: Direct UPI QR payments with fast pass activation (and Razorpay online checkout where enabled).
 
-## Public Indexable Routes
-- [Home](https://scorevault.web.app/): Score Vault entry portal
-- [Explore Tracks](https://scorevault.web.app/explore): Exam tracks and practice modes
-- [All Competitive Exams](https://scorevault.web.app/exams): Directory of available exam test series and PYQs
-- [Active Recall Practice](https://scorevault.web.app/active-recall): Rapid active recall retention sheets & drills
-- [SBI Clerk Tests & PYQs](https://scorevault.web.app/exams/sbi-clerk): SBI Clerk mock tests and previous year papers
-- [SBI Clerk PYQs](https://scorevault.web.app/exams/sbi-clerk/pyq): Direct access to SBI Clerk previous year question papers
-- [IBPS Clerk Tests & PYQs](https://scorevault.web.app/exams/ibps-clerk): IBPS Clerk mock tests and previous year papers
-- [SBI PO Tests & PYQs](https://scorevault.web.app/exams/sbi-po): SBI PO mock tests and previous year papers
-- [IBPS PO Tests & PYQs](https://scorevault.web.app/exams/ibps-po): IBPS PO mock tests and previous year papers
-- [UPSC CSE Tests & PYQs](https://scorevault.web.app/exams/upsc-cse): UPSC CSE mock tests and previous year papers
-- [Courses & Passes](https://scorevault.web.app/passes): Fixed INR exam passes and inclusions
-- [Rivals & Aspirant Profiles](https://scorevault.web.app/rivals): Public aspirant profiles and accuracy comparisons
-- [About Us](https://scorevault.web.app/legal/about): Platform overview and educational mission
-- [Contact Us](https://scorevault.web.app/legal/contact): Official support email and help options
-- [Terms & Conditions](https://scorevault.web.app/legal/terms): Platform usage terms
-- [Privacy Policy](https://scorevault.web.app/legal/privacy): Data privacy and protection policy
-- [Refund & Cancellation Policy](https://scorevault.web.app/legal/refund): Digital pass refund terms
-- [Disclaimer](https://scorevault.web.app/legal/disclaimer): Non-affiliation and educational disclaimer
-- [Grievance Redressal](https://scorevault.web.app/legal/grievance): Grievance contact and escalation timeline
+## Public Indexable Pages
+- [Home](https://scorevault.web.app/): Score Vault portal
+- [Explore Tracks](https://scorevault.web.app/explore): Test series & Active Recall hub
+- [All Exams](https://scorevault.web.app/exams): Competitive exam directory
+- [SBI Clerk Mock Tests](https://scorevault.web.app/exams/sbi-clerk) | [PYQs](https://scorevault.web.app/exams/sbi-clerk/pyq)
+- [IBPS Clerk Mock Tests](https://scorevault.web.app/exams/ibps-clerk) | [PYQs](https://scorevault.web.app/exams/ibps-clerk/pyq)
+- [SBI PO Mock Tests](https://scorevault.web.app/exams/sbi-po) | [PYQs](https://scorevault.web.app/exams/sbi-po/pyq)
+- [IBPS PO Mock Tests](https://scorevault.web.app/exams/ibps-po) | [PYQs](https://scorevault.web.app/exams/ibps-po/pyq)
+- [UPSC CSE Mock Tests](https://scorevault.web.app/exams/upsc-cse) | [PYQs](https://scorevault.web.app/exams/upsc-cse/pyq)
+- [Active Recall Practice](https://scorevault.web.app/active-recall): Rapid retention drills
+- [Courses & Passes](https://scorevault.web.app/passes): Pricing & inclusions
+- [Rivals](https://scorevault.web.app/rivals): Public aspirant profiles & ratings
+- [Refer & Earn](https://scorevault.web.app/refer): Referral points program
+- [About](https://scorevault.web.app/legal/about) | [Contact](https://scorevault.web.app/legal/contact) | [Privacy](https://scorevault.web.app/legal/privacy) | [Terms](https://scorevault.web.app/legal/terms) | [Refund](https://scorevault.web.app/legal/refund) | [Disclaimer](https://scorevault.web.app/legal/disclaimer) | [Grievance](https://scorevault.web.app/legal/grievance)

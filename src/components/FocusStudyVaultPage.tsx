@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
-  ArrowLeft,
   BookOpen,
   Check,
   CheckCircle2,
@@ -54,7 +53,7 @@ interface FocusStudyVaultPageProps {
   donationsEnabled?: boolean;
   initialRoomCode?: string;
   upscNodes: UpscTreeNode[];
-  onBack: () => void;
+  onBack?: () => void;
   onOpenAuth: () => void;
   onOpenRivals: () => void;
   onOpenFuelVault?: () => void;
@@ -145,7 +144,6 @@ export function FocusStudyVaultPage({
   donationsEnabled = true,
   initialRoomCode,
   upscNodes,
-  onBack,
   onOpenAuth,
   onOpenRivals,
   onOpenFuelVault,
@@ -476,8 +474,8 @@ export function FocusStudyVaultPage({
             targetEndMs = remainingMs > 5000 ? startedMs + totalSec * 1000 : Date.now() + totalSec * 1000;
           }
         }
-      } catch (err) {
-        console.warn('Co-study sync fallback to solo mode:', err);
+      } catch {
+        // Fallback silently to solo focus mode when room sync is unavailable
       }
     }
 
@@ -524,8 +522,7 @@ export function FocusStudyVaultPage({
       setCopiedLink(true);
       window.setTimeout(() => setCopiedLink(false), 3000);
       window.history.replaceState(null, '', `/focus?room=${encodeURIComponent(room.roomCode)}`);
-    } catch (err) {
-      console.error('Failed to create Focus Room:', err);
+    } catch {
       setRoomError('Could not create a Study Together link right now. Please try again.');
     } finally {
       setRoomLoading(false);
@@ -902,13 +899,6 @@ export function FocusStudyVaultPage({
             >
               Reset & Try Again
             </button>
-            <button
-              type="button"
-              onClick={onBack}
-              className="w-full sm:w-auto rounded-full bg-[#F3F1EC] dark:bg-[#1E2022] text-[#2A2D34] dark:text-[#E8E6E1] border border-[#E6E2D8] dark:border-[#35393D] px-6 py-3 text-sm font-medium transition-all duration-200 cursor-pointer"
-            >
-              Back to Study Hub
-            </button>
           </div>
         </div>
       </div>
@@ -921,17 +911,8 @@ export function FocusStudyVaultPage({
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8">
       {/* Top Bar */}
-      <div className="flex items-center justify-between gap-4 mb-6">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-2 rounded-full bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] px-4 py-2 text-xs font-medium text-[#646A73] dark:text-[#B8B4AC] hover:text-[#2A2D34] dark:hover:text-[#E8E6E1] transition-colors cursor-pointer"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Back
-        </button>
-
-        {friendsEnabled && (
+      {friendsEnabled && (
+        <div className="flex items-center justify-end gap-4 mb-6">
           <button
             type="button"
             onClick={onOpenRivals}
@@ -940,8 +921,8 @@ export function FocusStudyVaultPage({
             <Users className="w-3.5 h-3.5" />
             Friends Study Hours
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Header & Personal Calm Metrics */}
       <div className="rounded-3xl bg-white dark:bg-[#272A2D] border border-[#E6E2D8] dark:border-[#35393D] shadow-[0_8px_30px_rgb(0,0,0,0.04)] p-6 sm:p-8 mb-6">

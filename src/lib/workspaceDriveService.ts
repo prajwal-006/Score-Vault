@@ -5,17 +5,26 @@ import {
   signInWithPopup,
   type User,
 } from 'firebase/auth';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { auth } from './firebase';
+import {
+  groupSubExamsBySharedPrefix,
+  splitFlowPath,
+  splitSubExamAndStage,
+} from './testDisplayState';
 
 /**
  * Sole authorized Google Workspace owner account for ALL Score Vault
  * Google Drive folders and Google Sheets.
  */
 export const REQUIRED_WORKSPACE_OWNER_EMAIL = 'scorevault47@gmail.com';
+export const CO_OWNER_EMAIL = 'prajwal.gkvk@gmail.com';
+export const ACTIVE_FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+export const FIREBASE_CONSOLE_OVERVIEW_URL = `https://console.firebase.google.com/project/${encodeURIComponent(ACTIVE_FIREBASE_PROJECT_ID)}/overview`;
 export const GOOGLE_OAUTH_CONSENT_FIX_URL =
-  'https://console.cloud.google.com/apis/credentials/consent?project=score-vault-edtech';
+  `https://console.cloud.google.com/apis/credentials/consent?project=${encodeURIComponent(ACTIVE_FIREBASE_PROJECT_ID)}`;
 export const GOOGLE_APIS_LIBRARY_URL =
-  'https://console.cloud.google.com/apis/library?project=score-vault-edtech';
+  `https://console.cloud.google.com/apis/library?project=${encodeURIComponent(ACTIVE_FIREBASE_PROJECT_ID)}`;
 
 /**
  * Approved Google Workspace scopes for linking existing Sheets/Drive folders
@@ -43,12 +52,22 @@ export const EXAM_SHEET_SCHEMA_HEADERS = [
  * Simple plain-English headers used for every new separate exam Google Sheet.
  * All names match the server parser's built-in aliases cleanly.
  */
+export const EXAM_CATALOG_HEADERS = [
+  'Category', 'Exam', 'Sub-Exam', 'Stage', 'Division',
+  'Test ID', 'Test Name', 'Sheet Tab Name', 'Access', 'Display Order', 'Status',
+] as const;
+
 export const SIMPLE_EXAM_SHEET_HEADERS = [
-  'Exam', 'Section', 'Test Name', 'Free', 'Visible',
-  'Minutes', 'Marks', 'Penalty', 'Topic',
-  'Question', 'Table', 'Image',
+  'Test ID', 'Test Name', 'Section', 'Q No', 'Passage ID',
+  'Access', 'Visible', 'Unlock Date', 'Section Lock', 'Difficulty',
+  'Badge', 'Topic', 'Question', 'Table', 'Image',
   'Option A', 'Option B', 'Option C', 'Option D',
   'Answer', 'Solution', 'Tip',
+] as const;
+
+export const REQUIRED_EXAM_SHEET_HEADERS = [
+  'Test ID', 'Test Name', 'Section', 'Q No', 'Question',
+  'Option A', 'Option B', 'Option C', 'Option D', 'Answer',
 ] as const;
 
 export interface WorkspaceDriveFile {
@@ -132,19 +151,60 @@ export class WorkspaceAuthExpiredError extends Error {
   }
 }
 
+// Non-secret preference key storing ONLY the linked owner email hint (never OAuth tokens or secrets).
+const LINKED_OWNER_STORAGE_KEY = 'sv_ws_linked_owner_email';
+
 // Strict in-memory token cache (never stored in localStorage / sessionStorage)
 let cachedWorkspaceToken: string | null = null;
 let cachedWorkspaceEmail: string | null = null;
 let isConnectingWorkspace = false;
 let authListenerAttached = false;
+let lastObservedAuthUid: string | null = null;
+let forceConsentOnNextConnect = false;
 
-type SessionListener = (state: { connected: boolean; email: string | null }) => void;
+function readPersistedLinkedEmail(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = (window.localStorage.getItem(LINKED_OWNER_STORAGE_KEY) || '').trim().toLowerCase();
+    return val === REQUIRED_WORKSPACE_OWNER_EMAIL ? REQUIRED_WORKSPACE_OWNER_EMAIL : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedLinkedEmail(email: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (email && email.trim().toLowerCase() === REQUIRED_WORKSPACE_OWNER_EMAIL) {
+      window.localStorage.setItem(LINKED_OWNER_STORAGE_KEY, REQUIRED_WORKSPACE_OWNER_EMAIL);
+    } else {
+      window.localStorage.removeItem(LINKED_OWNER_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+}
+
+export function isWorkspaceAccountLinked(): boolean {
+  return Boolean(cachedWorkspaceEmail || readPersistedLinkedEmail());
+}
+
+export function getWorkspaceLinkedEmail(): string | null {
+  return cachedWorkspaceEmail || readPersistedLinkedEmail();
+}
+
+export function markWorkspaceConsentNeeded(): void {
+  forceConsentOnNextConnect = true;
+}
+
+type SessionListener = (state: { connected: boolean; email: string | null; linkedEmail: string | null }) => void;
 const listeners = new Set<SessionListener>();
 
 function emitSessionState() {
   const snapshot = {
     connected: Boolean(cachedWorkspaceToken),
     email: cachedWorkspaceEmail,
+    linkedEmail: getWorkspaceLinkedEmail(),
   };
   listeners.forEach((fn) => fn(snapshot));
 }
@@ -152,8 +212,14 @@ function emitSessionState() {
 function ensureAuthListener() {
   if (authListenerAttached) return;
   authListenerAttached = true;
+  lastObservedAuthUid = auth.currentUser?.uid || null;
   onAuthStateChanged(auth, (user: User | null) => {
-    if (!user && !isConnectingWorkspace) {
+    const nextUid = user?.uid || null;
+    const wasSignedIn = lastObservedAuthUid !== null;
+    lastObservedAuthUid = nextUid;
+    // Only clear the ephemeral in-memory token on an actual sign-out transition,
+    // never during initial auth hydration or transient null events.
+    if (wasSignedIn && !nextUid && !isConnectingWorkspace) {
       cachedWorkspaceToken = null;
       cachedWorkspaceEmail = null;
       emitSessionState();
@@ -167,6 +233,7 @@ export function subscribeWorkspaceSession(listener: SessionListener): () => void
   listener({
     connected: Boolean(cachedWorkspaceToken),
     email: cachedWorkspaceEmail,
+    linkedEmail: getWorkspaceLinkedEmail(),
   });
   return () => {
     listeners.delete(listener);
@@ -181,10 +248,26 @@ export function getWorkspaceConnectedEmail(): string | null {
   return cachedWorkspaceEmail;
 }
 
-export function disconnectGoogleWorkspace(): void {
+export function disconnectGoogleWorkspace(clearPersistentLink = false): void {
   cachedWorkspaceToken = null;
   cachedWorkspaceEmail = null;
+  if (clearPersistentLink) {
+    forceConsentOnNextConnect = true;
+    writePersistedLinkedEmail(null);
+  }
   emitSessionState();
+}
+
+/**
+ * Verifies the active Google Drive/Sheets token with a minimal read call.
+ * Automatically clears stale/revoked tokens via googleApiFetch on 401/403.
+ */
+export async function verifyWorkspaceConnection(): Promise<{ email: string }> {
+  assertWorkspaceOwnerSession();
+  await googleApiFetch<{ files?: Array<{ id: string }> }>(
+    'https://www.googleapis.com/drive/v3/files?pageSize=1&fields=files(id)&supportsAllDrives=true&includeItemsFromAllDrives=true'
+  );
+  return { email: cachedWorkspaceEmail || REQUIRED_WORKSPACE_OWNER_EMAIL };
 }
 
 /**
@@ -215,10 +298,10 @@ function formatWorkspaceAuthError(err: unknown): string {
     code === 'auth/popup-closed-by-user' ||
     code === 'auth/cancelled-popup-request'
   ) {
-    return `Google sign-in didn't finish. If Google showed "Error 403: access_denied" or "not completed verification", add ${REQUIRED_WORKSPACE_OWNER_EMAIL} under Test users in Google Cloud Console (project score-vault-edtech → OAuth consent screen → Audience), then try again.`;
+    return `Google sign-in didn't finish. If Google showed "Error 403: access_denied" or "not completed verification", add ${REQUIRED_WORKSPACE_OWNER_EMAIL} under Test users in Google Cloud Console (project ${ACTIVE_FIREBASE_PROJECT_ID} → OAuth consent screen → Audience), then try again.`;
   }
   if (/access_denied|not completed the google verification|only be accessed by developer-approved testers/i.test(rawMessage)) {
-    return `Google blocked access (Error 403). Add ${REQUIRED_WORKSPACE_OWNER_EMAIL} as a Test user in Google Cloud Console (project score-vault-edtech → OAuth consent screen → Audience) and enable Google Drive & Sheets APIs, then retry.`;
+    return `Google blocked access (Error 403). Add ${REQUIRED_WORKSPACE_OWNER_EMAIL} as a Test user in Google Cloud Console (project ${ACTIVE_FIREBASE_PROJECT_ID} → OAuth consent screen → Audience) and enable Google Drive & Sheets APIs, then retry.`;
   }
   if (code === 'auth/popup-blocked') {
     return 'Your browser blocked the Google popup. Allow popups for this site and click Connect again.';
@@ -239,10 +322,14 @@ function formatWorkspaceAuthError(err: unknown): string {
 }
 
 /**
- * Triggers Google account selection & Workspace consent strictly for scorevault47@gmail.com.
- * Access token is cached strictly in memory.
+ * Connects Google Workspace strictly for scorevault47@gmail.com.
+ * Uses login_hint without forcing repeated consent screens when already linked.
+ * Access token is cached strictly in memory; only the non-secret owner email hint persists.
  */
-export async function connectGoogleWorkspace(_loginHint = REQUIRED_WORKSPACE_OWNER_EMAIL): Promise<{
+export async function connectGoogleWorkspace(
+  _loginHint = REQUIRED_WORKSPACE_OWNER_EMAIL,
+  options?: { forceConsent?: boolean }
+): Promise<{
   email: string;
   accessToken: string;
 }> {
@@ -251,10 +338,18 @@ export async function connectGoogleWorkspace(_loginHint = REQUIRED_WORKSPACE_OWN
   for (const scope of WORKSPACE_SCOPES) {
     provider.addScope(scope);
   }
-  provider.setCustomParameters({
-    prompt: 'select_account consent',
-    login_hint: REQUIRED_WORKSPACE_OWNER_EMAIL,
-  });
+  const alreadyLinked = isWorkspaceAccountLinked();
+  const shouldForceConsent = Boolean(options?.forceConsent || forceConsentOnNextConnect || !alreadyLinked);
+  provider.setCustomParameters(
+    shouldForceConsent
+      ? {
+          prompt: 'select_account consent',
+          login_hint: REQUIRED_WORKSPACE_OWNER_EMAIL,
+        }
+      : {
+          login_hint: REQUIRED_WORKSPACE_OWNER_EMAIL,
+        }
+  );
 
   isConnectingWorkspace = true;
   try {
@@ -265,11 +360,14 @@ export async function connectGoogleWorkspace(_loginHint = REQUIRED_WORKSPACE_OWN
         result = await reauthenticateWithPopup(auth.currentUser, provider);
       } catch (reauthErr) {
         const reauthCode = (reauthErr as { code?: string })?.code || '';
-        if (reauthCode === 'auth/user-mismatch' || reauthCode === 'auth/requires-recent-login') {
-          result = await signInWithPopup(auth, provider);
-        } else {
+        if (
+          reauthCode === 'auth/popup-closed-by-user' ||
+          reauthCode === 'auth/cancelled-popup-request' ||
+          reauthCode === 'auth/popup-blocked'
+        ) {
           throw reauthErr;
         }
+        result = await signInWithPopup(auth, provider);
       }
     } else {
       result = await signInWithPopup(auth, provider);
@@ -277,6 +375,7 @@ export async function connectGoogleWorkspace(_loginHint = REQUIRED_WORKSPACE_OWN
 
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
+      forceConsentOnNextConnect = true;
       throw new Error(
         'Could not obtain Google Drive & Sheets permission. Please try again and keep all requested checkboxes enabled.'
       );
@@ -285,13 +384,16 @@ export async function connectGoogleWorkspace(_loginHint = REQUIRED_WORKSPACE_OWN
     if (signedEmail !== REQUIRED_WORKSPACE_OWNER_EMAIL) {
       cachedWorkspaceToken = null;
       cachedWorkspaceEmail = null;
+      forceConsentOnNextConnect = true;
       emitSessionState();
       throw new Error(
-        `Wrong Google account (${signedEmail || 'unknown'}). Please reconnect strictly with ${REQUIRED_WORKSPACE_OWNER_EMAIL} so all Drive folders and Sheets stay inside ${REQUIRED_WORKSPACE_OWNER_EMAIL}. If needed, switch back to your preferred website login from the account menu.`
+        `Wrong Google account (${signedEmail || 'unknown'}). Please reconnect strictly with ${REQUIRED_WORKSPACE_OWNER_EMAIL} so all Drive folders and Sheets stay inside ${REQUIRED_WORKSPACE_OWNER_EMAIL}.`
       );
     }
     cachedWorkspaceToken = credential.accessToken;
     cachedWorkspaceEmail = REQUIRED_WORKSPACE_OWNER_EMAIL;
+    forceConsentOnNextConnect = false;
+    writePersistedLinkedEmail(REQUIRED_WORKSPACE_OWNER_EMAIL);
     emitSessionState();
     return {
       email: REQUIRED_WORKSPACE_OWNER_EMAIL,
@@ -350,6 +452,7 @@ async function googleApiFetch<T>(
           );
         }
         if (/insufficient authentication scopes|insufficient permission/i.test(detail)) {
+          forceConsentOnNextConnect = true;
           cachedWorkspaceToken = null;
           cachedWorkspaceEmail = null;
           emitSessionState();
@@ -442,6 +545,10 @@ export function extractDriveOrSheetId(raw: string): string {
   if (!trimmed) return '';
   const sheetMatch = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
   if (sheetMatch?.[1]) return sheetMatch[1];
+  const docMatch = trimmed.match(/\/document\/d\/([a-zA-Z0-9_-]+)/);
+  if (docMatch?.[1]) return docMatch[1];
+  const slidesMatch = trimmed.match(/\/presentation\/d\/([a-zA-Z0-9_-]+)/);
+  if (slidesMatch?.[1]) return slidesMatch[1];
   const folderMatch = trimmed.match(/\/folders\/([a-zA-Z0-9_-]+)/);
   if (folderMatch?.[1]) return folderMatch[1];
   const openIdMatch = trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/);
@@ -499,6 +606,81 @@ export async function shareDriveFileWithEmail(params: {
     }
     throw err;
   }
+}
+
+const sharedCoOwnerIdsCache = new Set<string>();
+
+/**
+ * Ensures prajwal.gkvk@gmail.com has Editor (writer) access on a Drive file, folder,
+ * Google Sheet, Doc, or Slides file. Checks existing permissions first to avoid duplicates.
+ */
+export async function ensureCoOwnerEditorAccess(fileIdOrUrl: string): Promise<'granted' | 'already' | 'skipped'> {
+  const cleanId = extractDriveOrSheetId(fileIdOrUrl) || fileIdOrUrl.trim();
+  if (!cleanId) return 'skipped';
+  if (sharedCoOwnerIdsCache.has(cleanId)) return 'already';
+
+  const coEmail = CO_OWNER_EMAIL.toLowerCase();
+  try {
+    const existing = await googleApiFetch<{
+      permissions?: Array<{ id?: string; emailAddress?: string; role?: string }>;
+    }>(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(cleanId)}/permissions?fields=permissions(id,emailAddress,role)&supportsAllDrives=true`
+    );
+    const match = (existing.permissions || []).find(
+      (p) => (p.emailAddress || '').toLowerCase() === coEmail
+    );
+    if (match && (match.role === 'owner' || match.role === 'writer' || match.role === 'organizer' || match.role === 'fileOrganizer')) {
+      sharedCoOwnerIdsCache.add(cleanId);
+      return 'already';
+    }
+    if (match?.id) {
+      await googleApiFetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(cleanId)}/permissions/${encodeURIComponent(match.id)}?supportsAllDrives=true`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ role: 'writer' }),
+        }
+      );
+      sharedCoOwnerIdsCache.add(cleanId);
+      return 'granted';
+    }
+    await shareDriveFileWithEmail({
+      fileId: cleanId,
+      email: coEmail,
+      accessLevel: 'edit',
+      sendNotificationEmail: false,
+    });
+    sharedCoOwnerIdsCache.add(cleanId);
+    return 'granted';
+  } catch (err) {
+    if (err instanceof WorkspaceAuthExpiredError) throw err;
+    return 'skipped';
+  }
+}
+
+/**
+ * Batch-grants prajwal.gkvk@gmail.com Editor access across all linked Google file URLs/IDs.
+ */
+export async function grantCoOwnerEditorToAllFiles(
+  urlsOrIds: string[]
+): Promise<{ total: number; granted: number; already: number; skipped: number }> {
+  const uniqueIds = Array.from(
+    new Set(
+      urlsOrIds
+        .map((raw) => extractDriveOrSheetId(raw || '') || '')
+        .filter(Boolean)
+    )
+  );
+  let granted = 0;
+  let already = 0;
+  let skipped = 0;
+  for (const id of uniqueIds) {
+    const res = await ensureCoOwnerEditorAccess(id);
+    if (res === 'granted') granted += 1;
+    else if (res === 'already') already += 1;
+    else skipped += 1;
+  }
+  return { total: uniqueIds.length, granted, already, skipped };
 }
 
 export function sanitizeTabName(raw: string): string {
@@ -609,6 +791,7 @@ async function findOrCreateDriveFolder(params: {
       }),
     }
   );
+  await ensureCoOwnerEditorAccess(created.id);
   return {
     id: created.id,
     name: created.name || cleanName,
@@ -662,7 +845,7 @@ export async function ensureMasterWorkspaceBundle(params: {
       body: JSON.stringify({
         properties: {
           title: 'SCORE_VAULT_Master_Bank',
-          locale: 'en_IN',
+          locale: 'en_US',
           timeZone: 'Asia/Kolkata',
         },
         sheets: [
@@ -738,6 +921,11 @@ export async function ensureMasterWorkspaceBundle(params: {
     folderUrl = folder.webViewLink;
     createdFolder = !folder.reused;
   }
+
+  await Promise.allSettled([
+    ensureCoOwnerEditorAccess(sheetId),
+    ensureCoOwnerEditorAccess(folderId),
+  ]);
 
   let sharedPublicRead = false;
   if (params.makePublicReadable && (createdSheet || createdFolder)) {
@@ -867,134 +1055,52 @@ export async function linkExamToMasterWorkspace(params: {
   };
 }
 
-function escapeHtmlLite(raw: string): string {
-  return String(raw || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-function buildExamRulesDocHtml(label: string, blueprint?: ExamBlueprintDocInput): string {
-  const duration = blueprint?.durationMinutes ?? 60;
-  const pos = blueprint?.positiveMarks ?? 1;
-  const neg = blueprint?.negativeMarks ?? 0.25;
-  const passPct = blueprint?.passPercentage ?? 50;
-  const desc = blueprint?.description || `${label} practice mock tests and question bank.`;
-  const sections = blueprint?.sections || [];
-  const flow = blueprint?.flow || [
-    'Read each question carefully.',
-    'Complete high-confidence sections first.',
-    'Review flagged items and submit.',
-  ];
-  const rules = blueprint?.rules || [
-    `+${pos} mark for each correct answer.`,
-    `-${neg} penalty for each wrong answer.`,
-    `Duration: ${duration} minutes.`,
-  ];
-  const sectionRows = sections.length
-    ? sections
-        .map(
-          (s) =>
-            `<tr><td style="padding:6px 10px;border:1px solid #cbd5e1;"><b>${escapeHtmlLite(s.name)}</b></td><td style="padding:6px 10px;border:1px solid #cbd5e1;">${s.minutes} min</td><td style="padding:6px 10px;border:1px solid #cbd5e1;">${s.questionCount} Qs</td><td style="padding:6px 10px;border:1px solid #cbd5e1;">${escapeHtmlLite((s.topics || []).join(', '))}</td></tr>`
-        )
-        .join('')
-    : `<tr><td colspan="4" style="padding:6px 10px;border:1px solid #cbd5e1;">Add your sections anytime.</td></tr>`;
-
-  return `<!DOCTYPE html>
-<html>
-<body style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.55;">
-  <h1 style="color: #1e3a8a; margin-bottom: 4px;">${escapeHtmlLite(label)} — Rules &amp; Guide</h1>
-  <p style="color: #475569; margin-top: 0;">${escapeHtmlLite(desc)}</p>
-
-  <p style="background: #eff6ff; padding: 10px 14px; border-left: 4px solid #2563eb;">
-    <b>Duration:</b> ${duration} mins &nbsp;|&nbsp; <b>Right Answer:</b> +${pos} &nbsp;|&nbsp; <b>Wrong Answer:</b> -${neg} &nbsp;|&nbsp; <b>Pass Target:</b> ${passPct}%
-  </p>
-
-  <h2 style="color: #1e3a8a;">1. Exam Flow</h2>
-  <ol>${flow.map((f) => `<li>${escapeHtmlLite(f)}</li>`).join('')}</ol>
-
-  <h2 style="color: #1e3a8a;">2. Sections &amp; Syllabus</h2>
-  <table style="border-collapse: collapse; width: 100%; font-size: 13px;">
-    <thead>
-      <tr style="background: #1e3a8a; color: #ffffff;">
-        <th style="padding:6px 10px;text-align:left;">Section</th>
-        <th style="padding:6px 10px;text-align:left;">Time</th>
-        <th style="padding:6px 10px;text-align:left;">Questions</th>
-        <th style="padding:6px 10px;text-align:left;">Topics</th>
-      </tr>
-    </thead>
-    <tbody>${sectionRows}</tbody>
-  </table>
-
-  <h2 style="color: #1e3a8a;">3. Rules</h2>
-  <ul>${rules.map((r) => `<li>${escapeHtmlLite(r)}</li>`).join('')}</ul>
-
-  <h2 style="color: #059669;">4. How To Update</h2>
-  <p style="font-size: 13px; color: #475569;">Open <b>${escapeHtmlLite(label)} - Questions</b> → Add rows under Row 1 → Click <b>Sync</b> in Score Vault.</p>
-</body>
-</html>`;
-}
-
-async function createDriveGoogleDocFromHtml(params: {
+async function findDriveFileByName(params: {
   name: string;
-  html: string;
+  mimeType: string;
   parentFolderId?: string;
-}): Promise<{ id: string; url: string }> {
-  assertWorkspaceOwnerSession();
-  const token = cachedWorkspaceToken;
-  if (!token) throw new WorkspaceAuthExpiredError();
-
-  const boundary = `sv_exam_doc_${Date.now()}`;
-  const metadata = JSON.stringify({
-    name: params.name,
-    mimeType: 'application/vnd.google-apps.document',
-    ...(params.parentFolderId ? { parents: [params.parentFolderId] } : {}),
-  });
-  const body = [
-    `--${boundary}`,
-    'Content-Type: application/json; charset=UTF-8',
-    '',
-    metadata,
-    `--${boundary}`,
-    'Content-Type: text/html; charset=UTF-8',
-    '',
-    params.html,
-    `--${boundary}--`,
-    '',
-  ].join('\r\n');
-
-  const res = await fetch('https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': `multipart/related; boundary=${boundary}`,
-    },
-    body,
-  });
-  if (res.status === 401) throw new WorkspaceAuthExpiredError();
-  if (!res.ok) {
-    throw new Error(`Could not create Rules Doc (${res.status}).`);
+}): Promise<{ id: string; name: string; webViewLink?: string } | null> {
+  const cleanName = params.name.trim().slice(0, 120);
+  const queryParts = [
+    `mimeType='${params.mimeType}'`,
+    `name='${escapeDriveQueryValue(cleanName)}'`,
+    'trashed=false',
+  ];
+  if (params.parentFolderId) {
+    queryParts.push(`'${escapeDriveQueryValue(params.parentFolderId)}' in parents`);
   }
-  const data = (await res.json()) as { id: string; webViewLink?: string };
-  return {
-    id: data.id,
-    url: `https://docs.google.com/document/d/${encodeURIComponent(data.id)}/edit`,
-  };
+  const searchParams = new URLSearchParams({
+    q: queryParts.join(' and '),
+    fields: 'files(id,name,webViewLink)',
+    pageSize: '5',
+    supportsAllDrives: 'true',
+    includeItemsFromAllDrives: 'true',
+  });
+  try {
+    const res = await googleApiFetch<{ files?: Array<{ id: string; name: string; webViewLink?: string }> }>(
+      `https://www.googleapis.com/drive/v3/files?${searchParams.toString()}`
+    );
+    const hit = res.files?.[0];
+    return hit?.id ? hit : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Creates a neatly named standalone folder structure per exam under "Score Vault - Exams":
+ * Creates (or strictly reuses existing) standalone Drive folder & single Google Sheet per exam under "Score Vault - Exams":
  *   Score Vault - <Exam>/
- *     ├── <Exam> - Questions       (Google Sheet with Questions, Rules & Flow, How To Use)
- *     ├── <Exam> - Rules & Guide   (Google Doc with Flow, Rules & Syllabus)
- *     └── <Exam> - Images/         (Drive subfolder for charts/diagrams)
- * Never mixes two exams in one file.
+ *     ├── <Exam> - Questions   (1 Sheet with Questions [all sections & Free/Sample/Paid], Rules & Flow, How To Use)
+ *     └── <Exam> - Images/     (Drive subfolder for charts/diagrams)
+ * Everything for an exam stays inside this ONE fixed Sheet and ONE fixed Drive folder.
  */
 export async function createExamSheetAndDriveBundle(params: {
   examKey: string;
   label: string;
   makePublicReadable: boolean;
   parentFolderId?: string;
+  existingFolderUrlOrId?: string;
+  existingSheetUrlOrId?: string;
   blueprint?: ExamBlueprintDocInput;
 }): Promise<CreatedExamWorkspaceBundle> {
   const cleanKey = params.examKey
@@ -1008,9 +1114,8 @@ export async function createExamSheetAndDriveBundle(params: {
   const cleanLabel = params.label.trim() || cleanKey.replace(/_/g, ' ');
   const folderName = `Score Vault - ${cleanLabel}`;
   const sheetTitle = `${cleanLabel} - Questions`;
-  const docTitle = `${cleanLabel} - Rules & Guide`;
   const imagesFolderName = `${cleanLabel} - Images`;
-  const tabName = 'Questions';
+  const tabName = 'Mock Test 1';
 
   const duration = params.blueprint?.durationMinutes ?? 60;
   const pos = params.blueprint?.positiveMarks ?? 1;
@@ -1028,41 +1133,93 @@ export async function createExamSheetAndDriveBundle(params: {
     }
   }
 
-  // 2. Create dedicated exam folder inside "Score Vault - Exams"
-  const examFolder = await googleApiFetch<{ id: string; name: string; webViewLink?: string }>(
-    'https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink',
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        name: folderName,
-        mimeType: 'application/vnd.google-apps.folder',
-        ...(rootFolderId ? { parents: [rootFolderId] } : {}),
-      }),
-    }
-  );
+  // 2. Reuse saved fixed exam folder if provided, else find existing by name, else create once
+  const fixedFolderId = extractDriveOrSheetId(params.existingFolderUrlOrId || '');
+  let examFolder: { id: string; name: string; webViewLink?: string };
+  if (fixedFolderId) {
+    examFolder = {
+      id: fixedFolderId,
+      name: folderName,
+      webViewLink: `https://drive.google.com/drive/folders/${fixedFolderId}`,
+    };
+  } else {
+    const reusedFolder = await findOrCreateDriveFolder({
+      name: folderName,
+      parentFolderId: rootFolderId,
+    });
+    examFolder = {
+      id: reusedFolder.id,
+      name: reusedFolder.name,
+      webViewLink: reusedFolder.webViewLink,
+    };
+  }
 
-  // 3. Create Images subfolder inside the exam folder
+  // 3. Reuse or create Images subfolder inside the fixed exam folder (never duplicate)
   let imagesFolderId: string | undefined;
   let imagesFolderUrl: string | undefined;
   try {
-    const imgFolder = await googleApiFetch<{ id: string; name: string; webViewLink?: string }>(
-      'https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          name: imagesFolderName,
-          mimeType: 'application/vnd.google-apps.folder',
-          parents: [examFolder.id],
-        }),
-      }
-    );
+    const imgFolder = await findOrCreateDriveFolder({
+      name: imagesFolderName,
+      parentFolderId: examFolder.id,
+    });
     imagesFolderId = imgFolder.id;
     imagesFolderUrl = imgFolder.webViewLink || `https://drive.google.com/drive/folders/${imgFolder.id}`;
   } catch {
     // Non-fatal
   }
 
-  // 4. Create neatly named Google Sheet with Questions, Rules & Flow, and How To Use
+  // 4. Strictly reuse saved fixed Sheet ID if provided, else reuse matching Sheet in folder, else create once
+  const fixedSheetId = extractDriveOrSheetId(params.existingSheetUrlOrId || '');
+  let existingSheetId = fixedSheetId;
+  if (!existingSheetId) {
+    const existingInFolder = await findDriveFileByName({
+      name: sheetTitle,
+      mimeType: 'application/vnd.google-apps.spreadsheet',
+      parentFolderId: examFolder.id,
+    });
+    existingSheetId = existingInFolder?.id || '';
+  }
+
+  if (existingSheetId) {
+    let resolvedTabName = tabName;
+    let resolvedSheetUrl = buildSpreadsheetTabUrl(existingSheetId);
+    try {
+      const meta = await googleApiFetch<{
+        spreadsheetId: string;
+        spreadsheetUrl?: string;
+        sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>;
+      }>(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(existingSheetId)}?fields=spreadsheetId,spreadsheetUrl,sheets.properties(sheetId,title)`
+      );
+      const qTab = meta.sheets?.find((s) => s.properties?.title === tabName) || meta.sheets?.[0];
+      if (qTab?.properties?.title) resolvedTabName = qTab.properties.title;
+      resolvedSheetUrl = buildSpreadsheetTabUrl(existingSheetId, qTab?.properties?.sheetId);
+    } catch {
+      // Keep fixed URL/ID even if metadata lookup is temporarily unavailable
+    }
+
+    await Promise.allSettled([
+      ...(rootFolderId ? [ensureCoOwnerEditorAccess(rootFolderId)] : []),
+      ensureCoOwnerEditorAccess(examFolder.id),
+      ensureCoOwnerEditorAccess(existingSheetId),
+      ...(imagesFolderId ? [ensureCoOwnerEditorAccess(imagesFolderId)] : []),
+    ]);
+
+    return {
+      examKey: cleanKey,
+      label: cleanLabel,
+      sheetId: existingSheetId,
+      sheetTitle,
+      sheetUrl: resolvedSheetUrl,
+      tabName: resolvedTabName,
+      folderId: examFolder.id,
+      folderName: examFolder.name || folderName,
+      folderUrl: examFolder.webViewLink || `https://drive.google.com/drive/folders/${examFolder.id}`,
+      ...(imagesFolderId ? { imagesFolderId, imagesFolderUrl } : {}),
+      sharedPublicRead: params.makePublicReadable,
+    };
+  }
+
   const createdSheet = await googleApiFetch<{
     spreadsheetId: string;
     spreadsheetUrl?: string;
@@ -1072,10 +1229,20 @@ export async function createExamSheetAndDriveBundle(params: {
     body: JSON.stringify({
       properties: {
         title: sheetTitle,
-        locale: 'en_IN',
+        locale: 'en_US',
         timeZone: 'Asia/Kolkata',
       },
       sheets: [
+        {
+          properties: {
+            title: 'Exam Catalog',
+            gridProperties: {
+              frozenRowCount: 1,
+              columnCount: EXAM_CATALOG_HEADERS.length,
+              rowCount: 100,
+            },
+          },
+        },
         {
           properties: {
             title: tabName,
@@ -1123,16 +1290,21 @@ export async function createExamSheetAndDriveBundle(params: {
     // Keep going even if root move is ignored
   }
 
-  // 5. Populate Questions (optional starter rows), Rules & Flow, and How To Use
-  const starterRows: string[][] = (params.blueprint?.questions || []).map((q) => [
-    cleanLabel,
+  // 5. Populate Exam Catalog (11-col A1:K1), first test tab (22-col A1:V1), Rules & Flow, and How To Use
+  const baseSlug = cleanLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'exam';
+  const starterTestId = `${baseSlug}_test_01`;
+  const starterRows: string[][] = (params.blueprint?.questions || []).map((q, idx) => [
+    starterTestId,
+    q.testName || tabName,
     q.section || 'General',
-    q.testName || 'Mock Test 1',
+    String(idx + 1),
+    '',
+    'Open',
     'Yes',
-    'Yes',
-    String(duration),
-    String(pos),
-    String(neg),
+    '',
+    'No',
+    'Medium',
+    'NEW',
     q.topic || cleanLabel,
     q.question,
     '',
@@ -1145,6 +1317,23 @@ export async function createExamSheetAndDriveBundle(params: {
     q.solution,
     q.tip,
   ]);
+
+  const catalogRows: string[][] = [
+    [...EXAM_CATALOG_HEADERS],
+    [
+      'General',
+      cleanLabel,
+      cleanLabel,
+      '',
+      'Full Length',
+      starterTestId,
+      `${cleanLabel} ${tabName}`,
+      tabName,
+      'Open',
+      '1',
+      starterRows.length > 0 ? 'Live' : 'Draft',
+    ],
+  ];
 
   const rulesFlowRows: string[][] = [
     ['Setting / Section', 'Details', 'Extra', 'Topics'],
@@ -1169,6 +1358,7 @@ export async function createExamSheetAndDriveBundle(params: {
     ...(params.blueprint?.rules || []).map((r, i) => [`Rule ${i + 1}`, r, '', '']),
   ];
 
+  const secondSheetId = createdSheet.sheets?.[1]?.properties?.sheetId;
   try {
     await googleApiFetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values:batchUpdate`,
@@ -1177,6 +1367,10 @@ export async function createExamSheetAndDriveBundle(params: {
         body: JSON.stringify({
           valueInputOption: 'RAW',
           data: [
+            {
+              range: `'Exam Catalog'!A1`,
+              values: catalogRows,
+            },
             {
               range: `'${tabName}'!A1`,
               values: [[...SIMPLE_EXAM_SHEET_HEADERS], ...starterRows],
@@ -1189,27 +1383,45 @@ export async function createExamSheetAndDriveBundle(params: {
               range: `'How To Use'!A1`,
               values: [
                 ['Step', 'Simple Guide'],
-                ['1', `Only ${cleanLabel} questions go here → never mix another exam.`],
-                ['2', 'Open Questions tab → add 1 question per row → keep Row 1 headings unchanged.'],
-                ['3', 'Free & Visible → type Yes or No · Answer → type A, B, C, or D.'],
-                ['4', `Images → upload inside "${imagesFolderName}" → paste share link in Image column.`],
-                ['5', 'Go back to Score Vault Admin → click Sync → live on website.'],
+                ['1', `List every test for ${cleanLabel} in the "Exam Catalog" tab (A1:K1). Score Vault reads test tabs strictly from "Sheet Tab Name".`],
+                ['2', 'Hierarchy: Category → Exam → Sub-Exam → Stage (optional, e.g. Prelims / Mains) → Division (Full Length / Sectional / PYQ) → Tests.'],
+                ['3', 'Keep Row 1 headings locked: Exam Catalog (A1:K1) and every test tab (A1:V1).'],
+                ['4', 'Keep Test ID fixed forever — rename Test Name anytime safely.'],
+                ['5', 'Access column (F): use Open or Locked (legacy Free → Open, Paid → Locked). Visible: Yes / No · Section Lock: Yes / No · Unlock Date: YYYY-MM-DD (IST).'],
+                ['6', `Images → upload inside "${imagesFolderName}" in this same Drive folder → paste link in Image column.`],
+                ['7', 'Rules, marks, and sectional timers live in the "Rules & Flow" tab of this same Sheet.'],
+                ['8', 'In Score Vault Admin → Files & Sync → Sync Status → click Sync All Now to publish live and refresh caches.'],
               ],
             },
           ],
         }),
       }
     );
-    await googleApiFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}:batchUpdate`,
+    const headerFormatRequests = [
       {
-        method: 'POST',
-        body: JSON.stringify({
-          requests: [
+        repeatCell: {
+          range: {
+            sheetId: firstSheetId,
+            startRowIndex: 0,
+            endRowIndex: 1,
+            startColumnIndex: 0,
+            endColumnIndex: EXAM_CATALOG_HEADERS.length,
+          },
+          cell: {
+            userEnteredFormat: {
+              backgroundColor: { red: 0.118, green: 0.227, blue: 0.541 },
+              textFormat: { bold: true, foregroundColor: { red: 1, green: 1, blue: 1 } },
+            },
+          },
+          fields: 'userEnteredFormat(backgroundColor,textFormat)',
+        },
+      },
+      ...(typeof secondSheetId === 'number'
+        ? [
             {
               repeatCell: {
                 range: {
-                  sheetId: firstSheetId,
+                  sheetId: secondSheetId,
                   startRowIndex: 0,
                   endRowIndex: 1,
                   startColumnIndex: 0,
@@ -1224,30 +1436,29 @@ export async function createExamSheetAndDriveBundle(params: {
                 fields: 'userEnteredFormat(backgroundColor,textFormat)',
               },
             },
-          ],
-        }),
+          ]
+        : []),
+    ];
+    await googleApiFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}:batchUpdate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ requests: headerFormatRequests }),
       }
     );
   } catch {
     // Non-fatal cosmetic styling
   }
 
-  // 6. Create neatly formatted Google Doc ("<Exam> - Rules & Guide") inside the exam folder
-  let docId: string | undefined;
-  let docUrl: string | undefined;
-  try {
-    const doc = await createDriveGoogleDocFromHtml({
-      name: docTitle,
-      html: buildExamRulesDocHtml(cleanLabel, params.blueprint),
-      parentFolderId: examFolder.id,
-    });
-    docId = doc.id;
-    docUrl = doc.url;
-  } catch {
-    // Non-fatal if Docs HTML upload is unavailable
-  }
+  // 6. Always grant prajwal.gkvk@gmail.com Editor access across folder, Sheet, and Images subfolder
+  await Promise.allSettled([
+    ...(rootFolderId ? [ensureCoOwnerEditorAccess(rootFolderId)] : []),
+    ensureCoOwnerEditorAccess(examFolder.id),
+    ensureCoOwnerEditorAccess(sheetId),
+    ...(imagesFolderId ? [ensureCoOwnerEditorAccess(imagesFolderId)] : []),
+  ]);
 
-  // 7. Set link-viewable so auto-sync & images load smoothly with zero extra clicks
+  // 7. Set link-viewable so auto-sync & images load smoothly inside this ONE folder & Sheet
   let sharedPublicRead = false;
   if (params.makePublicReadable) {
     try {
@@ -1256,7 +1467,6 @@ export async function createExamSheetAndDriveBundle(params: {
         grantAnyoneReadPermission(sheetId),
       ];
       if (imagesFolderId) shareTasks.push(grantAnyoneReadPermission(imagesFolderId));
-      if (docId) shareTasks.push(grantAnyoneReadPermission(docId));
       await Promise.all(shareTasks);
       sharedPublicRead = true;
     } catch {
@@ -1271,7 +1481,6 @@ export async function createExamSheetAndDriveBundle(params: {
     sheetTitle,
     sheetUrl: buildSpreadsheetTabUrl(sheetId, firstSheetId),
     tabName,
-    ...(docId ? { docId, docTitle, docUrl } : {}),
     folderId: examFolder.id,
     folderName: examFolder.name || folderName,
     folderUrl: examFolder.webViewLink || `https://drive.google.com/drive/folders/${examFolder.id}`,
@@ -1310,27 +1519,44 @@ export async function appendQuestionsToExamSheet(params: {
   if (params.questions.length === 0) return 0;
 
   const targetTab = params.tabName?.trim() || 'Questions';
-  const rows = params.questions.map((q) => [
-    params.examLabel,
-    q.section || 'General',
-    q.testName || 'Mock Test 1',
-    'Yes',
-    'Yes',
-    String(params.durationMinutes ?? 60),
-    String(params.positiveMarks ?? 1),
-    String(params.negativeMarks ?? 0.25),
-    q.topic || params.examLabel,
-    q.question,
-    '',
-    '',
-    q.optionA,
-    q.optionB,
-    q.optionC,
-    q.optionD,
-    q.answer,
-    q.solution,
-    q.tip,
-  ]);
+  const baseSlug =
+    params.examLabel
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 24) || 'exam';
+  const rows = params.questions.map((q, idx) => {
+    const testSlug =
+      (q.testName || 'mock_test_1')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 28) || 'mock_1';
+    return [
+      `${baseSlug}_${testSlug}`,
+      q.testName || 'Mock Test 1',
+      q.section || 'General',
+      String(idx + 1),
+      '',
+      'Open',
+      'Yes',
+      '',
+      'No',
+      'Moderate',
+      '',
+      q.topic || params.examLabel,
+      q.question,
+      '',
+      '',
+      q.optionA,
+      q.optionB,
+      q.optionC,
+      q.optionD,
+      q.answer,
+      q.solution,
+      q.tip,
+    ];
+  });
 
   const range = encodeURIComponent(`'${targetTab}'!A1`);
   await googleApiFetch(
@@ -1350,25 +1576,66 @@ export interface ImportedSheetSection {
   topics: string[];
 }
 
-export interface ImportedSheetQuestionRow {
-  section: string;
+export type ExamAccessTier = 'free' | 'sample' | 'paid';
+export type ExamCatalogStatus = 'live' | 'coming_soon' | 'hidden' | 'draft';
+export type UnifiedAccess = 'Open' | 'Locked';
+
+export interface ExamCatalogEntry {
+  category: string;
+  exam: string;
+  subExam: string;
+  stage?: string;
+  division: string;
+  testId: string;
   testName: string;
+  sheetTabName: string;
+  access: UnifiedAccess;
+  displayOrder: number;
+  status: ExamCatalogStatus;
+}
+
+export function normalizeAccessValue(raw: string): UnifiedAccess {
+  const s = raw.trim().toLowerCase();
+  if (['locked', 'paid', 'no', 'n', 'false', '0', 'off', 'pro', 'premium'].includes(s)) {
+    return 'Locked';
+  }
+  return 'Open';
+}
+
+export interface ImportedSheetQuestionRow {
+  testId: string;
+  testName: string;
+  section: string;
+  qNo: number;
+  passageId?: string;
   isFree: boolean;
+  access: UnifiedAccess;
+  accessTier: ExamAccessTier;
   isVisible: boolean;
+  unlockDate?: string;
+  sectionLockOneWay: boolean;
+  difficulty?: 'easy' | 'moderate' | 'hard';
+  badgeText?: string;
   durationMinutes: number;
+  sectionDurationMins?: number;
   positiveMarks: number;
   negativeMarks: number;
   topic: string;
   prompt: string;
+  tableData?: string;
+  imageUrl?: string;
   options: [string, string, string, string];
   correctIndex: number;
   explanation: string;
   shortcutTip: string;
-  imageUrl?: string;
 }
 
 export interface ImportedExamSheetFlow {
   examTitle: string;
+  spreadsheetId?: string;
+  spreadsheetTitle?: string;
+  workbookTabs?: string[];
+  rowsByTab?: Array<{ tabName: string; rows: number }>;
   durationMinutes: number;
   positiveMarks: number;
   negativeMarks: number;
@@ -1376,11 +1643,32 @@ export interface ImportedExamSheetFlow {
   flowSteps: string[];
   rules: string[];
   questions: ImportedSheetQuestionRow[];
+  headerValidationFailed: boolean;
+  missingRequiredHeaders: string[];
+  catalogEntries: ExamCatalogEntry[];
+  catalogWarnings: string[];
+  discoveredQuestionTabs: string[];
   testsBySection: Array<{
+    testId: string;
     section: string;
     testName: string;
     isFree: boolean;
+    access: UnifiedAccess;
+    accessTier: ExamAccessTier;
+    unlockDate?: string;
+    sectionLockOneWay: boolean;
+    difficulty?: 'Easy' | 'Medium' | 'Hard';
+    badgeText?: string;
+    category?: string;
+    examName?: string;
+    subExam?: string;
+    stage?: string;
+    division?: string;
+    sheetTabName?: string;
+    displayOrder?: number;
+    catalogStatus?: ExamCatalogStatus;
     durationMinutes: number;
+    sectionalTimers?: Array<{ section: string; durationMinutes: number }>;
     positiveMarks: number;
     negativeMarks: number;
     questions: ImportedSheetQuestionRow[];
@@ -1399,18 +1687,36 @@ function parseAnswerIndex(raw: string): number {
 function parseYesNo(raw: string, fallback = true): boolean {
   const s = raw.trim().toLowerCase();
   if (!s) return fallback;
-  if (['no', 'n', 'false', '0', 'off', 'paid', 'hide', 'hidden'].includes(s)) return false;
-  if (['yes', 'y', 'true', '1', 'on', 'free', 'show', 'live'].includes(s)) return true;
+  if (['no', 'n', 'false', '0', 'off', 'paid', 'locked', 'pro', 'premium', 'hide', 'hidden'].includes(s)) return false;
+  if (['yes', 'y', 'true', '1', 'on', 'free', 'open', 'sample', 'demo', 'trial', 'show', 'live'].includes(s)) return true;
   return fallback;
 }
 
+function parseAccessTier(raw: string): ExamAccessTier {
+  const s = raw.trim().toLowerCase();
+  if (['no', 'n', 'false', '0', 'off', 'paid', 'locked', 'pro', 'premium'].includes(s)) return 'paid';
+  if (['sample', 'demo', 'trial', 'preview'].includes(s)) return 'sample';
+  return 'free';
+}
+
 /**
- * Reads an exam's own Google Sheet ("Rules & Flow" / "Flow & Sections" + "Questions")
- * so the website automatically builds the exact exam flow (sections) and tests from Google.
+ * Reads an exam's Google Sheet:
+ *  - Optional `Exam Catalog` (A1:J1 or legacy A1:F1)
+ *  - `Rules & Flow` defaults (Minutes, Marks, Penalty, section definitions)
+ *  - Multi-tab per-test sheets listed in `Exam Catalog.sheetTabName`
+ *  - Auto-discovery of ANY extra tab matching the A1:V1 question schema
+ *  - Zero-damage fallback to single `Questions` tab under `General`
  */
 export async function readExamFlowAndQuestionsFromSheet(
   sheetUrlOrId: string,
-  fallbackExamName: string
+  fallbackExamName: string,
+  onProgress?: (p: {
+    stage: string;
+    completed: number;
+    total: number;
+    unit: 'tabs' | 'questions' | 'items';
+    percent: number;
+  }) => void
 ): Promise<ImportedExamSheetFlow> {
   const sheetId = extractDriveOrSheetId(sheetUrlOrId);
   if (!sheetId) {
@@ -1418,18 +1724,34 @@ export async function readExamFlowAndQuestionsFromSheet(
   }
   assertWorkspaceOwnerSession();
 
+  onProgress?.({
+    stage: 'Reading Sheet Tabs',
+    completed: 0,
+    total: 0,
+    unit: 'tabs',
+    percent: 4,
+  });
+
   const meta = await googleApiFetch<{
+    properties?: { title?: string };
     sheets?: Array<{ properties?: { title?: string } }>;
-  }>(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}?fields=sheets.properties.title`);
+  }>(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}?fields=properties.title,sheets.properties.title`);
+  const spreadsheetTitle = (meta.properties?.title || '').trim();
   const tabs = (meta.sheets || []).map((s) => s.properties?.title || '').filter(Boolean);
 
   const flowTab =
     tabs.find((t) => /rules.*flow|flow.*section|flow|syllabus/i.test(t)) || '';
-  const qTab =
-    tabs.find((t) => /question/i.test(t)) || tabs[0] || 'Questions';
+  const catalogTab =
+    tabs.find((t) => /^exam[\s_-]*catalog$/i.test(t.trim())) ||
+    tabs.find((t) => /^(exam|test)[\s_-]*(catalog|catalogue|directory|index)\b/i.test(t.trim())) ||
+    '';
 
   const result: ImportedExamSheetFlow = {
     examTitle: fallbackExamName.trim(),
+    spreadsheetId: sheetId,
+    spreadsheetTitle: spreadsheetTitle || fallbackExamName.trim(),
+    workbookTabs: tabs,
+    rowsByTab: [],
     durationMinutes: 60,
     positiveMarks: 1,
     negativeMarks: 0.25,
@@ -1437,11 +1759,51 @@ export async function readExamFlowAndQuestionsFromSheet(
     flowSteps: [],
     rules: [],
     questions: [],
+    headerValidationFailed: false,
+    missingRequiredHeaders: [],
+    catalogEntries: [],
+    catalogWarnings: [],
+    discoveredQuestionTabs: [],
     testsBySection: [],
   };
 
-  // 1. Parse Rules & Flow tab
+  const normHeader = (raw: unknown): string =>
+    String(raw ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '');
+
+  const parseUnlockDateIST = (raw: string): string => {
+    const m = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return '';
+    const [, y, mo, d] = m;
+    const ms = Date.parse(`${y}-${mo}-${d}T00:00:00+05:30`);
+    return Number.isFinite(ms) ? `${y}-${mo}-${d}` : '';
+  };
+
+  const parseCatalogStatus = (
+    raw: string,
+    unknownOut?: Set<string>
+  ): ExamCatalogStatus => {
+    const s = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
+    if (!s) return 'live';
+    if (['live', 'active', 'published', 'open', 'ready', 'yes', 'show'].includes(s)) return 'live';
+    if (['planned', 'upcoming', 'coming_soon', 'soon', 'scheduled', 'locked'].includes(s)) return 'coming_soon';
+    if (['hidden', 'hide', 'archived', 'off', 'no'].includes(s)) return 'hidden';
+    if (['draft', 'wip', 'pending'].includes(s)) return 'draft';
+    if (unknownOut) unknownOut.add(raw.trim());
+    return 'live';
+  };
+
+  // 1. Parse Rules & Flow tab (100% preserved)
   if (flowTab) {
+    onProgress?.({
+      stage: 'Reading Rules & Flow',
+      completed: 0,
+      total: 0,
+      unit: 'tabs',
+      percent: 10,
+    });
     try {
       const flowRes = await googleApiFetch<{ values?: string[][] }>(
         `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(`'${flowTab}'!A1:F200`)}`
@@ -1496,127 +1858,835 @@ export async function readExamFlowAndQuestionsFromSheet(
           result.rules.push(c1 || c0);
         }
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof WorkspaceAuthExpiredError) throw err;
+      const msg = err instanceof Error ? err.message : '';
+      if (/401|403|permission|unauthenticated|forbidden/i.test(msg)) throw err;
       // Keep defaults if flow tab is empty
     }
   }
 
-  // 2. Parse Questions tab
-  try {
-    const qRes = await googleApiFetch<{ values?: string[][] }>(
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(`'${qTab}'!A1:Z5000`)}`
-    );
-    const qRows = qRes.values || [];
-    if (qRows.length > 1) {
-      const headers = qRows[0].map((h) => String(h || '').trim().toLowerCase());
-      const col = (aliases: string[], fallbackIdx: number, exclude?: string[]) => {
-        const idx = headers.findIndex(
-          (h) =>
-            aliases.some((a) => h === a || h.includes(a)) &&
-            (!exclude || !exclude.some((ex) => h.includes(ex)))
-        );
-        return idx >= 0 ? idx : fallbackIdx;
-      };
-      const iSection = col(['section'], 1);
-      const iTest = col(['test name', 'testtitle', 'test'], 2);
-      const iFree = col(['free', 'isfree'], 3);
-      const iVisible = col(['visible', 'isvisible'], 4);
-      const iMins = col(['minutes', 'duration'], 5);
-      const iPos = col(['positive marks', 'marks per correct', 'positivemarks', 'marks'], 6, ['negative', 'penalty']);
-      const iNeg = col(['penalty', 'negative marks', 'negativemarks', 'negative'], 7);
-      const iTopic = col(['topic'], 8);
-      const iPrompt = col(['question', 'prompt'], 9);
-      const iImage = col(['image', 'imageurl'], 11);
-      const iA = col(['option a', 'optiona'], 12);
-      const iB = col(['option b', 'optionb'], 13);
-      const iC = col(['option c', 'optionc'], 14);
-      const iD = col(['option d', 'optiond'], 15);
-      const iAns = col(['answer', 'correctindex'], 16);
-      const iSol = col(['solution', 'explanation'], 17);
-      const iTip = col(['tip', 'shortcuttip'], 18);
+  // 2. Parse OPTIONAL "Exam Catalog" tab (universal across all exams: 11-col with Stage, 10-col, legacy 6-col, or Flow/Path column)
+  const normTestKey = (raw: string): string =>
+    raw.trim().toLowerCase().replace(/[\s_-]+/g, '');
+  const catalogMap = new Map<string, ExamCatalogEntry>();
+  const catalogNormMap = new Map<string, ExamCatalogEntry>();
+  const catalogByUniqueTab = new Map<string, ExamCatalogEntry | null>();
+  if (catalogTab) {
+    try {
+      const catRes = await googleApiFetch<{ values?: string[][] }>(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(`'${catalogTab}'!A1:M500`)}`
+      );
+      const catRows = catRes.values || [];
+      if (catRows.length > 1) {
+        const catHeaders = (catRows[0] || []).map(normHeader);
+        const findCatIdx = (aliases: string[], excludeIdx: number[] = []) =>
+          catHeaders.findIndex((h, idx) => !excludeIdx.includes(idx) && aliases.includes(h));
 
-      const groupMap = new Map<
-        string,
-        {
-          section: string;
-          testName: string;
-          isFree: boolean;
-          durationMinutes: number;
-          positiveMarks: number;
-          negativeMarks: number;
-          questions: ImportedSheetQuestionRow[];
+        const iFlowPath = findCatIdx(['flow', 'path', 'examflow', 'exampath', 'hierarchy', 'breadcrumb', 'folderpath']);
+        const iCat = findCatIdx(['category', 'examcategory', 'maincategory', 'track', 'group', 'stream', 'board', 'segment', 'vertical']);
+        const iExam = findCatIdx(['exam', 'examname', 'parentexam', 'exambody', 'body', 'organization', 'org'], [iCat]);
+        const iSubExam = findCatIdx(['subexam', 'subexamname', 'subexamstage', 'post', 'cadre', 'sub', 'tier', 'level'], [iCat, iExam]);
+        const iStage = findCatIdx(['stage', 'examstage', 'phase', 'round', 'examphase', 'examround', 'examstep', 'step', 'tier', 'level'], [iCat, iExam, iSubExam]);
+        const iDivision = findCatIdx(['division', 'section', 'sectionname', 'subsection', 'testtype', 'type', 'bucket', 'series', 'folder'], [iCat, iExam, iSubExam, iStage]);
+        const iCatTestId = findCatIdx(['testid', 'testcode', 'paperid', 'slug', 'uniqueid', 'id'], [iCat, iExam, iSubExam, iStage, iDivision]);
+        const iCatTestName = findCatIdx(['testname', 'testtitle', 'title', 'papertitle', 'name'], [iCat, iExam, iSubExam, iStage, iDivision, iCatTestId]);
+        const iSheetTab = findCatIdx(['sheettabname', 'sheettab', 'tabname', 'tab', 'worksheet', 'sheetname'], [iCat, iExam, iSubExam, iStage, iDivision, iCatTestId, iCatTestName]);
+        const iCatAccess = findCatIdx(['access', 'free', 'isfree', 'paid', 'pricing', 'tieraccess'], [iCat, iExam, iSubExam, iStage, iDivision, iCatTestId, iCatTestName, iSheetTab]);
+        const iOrder = findCatIdx(['displayorder', 'order', 'sortorder', 'rank', 'position', 'seq', 'sequence']);
+        const iStatus = findCatIdx(['status', 'state', 'visibility']);
+
+        const hasExplicitStageCol = iStage >= 0 && iStage !== iSubExam;
+        const isNew10Col =
+          hasExplicitStageCol ||
+          iDivision >= 0 ||
+          iSheetTab >= 0 ||
+          iCatTestName >= 0 ||
+          iCatAccess >= 0 ||
+          catHeaders.length >= 8;
+
+        const cCat = iCat >= 0 ? iCat : (iFlowPath >= 0 ? -1 : 0);
+        const cExam = iExam >= 0 ? iExam : (iFlowPath >= 0 ? -1 : 1);
+        const cSubExam = iSubExam >= 0 ? iSubExam : (iFlowPath >= 0 ? -1 : 2);
+        const cStage = hasExplicitStageCol ? iStage : -1;
+        const shift = hasExplicitStageCol ? 1 : 0;
+        const cDivision = iDivision >= 0 ? iDivision : (isNew10Col && iFlowPath < 0 ? 3 + shift : -1);
+        const cTestId = iCatTestId >= 0 ? iCatTestId : (isNew10Col ? 4 + shift : 3);
+        const cTestName = iCatTestName >= 0 ? iCatTestName : (isNew10Col ? 5 + shift : -1);
+        const cSheetTab = iSheetTab >= 0 ? iSheetTab : (isNew10Col ? 6 + shift : -1);
+        const cAccess = iCatAccess >= 0 ? iCatAccess : (isNew10Col ? 7 + shift : -1);
+        const cOrder = iOrder >= 0 ? iOrder : (isNew10Col ? 8 + shift : 4);
+        const cStatus = iStatus >= 0 ? iStatus : (isNew10Col ? 9 + shift : 5);
+
+        const duplicateIds = new Set<string>();
+        let missingCategoryCount = 0;
+        const unknownStatuses = new Set<string>();
+
+        let lastCat = '';
+        let lastExam = '';
+        let lastSub = '';
+        let lastStage = '';
+        let lastDiv = '';
+
+        for (let r = 1; r < catRows.length; r += 1) {
+          const row = catRows[r] || [];
+          const rawFlowPath = iFlowPath >= 0 ? String(row[iFlowPath] ?? '').trim() : '';
+          const pathParts = splitFlowPath(rawFlowPath);
+
+          let rawCategory = cCat >= 0 ? String(row[cCat] ?? '').trim() : '';
+          let rawExam = cExam >= 0 ? String(row[cExam] ?? '').trim() : '';
+          let rawSubExam = cSubExam >= 0 ? String(row[cSubExam] ?? '').trim() : '';
+          let rawStage = cStage >= 0 ? String(row[cStage] ?? '').trim() : '';
+          let rawDivision = cDivision >= 0 ? String(row[cDivision] ?? '').trim() : '';
+
+          if (pathParts.length >= 2) {
+            if (pathParts.length >= 5) {
+              rawCategory = rawCategory || pathParts[0];
+              rawExam = rawExam || pathParts[1];
+              rawSubExam = rawSubExam || pathParts[2];
+              rawStage = rawStage || pathParts[3];
+              rawDivision = rawDivision || pathParts.slice(4).join(' - ');
+            } else if (pathParts.length === 4) {
+              rawCategory = rawCategory || pathParts[0];
+              rawExam = rawExam || pathParts[1];
+              rawSubExam = rawSubExam || pathParts[2];
+              rawDivision = rawDivision || pathParts[3];
+            } else if (pathParts.length === 3) {
+              rawCategory = rawCategory || pathParts[0];
+              rawExam = rawExam || pathParts[1];
+              rawDivision = rawDivision || pathParts[2];
+            } else if (pathParts.length === 2) {
+              rawExam = rawExam || pathParts[0];
+              rawDivision = rawDivision || pathParts[1];
+            }
+          }
+
+          const testName = cTestName >= 0 ? String(row[cTestName] ?? '').trim() : '';
+          const sheetTabName = cSheetTab >= 0 ? String(row[cSheetTab] ?? '').trim() : '';
+          const rawTestId = cTestId >= 0 ? String(row[cTestId] ?? '').trim() : '';
+          const testId = rawTestId || sheetTabName || testName;
+          const accessRaw = cAccess >= 0 ? String(row[cAccess] ?? '').trim() : '';
+          const rawOrder = cOrder >= 0 ? String(row[cOrder] ?? '').trim() : '';
+          const rawStatus = cStatus >= 0 ? String(row[cStatus] ?? '').trim() : '';
+
+          if (!testId && !rawCategory && !rawExam && !rawSubExam && !sheetTabName) continue;
+          if (!testId) continue;
+
+          // Safe grouped-sheet fill-down (resets child levels whenever any parent level changes)
+          if (rawCategory && rawCategory.toLowerCase() !== lastCat.toLowerCase()) {
+            lastExam = '';
+            lastSub = '';
+            lastStage = '';
+            lastDiv = '';
+          }
+          if (rawExam && rawExam.toLowerCase() !== lastExam.toLowerCase()) {
+            lastSub = '';
+            lastStage = '';
+            lastDiv = '';
+          }
+          if (rawSubExam && rawSubExam.toLowerCase() !== lastSub.toLowerCase()) {
+            lastStage = '';
+            lastDiv = '';
+          }
+          if (rawStage && rawStage.toLowerCase() !== lastStage.toLowerCase()) {
+            lastDiv = '';
+          }
+
+          const effCategory = rawCategory || (rawExam && rawExam.toLowerCase() === lastExam.toLowerCase() ? lastCat : (!rawExam && lastCat ? lastCat : ''));
+          const effExam = rawExam || lastExam;
+          const effSubRaw = rawSubExam || (!rawExam && lastSub ? lastSub : '');
+          const effStageRaw = rawStage || (!rawSubExam && !rawExam && lastStage ? lastStage : '');
+          const effDivision = rawDivision || (!rawSubExam && !rawExam && !rawStage && lastDiv ? lastDiv : '');
+
+          const parsedPair = splitSubExamAndStage(effSubRaw, effStageRaw);
+          const subExam = effSubRaw ? parsedPair.subExam : '';
+          const stage = parsedPair.stage;
+
+          if (effCategory) lastCat = effCategory;
+          if (effExam) lastExam = effExam;
+          if (effSubRaw) lastSub = effSubRaw;
+          if (effStageRaw) lastStage = effStageRaw;
+          if (effDivision) lastDiv = effDivision;
+
+          const key = testId.toLowerCase();
+          if (catalogMap.has(key)) {
+            duplicateIds.add(testId);
+            continue;
+          }
+          if (!effCategory) missingCategoryCount += 1;
+
+          const parsedOrder = Number(rawOrder.replace(/[^0-9]/g, ''));
+          const entry: ExamCatalogEntry = {
+            category: (effCategory || 'General').slice(0, 64),
+            exam: (effExam || result.examTitle || fallbackExamName).slice(0, 80),
+            subExam: subExam.slice(0, 80),
+            ...(stage ? { stage: stage.slice(0, 48) } : {}),
+            division: effDivision.slice(0, 48),
+            testId: testId.slice(0, 80),
+            testName: testName.slice(0, 120),
+            sheetTabName: sheetTabName.slice(0, 100),
+            access: accessRaw ? normalizeAccessValue(accessRaw) : 'Open',
+            displayOrder: Number.isFinite(parsedOrder) && parsedOrder > 0 ? Math.floor(parsedOrder) : r,
+            status: parseCatalogStatus(rawStatus, unknownStatuses),
+          };
+          catalogMap.set(key, entry);
+          const nk = normTestKey(testId);
+          if (nk && !catalogNormMap.has(nk)) catalogNormMap.set(nk, entry);
+          if (sheetTabName) {
+            const tabKey = sheetTabName.trim().toLowerCase();
+            catalogByUniqueTab.set(tabKey, catalogByUniqueTab.has(tabKey) ? null : entry);
+          }
+          result.catalogEntries.push(entry);
         }
-      >();
 
-      for (let r = 1; r < qRows.length; r += 1) {
-        const row = qRows[r] || [];
-        const prompt = String(row[iPrompt] || '').trim();
-        if (prompt.length < 3) continue;
-        const isVisible = parseYesNo(String(row[iVisible] ?? 'Yes'), true);
-        if (!isVisible) continue;
+        // Dynamic sibling-prefix grouping across ALL exams (handles custom stage names too)
+        const byCatExam = new Map<string, ExamCatalogEntry[]>();
+        for (const entry of result.catalogEntries) {
+          const ck = `${entry.category.toLowerCase()}::${entry.exam.toLowerCase()}`;
+          const arr = byCatExam.get(ck) || [];
+          arr.push(entry);
+          byCatExam.set(ck, arr);
+        }
+        for (const bucket of byCatExam.values()) {
+          const grouped = groupSubExamsBySharedPrefix(
+            bucket,
+            (e) => e.subExam,
+            (e) => e.stage || ''
+          );
+          for (const g of grouped) {
+            g.item.subExam = g.subExam;
+            if (g.stage) g.item.stage = g.stage;
+          }
+        }
 
-        const section = String(row[iSection] || 'General').trim() || 'General';
-        const testName = String(row[iTest] || 'Practice Test 1').trim() || 'Practice Test 1';
-        const isFree = parseYesNo(String(row[iFree] ?? 'Yes'), true);
-        const minsRaw = String(row[iMins] ?? '').replace(/[^0-9.]/g, '');
-        const posRaw = String(row[iPos] ?? '').replace(/[^0-9.]/g, '');
-        const negRaw = String(row[iNeg] ?? '').replace(/[^0-9.]/g, '');
-        const mins = Math.max(5, Math.round(minsRaw !== '' ? Number(minsRaw) : result.durationMinutes));
-        const pos = Math.max(0.25, posRaw !== '' ? Number(posRaw) : result.positiveMarks);
-        const neg = Math.max(0, negRaw !== '' ? Number(negRaw) : result.negativeMarks);
-        const optA = String(row[iA] || 'Option A').trim();
-        const optB = String(row[iB] || 'Option B').trim();
-        const optC = String(row[iC] || 'Option C').trim();
-        const optD = String(row[iD] || 'Option D').trim();
-        const ansRaw = String(row[iAns] || 'A').trim();
-        const imgRaw = String(row[iImage] || '').trim();
+        if (duplicateIds.size > 0) {
+          result.catalogWarnings.push(
+            `Exam Catalog duplicate Test ID(s): ${Array.from(duplicateIds).slice(0, 5).join(', ')}`
+          );
+        }
+        if (missingCategoryCount > 0) {
+          result.catalogWarnings.push(
+            `Exam Catalog has ${missingCategoryCount} row(s) missing Category — defaulted to "General".`
+          );
+        }
+        if (unknownStatuses.size > 0) {
+          result.catalogWarnings.push(
+            `Exam Catalog unknown Status value(s): ${Array.from(unknownStatuses).slice(0, 5).join(', ')} — treated as "Live".`
+          );
+        }
+      }
+    } catch (err) {
+      if (err instanceof WorkspaceAuthExpiredError) throw err;
+      const msg = err instanceof Error ? err.message : '';
+      if (/401|403|permission|unauthenticated|forbidden/i.test(msg)) throw err;
+      // Optional tab failure never breaks live tests
+    }
+  }
 
-        const item: ImportedSheetQuestionRow = {
+  // 3. Determine candidate question tabs:
+  //    - When `Exam Catalog` is populated, treat it as the SINGLE SOURCE OF TRUTH and read strictly from its listed `Sheet Tab Name`s.
+  //    - Zero-damage fallback: when `Exam Catalog` is missing or empty, log one non-blocking warning and read `Questions` / auto-discovered tabs under `General`.
+  const skipTabPattern = /^(exam[\s_-]*catalog|rules.*flow|flow.*section|syllabus|instructions?|guide|readme|summary|notes?|config|settings?)$/i;
+  const candidateTabSet = new Map<string, string>(); // lower -> actual sheet tab name
+  const actualTabByLower = new Map(tabs.map((t) => [t.trim().toLowerCase(), t]));
+  const hasActiveCatalog = Boolean(catalogTab) && result.catalogEntries.length > 0;
+  const defaultQuestionsTab =
+    tabs.find((t) => /^questions?$/i.test(t.trim())) ||
+    tabs.find((t) => /question/i.test(t) && !skipTabPattern.test(t.trim())) ||
+    '';
+
+  if (hasActiveCatalog) {
+    for (const entry of result.catalogEntries) {
+      if (entry.status === 'hidden') continue;
+      if (entry.sheetTabName) {
+        const match = actualTabByLower.get(entry.sheetTabName.trim().toLowerCase());
+        if (match) {
+          candidateTabSet.set(match.toLowerCase(), match);
+        } else if (entry.status === 'live') {
+          result.catalogWarnings.push(
+            `Exam Catalog tab "${entry.sheetTabName}" for Test ID "${entry.testId}" was not found.`
+          );
+        }
+      } else if (entry.status === 'live') {
+        result.catalogWarnings.push(
+          `Exam Catalog row "${entry.testId}" is missing Sheet Tab Name.`
+        );
+      }
+    }
+  } else {
+    result.catalogWarnings.push(
+      catalogTab
+        ? 'Exam Catalog tab has no test rows — using fallback question tabs under "General".'
+        : 'Exam Catalog tab is missing — using fallback question tabs under "General".'
+    );
+    for (const t of tabs) {
+      const low = t.trim().toLowerCase();
+      if (skipTabPattern.test(t.trim())) continue;
+      if (!candidateTabSet.has(low)) {
+        candidateTabSet.set(low, t);
+      }
+    }
+  }
+
+  const candidateTabs = Array.from(candidateTabSet.values());
+  if (candidateTabs.length === 0 && !hasActiveCatalog) {
+    const fallbackTab = defaultQuestionsTab || tabs[0];
+    if (fallbackTab) candidateTabs.push(fallbackTab);
+  }
+
+  const sectionOrderMap = new Map<string, number>();
+  const sectionMinsMap = new Map<string, number>();
+  result.sections.forEach((sec, idx) => {
+    sectionOrderMap.set(sec.name.trim().toLowerCase(), idx);
+    if (sec.minutes > 0) sectionMinsMap.set(sec.name.trim().toLowerCase(), sec.minutes);
+  });
+
+  type TestGroupInternal = {
+    testId: string;
+    section: string;
+    testName: string;
+    isFree: boolean;
+    access: UnifiedAccess;
+    accessTier: ExamAccessTier;
+    unlockDate?: string;
+    sectionLockOneWay: boolean;
+    difficulty?: 'Easy' | 'Medium' | 'Hard';
+    badgeText?: string;
+    category?: string;
+    examName?: string;
+    subExam?: string;
+    division?: string;
+    sheetTabName?: string;
+    displayOrder?: number;
+    catalogStatus?: ExamCatalogStatus;
+    durationMinutes: number;
+    sectionalTimers?: Array<{ section: string; durationMinutes: number }>;
+    positiveMarks: number;
+    negativeMarks: number;
+    questions: ImportedSheetQuestionRow[];
+  };
+
+  const groupMap = new Map<string, TestGroupInternal>();
+  const emptyTabWarnings: string[] = [];
+  let validQuestionTabCount = 0;
+
+  // Fetch all candidate tabs in parallel batches (never swallow auth/permission errors!)
+  let fetchedTabCount = 0;
+  const totalCandidateTabs = Math.max(1, candidateTabs.length);
+  onProgress?.({
+    stage: 'Reading Exam Catalog',
+    completed: 0,
+    total: totalCandidateTabs,
+    unit: 'tabs',
+    percent: 18,
+  });
+
+  const batchFetchTab = async (tabName: string): Promise<{ tabName: string; rows: string[][] }> => {
+    try {
+      const qRes = await googleApiFetch<{ values?: string[][] }>(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(`'${tabName}'!A:Z`)}?valueRenderOption=FORMATTED_VALUE`,
+        { timeoutMs: 30000 }
+      );
+      fetchedTabCount += 1;
+      onProgress?.({
+        stage: `Reading ${tabName}`,
+        completed: fetchedTabCount,
+        total: totalCandidateTabs,
+        unit: 'tabs',
+        percent: 18 + Math.round((fetchedTabCount / totalCandidateTabs) * 30),
+      });
+      return { tabName, rows: qRes.values || [] };
+    } catch (err) {
+      if (err instanceof WorkspaceAuthExpiredError) throw err;
+      const msg = err instanceof Error ? err.message : '';
+      if (/401|403|permission|unauthenticated|forbidden/i.test(msg)) throw err;
+      result.catalogWarnings.push(`Could not read tab "${tabName}": ${msg || 'read error'}`);
+      fetchedTabCount += 1;
+      onProgress?.({
+        stage: `Skipped ${tabName}`,
+        completed: fetchedTabCount,
+        total: totalCandidateTabs,
+        unit: 'tabs',
+        percent: 18 + Math.round((fetchedTabCount / totalCandidateTabs) * 30),
+      });
+      return { tabName, rows: [] };
+    }
+  };
+
+  const fetchedTabs = await Promise.all(candidateTabs.map(batchFetchTab));
+
+  const listedTabLowers = new Set(
+    result.catalogEntries.map((e) => e.sheetTabName.trim().toLowerCase()).filter(Boolean)
+  );
+
+  for (const { tabName, rows: qRows } of fetchedTabs) {
+    const isExplicitlyListed = listedTabLowers.has(tabName.trim().toLowerCase());
+    if (qRows.length === 0 || !qRows[0]?.length) {
+      if (isExplicitlyListed) {
+        emptyTabWarnings.push(tabName);
+      }
+      continue;
+    }
+
+    const rawHeaders = qRows[0].map(normHeader);
+    const findIdx = (aliases: string[]): number =>
+      rawHeaders.findIndex((h) => aliases.includes(h));
+
+    const iTestId = findIdx(['testid', 'testcode', 'paperid', 'slug', 'uniqueid']);
+    const iTestName = findIdx(['testname', 'testtitle', 'papertitle', 'title', 'setname']);
+    const iSection = findIdx(['section', 'sectionname', 'series', 'tab']);
+    const iQNo = findIdx(['qno', 'questionorder', 'qorder', 'orderindex', 'questionno', 'srno', 'sno', 'qnumber', 'questionnumber']);
+    const iPassageId = findIdx(['passageid', 'diid', 'groupid']);
+    const iAccess = findIdx(['access', 'free', 'isfree', 'tier', 'type', 'paid']);
+    const iVisible = findIdx(['visible', 'isvisible', 'show', 'published', 'ispublished']);
+    const iUnlock = findIdx(['unlockdate', 'releasedate', 'availablefrom', 'golivedate']);
+    const iSecLock = findIdx(['sectionlock', 'sectionlockoneway', 'onelock', 'strictsectionlock']);
+    const iDiff = findIdx(['difficulty', 'level']);
+    const iBadge = findIdx(['badge', 'badgetext', 'label', 'ribbon']);
+    const iTopic = findIdx(['topic', 'subject', 'chapter']);
+    const iPrompt = findIdx(['question', 'prompt', 'questiontext', 'stem']);
+    const iTable = findIdx(['table', 'tabledata', 'ditable', 'passagetable']);
+    const iImage = findIdx(['image', 'imageurl', 'diagramurl', 'charturl', 'imgurl']);
+    const iA = findIdx(['optiona', 'opta', 'a', 'choicea', 'option1', 'opt1']);
+    const iB = findIdx(['optionb', 'optb', 'b', 'choiceb', 'option2', 'opt2']);
+    const iC = findIdx(['optionc', 'optc', 'c', 'choicec', 'option3', 'opt3']);
+    const iD = findIdx(['optiond', 'optd', 'd', 'choiced', 'option4', 'opt4']);
+    const iAns = findIdx(['answer', 'correctindex', 'correctanswer', 'correctoption', 'ans', 'correct', 'rightanswer', 'answerkey', 'key']);
+    const iSol = findIdx(['solution', 'explanation', 'rationale']);
+    const iTip = findIdx(['tip', 'shortcuttip', 'shortcut', 'trick', 'hint']);
+
+    // Optional per-row override columns (fall back to Rules & Flow defaults when omitted)
+    const iMins = findIdx(['minutes', 'duration', 'durationmins', 'durationminutes']);
+    const iPos = findIdx(['marks', 'positivemarks', 'markspercorrect', 'plusmarks']);
+    const iNeg = findIdx(['penalty', 'negativemarks', 'negmarks', 'minusmarks']);
+
+    const missing: string[] = [];
+    if (iTestName < 0) missing.push('Test Name');
+    if (iSection < 0) missing.push('Section');
+    if (iPrompt < 0) missing.push('Question');
+    if (iA < 0) missing.push('Option A');
+    if (iB < 0) missing.push('Option B');
+    if (iC < 0) missing.push('Option C');
+    if (iD < 0) missing.push('Option D');
+    if (iAns < 0) missing.push('Answer');
+
+    if (missing.length > 0) {
+      // If it was an extra non-question tab, skip silently; if it's the only/explicit tab, track warning
+      if (isExplicitlyListed || candidateTabs.length === 1 || /^questions?$/i.test(tabName.trim())) {
+        if (candidateTabs.length === 1 || /^questions?$/i.test(tabName.trim())) {
+          result.missingRequiredHeaders = missing;
+        } else {
+          result.catalogWarnings.push(
+            `Tab "${tabName}" skipped — missing columns: ${missing.join(', ')}`
+          );
+        }
+      }
+      continue;
+    }
+
+    validQuestionTabCount += 1;
+    result.discoveredQuestionTabs.push(tabName);
+
+    let tabQuestionCount = 0;
+    for (let r = 1; r < qRows.length; r += 1) {
+      const row = qRows[r] || [];
+      const prompt = String(row[iPrompt] ?? '').trim();
+      if (prompt.length < 3) continue;
+      const isVisible = iVisible >= 0 ? parseYesNo(String(row[iVisible] ?? 'Yes'), true) : true;
+      if (!isVisible) continue;
+
+      const section = String(row[iSection] ?? '').trim() || 'General';
+      const secKey = section.toLowerCase();
+      const rawTestId = iTestId >= 0 ? String(row[iTestId] ?? '').trim() : '';
+      const testName = String(row[iTestName] ?? '').trim() || tabName || 'Practice Test 1';
+      const testId =
+        rawTestId ||
+        testName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 64) ||
+        `test_${r}`;
+      const qNoParsed = iQNo >= 0 ? Math.floor(Number(String(row[iQNo] ?? '').replace(/[^0-9]/g, ''))) : 0;
+      const qNo = qNoParsed > 0 ? qNoParsed : r;
+      const passageId = iPassageId >= 0 ? String(row[iPassageId] ?? '').trim().slice(0, 80) : '';
+      const accessRaw = iAccess >= 0 ? String(row[iAccess] ?? 'Open') : 'Open';
+      const unifiedAccess = normalizeAccessValue(accessRaw);
+      const accessTier = parseAccessTier(accessRaw);
+      const isFree = unifiedAccess === 'Open';
+      const unlockDate = iUnlock >= 0 ? parseUnlockDateIST(String(row[iUnlock] ?? '')) : '';
+      const sectionLockOneWay = iSecLock >= 0 ? parseYesNo(String(row[iSecLock] ?? 'No'), false) : false;
+
+      const diffRaw = iDiff >= 0 ? String(row[iDiff] ?? '').trim().toLowerCase() : '';
+      const qDiff: 'easy' | 'moderate' | 'hard' | undefined =
+        diffRaw === 'easy'
+          ? 'easy'
+          : diffRaw === 'hard'
+          ? 'hard'
+          : diffRaw === 'medium' || diffRaw === 'moderate'
+          ? 'moderate'
+          : undefined;
+      const cardDiff: 'Easy' | 'Medium' | 'Hard' | undefined =
+        diffRaw === 'easy'
+          ? 'Easy'
+          : diffRaw === 'hard'
+          ? 'Hard'
+          : diffRaw === 'medium' || diffRaw === 'moderate'
+          ? 'Medium'
+          : undefined;
+      const badgeText = iBadge >= 0 ? String(row[iBadge] ?? '').trim().slice(0, 28) : '';
+
+      const minsRaw = iMins >= 0 ? String(row[iMins] ?? '').replace(/[^0-9.]/g, '') : '';
+      const posRaw = iPos >= 0 ? String(row[iPos] ?? '').replace(/[^0-9.]/g, '') : '';
+      const negRaw = iNeg >= 0 ? String(row[iNeg] ?? '').replace(/[^0-9.]/g, '') : '';
+      const secDefaultMins = sectionMinsMap.get(secKey) || result.durationMinutes;
+      const mins = Math.max(5, Math.round(minsRaw !== '' ? Number(minsRaw) : secDefaultMins));
+      const pos = Math.max(0.25, posRaw !== '' ? Number(posRaw) : result.positiveMarks);
+      const neg = Math.max(0, negRaw !== '' ? Number(negRaw) : result.negativeMarks);
+
+      const tableData = iTable >= 0 ? String(row[iTable] ?? '').trim().slice(0, 8000) : '';
+      const imgRaw = iImage >= 0 ? String(row[iImage] ?? '').trim() : '';
+      const optA = String(row[iA] ?? 'Option A').trim();
+      const optB = String(row[iB] ?? 'Option B').trim();
+      const optC = String(row[iC] ?? 'Option C').trim();
+      const optD = String(row[iD] ?? 'Option D').trim();
+      const ansRaw = String(row[iAns] ?? 'A').trim();
+      const topic = iTopic >= 0 ? String(row[iTopic] ?? '').trim() || section : section;
+      const explanation =
+        iSol >= 0
+          ? String(row[iSol] ?? '').trim() || 'Refer to the solution note in Google Sheet.'
+          : 'Refer to the solution note in Google Sheet.';
+      const shortcutTip = iTip >= 0 ? String(row[iTip] ?? '').trim() : '';
+
+      const item: ImportedSheetQuestionRow = {
+        testId,
+        testName,
+        section,
+        qNo,
+        ...(passageId ? { passageId } : {}),
+        isFree,
+        access: unifiedAccess,
+        accessTier,
+        isVisible,
+        ...(unlockDate ? { unlockDate } : {}),
+        sectionLockOneWay,
+        ...(qDiff ? { difficulty: qDiff } : {}),
+        ...(badgeText ? { badgeText } : {}),
+        durationMinutes: mins,
+        ...(sectionMinsMap.get(secKey) ? { sectionDurationMins: sectionMinsMap.get(secKey) } : {}),
+        positiveMarks: pos,
+        negativeMarks: neg,
+        topic,
+        prompt,
+        ...(tableData ? { tableData } : {}),
+        ...(imgRaw ? { imageUrl: imgRaw } : {}),
+        options: [optA, optB, optC, optD],
+        correctIndex: parseAnswerIndex(ansRaw),
+        explanation,
+        shortcutTip,
+      };
+      result.questions.push(item);
+      tabQuestionCount += 1;
+
+      const gKey = testId.toLowerCase();
+      let group = groupMap.get(gKey);
+      if (!group) {
+        group = {
+          testId,
           section,
           testName,
           isFree,
-          isVisible,
+          access: unifiedAccess,
+          accessTier,
+          ...(unlockDate ? { unlockDate } : {}),
+          sectionLockOneWay,
+          ...(cardDiff ? { difficulty: cardDiff } : {}),
+          ...(badgeText ? { badgeText } : {}),
+          sheetTabName: tabName,
           durationMinutes: mins,
           positiveMarks: pos,
           negativeMarks: neg,
-          topic: String(row[iTopic] || section).trim() || section,
-          prompt,
-          options: [optA, optB, optC, optD],
-          correctIndex: parseAnswerIndex(ansRaw),
-          explanation: String(row[iSol] || 'Refer to the solution note in Google Sheet.').trim(),
-          shortcutTip: String(row[iTip] || '').trim(),
-          ...(imgRaw ? { imageUrl: imgRaw } : {}),
+          questions: [],
         };
-        result.questions.push(item);
-
-        const gKey = `${section.toLowerCase()}__${testName.toLowerCase()}`;
-        let group = groupMap.get(gKey);
-        if (!group) {
-          group = {
-            section,
-            testName,
-            isFree,
-            durationMinutes: mins,
-            positiveMarks: pos,
-            negativeMarks: neg,
-            questions: [],
-          };
-          groupMap.set(gKey, group);
+        groupMap.set(gKey, group);
+      } else {
+        if (unifiedAccess === 'Locked') {
+          group.isFree = false;
+          group.access = 'Locked';
+          group.accessTier = 'paid';
         }
-        group.questions.push(item);
-
-        if (!result.sections.some((s) => s.name.toLowerCase() === section.toLowerCase())) {
-          result.sections.push({ name: section, minutes: mins, questionCount: 0, topics: [] });
-        }
+        if (!group.unlockDate && unlockDate) group.unlockDate = unlockDate;
+        if (sectionLockOneWay) group.sectionLockOneWay = true;
+        if (!group.difficulty && cardDiff) group.difficulty = cardDiff;
+        if (!group.badgeText && badgeText) group.badgeText = badgeText;
       }
+      group.questions.push(item);
 
-      result.testsBySection = Array.from(groupMap.values());
+      if (!result.sections.some((s) => s.name.toLowerCase() === secKey)) {
+        sectionOrderMap.set(secKey, sectionOrderMap.size);
+        result.sections.push({ name: section, minutes: mins, questionCount: 0, topics: [] });
+      }
     }
-  } catch {
-    // Keep any flow sections parsed above
+
+    result.rowsByTab?.push({ tabName, rows: tabQuestionCount });
+    if (tabQuestionCount === 0 && isExplicitlyListed) {
+      emptyTabWarnings.push(tabName);
+    }
+  }
+
+  if (validQuestionTabCount === 0 && result.catalogEntries.length === 0) {
+    result.headerValidationFailed = true;
+    if (result.missingRequiredHeaders.length === 0) {
+      result.missingRequiredHeaders = [...REQUIRED_EXAM_SHEET_HEADERS];
+    }
+    return result;
+  }
+
+  if (emptyTabWarnings.length > 0) {
+    result.catalogWarnings.push(
+      `Empty test tab(s) skipped safely: ${emptyTabWarnings.slice(0, 5).join(', ')}`
+    );
+  }
+
+  // Deterministic sort: Section (Rules & Flow order, then alphabetical) -> Q No ascending
+  const compareQuestions = (a: ImportedSheetQuestionRow, b: ImportedSheetQuestionRow) => {
+    const oa = sectionOrderMap.get(a.section.toLowerCase()) ?? 9999;
+    const ob = sectionOrderMap.get(b.section.toLowerCase()) ?? 9999;
+    if (oa !== ob) return oa - ob;
+    const secCmp = a.section.localeCompare(b.section);
+    if (secCmp !== 0) return secCmp;
+    return a.qNo - b.qNo;
+  };
+
+  result.questions.sort(compareQuestions);
+  for (const grp of groupMap.values()) {
+    grp.questions.sort(compareQuestions);
+    // Build ordered per-section timers from Rules & Flow (for multi-section exams like SBI Clerk Prelims)
+    const seenSecs = new Set<string>();
+    const secTimers: Array<{ section: string; durationMinutes: number }> = [];
+    for (const q of grp.questions) {
+      const k = q.section.trim().toLowerCase();
+      if (seenSecs.has(k)) continue;
+      seenSecs.add(k);
+      const mins = q.sectionDurationMins || sectionMinsMap.get(k) || 0;
+      if (mins > 0) secTimers.push({ section: q.section, durationMinutes: mins });
+    }
+    if (secTimers.length > 1) {
+      grp.sectionalTimers = secTimers;
+      grp.durationMinutes = secTimers.reduce((sum, st) => sum + st.durationMinutes, 0);
+    } else if (secTimers.length === 1) {
+      grp.durationMinutes = secTimers[0].durationMinutes;
+    }
+    // Propagate first non-empty tableData/imageUrl across consecutive rows sharing the same Passage ID
+    const passageRef = new Map<string, { tableData?: string; imageUrl?: string }>();
+    for (const q of grp.questions) {
+      if (!q.passageId) continue;
+      const prev = passageRef.get(q.passageId) || {};
+      if (q.tableData && !prev.tableData) prev.tableData = q.tableData;
+      if (q.imageUrl && !prev.imageUrl) prev.imageUrl = q.imageUrl;
+      passageRef.set(q.passageId, prev);
+    }
+    for (const q of grp.questions) {
+      if (!q.passageId) continue;
+      const ref = passageRef.get(q.passageId);
+      if (ref?.tableData && !q.tableData) q.tableData = ref.tableData;
+      if (ref?.imageUrl && !q.imageUrl) q.imageUrl = ref.imageUrl;
+    }
+  }
+
+  const resolveCatalogMatch = (testId: string, sheetTabName?: string): ExamCatalogEntry | undefined => {
+    const exact = catalogMap.get(testId.toLowerCase());
+    if (exact) return exact;
+    const norm = catalogNormMap.get(normTestKey(testId));
+    if (norm) return norm;
+    if (sheetTabName) {
+      const uniqueTab = catalogByUniqueTab.get(sheetTabName.trim().toLowerCase());
+      if (uniqueTab) return uniqueTab;
+    }
+    return undefined;
+  };
+
+  const matchedCatalogIds = new Set<string>();
+  for (const grp of groupMap.values()) {
+    const m = resolveCatalogMatch(grp.testId, grp.sheetTabName);
+    if (m) matchedCatalogIds.add(m.testId.toLowerCase());
+  }
+
+  // Only include tests that actually exist with real questions — never fabricate empty placeholder tests.
+  const missingLiveIds: string[] = [];
+  for (const entry of result.catalogEntries) {
+    const key = entry.testId.toLowerCase();
+    if (groupMap.has(key) || matchedCatalogIds.has(key)) continue;
+    if (entry.status === 'live') {
+      missingLiveIds.push(entry.testId);
+    }
+  }
+  if (missingLiveIds.length > 0) {
+    result.catalogWarnings.push(
+      `Exam Catalog Live Test ID(s) with no rows loaded: ${missingLiveIds.slice(0, 5).join(', ')}`
+    );
+  }
+
+  // Preserve the Sheet's exact Division value verbatim for n dynamic divisions;
+  // only fall back to the row's section label or 'General' when Division is blank.
+  const resolveDivision = (explicitDiv: string | undefined, section: string): string => {
+    const clean = (explicitDiv || '').trim();
+    if (clean) return clean.slice(0, 48);
+    const sec = (section || '').trim();
+    return sec ? sec.slice(0, 48) : 'General';
+  };
+
+  const unlistedTestIds: string[] = [];
+  result.testsBySection = Array.from(groupMap.values())
+    .map((grp, idx) => {
+      const match = resolveCatalogMatch(grp.testId, grp.sheetTabName);
+      if (!match) {
+        if (hasActiveCatalog) {
+          unlistedTestIds.push(grp.testId);
+        }
+        return {
+          ...grp,
+          category: grp.category || 'General',
+          examName: grp.examName || result.examTitle || fallbackExamName,
+          subExam: grp.subExam || grp.section,
+          division: resolveDivision(grp.division, grp.section),
+          displayOrder: grp.displayOrder ?? 1000 + idx,
+          // Strict catalog mode: keep unlisted rows hidden so Exam Catalog is the sole flow controller
+          catalogStatus: hasActiveCatalog
+            ? ('hidden' as ExamCatalogStatus)
+            : grp.catalogStatus || ('live' as ExamCatalogStatus),
+        };
+      }
+      const unifiedAccess = match.access;
+      return {
+        ...grp,
+        testName: match.testName || grp.testName,
+        isFree: unifiedAccess === 'Open',
+        access: unifiedAccess,
+        accessTier: (unifiedAccess === 'Open' ? 'free' : 'paid') as ExamAccessTier,
+        category: match.category,
+        examName: match.exam,
+        subExam: match.subExam || grp.section,
+        ...(match.stage ? { stage: match.stage } : {}),
+        division: resolveDivision(match.division || grp.division, grp.section),
+        sheetTabName: match.sheetTabName || grp.sheetTabName,
+        displayOrder: match.displayOrder,
+        catalogStatus: match.status,
+      };
+    })
+    .sort((a, b) => (a.displayOrder ?? 9999) - (b.displayOrder ?? 9999));
+
+  if (unlistedTestIds.length > 0) {
+    result.catalogWarnings.push(
+      `Skipped ${unlistedTestIds.length} Test ID(s) not listed in Exam Catalog: ${unlistedTestIds.slice(0, 5).join(', ')}`
+    );
   }
 
   return result;
 }
 
+/**
+ * Moves a single Google Drive file or folder (and everything inside a folder) to Trash.
+ * Treats already-deleted items (404) as clean success so repeat deletes never stall.
+ */
+export async function trashDriveItem(
+  fileIdOrUrl: string
+): Promise<'trashed' | 'missing' | 'skipped'> {
+  const cleanId = extractDriveOrSheetId(fileIdOrUrl);
+  if (!cleanId) return 'skipped';
 
+  try {
+    await googleApiFetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(cleanId)}?supportsAllDrives=true&fields=id,trashed`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ trashed: true }),
+      }
+    );
+    sharedCoOwnerIdsCache.delete(cleanId);
+    return 'trashed';
+  } catch (err) {
+    if (err instanceof WorkspaceAuthExpiredError) throw err;
+    const msg = err instanceof Error ? err.message : '';
+    if (/\b404\b|not found|file not found/i.test(msg)) {
+      sharedCoOwnerIdsCache.delete(cleanId);
+      return 'missing';
+    }
+    throw err;
+  }
+}
+
+/**
+ * Moves an exam's ENTIRE Google Drive folder (including its Sheet, Images subfolder & any Doc)
+ * to Trash. Also searches inside "Score Vault - Exams" if no saved folder ID is present.
+ */
+export async function trashExamWorkspaceBundle(params: {
+  examTitle: string;
+  folderUrlOrId?: string;
+  sheetUrlOrId?: string;
+  docUrlOrId?: string;
+}): Promise<{ trashedCount: number; errors: string[] }> {
+  const targets = new Set<string>();
+  const folderId = extractDriveOrSheetId(params.folderUrlOrId || '');
+  const sheetId = extractDriveOrSheetId(params.sheetUrlOrId || '');
+  const docId = extractDriveOrSheetId(params.docUrlOrId || '');
+
+  if (folderId) targets.add(folderId);
+  if (sheetId) targets.add(sheetId);
+  if (docId) targets.add(docId);
+
+  // Also scan "Score Vault - Exams" for matching exam folder/files so nothing orphaned stays in Drive
+  const cleanLabel = params.examTitle.trim();
+  if (cleanLabel) {
+    try {
+      const examsRoot = await findDriveFileByName({
+        name: 'Score Vault - Exams',
+        mimeType: 'application/vnd.google-apps.folder',
+      });
+      const candidateLookups: Array<{ name: string; mimeType: string; parentFolderId?: string }> = [
+        {
+          name: `Score Vault - ${cleanLabel}`,
+          mimeType: 'application/vnd.google-apps.folder',
+          parentFolderId: examsRoot?.id,
+        },
+        {
+          name: `${cleanLabel} - Questions`,
+          mimeType: 'application/vnd.google-apps.spreadsheet',
+          parentFolderId: folderId || examsRoot?.id,
+        },
+        {
+          name: `${cleanLabel} - Rules`,
+          mimeType: 'application/vnd.google-apps.document',
+          parentFolderId: folderId || examsRoot?.id,
+        },
+        {
+          name: `${cleanLabel} - Images`,
+          mimeType: 'application/vnd.google-apps.folder',
+          parentFolderId: folderId || examsRoot?.id,
+        },
+      ];
+      for (const lookup of candidateLookups) {
+        const hit = await findDriveFileByName(lookup);
+        if (hit?.id) targets.add(hit.id);
+      }
+    } catch {
+      // Non-fatal: still trash all explicitly saved IDs below
+    }
+  }
+
+  let trashedCount = 0;
+  const errors: string[] = [];
+
+  for (const id of targets) {
+    try {
+      const outcome = await trashDriveItem(id);
+      if (outcome === 'trashed') trashedCount += 1;
+    } catch (err) {
+      if (err instanceof WorkspaceAuthExpiredError) throw err;
+      const msg = err instanceof Error ? err.message : 'Could not delete Drive item.';
+      errors.push(msg);
+    }
+  }
+
+  return { trashedCount, errors };
+}

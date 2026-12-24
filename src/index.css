@@ -10,26 +10,26 @@
 @layer base {
   :root {
     color-scheme: light;
-    /* Daylight World: Warm Editorial Stone-Parchment Canvas + Distinct Ivory & Tinted Cards */
-    --sv-canvas: #E4DDD0;
-    --sv-surface: #FFFBF3;
-    --sv-surface-soft: #EDE5D7;
-    --sv-border: #CBBFA8;
-    --sv-ink: #161822;
-    --sv-ink-muted: #4A4F5F;
+    /* Daylight World: Calm Mineral Ivory & Soft Travertine Canvas (Low Eye Fatigue) */
+    --sv-canvas: #ECE8E0;
+    --sv-surface: #FFFEFB;
+    --sv-surface-soft: #F3EFE7;
+    --sv-border: #D8D1C4;
+    --sv-ink: #181C26;
+    --sv-ink-muted: #525969;
     --sv-primary: #0F766E;
     --sv-primary-hover: #0D9488;
-    --sv-primary-tint: #DFF1ED;
-    --sv-secondary: #C2410C;
-    --sv-secondary-tint: #FCECE2;
-    --sv-peach: #EA580C;
-    --sv-peach-tint: #FBE9DE;
-    --sv-rose: #DC2626;
-    --sv-rose-tint: #FBE7E7;
+    --sv-primary-tint: #E2F1EE;
+    --sv-secondary: #4338CA;
+    --sv-secondary-tint: #ECEFFD;
+    --sv-peach: #C26A27;
+    --sv-peach-tint: #F8EDE2;
+    --sv-rose: #C83737;
+    --sv-rose-tint: #FAEAEA;
     --sv-accent: #0F766E;
     --sv-accent-hover: #0D9488;
-    --sv-sage: #059669;
-    --sv-gold: #D97706;
+    --sv-sage: #0D7A5F;
+    --sv-gold: #B97D16;
     /* Semantic CBT Question States */
     --sv-cbt-answered: #059669;
     --sv-cbt-marked: #D97706;
@@ -44,8 +44,8 @@
     --space-6: 48px;
     --space-8: 64px;
     /* Unified Modern Shape Tokens */
-    --sv-radius-card: 18px;
-    --sv-radius-control: 11px;
+    --sv-radius-card: 20px;
+    --sv-radius-control: 12px;
     --sv-radius-pill: 999px;
     /* Motion Curve */
     --sv-ease: cubic-bezier(0.16, 1, 0.3, 1);
@@ -53,22 +53,22 @@
 
   .dark {
     color-scheme: dark;
-    /* Darklight World: Deep Obsidian Observatory Canvas + Elevated Sapphire Cards */
-    --sv-canvas: #040812;
-    --sv-surface: #0F1A33;
-    --sv-surface-soft: #162442;
-    --sv-border: #243860;
-    --sv-ink: #F1F5F9;
-    --sv-ink-muted: #98A9C6;
+    /* Darklight World: Velvety Midnight Slate Canvas + Soft Sapphire Surfaces */
+    --sv-canvas: #070C18;
+    --sv-surface: #0F172A;
+    --sv-surface-soft: #16213A;
+    --sv-border: #223250;
+    --sv-ink: #EEF2F7;
+    --sv-ink-muted: #9AA8C1;
     --sv-primary: #38BDF8;
     --sv-primary-hover: #0EA5E9;
-    --sv-primary-tint: #0B2542;
+    --sv-primary-tint: #0E233A;
     --sv-secondary: #818CF8;
-    --sv-secondary-tint: #1B1C4B;
+    --sv-secondary-tint: #1B1E42;
     --sv-peach: #FBBF24;
-    --sv-peach-tint: #2B2112;
+    --sv-peach-tint: #261E12;
     --sv-rose: #F87171;
-    --sv-rose-tint: #391620;
+    --sv-rose-tint: #341820;
   }
 
   html, body, #root {
@@ -113,20 +113,20 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     background-image:
-      radial-gradient(960px circle at 6% -6%, rgba(234, 88, 12, 0.14), transparent 56%),
-      radial-gradient(880px circle at 92% 8%, rgba(217, 119, 6, 0.12), transparent 52%),
-      radial-gradient(920px circle at 84% 92%, rgba(13, 148, 136, 0.14), transparent 56%),
-      radial-gradient(760px circle at 12% 86%, rgba(67, 56, 202, 0.085), transparent 56%);
+      radial-gradient(960px circle at 8% -6%, rgba(15, 118, 110, 0.085), transparent 58%),
+      radial-gradient(880px circle at 92% 6%, rgba(194, 106, 39, 0.075), transparent 56%),
+      radial-gradient(880px circle at 82% 94%, rgba(67, 56, 202, 0.055), transparent 60%),
+      radial-gradient(760px circle at 12% 88%, rgba(13, 148, 136, 0.075), transparent 58%);
     background-attachment: fixed;
     transition: background-color 240ms var(--sv-ease), color 240ms var(--sv-ease);
   }
 
   .dark body {
     background-image:
-      radial-gradient(1120px circle at 50% -14%, rgba(56, 189, 248, 0.17), transparent 60%),
-      radial-gradient(860px circle at 14% 22%, rgba(129, 140, 248, 0.13), transparent 58%),
-      radial-gradient(820px circle at 88% 18%, rgba(250, 204, 21, 0.09), transparent 55%),
-      radial-gradient(900px circle at 50% 100%, rgba(14, 165, 233, 0.09), transparent 62%);
+      radial-gradient(1120px circle at 50% -14%, rgba(56, 189, 248, 0.11), transparent 62%),
+      radial-gradient(860px circle at 14% 24%, rgba(129, 140, 248, 0.075), transparent 60%),
+      radial-gradient(820px circle at 88% 18%, rgba(250, 204, 21, 0.055), transparent 58%),
+      radial-gradient(900px circle at 50% 100%, rgba(14, 165, 233, 0.065), transparent 64%);
   }
 
   h1, h2, h3, h4 {
@@ -476,16 +476,61 @@
 @keyframes sv-timer-urgent-pulse {
   0%, 100% {
     opacity: 1;
-    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.32);
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.35);
   }
   50% {
-    opacity: 0.88;
-    box-shadow: 0 0 0 5px rgba(239, 68, 68, 0);
+    opacity: 0.72;
+    box-shadow: 0 0 0 4px rgba(220, 38, 38, 0);
   }
 }
 
 .sv-timer-urgent {
-  animation: sv-timer-urgent-pulse 1.8s ease-in-out infinite;
+  animation: sv-timer-urgent-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes sv-morph-shape {
+  0%, 100% {
+    border-radius: 58% 42% 46% 54% / 52% 48% 52% 48%;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    border-radius: 44% 56% 58% 42% / 46% 56% 44% 54%;
+    transform: translate3d(18px, -14px, 0) scale(1.045);
+  }
+}
+
+@keyframes sv-morph-shape-alt {
+  0%, 100% {
+    border-radius: 46% 54% 40% 60% / 56% 44% 56% 44%;
+    transform: translate3d(0, 0, 0) scale(1.02);
+  }
+  50% {
+    border-radius: 60% 40% 52% 48% / 44% 58% 42% 56%;
+    transform: translate3d(-16px, 12px, 0) scale(0.97);
+  }
+}
+
+.sv-organic-shape {
+  animation: sv-morph-shape 22s ease-in-out infinite;
+  will-change: transform, border-radius;
+}
+
+.sv-organic-shape-alt {
+  animation: sv-morph-shape-alt 28s ease-in-out infinite;
+  will-change: transform, border-radius;
+}
+
+@keyframes sv-loader-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.sv-loader-sweep {
+  animation: sv-loader-sweep 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 /* =========================================================================
@@ -1086,7 +1131,10 @@
   .sv-float-b,
   .sv-float-c,
   .sv-orbit-cw,
-  .sv-orbit-ccw {
+  .sv-orbit-ccw,
+  .sv-organic-shape,
+  .sv-organic-shape-alt,
+  .sv-loader-sweep {
     animation: none !important;
     stroke-dasharray: none !important;
   }
@@ -1251,5 +1299,23 @@ a,
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* Smooth rotation freeze: eliminates jitter/stretching during phone/tablet orientation change */
+.sv-rotating *,
+.sv-rotating *::before,
+.sv-rotating *::after {
+  transition: none !important;
+}
+
+/* Compact landscape phone ergonomics so headers, modals, and buttons stay comfortably on screen */
+@media (orientation: landscape) and (max-height: 500px) {
+  header.sv-glass-header > div {
+    height: 3rem !important;
+  }
+
+  [role="dialog"] > div {
+    max-height: 94dvh !important;
   }
 }

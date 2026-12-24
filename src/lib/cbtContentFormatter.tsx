@@ -113,30 +113,53 @@ export function normalizeDriveImageUrl(raw: string | undefined | null): string {
   }
 }
 
+function ensureAuthUserParam(url: string, ownerEmail = 'scorevault47@gmail.com'): string {
+  const raw = url.trim();
+  if (!raw || !/^https?:\/\//i.test(raw)) return '';
+  const hashIdx = raw.indexOf('#');
+  const hash = hashIdx >= 0 ? raw.slice(hashIdx) : '';
+  const withoutHash = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+  const normalized = withoutHash
+    .replace(/^(https:\/\/(?:docs|drive)\.google\.com\/(?:spreadsheets|document|presentation|drive))\/u\/\d+\//i, '$1/')
+    .replace(/([?&])authuser=[^&]*&?/gi, '$1')
+    .replace(/[?&]+$/, '')
+    .replace(/\?&/, '?');
+  const authQ = `authuser=${encodeURIComponent(ownerEmail)}`;
+  return `${normalized}${normalized.includes('?') ? '&' : '?'}${authQ}${hash}`;
+}
+
 export function buildGeminiExamLinksPrompt(params: {
   examKey: string;
   label: string;
   sheetUrlOrId: string;
+  docUrlOrId?: string;
   driveFolderUrlOrId: string;
 }): string {
-  const sheetId = params.sheetUrlOrId.trim();
-  const sheetUrl = sheetId.startsWith('http')
-    ? sheetId
-    : `https://docs.google.com/spreadsheets/d/${sheetId}/edit`;
-  const folderId = extractDriveFolderId(params.driveFolderUrlOrId);
-  const folderUrl = folderId
-    ? `https://drive.google.com/drive/folders/${folderId}`
-    : params.driveFolderUrlOrId.trim() || '(not linked yet)';
+  const sheetRaw = params.sheetUrlOrId.trim();
+  const sheetId = sheetRaw.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/)?.[1] || sheetRaw;
+  const sheetUrl = sheetRaw.startsWith('http')
+    ? ensureAuthUserParam(sheetRaw)
+    : sheetId
+    ? ensureAuthUserParam(`https://docs.google.com/spreadsheets/d/${sheetId}/edit`)
+    : '';
 
-  return [
-    `Score Vault — ${params.label || params.examKey} Content Sources`,
-    `Exam Key: ${params.examKey}`,
-    `Google Sheet: ${sheetUrl}`,
-    `Google Drive Image Folder: ${folderUrl}`,
-    `Image Naming: testId_Q#.png or passageId.png (auto-linked as Drive thumbnail URLs)`,
-    `Exact Sheet Headers (${CBT_EXAM_SHEET_HEADERS.length} columns):`,
-    CBT_EXAM_SHEET_HEADERS.join(', '),
-  ].join('\n');
+  const docRaw = (params.docUrlOrId || '').trim();
+  const docId = docRaw.match(/\/document\/d\/([a-zA-Z0-9_-]+)/)?.[1] || (/^[a-zA-Z0-9_-]{16,120}$/.test(docRaw) ? docRaw : '');
+  const docUrl = docRaw.startsWith('http')
+    ? ensureAuthUserParam(docRaw)
+    : docId
+    ? ensureAuthUserParam(`https://docs.google.com/document/d/${docId}/edit`)
+    : '';
+
+  const folderRaw = params.driveFolderUrlOrId.trim();
+  const folderId = extractDriveFolderId(folderRaw);
+  const folderUrl = folderRaw.startsWith('http')
+    ? ensureAuthUserParam(folderRaw)
+    : folderId
+    ? ensureAuthUserParam(`https://drive.google.com/drive/folders/${folderId}`)
+    : '';
+
+  return Array.from(new Set([sheetUrl, docUrl, folderUrl].filter(Boolean))).join('\n');
 }
 
 function isMarkdownSeparatorRow(cells: string[]): boolean {

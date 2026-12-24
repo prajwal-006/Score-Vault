@@ -38,12 +38,17 @@ import {
   extractDriveOrSheetId,
   getWorkspaceAccessToken,
   getWorkspaceConnectedEmail,
-  GOOGLE_APIS_LIBRARY_URL,
-  GOOGLE_OAUTH_CONSENT_FIX_URL,
   REQUIRED_WORKSPACE_OWNER_EMAIL,
   subscribeWorkspaceSession,
   WorkspaceAuthExpiredError,
 } from '../../lib/workspaceDriveService';
+import {
+  buildExactDocUrl,
+  buildExactFolderUrl,
+  buildExactProductFileUrl,
+  buildExactSheetUrl,
+  GOOGLE_PRODUCT_LINKS,
+} from '../../lib/googleProductLinks';
 import { setSyncIndicatorState } from '../../lib/offlineCbtStore';
 import type {
   ActiveRecallGame,
@@ -81,13 +86,8 @@ interface AdminGoogleControlTabProps {
   onNotify: (message: string, tone?: 'success' | 'error') => void;
 }
 
-const OWNER_AUTH_QUERY = `authuser=${encodeURIComponent(REQUIRED_WORKSPACE_OWNER_EMAIL)}`;
-const CALENDAR_URL = `https://calendar.google.com/calendar/r?${OWNER_AUTH_QUERY}`;
-const GMAIL_URL = `https://mail.google.com/mail/?${OWNER_AUTH_QUERY}`;
-const FORMS_URL = `https://docs.google.com/forms/?${OWNER_AUTH_QUERY}`;
-const FIREBASE_CONSOLE_URL = 'https://console.firebase.google.com/project/score-vault-edtech/overview';
-const ANALYTICS_URL = `https://analytics.google.com/analytics/web/?${OWNER_AUTH_QUERY}`;
-const LOOKER_URL = `https://lookerstudio.google.com/?${OWNER_AUTH_QUERY}`;
+const GOOGLE_APIS_LIBRARY_URL = GOOGLE_PRODUCT_LINKS.cloudApis;
+const GOOGLE_OAUTH_CONSENT_FIX_URL = GOOGLE_PRODUCT_LINKS.oauthConsent;
 
 const GROUP_ORDER: GoogleModuleGroup[] = ['Content', 'Money', 'People', 'Website'];
 
@@ -102,22 +102,15 @@ const QUICK_OPTIONS: Array<{ value: QuickCreateKind; label: string; placeholder:
 ];
 
 function buildExamSheetUrl(raw: string): string {
-  const id = extractDriveOrSheetId(raw);
-  if (id) return `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/edit?${OWNER_AUTH_QUERY}`;
-  return withOwnerAuth(raw);
+  return buildExactSheetUrl(raw) || withOwnerAuth(raw);
 }
 
 function buildExamDriveUrl(raw: string): string {
-  const id = extractDriveOrSheetId(raw);
-  if (id) return `https://drive.google.com/drive/folders/${encodeURIComponent(id)}?${OWNER_AUTH_QUERY}`;
-  return withOwnerAuth(raw);
+  return buildExactFolderUrl(raw) || withOwnerAuth(raw);
 }
 
 function buildExamDocUrl(raw: string): string {
-  const match = raw.match(/\/document\/d\/([a-zA-Z0-9_-]+)/);
-  const id = match?.[1] || (/^[a-zA-Z0-9_-]{16,120}$/.test(raw.trim()) ? raw.trim() : '');
-  if (id) return `https://docs.google.com/document/d/${encodeURIComponent(id)}/edit?${OWNER_AUTH_QUERY}`;
-  return withOwnerAuth(raw);
+  return buildExactDocUrl(raw) || withOwnerAuth(raw);
 }
 
 export function AdminGoogleControlTab({
@@ -376,7 +369,7 @@ export function AdminGoogleControlTab({
                 sheetUrlOrId: bundle.sheetUrl,
                 driveFolderUrlOrId: bundle.folderUrl,
                 ...(bundle.docUrl ? { docUrlOrId: bundle.docUrl } : {}),
-                tabNames: [bundle.tabName],
+                tabNames: [],
                 storageMode: 'dedicated_sheet',
                 examNodeId: nodeId,
               },
@@ -556,7 +549,7 @@ export function AdminGoogleControlTab({
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
                 {items.map((mod) => {
                   const rawUrl = modulesMap[mod.key]?.trim() || '';
-                  const href = rawUrl ? withOwnerAuth(rawUrl) : '';
+                  const href = rawUrl ? buildExactProductFileUrl(mod.product, rawUrl) : '';
                   const Icon =
                     mod.product === 'doc'
                       ? FileText
@@ -593,9 +586,6 @@ export function AdminGoogleControlTab({
                               {mod.label}
                             </p>
                           )}
-                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                            {mod.hint}
-                          </p>
                         </div>
                       </div>
 
@@ -652,32 +642,54 @@ export function AdminGoogleControlTab({
               const docHref = src.docUrlOrId ? buildExamDocUrl(src.docUrlOrId) : '';
               const driveHref = src.driveFolderUrlOrId ? buildExamDriveUrl(src.driveFolderUrlOrId) : '';
               return (
-                <div key={src.id} className="px-5 py-3 flex items-center justify-between gap-3">
-                  {sheetHref ? (
-                    <a
-                      href={sheetHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 hover:underline truncate"
-                    >
-                      <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span className="truncate">{src.label || src.examKey}</span>
-                    </a>
-                  ) : (
-                    <span className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                      {src.label || src.examKey}
+                <div key={src.id} className="px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white min-w-0">
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span className="min-w-0">
+                      <span className="truncate block">{src.label || src.examKey}</span>
+                      {src.sheetUrlOrId && extractDriveOrSheetId(src.sheetUrlOrId) && (
+                        <span className="text-[10px] font-mono font-normal text-slate-500 dark:text-slate-400 truncate block">
+                          {extractDriveOrSheetId(src.sheetUrlOrId)}
+                        </span>
+                      )}
                     </span>
-                  )}
-                  <div className="flex items-center gap-3 text-xs font-semibold shrink-0">
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {sheetHref && (
+                      <a
+                        href={sheetHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-xs font-semibold whitespace-nowrap"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5" />
+                        Sheet
+                      </a>
+                    )}
                     {docHref && (
-                      <a href={docHref} target="_blank" rel="noopener noreferrer" className="text-blue-700 dark:text-blue-400 hover:underline">
+                      <a
+                        href={docHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-xs font-semibold whitespace-nowrap"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
                         Doc
                       </a>
                     )}
                     {driveHref && (
-                      <a href={driveHref} target="_blank" rel="noopener noreferrer" className="text-amber-700 dark:text-amber-400 hover:underline">
-                        Folder
+                      <a
+                        href={driveHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-xs font-semibold whitespace-nowrap"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                        Drive
                       </a>
+                    )}
+                    {!sheetHref && !docHref && !driveHref && (
+                      <span className="text-[11px] text-slate-400 shrink-0">Pending</span>
                     )}
                   </div>
                 </div>
@@ -686,31 +698,6 @@ export function AdminGoogleControlTab({
           </div>
         )}
       </section>
-
-      {/* Quiet Single-Line Links to Other Google Products */}
-      <footer className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 pt-1 pb-2 text-xs text-slate-500 dark:text-slate-400">
-        <a href={CALENDAR_URL} target="_blank" rel="noopener noreferrer" className="hover:text-blue-600 dark:hover:text-blue-400">
-          Google Calendar
-        </a>
-        <a href={GMAIL_URL} target="_blank" rel="noopener noreferrer" className="hover:text-blue-600 dark:hover:text-blue-400">
-          Gmail
-        </a>
-        <a href={FORMS_URL} target="_blank" rel="noopener noreferrer" className="hover:text-blue-600 dark:hover:text-blue-400">
-          Google Forms
-        </a>
-        <a href={LOOKER_URL} target="_blank" rel="noopener noreferrer" className="hover:text-blue-600 dark:hover:text-blue-400">
-          Looker Studio
-        </a>
-        <a href={ANALYTICS_URL} target="_blank" rel="noopener noreferrer" className="hover:text-blue-600 dark:hover:text-blue-400">
-          Google Analytics
-        </a>
-        <a href={FIREBASE_CONSOLE_URL} target="_blank" rel="noopener noreferrer" className="hover:text-blue-600 dark:hover:text-blue-400">
-          Firebase Console
-        </a>
-        <a href={GOOGLE_APIS_LIBRARY_URL} target="_blank" rel="noopener noreferrer" className="hover:text-blue-600 dark:hover:text-blue-400">
-          Cloud APIs
-        </a>
-      </footer>
     </div>
   );
 }

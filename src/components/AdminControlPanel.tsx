@@ -1,41 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
-  ArrowRight,
-  BarChart3,
-  Bell,
-  BookOpen,
   CheckCircle2,
   ClipboardCopy,
-  CreditCard,
   ExternalLink,
   FileSpreadsheet,
   FileText,
   FolderOpen,
-  Gamepad2,
-  Gift,
-  HelpCircle,
-  Layers,
-  LayoutGrid,
-  Link2,
   Loader2,
-  MapPin,
   Menu,
-  MessageSquare,
+  Pencil,
   Plus,
   Presentation,
-  QrCode,
   RefreshCw,
-  Settings,
-  Shield,
-  Sliders,
-  Sparkles,
-  Tag,
-  Ticket,
   Trash2,
-  Users,
   X,
 } from 'lucide-react';
 import {
@@ -49,36 +29,134 @@ import {
   YAxis,
 } from 'recharts';
 import {
-  AdminAllAnalytics,
   ChartCard,
   countEnabledSiteFeatures,
-} from './admin/AdminAllAnalytics';
-import { AdminErrorFlagsTab } from './admin/AdminErrorFlagsTab';
+} from './admin/adminAnalyticsHelpers';
 import {
+  buildExactDocUrl,
+  buildExactFolderUrl,
+  buildExactProductFileUrl,
+  buildExactSheetUrl,
+  buildSearchConsoleUrl,
+  GOOGLE_PRODUCT_LINKS,
+} from '../lib/googleProductLinks';
+import { AdminCleanHome, type CleanHomeActionId } from './admin/AdminCleanHome';
+import {
+  AdminOrganizedSidebar,
+  type SidebarNavTarget,
+} from './admin/AdminOrganizedSidebar';
+import type { AnalysisPageId } from './admin/AdminAnalysisPages';
+import {
+  findTreeItem,
+  type TreeFolderId,
+} from './admin/AdminFolderTree';
+import { DoubleConfirmModal, useDoubleConfirm } from './admin/DoubleConfirmModal';
+
+const AdminAnalysisPages = lazy(() =>
+  import('./admin/AdminAnalysisPages').then((m) => ({ default: m.AdminAnalysisPages }))
+);
+const AdminActiveRecallTab = lazy(() =>
+  import('./admin/AdminActiveRecallTab').then((m) => ({ default: m.AdminActiveRecallTab }))
+);
+const AdminAppearanceTab = lazy(() =>
+  import('./admin/AdminAppearanceTab').then((m) => ({ default: m.AdminAppearanceTab }))
+);
+const AdminCommentsTab = lazy(() =>
+  import('./admin/AdminCommentsTab').then((m) => ({ default: m.AdminCommentsTab }))
+);
+const AdminContactLinksTab = lazy(() =>
+  import('./admin/AdminContactLinksTab').then((m) => ({ default: m.AdminContactLinksTab }))
+);
+const AdminCouponsTab = lazy(() =>
+  import('./admin/AdminCouponsTab').then((m) => ({ default: m.AdminCouponsTab }))
+);
+const AdminEnvVarsTab = lazy(() =>
+  import('./admin/AdminEnvVarsTab').then((m) => ({ default: m.AdminEnvVarsTab }))
+);
+const AdminErrorFlagsTab = lazy(() =>
+  import('./admin/AdminErrorFlagsTab').then((m) => ({ default: m.AdminErrorFlagsTab }))
+);
+const AdminFaqManagerTab = lazy(() =>
+  import('./admin/AdminFaqManagerTab').then((m) => ({ default: m.AdminFaqManagerTab }))
+);
+const AdminFeatureSwitchesTab = lazy(() =>
+  import('./admin/AdminFeatureSwitchesTab').then((m) => ({ default: m.AdminFeatureSwitchesTab }))
+);
+const AdminHierarchyTab = lazy(() =>
+  import('./admin/AdminHierarchyTab').then((m) => ({ default: m.AdminHierarchyTab }))
+);
+const AdminHubButtonsTab = lazy(() =>
+  import('./admin/AdminHubButtonsTab').then((m) => ({ default: m.AdminHubButtonsTab }))
+);
+const AdminLocationsTab = lazy(() =>
+  import('./admin/AdminLocationsTab').then((m) => ({ default: m.AdminLocationsTab }))
+);
+const AdminManualQrTab = lazy(() =>
+  import('./admin/AdminManualQrTab').then((m) => ({ default: m.AdminManualQrTab }))
+);
+const AdminPaymentsTab = lazy(() =>
+  import('./admin/AdminPaymentsTab').then((m) => ({ default: m.AdminPaymentsTab }))
+);
+const AdminPushNotificationsTab = lazy(() =>
+  import('./admin/AdminPushNotificationsTab').then((m) => ({ default: m.AdminPushNotificationsTab }))
+);
+const AdminQueriesInboxTab = lazy(() =>
+  import('./admin/AdminQueriesInboxTab').then((m) => ({ default: m.AdminQueriesInboxTab }))
+);
+const AdminReferralsTab = lazy(() =>
+  import('./admin/AdminReferralsTab').then((m) => ({ default: m.AdminReferralsTab }))
+);
+const AdminSheetAccessPanel = lazy(() =>
+  import('./admin/AdminSheetAccessPanel').then((m) => ({ default: m.AdminSheetAccessPanel }))
+);
+const AdminSyncStatusTab = lazy(() =>
+  import('./admin/AdminSyncStatusTab').then((m) => ({ default: m.AdminSyncStatusTab }))
+);
+const AdminUpscTreeTab = lazy(() =>
+  import('./admin/AdminUpscTreeTab').then((m) => ({ default: m.AdminUpscTreeTab }))
+);
+const AdminUsersTab = lazy(() =>
+  import('./admin/AdminUsersTab').then((m) => ({ default: m.AdminUsersTab }))
+);
+import {
+  captureMonitorEvent,
   loadLocalMonitorEvents,
   type MonitorAlertRecord,
 } from '../lib/errorMonitor';
+import { DEFAULT_POLICY_NOTES } from '../data/legalPolicies';
 import { auth, getAppCheckTokenHeader } from '../lib/firebase';
 import {
   exportSingleModuleToSheet,
   GOOGLE_ADMIN_MODULES,
+  isValidEmailStrict,
   provisionAllGoogleModules,
   quickCreateModuleItem,
+  resolveModuleSheetTarget,
+  resolveWorkbookKey,
   syncAllGoogleModules,
+  TEAM_LEVEL_PRESETS,
   withOwnerAuth,
-  type GoogleAdminModuleDef,
-  type GoogleModuleGroup,
   type GoogleModuleProduct,
   type GoogleModulesDataContext,
 } from '../lib/googleAdminModules';
-import { setSyncIndicatorState } from '../lib/offlineCbtStore';
+import { clearStaleCachesForFreshSync, setSyncIndicatorState } from '../lib/offlineCbtStore';
 import {
-  formatConversionRate,
-  formatPoints,
-  pointsToInr,
-  resolveReferralPointsConfig,
-} from '../lib/referralPoints';
-import { saveSiteSettings } from '../lib/platformService';
+  completeSyncJob,
+  failSyncJob,
+  startSyncJob,
+  updateSyncJob,
+} from '../lib/syncProgress';
+import { FloatingSyncProgressDock } from './RealTimeProgressBar';
+import {
+  deleteBroadcastBanner,
+  deleteExamCascade,
+  saveSiteSettings,
+  upsertAdminHierarchyMember,
+  upsertBroadcastBanner,
+} from '../lib/platformService';
+import { deleteActiveRecallGame, deleteActiveRecallTreeNodeCascade } from '../lib/activeRecallService';
+import { deleteCustomHubButtonWithBoard } from '../lib/hubButtonsService';
+import { savePricingPlan } from '../lib/pricingService';
 import {
   fetchMasterSheetConfig,
   saveMasterSheetConfig,
@@ -87,26 +165,31 @@ import {
   type MasterSheetConfig,
 } from '../lib/sheetAccessService';
 import { setAdminTranslationLock } from '../lib/siteTranslation';
+import { extractTestExtendedMeta } from '../lib/testDisplayState';
 import {
   deleteUpscTreeNodeCascade,
   saveUpscBoardNode,
   saveUpscCategoryNode,
   saveUpscExamNode,
   saveUpscTestNodeChunked,
+  setUpscTestVisibility,
   UPSC_BOARD_ID,
 } from '../lib/upscTreeService';
 import {
+  CO_OWNER_EMAIL,
   connectGoogleWorkspace,
   createExamSheetAndDriveBundle,
-  extractDriveOrSheetId,
   getWorkspaceAccessToken,
   getWorkspaceConnectedEmail,
-  GOOGLE_APIS_LIBRARY_URL,
-  GOOGLE_OAUTH_CONSENT_FIX_URL,
+  getWorkspaceLinkedEmail,
+  grantCoOwnerEditorToAllFiles,
+  isWorkspaceAccountLinked,
   readExamFlowAndQuestionsFromSheet,
   REQUIRED_WORKSPACE_OWNER_EMAIL,
   SIMPLE_EXAM_SHEET_HEADERS,
   subscribeWorkspaceSession,
+  trashExamWorkspaceBundle,
+  verifyWorkspaceConnection,
   WorkspaceAuthExpiredError,
 } from '../lib/workspaceDriveService';
 import type {
@@ -195,6 +278,7 @@ interface AdminControlPanelProps {
   onSeedDemoData: () => void;
   onSeedUpscTree: () => void;
   onResetToBankHierarchy: () => void;
+  onExamsChanged?: () => void;
 }
 
 type SectionId =
@@ -212,6 +296,8 @@ type SectionId =
   | 'notifications'
   | 'faqs'
   | 'students'
+  | 'points_rate'
+  | 'analysis'
   | 'locations'
   | 'comments'
   | 'team'
@@ -220,143 +306,173 @@ type SectionId =
   | 'contact'
   | 'policies'
   | 'google_files'
+  | 'env_vars'
   | 'errors';
 
 function mapInitialTabToSection(tab?: AdminTabId): SectionId {
   switch (tab) {
     case 'handbook':
-      return 'handbook';
-    case 'upsc_tree':
-      return 'exams';
-    case 'active_recall':
-      return 'memory_games';
-    case 'free_mocks':
-      return 'free_mocks';
-    case 'hub_buttons':
-      return 'hub_buttons';
-    case 'plans':
-      return 'plans';
-    case 'coupons':
-      return 'coupons';
-    case 'referrals':
-      return 'referrals';
-    case 'payments_ledger':
-    case 'access_expiry':
-      return 'payments';
-    case 'manual_qr':
-      return 'manual_qr';
-    case 'push_alerts':
-    case 'banners':
-      return 'notifications';
-    case 'faq_manager':
-    case 'queries_inbox':
-      return 'faqs';
-    case 'users':
-      return 'students';
-    case 'locations':
-      return 'locations';
-    case 'comments':
-      return 'comments';
-    case 'hierarchy':
-      return 'team';
-    case 'feature_switches':
-      return 'features';
-    case 'appearance':
-      return 'settings';
-    case 'contact_links':
-      return 'contact';
     case 'google_control':
     case 'website_hub':
     case 'sync_status':
       return 'google_files';
+    case 'upsc_tree':
+    case 'free_mocks':
+      return 'exams';
+    case 'active_recall':
+      return 'memory_games';
+    case 'hub_buttons':
+      return 'hub_buttons';
+    case 'plans':
+    case 'coupons':
+    case 'referrals':
+      return 'plans';
+    case 'payments_ledger':
+    case 'access_expiry':
+    case 'manual_qr':
+      return 'payments';
+    case 'push_alerts':
+    case 'banners':
+    case 'faq_manager':
+    case 'queries_inbox':
+    case 'comments':
+      return 'notifications';
+    case 'users':
+    case 'locations':
+      return 'students';
+    case 'hierarchy':
+      return 'team';
+    case 'feature_switches':
+    case 'appearance':
+    case 'contact_links':
+      return 'settings';
     case 'error_flags':
       return 'errors';
     default:
-      return 'overview';
+      return 'google_files';
   }
 }
 
-const AUTH_Q = `authuser=${encodeURIComponent(REQUIRED_WORKSPACE_OWNER_EMAIL)}`;
-const DRIVE_HOME_URL = `https://drive.google.com/drive/my-drive?${AUTH_Q}`;
-const MAPS_URL = `https://www.google.com/maps?${AUTH_Q}`;
-const CALENDAR_URL = `https://calendar.google.com/calendar/r?${AUTH_Q}`;
-const GMAIL_URL = `https://mail.google.com/mail/?${AUTH_Q}`;
-const FORMS_URL = `https://docs.google.com/forms/?${AUTH_Q}`;
-const LOOKER_URL = `https://lookerstudio.google.com/?${AUTH_Q}`;
-const ANALYTICS_URL = `https://analytics.google.com/analytics/web/?${AUTH_Q}`;
-const FIREBASE_URL = 'https://console.firebase.google.com/project/score-vault-edtech/overview';
+const CALENDAR_URL = GOOGLE_PRODUCT_LINKS.calendar;
+const GMAIL_URL = GOOGLE_PRODUCT_LINKS.gmail;
+const FORMS_URL = GOOGLE_PRODUCT_LINKS.forms;
+const LOOKER_URL = GOOGLE_PRODUCT_LINKS.lookerStudio;
+const ANALYTICS_URL = GOOGLE_PRODUCT_LINKS.googleAnalytics;
+const GOOGLE_APIS_LIBRARY_URL = GOOGLE_PRODUCT_LINKS.cloudApis;
+const GOOGLE_OAUTH_CONSENT_FIX_URL = GOOGLE_PRODUCT_LINKS.oauthConsent;
 
-interface LinkedProductChip {
-  label: string;
-  product: 'sheet' | 'doc' | 'slides' | 'folder' | 'maps' | 'calendar' | 'gmail' | 'forms' | 'looker' | 'analytics' | 'firebase';
-  href: string;
-  hint?: string;
+interface AdminNavSnapshot {
+  section: SectionId;
+  overviewTab: 'folders' | 'analytics';
+  examsTab: 'sheets' | 'tree';
+  teamTab: 'simple' | 'tree';
+  moneyTab: 'plans' | 'coupons' | 'referrals';
+  paymentsTab: 'orders' | 'qr';
+  studentsTab: 'directory' | 'locations';
+  alertsTab: 'banners' | 'push' | 'queries' | 'faqs' | 'reviews';
+  settingsTab: 'general' | 'features' | 'appearance' | 'contact';
+  docsTab: 'files' | 'sync_status' | 'access' | 'policies' | 'handbook';
+  analysisPage: AnalysisPageId;
+  examTierFilter: 'all' | 'free' | 'sample' | 'paid';
+  folderHomeId: TreeFolderId | null;
+  scrollTop: number;
 }
 
-const SECTION_EXTRA_PRODUCTS: Partial<Record<SectionId, LinkedProductChip[]>> = {
-  overview: [
-    { label: 'Google Analytics', product: 'analytics', href: ANALYTICS_URL },
-    { label: 'Looker Studio', product: 'looker', href: LOOKER_URL },
-  ],
-  exams: [{ label: 'Google Calendar', product: 'calendar', href: CALENDAR_URL }],
-  free_mocks: [{ label: 'Google Calendar', product: 'calendar', href: CALENDAR_URL }],
-  payments: [
-    { label: 'Looker Studio', product: 'looker', href: LOOKER_URL },
-    { label: 'Firebase', product: 'firebase', href: FIREBASE_URL },
-  ],
-  notifications: [{ label: 'Gmail', product: 'gmail', href: GMAIL_URL }],
-  faqs: [{ label: 'Google Forms', product: 'forms', href: FORMS_URL }],
-  students: [{ label: 'Google Analytics', product: 'analytics', href: ANALYTICS_URL }],
-  locations: [
-    { label: 'Google Maps', product: 'maps', href: MAPS_URL },
-    { label: 'Looker Studio', product: 'looker', href: LOOKER_URL },
-  ],
-  comments: [{ label: 'Google Forms', product: 'forms', href: FORMS_URL }],
-  team: [{ label: 'Gmail', product: 'gmail', href: GMAIL_URL }],
-  contact: [{ label: 'Gmail', product: 'gmail', href: GMAIL_URL }],
-  handbook: [],
-  google_files: [
-    { label: 'Google Maps', product: 'maps', href: MAPS_URL },
-    { label: 'Google Calendar', product: 'calendar', href: CALENDAR_URL },
-    { label: 'Gmail', product: 'gmail', href: GMAIL_URL },
-    { label: 'Google Forms', product: 'forms', href: FORMS_URL },
-    { label: 'Looker Studio', product: 'looker', href: LOOKER_URL },
-    { label: 'Google Analytics', product: 'analytics', href: ANALYTICS_URL },
-    { label: 'Firebase', product: 'firebase', href: FIREBASE_URL },
-  ],
-};
+function areNavSnapshotsEqual(a: AdminNavSnapshot, b: AdminNavSnapshot): boolean {
+  return (
+    a.section === b.section &&
+    a.overviewTab === b.overviewTab &&
+    a.examsTab === b.examsTab &&
+    a.teamTab === b.teamTab &&
+    a.moneyTab === b.moneyTab &&
+    a.paymentsTab === b.paymentsTab &&
+    a.studentsTab === b.studentsTab &&
+    a.alertsTab === b.alertsTab &&
+    a.settingsTab === b.settingsTab &&
+    a.docsTab === b.docsTab &&
+    a.analysisPage === b.analysisPage &&
+    a.examTierFilter === b.examTierFilter &&
+    a.folderHomeId === b.folderHomeId
+  );
+}
 
-function chipBadgeClass(product: LinkedProductChip['product']): string {
-  switch (product) {
-    case 'sheet':
-      return 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200';
-    case 'doc':
-      return 'border-blue-200 dark:border-blue-800/70 bg-blue-50/70 dark:bg-blue-950/30 text-blue-800 dark:text-blue-200';
-    case 'slides':
-      return 'border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200';
-    case 'folder':
-      return 'border-amber-200 dark:border-amber-800/70 bg-amber-50/60 dark:bg-amber-950/25 text-amber-900 dark:text-amber-200';
-    case 'maps':
-      return 'border-teal-200 dark:border-teal-800/70 bg-teal-50/70 dark:bg-teal-950/30 text-teal-800 dark:text-teal-200';
-    case 'gmail':
-      return 'border-rose-200 dark:border-rose-800/70 bg-rose-50/70 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200';
-    case 'forms':
-      return 'border-violet-200 dark:border-violet-800/70 bg-violet-50/70 dark:bg-violet-950/30 text-violet-800 dark:text-violet-200';
-    default:
-      return 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-800 dark:text-slate-200';
+/**
+ * Strictly preserves already-saved Google URLs/IDs so links never change or shift.
+ */
+function mergeFixedModulesMap(
+  existing: Record<string, string>,
+  incoming: Record<string, string>
+): Record<string, string> {
+  const merged: Record<string, string> = { ...incoming };
+  for (const [k, v] of Object.entries(existing)) {
+    if (typeof v === 'string' && v.trim()) {
+      merged[k] = v.trim();
+    }
   }
+  return merged;
 }
 
-function ProductChipIcon({ product }: { product: LinkedProductChip['product'] }) {
-  if (product === 'sheet') return <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />;
-  if (product === 'doc') return <FileText className="w-3.5 h-3.5 text-blue-600 shrink-0" />;
-  if (product === 'slides') return <Presentation className="w-3.5 h-3.5 text-amber-600 shrink-0" />;
-  if (product === 'folder') return <FolderOpen className="w-3.5 h-3.5 text-amber-500 shrink-0" />;
-  if (product === 'maps') return <MapPin className="w-3.5 h-3.5 text-teal-600 shrink-0" />;
-  if (product === 'gmail') return <MessageSquare className="w-3.5 h-3.5 text-rose-600 shrink-0" />;
-  if (product === 'forms') return <HelpCircle className="w-3.5 h-3.5 text-violet-600 shrink-0" />;
-  if (product === 'looker' || product === 'analytics') return <BarChart3 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />;
-  return <ExternalLink className="w-3.5 h-3.5 text-slate-500 shrink-0" />;
+function classifyTestTier(
+  node: UpscTreeNode,
+  freeSampleTestId?: string
+): 'free' | 'sample' | 'paid' {
+  if (node.isFree === false) return 'paid';
+  const hay = `${node.title || ''} ${node.sectionTag || ''}`;
+  if (
+    (freeSampleTestId && node.id === freeSampleTestId) ||
+    /\b(sample|demo|trial|preview)\b/i.test(hay)
+  ) {
+    return 'sample';
+  }
+  return 'free';
+}
+
+function SubTabBar<T extends string>({
+  items,
+  active,
+  onChange,
+}: {
+  items: ReadonlyArray<{ id: T; label: string; count?: number }>;
+  active: T;
+  onChange: (id: T) => void;
+}) {
+  return (
+    <div
+      role="tablist"
+      className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/80"
+    >
+      {items.map((it) => {
+        const isActive = it.id === active;
+        return (
+          <button
+            key={it.id}
+            role="tab"
+            type="button"
+            aria-selected={isActive}
+            onClick={() => onChange(it.id)}
+            className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+              isActive
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            {it.label}
+            {typeof it.count === 'number' && (
+              <span
+                className={`text-[10px] tabular-nums px-1.5 py-0.5 rounded-full ${
+                  isActive
+                    ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    : 'bg-white/60 dark:bg-slate-900/50 text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {it.count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 const TOOLTIP_STYLE = {
@@ -367,161 +483,68 @@ const TOOLTIP_STYLE = {
   fontSize: '12px',
 };
 
-interface SidebarItem {
-  id: SectionId;
+function GoogleLinkBtn({
+  label,
+  href,
+  title,
+}: {
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
-  moduleKey?: string;
+  href: string;
+  title?: string;
+}) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={title || label}
+      className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+    >
+      <span>{label}</span>
+      <ExternalLink className="w-3 h-3 text-slate-400 shrink-0" />
+    </a>
+  );
 }
-
-const SIDEBAR_GROUPS: ReadonlyArray<{ heading: string; items: SidebarItem[] }> = [
-  {
-    heading: 'Analytics & Guide',
-    items: [
-      { id: 'overview', label: 'Overview', icon: BarChart3 },
-      { id: 'handbook', label: 'Handbook', icon: BookOpen, moduleKey: 'handbook_doc' },
-    ],
-  },
-  {
-    heading: 'Content',
-    items: [
-      { id: 'exams', label: 'Exams & Tests', icon: Layers, moduleKey: 'exams_folder' },
-      { id: 'memory_games', label: 'Memory Games', icon: Gamepad2, moduleKey: 'memory_games' },
-      { id: 'free_mocks', label: 'Free Sample Tests', icon: Sparkles, moduleKey: 'free_mocks' },
-      { id: 'hub_buttons', label: 'Home Buttons', icon: LayoutGrid, moduleKey: 'hub_buttons' },
-    ],
-  },
-  {
-    heading: 'Money',
-    items: [
-      { id: 'plans', label: 'Prices & Passes', icon: Tag, moduleKey: 'plans' },
-      { id: 'coupons', label: 'Discount Codes', icon: Ticket, moduleKey: 'coupons' },
-      { id: 'referrals', label: 'Refer & Earn', icon: Gift, moduleKey: 'referrals' },
-      { id: 'payments', label: 'Payments & Orders', icon: CreditCard, moduleKey: 'payments' },
-      { id: 'manual_qr', label: 'UPI QR Settings', icon: QrCode, moduleKey: 'manual_qr' },
-    ],
-  },
-  {
-    heading: 'People & Alerts',
-    items: [
-      { id: 'notifications', label: 'Notifications & Offers', icon: Bell, moduleKey: 'notifications' },
-      { id: 'faqs', label: 'Help FAQs', icon: HelpCircle, moduleKey: 'faqs' },
-      { id: 'students', label: 'Students', icon: Users, moduleKey: 'students' },
-      { id: 'locations', label: 'Locations', icon: MapPin, moduleKey: 'locations' },
-      { id: 'comments', label: 'Comments & Reviews', icon: MessageSquare, moduleKey: 'comments' },
-      { id: 'team', label: 'Admin Team', icon: Shield, moduleKey: 'team' },
-    ],
-  },
-  {
-    heading: 'Website & Google',
-    items: [
-      { id: 'features', label: 'Features On/Off', icon: Sliders, moduleKey: 'features' },
-      { id: 'settings', label: 'Website Settings', icon: Settings, moduleKey: 'settings' },
-      { id: 'contact', label: 'Contact & Social', icon: Link2, moduleKey: 'contact' },
-      { id: 'policies', label: 'Policies Doc', icon: FileText, moduleKey: 'policies_doc' },
-      { id: 'google_files', label: 'All Google Files', icon: FolderOpen, moduleKey: 'admin_root' },
-      { id: 'errors', label: 'Error Audit Log', icon: AlertTriangle, moduleKey: 'error_logs' },
-    ],
-  },
-];
-
-const FEATURE_SWITCHES: ReadonlyArray<{
-  key: keyof SiteSettings;
-  label: string;
-  defaultOn: boolean;
-  invert?: boolean;
-}> = [
-  { key: 'dailyQuizEnabled', label: 'Daily Quiz', defaultOn: true },
-  { key: 'calendarEnabled', label: 'Test Calendar', defaultOn: true },
-  { key: 'leaderboardEnabled', label: 'Leaderboard', defaultOn: true },
-  { key: 'passesEnabled', label: 'Paid Passes Page', defaultOn: true },
-  { key: 'doubtSolverEnabled', label: 'Doubt Solver', defaultOn: true },
-  { key: 'chatbotEnabled', label: 'Help Bot', defaultOn: true },
-  { key: 'mistakeVaultEnabled', label: 'Mistake Vault', defaultOn: true },
-  { key: 'friendsEnabled', label: 'Friends', defaultOn: true },
-  { key: 'activeRecallEnabled', label: 'Memory Games', defaultOn: true },
-  { key: 'dailySprintEnabled', label: 'Daily Sprint', defaultOn: true },
-  { key: 'focusVaultEnabled', label: 'Focus Room', defaultOn: true },
-  { key: 'donationsEnabled', label: 'Donations', defaultOn: true },
-  { key: 'faqDrawerEnabled', label: 'FAQ Helper', defaultOn: true },
-  { key: 'queryWidgetEnabled', label: 'Ask Question Box', defaultOn: true },
-  { key: 'notificationsEnabled', label: 'Notifications Bell', defaultOn: true },
-  { key: 'showSidebarFeedbackButton', label: 'Feedback Button', defaultOn: true },
-  { key: 'gamificationEnabled', label: 'Points & Levels', defaultOn: true },
-  { key: 'pointsToCashEnabled', label: 'Points to Cash', defaultOn: false },
-  { key: 'freeSampleEnabled', label: 'Free Sample Test', defaultOn: true },
-  { key: 'monthlyFreeMockEnabled', label: 'Monthly Live Mock', defaultOn: false },
-  { key: 'razorpayEnabled', label: 'Razorpay Payments', defaultOn: true },
-  { key: 'manualQrModeEnabled', label: 'Manual QR Payments', defaultOn: false },
-  { key: 'maintenanceMode', label: 'Maintenance Mode (ON hides site)', defaultOn: false },
-];
-
-const MODULE_STEPS: Record<string, string[]> = {
-  exams_folder: ['Add exam name', 'Folder + Sheet + Doc auto-created', 'Open Sheet & paste into Gemini externally if needed', 'Click Sync'],
-  memory_games: ['Click Sync', 'Review games Sheet', 'Plan updates'],
-  free_mocks: ['Flip switch or edit Sheet', 'Click Save / Sync'],
-  hub_buttons: ['Type title + subtitle', 'Auto-added to Sheet', 'Edit more in Sheet → Sync'],
-  plans: ['Type name + ₹ + days', 'Auto-added to Sheet', 'Edit scope in Sheet → Sync'],
-  coupons: ['Type code + %/Flat amount', 'Auto-added to Sheet', 'Edit expiry in Sheet → Sync'],
-  referrals: ['Set ₹ rewards + On/Off', 'Auto-saved to Sheet'],
-  payments: ['Click Sync', 'Sheet updates with latest payments'],
-  manual_qr: ['Enter UPI ID + Name + On/Off', 'Auto-saved to Sheet'],
-  notifications: ['Type title + message + slot', 'Auto-added to Sheet', 'Edit anytime → Sync'],
-  faqs: ['Type question + short answer', 'Auto-added to Sheet', 'Click Sync'],
-  students: ['Click Sync', 'Latest student directory exports to Sheet'],
-  locations: ['Click Sync', 'State/city counts export for Looker Studio'],
-  comments: ['Click Sync', 'Latest feedback & ratings export to Sheet'],
-  team: ['Type Gmail + Role (Owner only)', 'Auto-added to Admin Team Sheet'],
-  features: ['Flip any On/Off switch', 'Click Save & Sync Sheet'],
-  settings: ['Edit title / headline / notice', 'Auto-saved to Sheet'],
-  contact: ['Edit email / phone / WhatsApp', 'Auto-saved to Sheet'],
-  policies_doc: ['Click Open Doc', 'Edit under TERMS / PRIVACY / REFUND', 'Click Sync'],
-  handbook_doc: ['Open Google Doc', 'Share with any new teammate'],
-  guide_slides: ['Open Slides Deck', 'Keep training & roadmap slides'],
-  admin_root: ['Open Drive Folder', 'All 23 separate files live neatly inside'],
-  error_logs: ['Crashes & test failures auto-log', 'Auto-saves to Sheet when connected', 'Open Sheet for date, time, user & reason'],
-};
-
-const EXTRA_TOOLS: ReadonlyArray<{ name: string; url: string; steps: string[] }> = [
-  { name: 'Calendar', url: CALENDAR_URL, steps: ['Open Calendar', 'Schedule exam dates & reminders'] },
-  { name: 'Gmail', url: GMAIL_URL, steps: ['Open Gmail', 'Reply to students & check receipts'] },
-  { name: 'Forms', url: FORMS_URL, steps: ['Open Forms', 'Collect surveys & feedback'] },
-  { name: 'Looker Studio', url: LOOKER_URL, steps: ['Open Looker Studio', 'Connect Locations/Payments Sheets'] },
-  { name: 'Analytics', url: ANALYTICS_URL, steps: ['Open Analytics', 'Track live visitors & pages'] },
-  { name: 'Firebase', url: FIREBASE_URL, steps: ['Open Firebase', 'Monitor auth & database'] },
-];
-
-const HANDBOOK_GROUP_ORDER: readonly GoogleModuleGroup[] = ['Content', 'Money', 'People', 'Website'];
 
 function buildDirectSheetUrl(raw: string): string {
-  const id = extractDriveOrSheetId(raw);
-  if (id) {
-    const gidMatch = raw.match(/[#&?]gid=(\d+)/i);
-    const gidFragment = gidMatch?.[1] ? `#gid=${gidMatch[1]}` : '';
-    return `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/edit?${AUTH_Q}${gidFragment}`;
-  }
-  return withOwnerAuth(raw);
-}
-
-function buildDirectDocUrl(raw: string): string {
-  const m = raw.match(/\/document\/d\/([a-zA-Z0-9_-]+)/);
-  const id = m?.[1] || (/^[a-zA-Z0-9_-]{16,120}$/.test(raw.trim()) ? raw.trim() : '');
-  if (id) return `https://docs.google.com/document/d/${encodeURIComponent(id)}/edit?${AUTH_Q}`;
-  return withOwnerAuth(raw);
+  return buildExactSheetUrl(raw) || withOwnerAuth(raw);
 }
 
 function buildDirectFolderUrl(raw: string): string {
-  const id = extractDriveOrSheetId(raw);
-  if (id) return `https://drive.google.com/drive/folders/${encodeURIComponent(id)}?${AUTH_Q}`;
-  return withOwnerAuth(raw);
+  return buildExactFolderUrl(raw) || withOwnerAuth(raw);
 }
 
-function toEpochMs(raw: unknown): number {
-  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
-  if (raw && typeof (raw as { toMillis?: () => number }).toMillis === 'function') {
-    return (raw as { toMillis: () => number }).toMillis();
+function buildDirectDocUrl(raw: string): string {
+  return buildExactDocUrl(raw) || withOwnerAuth(raw);
+}
+
+/**
+ * Single Smart Link Rule:
+ * - If an exam has more than 1 file/folder (e.g. Drive folder holding Sheet + Images/Doc), return ONE link to the parent Folder.
+ * - If it only has 1 file, link directly to that single file.
+ */
+function resolveSingleExamLink(src?: ExamSheetSource): {
+  href: string;
+  kind: 'folder' | 'sheet' | 'doc';
+  label: string;
+} | null {
+  if (!src) return null;
+  const sheetHref = src.sheetUrlOrId?.trim() ? buildDirectSheetUrl(src.sheetUrlOrId) : '';
+  const docHref = src.docUrlOrId?.trim() ? buildDirectDocUrl(src.docUrlOrId) : '';
+  const folderHref = src.driveFolderUrlOrId?.trim() ? buildDirectFolderUrl(src.driveFolderUrlOrId) : '';
+  if (folderHref) {
+    return { href: folderHref, kind: 'folder', label: 'Open Folder' };
   }
-  return 0;
+  if (sheetHref && docHref) {
+    return { href: sheetHref, kind: 'sheet', label: 'Open Sheet' };
+  }
+  if (sheetHref) {
+    return { href: sheetHref, kind: 'sheet', label: 'Open Sheet' };
+  }
+  if (docHref) {
+    return { href: docHref, kind: 'doc', label: 'Open Doc' };
+  }
+  return null;
 }
 
 function ProductIcon({ product }: { product: GoogleModuleProduct }) {
@@ -538,19 +561,6 @@ function productLabel(product: GoogleModuleProduct): string {
   return 'Folder';
 }
 
-function ArrowSteps({ steps }: { steps: string[] }) {
-  return (
-    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
-      {steps.map((step, i) => (
-        <span key={`${step}-${i}`} className="inline-flex items-center gap-1.5">
-          {i > 0 && <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" />}
-          <span>{step}</span>
-        </span>
-      ))}
-    </div>
-  );
-}
-
 function MiniStats({ items }: { items: Array<{ label: string; value: string | number; accent?: string }> }) {
   return (
     <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
@@ -564,53 +574,24 @@ function MiniStats({ items }: { items: Array<{ label: string; value: string | nu
   );
 }
 
-function ToggleRow({
-  label,
-  checked,
-  onChange,
-  disabled,
-}: {
-  label: string;
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className="w-full px-4 py-2.5 flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/50 text-left cursor-pointer disabled:opacity-50"
-    >
-      <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">{label}</span>
-      <span
-        className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors ${
-          checked ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
-        }`}
-      >
-        <span
-          className={`inline-block h-4 w-4 rounded-full bg-white shadow transform transition-transform mt-0.5 ${
-            checked ? 'translate-x-4.5' : 'translate-x-0.5'
-          }`}
-        />
-      </span>
-    </button>
-  );
-}
-
 export function AdminControlPanel({
   adminAccess,
   initialTab,
   siteSettings,
+  passPlans,
   pricingPlans = [],
   coupons,
   referrals,
   banners,
   comments,
   hierarchyMembers,
+  auditLogs,
+  exams,
+  subjects,
   tests,
   upscNodes,
   hubButtons = [],
+  activeRecallNodes = [],
   activeRecallGames = [],
   users,
   passes,
@@ -618,10 +599,57 @@ export function AdminControlPanel({
   subscriptions = [],
   attempts,
   donations = [],
+  seeding,
+  onSeedUpscTree,
   onExitAdmin,
+  onExamsChanged,
 }: AdminControlPanelProps) {
   const [section, setSection] = useState<SectionId>(() => mapInitialTabToSection(initialTab));
+  const [overviewTab, setOverviewTab] = useState<'folders' | 'analytics'>('folders');
+  const [examsTab, setExamsTab] = useState<'sheets' | 'tree'>('sheets');
+  const [teamTab, setTeamTab] = useState<'simple' | 'tree'>('simple');
+  const [examTierFilter, setExamTierFilter] = useState<'all' | 'free' | 'sample' | 'paid'>(() =>
+    initialTab === 'free_mocks' ? 'sample' : 'all'
+  );
+  const [moneyTab, setMoneyTab] = useState<'plans' | 'coupons' | 'referrals'>(() =>
+    initialTab === 'coupons' ? 'coupons' : initialTab === 'referrals' ? 'referrals' : 'plans'
+  );
+  const [paymentsTab, setPaymentsTab] = useState<'orders' | 'qr'>(() =>
+    initialTab === 'manual_qr' ? 'qr' : 'orders'
+  );
+  const [studentsTab, setStudentsTab] = useState<'directory' | 'locations'>(() =>
+    initialTab === 'locations' ? 'locations' : 'directory'
+  );
+  const [alertsTab, setAlertsTab] = useState<'banners' | 'push' | 'queries' | 'faqs' | 'reviews'>(() =>
+    initialTab === 'push_alerts'
+      ? 'push'
+      : initialTab === 'queries_inbox'
+      ? 'queries'
+      : initialTab === 'faq_manager'
+      ? 'faqs'
+      : initialTab === 'comments'
+      ? 'reviews'
+      : 'banners'
+  );
+  const [settingsTab, setSettingsTab] = useState<'general' | 'features' | 'appearance' | 'contact'>(() =>
+    initialTab === 'feature_switches'
+      ? 'features'
+      : initialTab === 'appearance'
+      ? 'appearance'
+      : initialTab === 'contact_links'
+      ? 'contact'
+      : 'general'
+  );
+  const [docsTab, setDocsTab] = useState<'files' | 'sync_status' | 'access' | 'policies' | 'handbook'>(() =>
+    initialTab === 'handbook'
+      ? 'handbook'
+      : 'sync_status'
+  );
+  const [analysisPage, setAnalysisPage] = useState<AnalysisPageId>('overview');
+  const [folderHomeId, setFolderHomeId] = useState<TreeFolderId | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [desktopNavOpen, setDesktopNavOpen] = useState(true);
+  const [canGoBackInAdmin, setCanGoBackInAdmin] = useState(false);
 
   const [masterConfig, setMasterConfig] = useState<MasterSheetConfig | null>(null);
   const [wsConnected, setWsConnected] = useState(() => Boolean(getWorkspaceAccessToken()));
@@ -631,62 +659,68 @@ export function AdminControlPanel({
   const [settingUp, setSettingUp] = useState(false);
   const [setupProgress, setSetupProgress] = useState('');
   const [syncing, setSyncing] = useState(false);
+  const [liveConnStatus, setLiveConnStatus] = useState<'checking' | 'live' | 'offline'>(() =>
+    getWorkspaceAccessToken() ? 'checking' : 'offline'
+  );
+  const lastLiveCheckRef = useRef<number>(0);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
 
   // Short 2–3 line inputs per section (minimal typing!)
   const [examName, setExamName] = useState('');
   const [examNote, setExamNote] = useState('');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const { doubleConfirmRequest, requestDoubleConfirm, closeDoubleConfirm } = useDoubleConfirm();
+  const [headerWarnings, setHeaderWarnings] = useState<Record<string, string[]>>({});
 
   const [passName, setPassName] = useState('');
   const [passPrice, setPassPrice] = useState('199');
   const [passDays, setPassDays] = useState('90');
 
-  const [couponCode, setCouponCode] = useState('');
-  const [couponType, setCouponType] = useState<'percent' | 'flat'>('percent');
-  const [couponValue, setCouponValue] = useState('20');
-
   const [offerTitle, setOfferTitle] = useState('');
   const [offerMsg, setOfferMsg] = useState('');
-  const [offerSlot, setOfferSlot] = useState<BannerSlot>('top_bar');
-
-  const [faqQ, setFaqQ] = useState('');
-  const [faqA, setFaqA] = useState('');
-
-  const [btnTitle, setBtnTitle] = useState('');
-  const [btnSubtitle, setBtnSubtitle] = useState('');
+  const [offerSlot, setOfferSlot] = useState<BannerSlot>('welcome_ad');
+  const [offerUrl, setOfferUrl] = useState('');
+  const [offerImageUrl, setOfferImageUrl] = useState('');
 
   const [teamEmail, setTeamEmail] = useState('');
-  const [teamRole, setTeamRole] = useState('Question Manager');
+  const [teamName, setTeamName] = useState('');
+  const [teamRole, setTeamRole] = useState('Track Moderator');
+  const [teamLevel, setTeamLevel] = useState<0 | 1 | 2 | 3>(3);
+  const [teamDrive, setTeamDrive] = useState<'none' | 'view' | 'comment' | 'edit'>('view');
+  const [teamParent, setTeamParent] = useState('');
 
-  // Simple 2–3 line settings drafts
-  const [refEnabled, setRefEnabled] = useState(Boolean(siteSettings.referralEnabled));
-  const [refPoints, setRefPoints] = useState(() =>
-    String(resolveReferralPointsConfig(siteSettings).rewardPoints)
+  const [ptsCashEnabled, setPtsCashEnabled] = useState(siteSettings.pointsToCashEnabled !== false);
+  const [ptsPerUnit, setPtsPerUnit] = useState(
+    Math.max(1, Math.min(10000, Math.floor(Number(siteSettings.pointsPerCashUnit) || 10)))
   );
-
-  const [qrEnabled, setQrEnabled] = useState(Boolean(siteSettings.manualQrModeEnabled));
-  const [qrPayee, setQrPayee] = useState(siteSettings.manualQrPayeeName || '');
-  const [qrUpi, setQrUpi] = useState(siteSettings.manualQrUpiId || '');
-
-  const [freeSampleOn, setFreeSampleOn] = useState(siteSettings.freeSampleEnabled !== false);
-  const [monthlyMockOn, setMonthlyMockOn] = useState(Boolean(siteSettings.monthlyFreeMockEnabled));
-  const [mockNote, setMockNote] = useState(siteSettings.announcementText || '');
-
+  const [rsPerUnit, setRsPerUnit] = useState(
+    Math.max(1, Math.min(1000, Math.floor(Number(siteSettings.rupeesPerCashUnit) || 1)))
+  );
+  useEffect(() => {
+    setPtsCashEnabled(siteSettings.pointsToCashEnabled !== false);
+    setPtsPerUnit(
+      Math.max(1, Math.min(10000, Math.floor(Number(siteSettings.pointsPerCashUnit) || 10)))
+    );
+    setRsPerUnit(
+      Math.max(1, Math.min(1000, Math.floor(Number(siteSettings.rupeesPerCashUnit) || 1)))
+    );
+  }, [siteSettings.pointsToCashEnabled, siteSettings.pointsPerCashUnit, siteSettings.rupeesPerCashUnit]);
   const [setTitle, setSetTitle] = useState(siteSettings.siteTitle || 'Score Vault');
   const [setHeadline, setSetHeadline] = useState(siteSettings.heroHeadline || '');
   const [siteAnnouncement, setSiteAnnouncement] = useState(siteSettings.announcementText || '');
-
-  const [conEmail, setConEmail] = useState(siteSettings.supportEmail || REQUIRED_WORKSPACE_OWNER_EMAIL);
-  const [conPhone, setConPhone] = useState(siteSettings.supportPhone || '');
-  const [conWhatsapp, setConWhatsapp] = useState(siteSettings.socialWhatsappUrl || '');
   const [errorLogs, setErrorLogs] = useState<MonitorAlertRecord[]>(() => loadLocalMonitorEvents());
   const [lastExportedErrSig, setLastExportedErrSig] = useState('');
   const [configLoaded, setConfigLoaded] = useState(false);
   const autoProvisionAttemptedRef = useRef(false);
   const mainScrollRef = useRef<HTMLElement | null>(null);
+  const adminHistoryDepthRef = useRef(0);
+  const pendingScrollTopRef = useRef<number | null>(null);
+  const mobileNavOpenRef = useRef(false);
+
+  useEffect(() => {
+    mobileNavOpenRef.current = mobileNavOpen;
+  }, [mobileNavOpen]);
 
   useEffect(() => {
     setAdminTranslationLock(true);
@@ -696,7 +730,7 @@ export function AdminControlPanel({
   useEffect(() => {
     const sync = () => {
       setWsConnected(Boolean(getWorkspaceAccessToken()));
-      setWsEmail(getWorkspaceConnectedEmail());
+      setWsEmail(getWorkspaceConnectedEmail() || getWorkspaceLinkedEmail());
     };
     sync();
     return subscribeWorkspaceSession(sync);
@@ -716,11 +750,42 @@ export function AdminControlPanel({
     void refreshConfig();
   }, [refreshConfig]);
 
-  const showNotice = useCallback((message: string, tone: 'success' | 'error' = 'success') => {
-    setNotice({ message, tone });
+  const humanizeAdminNotice = useCallback((raw: string): string => {
+    const text = String(raw || '').trim();
+    if (!text) return '';
+    // Condense nested Firestore JSON payloads (including truncated blobs containing authInfo)
+    const jsonStart = text.search(/\{\s*"error"\s*:/i);
+    if (jsonStart >= 0) {
+      const prefix = text.slice(0, jsonStart).trim().replace(/:\s*$/, '');
+      const blob = text.slice(jsonStart);
+      let err = '';
+      let path = '';
+      try {
+        const parsed = JSON.parse(blob) as { error?: string; path?: string };
+        err = String(parsed.error || '').replace(/\.$/, '');
+        path = String(parsed.path || '');
+      } catch {
+        err = (blob.match(/"error"\s*:\s*"([^"]+)"/)?.[1] || 'Request failed').replace(/\.$/, '');
+        path = blob.match(/"path"\s*:\s*"([^"]+)"/)?.[1] || '';
+      }
+      const target = path ? ` (${path})` : '';
+      const friendly = /insufficient permissions|permission/i.test(err)
+        ? `Permission denied${target} — verify rules and try Sync again.`
+        : `${err || 'Request failed'}${target}`;
+      return prefix ? `${prefix}: ${friendly}` : friendly;
+    }
+    return text.replace(/\s*\{[\s\S]*"authInfo"[\s\S]*$/i, ' (permission denied — verify rules and try Sync again).');
   }, []);
 
+  const showNotice = useCallback(
+    (message: string, tone: 'success' | 'error' = 'success') => {
+      setNotice({ message: humanizeAdminNotice(message), tone });
+    },
+    [humanizeAdminNotice]
+  );
+
   const modulesMap = useMemo(() => masterConfig?.googleModules || {}, [masterConfig?.googleModules]);
+  const isOwnerLevel = Boolean(adminAccess.isRootOwner || adminAccess.level === 0);
   const createdModulesCount = useMemo(
     () => GOOGLE_ADMIN_MODULES.filter((m) => Boolean(modulesMap[m.key]?.trim())).length,
     [modulesMap]
@@ -797,22 +862,135 @@ export function AdminControlPanel({
     void refreshErrorLogs();
   }, [refreshErrorLogs]);
 
-  // Auto-save captured errors into the "Score Vault - Error Audit Log" Google Sheet whenever connected (deduped)
+  // Auto-save captured errors into the "Errors" tab of Website & Settings workbook (or legacy error_logs Sheet)
   useEffect(() => {
-    if (!wsConnected || !modulesMap.error_logs?.trim() || errorLogs.length === 0) return;
+    const errUrl = modulesMap.error_logs?.trim() || modulesMap.settings?.trim() || '';
+    if (!wsConnected || !errUrl || errorLogs.length === 0) return;
+    const useTab = modulesMap.error_logs?.trim() ? undefined : 'Errors';
     const sig = `${errorLogs.length}:${errorLogs.slice(0, 10).map((e) => `${e.fingerprint}_${e.occurrenceCount}_${e.status}`).join('|')}`;
     if (sig === lastExportedErrSig) return;
     const timer = window.setTimeout(() => {
       void exportSingleModuleToSheet({
         moduleKey: 'error_logs',
-        sheetUrlOrId: modulesMap.error_logs,
+        sheetUrlOrId: errUrl,
+        preferredTab: useTab,
         ctx: dataCtx,
       })
         .then(() => setLastExportedErrSig(sig))
         .catch(() => null);
     }, 2500);
     return () => window.clearTimeout(timer);
-  }, [wsConnected, modulesMap.error_logs, errorLogs, lastExportedErrSig, dataCtx]);
+  }, [wsConnected, modulesMap.error_logs, modulesMap.settings, errorLogs, lastExportedErrSig, dataCtx]);
+
+  // Direct reflection of admin edits & deletions into the matching Google Sheet tabs whenever Workspace is live.
+  // Baseline signatures are captured without writing so initial load uses zero extra quota.
+  const autoMirrorSigsRef = useRef<Record<string, string>>({});
+  const moduleMirrorSigs = useMemo<Record<string, string>>(
+    () => ({
+      plans: JSON.stringify(
+        pricingPlans.map((p) => [p.id, p.title, p.priceINR, p.validityDays, p.isActive, p.accessScope?.allowedExams?.length || 0])
+      ),
+      coupons: JSON.stringify(
+        coupons.map((c) => [c.id, c.code, c.discountValue, c.isActive, c.usedCount, c.usageLimit])
+      ),
+      referrals: JSON.stringify([
+        siteSettings.referralEnabled !== false,
+        siteSettings.referralPointsPerInvite,
+        siteSettings.pointsPerCashUnit,
+        siteSettings.cashUnitInr,
+        siteSettings.pointsToCashEnabled,
+      ]),
+      notifications: JSON.stringify(
+        banners.map((b) => [b.id, b.title, b.slot, b.isActive, b.message, b.ctaUrl || ''])
+      ),
+      hub_buttons: JSON.stringify(
+        hubButtons.map((b) => [b.id, b.title, b.isVisible, b.order, b.targetType, b.targetRoute || '', b.rootNodeId || ''])
+      ),
+      memory_games: JSON.stringify(
+        activeRecallGames.map((g) => [g.id, g.title, g.examId, g.isPublished, g.items?.length || 0])
+      ),
+      team: JSON.stringify(
+        hierarchyMembers.map((m) => [m.id, m.email, m.level, m.isActive, m.driveAccessLevel || ''])
+      ),
+      settings: JSON.stringify([
+        siteSettings.siteTitle,
+        siteSettings.heroHeadline,
+        siteSettings.announcementText,
+        siteSettings.policyTermsNote || '',
+        siteSettings.policyPrivacyNote || '',
+        siteSettings.policyRefundNote || '',
+        siteSettings.maxAttemptsPerTest,
+      ]),
+      features: JSON.stringify([
+        siteSettings.passesEnabled,
+        siteSettings.activeRecallEnabled,
+        siteSettings.mistakeVaultEnabled,
+        siteSettings.focusVaultEnabled,
+        siteSettings.dailySprintEnabled,
+        siteSettings.freeSampleEnabled,
+        siteSettings.friendsEnabled,
+        siteSettings.showSidebarFeedbackButton,
+        siteSettings.referralEnabled,
+        siteSettings.gamificationEnabled,
+        siteSettings.leaderboardEnabled,
+        siteSettings.notificationsEnabled,
+        siteSettings.donationsEnabled,
+        siteSettings.faqDrawerEnabled,
+        siteSettings.queryWidgetEnabled,
+        siteSettings.voiceInputEnabled,
+        siteSettings.showAnnouncement,
+        siteSettings.maintenanceMode,
+      ]),
+      contact: JSON.stringify([
+        siteSettings.supportEmail || '',
+        siteSettings.supportPhone || '',
+        siteSettings.supportWhatsapp || '',
+        siteSettings.instagramUrl || '',
+        siteSettings.telegramUrl || '',
+        siteSettings.youtubeUrl || '',
+      ]),
+      comments: JSON.stringify(
+        comments.map((c) => [c.id, c.status, c.rating, c.comment?.slice(0, 60) || ''])
+      ),
+    }),
+    [pricingPlans, coupons, banners, hubButtons, activeRecallGames, hierarchyMembers, siteSettings, comments]
+  );
+
+  useEffect(() => {
+    const changedKeys: string[] = [];
+    for (const [modKey, sig] of Object.entries(moduleMirrorSigs)) {
+      const prev = autoMirrorSigsRef.current[modKey];
+      if (prev === undefined) {
+        autoMirrorSigsRef.current[modKey] = sig;
+        continue;
+      }
+      if (prev !== sig) {
+        changedKeys.push(modKey);
+      }
+    }
+    if (changedKeys.length === 0 || !wsConnected) return;
+    const timer = window.setTimeout(() => {
+      for (const modKey of changedKeys) {
+        const target = resolveModuleSheetTarget(modulesMap, modKey);
+        if (!target) {
+          autoMirrorSigsRef.current[modKey] = moduleMirrorSigs[modKey];
+          continue;
+        }
+        const sigToCommit = moduleMirrorSigs[modKey];
+        void exportSingleModuleToSheet({
+          moduleKey: modKey,
+          sheetUrlOrId: target.url,
+          preferredTab: target.tabName,
+          ctx: dataCtx,
+        })
+          .then(() => {
+            autoMirrorSigsRef.current[modKey] = sigToCommit;
+          })
+          .catch(() => null);
+      }
+    }, 1400);
+    return () => window.clearTimeout(timer);
+  }, [moduleMirrorSigs, wsConnected, modulesMap, dataCtx]);
 
   const ensureWorkspaceReady = useCallback(async () => {
     if (!getWorkspaceAccessToken()) {
@@ -825,25 +1003,27 @@ export function AdminControlPanel({
     setNotice(null);
     try {
       await ensureWorkspaceReady();
-      const targetUrl = modulesMap.error_logs?.trim();
+      const targetUrl = modulesMap.error_logs?.trim() || modulesMap.settings?.trim() || '';
       if (!targetUrl) {
-        throw new Error('Click "Setup Google" first to create Score Vault - Error Audit Log Sheet.');
+        throw new Error('Click "Create Missing" first to create Website & Settings Sheet.');
       }
+      const useTab = modulesMap.error_logs?.trim() ? undefined : 'Errors';
       const latest = await refreshErrorLogs();
       await exportSingleModuleToSheet({
         moduleKey: 'error_logs',
         sheetUrlOrId: targetUrl,
+        preferredTab: useTab,
         ctx: { ...dataCtx, errorLogs: latest },
       });
       const sig = `${latest.length}:${latest.slice(0, 10).map((e) => `${e.fingerprint}_${e.occurrenceCount}_${e.status}`).join('|')}`;
       setLastExportedErrSig(sig);
-      showNotice(`Saved ${latest.length} error audit log row(s) to Google Sheet.`);
+      showNotice(`Saved ${latest.length} error log row(s) to Sheet.`);
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Could not export Error Audit Log.', 'error');
     } finally {
       setBusyKey(null);
     }
-  }, [ensureWorkspaceReady, modulesMap.error_logs, refreshErrorLogs, dataCtx, showNotice]);
+  }, [ensureWorkspaceReady, modulesMap.error_logs, modulesMap.settings, refreshErrorLogs, dataCtx, showNotice]);
 
   const errorChartData = useMemo(() => {
     const byCat = new Map<string, number>();
@@ -876,7 +1056,7 @@ export function AdminControlPanel({
           (s.examNodeId && s.examNodeId === n.id) ||
           s.label.trim().toLowerCase() === n.title.trim().toLowerCase()
       );
-      return !linked?.sheetUrlOrId?.trim();
+      return !linked?.sheetUrlOrId?.trim() && !linked?.driveFolderUrlOrId?.trim();
     });
   }, [upscNodes, masterConfig?.examSources]);
 
@@ -904,12 +1084,13 @@ export function AdminControlPanel({
     try {
       await ensureWorkspaceReady();
       let liveMap: Record<string, string> = { ...modulesMap };
+      const failedModules: Array<{ label: string; message: string }> = [];
       const nextMap = await provisionAllGoogleModules({
         existingModules: modulesMap,
         ctx: dataCtx,
         onProgress: (done, total, label) => setSetupProgress(`${done}/${total} · ${label}`),
         onModuleReady: async (key, url, partialMap) => {
-          liveMap = { ...liveMap, ...partialMap, [key]: url };
+          liveMap = mergeFixedModulesMap(liveMap, { ...partialMap, [key]: url });
           setMasterConfig((prev) => ({
             ...(prev || {}),
             googleModules: liveMap,
@@ -920,26 +1101,39 @@ export function AdminControlPanel({
             ...(liveMap.exams_folder ? { masterDriveFolderUrlOrId: liveMap.exams_folder } : {}),
           });
         },
+        onModuleError: (label, message) => {
+          failedModules.push({ label, message });
+        },
       });
+      const fixedFinalMap = mergeFixedModulesMap(modulesMap, nextMap);
       await saveMasterSheetConfig({
-        googleModules: nextMap,
-        ...(nextMap.handbook_doc ? { handbookDocUrlOrId: nextMap.handbook_doc } : {}),
-        ...(nextMap.exams_folder ? { masterDriveFolderUrlOrId: nextMap.exams_folder } : {}),
+        googleModules: fixedFinalMap,
+        ...(fixedFinalMap.handbook_doc ? { handbookDocUrlOrId: fixedFinalMap.handbook_doc } : {}),
+        ...(fixedFinalMap.exams_folder ? { masterDriveFolderUrlOrId: fixedFinalMap.exams_folder } : {}),
       });
 
-      // Also automatically create missing Google bundles for any existing exams without a Sheet yet
+      // Also automatically create missing Google bundles for any existing exams without a Sheet/Folder yet
       let nextExamSources = Array.isArray(masterConfig?.examSources) ? [...masterConfig.examSources] : [];
       let createdExamsCount = 0;
+      const failedExams: Array<{ label: string; message: string }> = [];
       for (let i = 0; i < missingExamNodes.length; i += 1) {
         const exam = missingExamNodes[i];
         setSetupProgress(`Exam ${i + 1}/${missingExamNodes.length} · ${exam.title}`);
         const examKey = exam.title.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'EXAM';
         const desc = exam.description || `${exam.title} practice mock tests and question bank.`;
+        const prevSrc = nextExamSources.find(
+          (s) =>
+            (s.examNodeId && s.examNodeId === exam.id) ||
+            s.examKey.toLowerCase() === examKey.toLowerCase() ||
+            s.label.trim().toLowerCase() === exam.title.trim().toLowerCase()
+        );
         try {
           const bundle = await createExamSheetAndDriveBundle({
             examKey,
             label: exam.title,
             makePublicReadable: true,
+            ...(prevSrc?.driveFolderUrlOrId ? { existingFolderUrlOrId: prevSrc.driveFolderUrlOrId } : {}),
+            ...(prevSrc?.sheetUrlOrId ? { existingSheetUrlOrId: prevSrc.sheetUrlOrId } : {}),
             blueprint: {
               description: desc,
               durationMinutes: 60,
@@ -958,35 +1152,51 @@ export function AdminControlPanel({
               ],
             },
           });
+          const savedSheet = prevSrc?.sheetUrlOrId?.trim() || bundle.sheetUrl;
+          const savedFolder = prevSrc?.driveFolderUrlOrId?.trim() || bundle.folderUrl;
+          const savedDoc = prevSrc?.docUrlOrId?.trim() || bundle.docUrl;
           nextExamSources = [
             ...nextExamSources.filter(
               (s) => s.examKey.toLowerCase() !== bundle.examKey.toLowerCase() && s.examNodeId !== exam.id
             ),
             {
-              id: `exam_${examKey.toLowerCase()}`,
-              examKey: bundle.examKey,
-              label: bundle.label,
-              sheetUrlOrId: bundle.sheetUrl,
-              driveFolderUrlOrId: bundle.folderUrl,
-              ...(bundle.docUrl ? { docUrlOrId: bundle.docUrl } : {}),
-              tabNames: [bundle.tabName],
+              id: prevSrc?.id || `exam_${examKey.toLowerCase()}`,
+              examKey: prevSrc?.examKey || bundle.examKey,
+              label: prevSrc?.label || bundle.label,
+              sheetUrlOrId: savedSheet,
+              driveFolderUrlOrId: savedFolder,
+              ...(savedDoc ? { docUrlOrId: savedDoc } : {}),
+              tabNames: prevSrc?.tabNames?.length ? prevSrc.tabNames : [],
               storageMode: 'dedicated_sheet',
               examNodeId: exam.id,
             },
           ];
           await saveMasterSheetConfig({ examSources: nextExamSources });
           createdExamsCount += 1;
-        } catch {
-          // Keep going for remaining exams
+        } catch (err) {
+          failedExams.push({
+            label: exam.title,
+            message: err instanceof Error ? err.message : 'Failed to create exam folder.',
+          });
         }
       }
 
       await refreshConfig();
-      showNotice(
-        createdExamsCount > 0
-          ? `All ${GOOGLE_ADMIN_MODULES.length} Google files and ${createdExamsCount} exam folder(s) are ready inside "Score Vault - Admin".`
-          : `All ${GOOGLE_ADMIN_MODULES.length} separate Google Sheets, Docs, Slides & Folders are ready inside "Score Vault - Admin".`
-      );
+      const totalFailed = failedModules.length + failedExams.length;
+      if (totalFailed > 0) {
+        const firstIssue = failedModules[0] || failedExams[0];
+        const linkedCount = GOOGLE_ADMIN_MODULES.filter((m) => Boolean(nextMap[m.key]?.trim())).length;
+        showNotice(
+          `${linkedCount}/${GOOGLE_ADMIN_MODULES.length} files ready, but ${totalFailed} item(s) failed (${firstIssue.label}: ${firstIssue.message}). Click "Create Missing Files" to retry.`,
+          'error'
+        );
+      } else {
+        showNotice(
+          createdExamsCount > 0
+            ? `All ${GOOGLE_ADMIN_MODULES.length} Google files and ${createdExamsCount} exam folder(s) are ready inside "Score Vault - Admin".`
+            : `All ${GOOGLE_ADMIN_MODULES.length} separate Google Sheets, Docs, Slides & Folders are ready inside "Score Vault - Admin".`
+        );
+      }
     } catch (err) {
       showNotice(
         err instanceof WorkspaceAuthExpiredError
@@ -1002,33 +1212,179 @@ export function AdminControlPanel({
     }
   }, [ensureWorkspaceReady, modulesMap, dataCtx, masterConfig?.examSources, missingExamNodes, refreshConfig, showNotice]);
 
-  // Automatically create any missing Google Sheets, Docs, Slides, Folders & Exam bundles once connected
+  // Automatically create any missing Google Sheets, Docs, Slides, Folders & Exam bundles once connected (Owner/Co-Owner only)
   useEffect(() => {
-    if (!configLoaded || !wsConnected || settingUp || autoProvisionAttemptedRef.current) return;
+    if (!isOwnerLevel || !configLoaded || !wsConnected || settingUp || autoProvisionAttemptedRef.current) return;
     if (missingModulesCount === 0 && missingExamNodes.length === 0) return;
     void handleSetupGoogle();
-  }, [configLoaded, wsConnected, settingUp, missingModulesCount, missingExamNodes.length, handleSetupGoogle]);
+  }, [isOwnerLevel, configLoaded, wsConnected, settingUp, missingModulesCount, missingExamNodes.length, handleSetupGoogle]);
+
+  const checkLiveConnectionSilently = useCallback(async (force = false) => {
+    const token = getWorkspaceAccessToken();
+    if (!token) {
+      setLiveConnStatus('offline');
+      return;
+    }
+    const now = Date.now();
+    if (!force && now - lastLiveCheckRef.current < 45000) return;
+    lastLiveCheckRef.current = now;
+    setLiveConnStatus('checking');
+    try {
+      const verified = await verifyWorkspaceConnection();
+      setWsConnected(true);
+      setWsEmail(verified.email);
+      setLiveConnStatus('live');
+    } catch {
+      setWsConnected(Boolean(getWorkspaceAccessToken()));
+      setLiveConnStatus('offline');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!wsConnected) {
+      setLiveConnStatus('offline');
+      return;
+    }
+    void checkLiveConnectionSilently(true);
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void checkLiveConnectionSilently(false);
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [wsConnected, checkLiveConnectionSilently]);
 
   const handleSync = useCallback(async () => {
+    if (syncing) return;
     setSyncing(true);
     setNotice(null);
     setSyncIndicatorState('syncing');
+    startSyncJob({
+      id: 'sheets_sync',
+      label: 'Workspace Sync',
+      stage: 'Reading Workbooks',
+      total: Math.max(1, createdModulesCount),
+      unit: 'items',
+      onRetry: () => {
+        void handleSync();
+      },
+    });
+    const startedAt = performance.now();
     try {
+      const warnings: string[] = [];
+      let syncedCount = 0;
+      let savedTestsCount = 0;
+
+      // 1. Sync Workspace workbooks first (uses single values:batchGet per workbook)
       if (createdModulesCount > 0) {
         await ensureWorkspaceReady();
-        await syncAllGoogleModules({ modules: modulesMap, ctx: dataCtx });
+        setLiveConnStatus('live');
+        const summary = await syncAllGoogleModules({
+          modules: modulesMap,
+          ctx: dataCtx,
+          onProgress: (p) => {
+            updateSyncJob('sheets_sync', {
+              stage: p.stage,
+              completed: p.completed,
+              total: p.total,
+              percent: Math.min(82, Math.round(p.percent * 0.82)),
+              unit: 'items',
+            });
+          },
+        });
+        if (summary.warnings?.length) warnings.push(...summary.warnings);
+        syncedCount = summary.updatedModules + summary.exportedModules;
       }
-      await triggerSheetAutoSync({ force: true }).catch(() => null);
+
+      // 2. Sync Exam Catalog & Question Tabs sequentially (never compete on the same Google quota)
+      updateSyncJob('sheets_sync', {
+        stage: 'Syncing Exams & Tests',
+        percent: 88,
+      });
+      try {
+        const examRes = await triggerSheetAutoSync({ force: true });
+        savedTestsCount = examRes.savedTests || 0;
+        const examAborted = examRes.abortedTabs?.length || 0;
+        if (examAborted > 0) {
+          const lockDetail = (examRes.headerLockErrors || [])
+            .slice(0, 2)
+            .map((e) =>
+              e.missingHeaders && e.missingHeaders.length > 0
+                ? `${e.tabName} (missing: ${e.missingHeaders.join(', ')})`
+                : e.tabName
+            )
+            .join('; ');
+          warnings.push(
+            lockDetail
+              ? `Header Lock skipped ${lockDetail}`
+              : `Header Lock skipped ${examAborted} exam tab(s)`
+          );
+        }
+        for (const diag of examRes.diagnostics || []) {
+          if (diag.errors && diag.errors.length > 0) {
+            warnings.push(`${diag.spreadsheetTitle || diag.label}: ${diag.errors[0]}`);
+          }
+        }
+        if (examRes.ok === false) {
+          warnings.push(examRes.note || 'Exam sync did not complete.');
+        }
+        // Refresh IndexedDB & Service Worker caches so synced tests appear immediately
+        await clearStaleCachesForFreshSync().catch(() => undefined);
+      } catch (examErr) {
+        const examMsg = examErr instanceof Error ? examErr.message : 'Exam Sheet sync failed.';
+        warnings.push(`Exams: ${examMsg}`);
+      }
+
+      void refreshConfig();
+      const secs = ((performance.now() - startedAt) / 1000).toFixed(1);
       setSyncIndicatorState('synced', new Date().toISOString());
-      showNotice('Synced everything between Website and Google.');
-      await refreshConfig();
+      if (warnings.length > 0) {
+        failSyncJob(
+          'sheets_sync',
+          `${warnings.length} issue(s): ${warnings[0]}`,
+          {
+            partial: true,
+            stage: 'Partial Sync',
+            logToErrorFlags: false,
+            onRetry: () => {
+              void handleSync();
+            },
+          }
+        );
+        showNotice(
+          `Synced ${savedTestsCount} test(s) & ${syncedCount} file(s) in ${secs}s · ${warnings.length} issue(s): ${warnings[0]}`,
+          'error'
+        );
+      } else {
+        completeSyncJob('sheets_sync', 'Sync Complete');
+        showNotice(
+          savedTestsCount > 0
+            ? `Synced ${savedTestsCount} test(s) & workspace cleanly in ${secs}s.`
+            : `Synced cleanly in ${secs}s.`
+        );
+      }
     } catch (err) {
       setSyncIndicatorState('synced');
-      showNotice(err instanceof Error ? err.message : 'Sync failed.', 'error');
+      if (err instanceof WorkspaceAuthExpiredError) {
+        setLiveConnStatus('offline');
+      }
+      const msg = err instanceof Error ? err.message : 'Sync failed.';
+      failSyncJob('sheets_sync', msg, {
+        stage: 'Sync Paused',
+        onRetry: () => {
+          void handleSync();
+        },
+      });
+      showNotice(msg, 'error');
     } finally {
       setSyncing(false);
     }
-  }, [createdModulesCount, ensureWorkspaceReady, modulesMap, dataCtx, refreshConfig, showNotice]);
+  }, [syncing, createdModulesCount, ensureWorkspaceReady, modulesMap, dataCtx, refreshConfig, showNotice]);
 
   const patchSiteSettingsAndPush = useCallback(
     async (moduleKey: string, patch: Partial<Omit<SiteSettings, 'updatedAt'>>, successMsg: string) => {
@@ -1039,11 +1395,12 @@ export function AdminControlPanel({
         void _omit;
         const next: Omit<SiteSettings, 'updatedAt'> = { ...base, ...patch };
         await saveSiteSettings(next);
-        const sheetUrl = modulesMap[moduleKey];
-        if (sheetUrl && getWorkspaceAccessToken()) {
+        const sheetTarget = resolveModuleSheetTarget(modulesMap, moduleKey);
+        if (sheetTarget && getWorkspaceAccessToken()) {
           await exportSingleModuleToSheet({
             moduleKey,
-            sheetUrlOrId: sheetUrl,
+            sheetUrlOrId: sheetTarget.url,
+            preferredTab: sheetTarget.tabName,
             ctx: { ...dataCtx, siteSettings: { ...next, updatedAt: siteSettings.updatedAt } },
           }).catch(() => null);
         }
@@ -1081,10 +1438,19 @@ export function AdminControlPanel({
           isPublished: true,
         });
         const examKey = name.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'EXAM';
+        const existingSources = Array.isArray(masterConfig?.examSources) ? masterConfig.examSources : [];
+        const prevSrc = existingSources.find(
+          (s) =>
+            (s.examNodeId && s.examNodeId === nodeId) ||
+            s.examKey.toLowerCase() === examKey.toLowerCase() ||
+            s.label.trim().toLowerCase() === name.toLowerCase()
+        );
         const bundle = await createExamSheetAndDriveBundle({
           examKey,
           label: name,
           makePublicReadable: true,
+          ...(prevSrc?.driveFolderUrlOrId ? { existingFolderUrlOrId: prevSrc.driveFolderUrlOrId } : {}),
+          ...(prevSrc?.sheetUrlOrId ? { existingSheetUrlOrId: prevSrc.sheetUrlOrId } : {}),
           blueprint: {
             description: desc,
             durationMinutes: 60,
@@ -1103,36 +1469,40 @@ export function AdminControlPanel({
             ],
           },
         });
-        const existingSources = Array.isArray(masterConfig?.examSources) ? masterConfig.examSources : [];
+        const savedSheet = prevSrc?.sheetUrlOrId?.trim() || bundle.sheetUrl;
+        const savedFolder = prevSrc?.driveFolderUrlOrId?.trim() || bundle.folderUrl;
+        const savedDoc = prevSrc?.docUrlOrId?.trim() || bundle.docUrl;
         await saveMasterSheetConfig({
           examSources: [
             ...existingSources.filter(
               (s) => s.examKey.toLowerCase() !== bundle.examKey.toLowerCase() && s.examNodeId !== nodeId
             ),
             {
-              id: `exam_${examKey.toLowerCase()}`,
-              examKey: bundle.examKey,
-              label: bundle.label,
-              sheetUrlOrId: bundle.sheetUrl,
-              driveFolderUrlOrId: bundle.folderUrl,
-              ...(bundle.docUrl ? { docUrlOrId: bundle.docUrl } : {}),
-              tabNames: [bundle.tabName],
+              id: prevSrc?.id || `exam_${examKey.toLowerCase()}`,
+              examKey: prevSrc?.examKey || bundle.examKey,
+              label: prevSrc?.label || bundle.label,
+              sheetUrlOrId: savedSheet,
+              driveFolderUrlOrId: savedFolder,
+              ...(savedDoc ? { docUrlOrId: savedDoc } : {}),
+              tabNames: prevSrc?.tabNames?.length ? prevSrc.tabNames : [],
               storageMode: 'dedicated_sheet',
               examNodeId: nodeId,
             },
           ],
         });
         await refreshConfig();
+        void triggerSheetAutoSync({ force: true }).catch(() => undefined);
+        onExamsChanged?.();
         setExamName('');
         setExamNote('');
-        showNotice(`Created "${name}" in Google Drive (Sheet, Rules Doc & Images). Copy its link into Gemini to build the flow, then click Sync Flow.`);
+        showNotice(`Created "${name}" (1 Sheet & 1 Drive folder). Auto-synced with website.`);
       } catch (err) {
         showNotice(err instanceof Error ? err.message : 'Could not create exam.', 'error');
       } finally {
         setBusyKey(null);
       }
     },
-    [examName, examNote, ensureWorkspaceReady, masterConfig?.examSources, refreshConfig, showNotice]
+    [examName, examNote, ensureWorkspaceReady, masterConfig?.examSources, refreshConfig, onExamsChanged, showNotice]
   );
 
   // Pulls flow (sections) + tests + questions directly from that exact exam's Google Sheet
@@ -1144,9 +1514,71 @@ export function AdminControlPanel({
       }
       setBusyKey(`flow_${exam.id}`);
       setNotice(null);
+      startSyncJob({
+        id: 'exam_flow',
+        label: exam.title,
+        stage: 'Reading Exam Catalog',
+        total: 0,
+        unit: 'tabs',
+        onRetry: () => {
+          void handleSyncExamFlow(exam, src);
+        },
+      });
       try {
         await ensureWorkspaceReady();
-        const sheetFlow = await readExamFlowAndQuestionsFromSheet(src.sheetUrlOrId, exam.title);
+        const sheetFlow = await readExamFlowAndQuestionsFromSheet(
+          src.sheetUrlOrId,
+          exam.title,
+          (p) => {
+            updateSyncJob('exam_flow', {
+              stage: p.stage,
+              completed: p.completed,
+              total: p.total,
+              unit: p.unit,
+              percent: p.percent,
+            });
+          }
+        );
+
+        // STRICT HEADER LOCK: Abort sync cleanly if any required A1:V1 header is missing/renamed
+        if (sheetFlow.headerValidationFailed) {
+          const missing = sheetFlow.missingRequiredHeaders;
+          setHeaderWarnings((prev) => ({ ...prev, [exam.id]: missing }));
+          failSyncJob(
+            'exam_flow',
+            `Missing required columns: ${missing.join(', ')}. Live tests untouched.`,
+            {
+              stage: 'Header Lock Aborted',
+              onRetry: () => {
+                void handleSyncExamFlow(exam, src);
+              },
+            }
+          );
+          showNotice(
+            `Sync paused for "${exam.title}": missing or renamed required columns (${missing.join(', ')}). Live tests were kept untouched.`,
+            'error'
+          );
+          return;
+        }
+        setHeaderWarnings((prev) => {
+          if (!prev[exam.id]) return prev;
+          const next = { ...prev };
+          delete next[exam.id];
+          return next;
+        });
+
+        // Log optional Exam Catalog warnings non-blockingly to Admin -> Error Flags
+        if (sheetFlow.catalogWarnings.length > 0) {
+          captureMonitorEvent({
+            severity: 'WARNING',
+            category: 'Sheet',
+            source: 'exam_catalog_sync',
+            errorCode: 'EXAM_CATALOG_WARNING',
+            summary: `${exam.title}: ${sheetFlow.catalogWarnings.join(' · ')}`,
+            affected: { exam: exam.title, tabName: 'Exam Catalog' },
+            role: 'Admin',
+          });
+        }
 
         // Update exam node metadata from Rules & Flow tab
         await saveUpscExamNode({
@@ -1183,10 +1615,23 @@ export function AdminControlPanel({
           sectionIdByName.set(sec.name.toLowerCase(), secId);
         }
 
-        // Create/update grouped tests & questions inside their exact section (auto-create section if missing in Rules & Flow tab)
+        // Create/update grouped tests anchored strictly to immutable Test ID so renaming Test Name never breaks saved progress
         let savedTests = 0;
+        let uploadedQuestions = 0;
+        const totalQuestionsToUpload = Math.max(
+          1,
+          sheetFlow.testsBySection.reduce((sum, g) => sum + g.questions.length, 0)
+        );
+        const syncedTestIds = new Set<string>();
         for (let t = 0; t < sheetFlow.testsBySection.length; t += 1) {
           const grp = sheetFlow.testsBySection[t];
+          updateSyncJob('exam_flow', {
+            stage: `Uploading ${grp.testName}`,
+            completed: uploadedQuestions,
+            total: totalQuestionsToUpload,
+            unit: 'questions',
+            percent: 50 + Math.round((uploadedQuestions / totalQuestionsToUpload) * 44),
+          });
           let parentCatId = sectionIdByName.get(grp.section.toLowerCase());
           if (!parentCatId) {
             const existingSec = existingChildren.find(
@@ -1204,63 +1649,192 @@ export function AdminControlPanel({
             });
             sectionIdByName.set(grp.section.toLowerCase(), parentCatId);
           }
-          const existingTest = upscNodes.find(
-            (n) =>
-              n.parentId === parentCatId &&
-              n.nodeType === 'test' &&
-              n.title.trim().toLowerCase() === grp.testName.trim().toLowerCase()
+
+          const safeTestSlug = grp.testId
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, '')
+            .slice(0, 64);
+          const deterministicId = safeTestSlug
+            ? `tst_${exam.id.slice(0, 20)}_${safeTestSlug}`.slice(0, 100)
+            : undefined;
+          const existingTest =
+            (deterministicId ? upscNodes.find((n) => n.id === deterministicId) : undefined) ||
+            upscNodes.find(
+              (n) =>
+                n.parentId === parentCatId &&
+                n.nodeType === 'test' &&
+                n.title.trim().toLowerCase() === grp.testName.trim().toLowerCase()
+            );
+
+          const resolvedTestId = existingTest?.id || deterministicId;
+          if (resolvedTestId) syncedTestIds.add(resolvedTestId);
+
+          const metaParts = [
+            `${exam.title} · ${grp.section} (${grp.questions.length} Qs)`,
+            grp.badgeText ? `[${grp.badgeText}]` : '',
+            grp.difficulty ? grp.difficulty : '',
+            grp.unlockDate ? `Opens ${grp.unlockDate} IST` : '',
+            grp.sectionLockOneWay ? 'Section Lock' : '',
+          ].filter(Boolean);
+
+          await saveUpscTestNodeChunked(
+            {
+              id: resolvedTestId,
+              parentId: parentCatId,
+              title: grp.testName,
+              description: metaParts.join(' · ').slice(0, 390),
+              sectionTag:
+                grp.accessTier === 'sample' && !/\b(sample|demo|trial|preview)\b/i.test(`${grp.testName} ${grp.section}`)
+                  ? `${grp.section} (Sample)`.slice(0, 80)
+                  : grp.section,
+              durationMinutes: grp.durationMinutes,
+              marksPerCorrect: grp.positiveMarks,
+              negativeMarks: grp.negativeMarks,
+              isFree: grp.isFree,
+              isPublished: grp.catalogStatus !== 'hidden',
+              sortOrder: grp.displayOrder ?? t + 1,
+              ...(grp.unlockDate ? { unlockDate: grp.unlockDate } : {}),
+              ...(grp.difficulty ? { difficulty: grp.difficulty } : {}),
+              ...(grp.badgeText ? { badgeText: grp.badgeText } : {}),
+              ...(grp.category ? { catalogCategory: grp.category } : {}),
+              ...(grp.examName ? { catalogExam: grp.examName } : {}),
+              ...(grp.subExam ? { catalogSubExam: grp.subExam } : {}),
+              ...(grp.stage ? { catalogStage: grp.stage } : {}),
+              ...(grp.division ? { catalogDivision: grp.division } : {}),
+              ...(grp.access ? { catalogAccess: grp.access } : {}),
+              ...(typeof grp.displayOrder === 'number'
+                ? { catalogDisplayOrder: grp.displayOrder }
+                : {}),
+              ...(grp.catalogStatus ? { catalogStatus: grp.catalogStatus } : {}),
+              existingCreatedAt: existingTest?.createdAt,
+              questions: grp.questions.map((q, qi) => ({
+                id: `q_${qi + 1}`,
+                topic: q.topic,
+                prompt: q.prompt,
+                options: q.options,
+                correctIndex: q.correctIndex,
+                explanation: q.explanation,
+                questionOrder: q.qNo,
+                sectionName: q.section,
+                ...(q.sectionDurationMins ? { sectionDurationMins: q.sectionDurationMins } : {}),
+                ...(q.sectionLockOneWay ? { sectionLockOneWay: true } : {}),
+                ...(q.passageId ? { passageId: q.passageId } : {}),
+                ...(q.tableData ? { tableData: q.tableData } : {}),
+                ...(q.difficulty ? { difficulty: q.difficulty } : {}),
+                ...(q.shortcutTip ? { shortcutTip: q.shortcutTip } : {}),
+                ...(q.imageUrl ? { imageUrl: q.imageUrl } : {}),
+              })),
+            },
+            ({ partIndex, totalParts }) => {
+              if (totalParts > 1) {
+                showNotice(
+                  `Saving "${grp.testName}" (${grp.questions.length} questions) · Part ${partIndex} of ${totalParts}…`
+                );
+              }
+            }
           );
-          await saveUpscTestNodeChunked({
-            id: existingTest?.id,
-            parentId: parentCatId,
-            title: grp.testName,
-            description: `${exam.title} · ${grp.section} (${grp.questions.length} Qs)`,
-            sectionTag: grp.section,
-            durationMinutes: grp.durationMinutes,
-            marksPerCorrect: grp.positiveMarks,
-            negativeMarks: grp.negativeMarks,
-            isFree: grp.isFree,
-            isPublished: true,
-            sortOrder: t + 1,
-            existingCreatedAt: existingTest?.createdAt,
-            questions: grp.questions.map((q, qi) => ({
-              id: `q_${qi + 1}`,
-              topic: q.topic,
-              prompt: q.prompt,
-              options: q.options,
-              correctIndex: q.correctIndex,
-              explanation: q.explanation,
-              ...(q.shortcutTip ? { shortcutTip: q.shortcutTip } : {}),
-              ...(q.imageUrl ? { imageUrl: q.imageUrl } : {}),
-            })),
-          });
           savedTests += 1;
+          uploadedQuestions += grp.questions.length;
+          updateSyncJob('exam_flow', {
+            stage: `Uploaded ${grp.testName}`,
+            completed: uploadedQuestions,
+            total: totalQuestionsToUpload,
+            unit: 'questions',
+            percent: 50 + Math.round((uploadedQuestions / totalQuestionsToUpload) * 44),
+          });
+        }
+        updateSyncJob('exam_flow', {
+          stage: 'Saving Offline Cache',
+          completed: uploadedQuestions,
+          total: totalQuestionsToUpload,
+          unit: 'questions',
+          percent: 96,
+        });
+
+        // Non-destructive catalog enforcement: safely hide tests absent from an active Exam Catalog (never delete attempts!)
+        if (sheetFlow.catalogEntries.length > 0 && savedTests > 0) {
+          const descendantIds = new Set<string>();
+          const queue = [exam.id];
+          while (queue.length > 0) {
+            const curId = queue.shift()!;
+            for (const node of upscNodes) {
+              if (node.parentId === curId && !descendantIds.has(node.id)) {
+                descendantIds.add(node.id);
+                if (node.nodeType !== 'test') queue.push(node.id);
+              }
+            }
+          }
+          const stalePublishedTests = upscNodes.filter(
+            (n) =>
+              n.nodeType === 'test' &&
+              descendantIds.has(n.id) &&
+              n.isPublished !== false &&
+              !syncedTestIds.has(n.id)
+          );
+          for (const stale of stalePublishedTests) {
+            await setUpscTestVisibility(stale.id, false).catch(() => undefined);
+          }
         }
 
+        const catWarnSuffix =
+          sheetFlow.catalogWarnings.length > 0
+            ? ` · ${sheetFlow.catalogWarnings.length} Exam Catalog warning(s) logged in Error Flags.`
+            : '';
+
+        const tabSuffix =
+          sheetFlow.discoveredQuestionTabs.length > 1
+            ? ` across ${sheetFlow.discoveredQuestionTabs.length} tabs`
+            : '';
+
+        if (sheetFlow.catalogWarnings.length > 0) {
+          failSyncJob(
+            'exam_flow',
+            `${sheetFlow.catalogWarnings.length} catalog warning(s) logged in Error Flags.`,
+            {
+              partial: true,
+              stage: 'Partial Sync',
+              logToErrorFlags: false,
+              onRetry: () => {
+                void handleSyncExamFlow(exam, src);
+              },
+            }
+          );
+        } else {
+          completeSyncJob('exam_flow', 'Sync Complete', sheetFlow.questions.length, sheetFlow.questions.length);
+        }
+
+        // Clear stale IndexedDB test bundles & Service Worker API cache so Stage hierarchy and 100-Q tests appear immediately
+        const { clearStaleCachesForFreshSync } = await import('../lib/offlineCbtStore');
+        await clearStaleCachesForFreshSync();
+
+        const rowsSummary = (sheetFlow.rowsByTab || [])
+          .map((rt) => `${rt.tabName}: ${rt.rows} Q`)
+          .join(', ');
+        const wbLabel = sheetFlow.spreadsheetTitle
+          ? `${sheetFlow.spreadsheetTitle} (${sheetFlow.spreadsheetId || ''})`
+          : exam.title;
+
+        onExamsChanged?.();
         showNotice(
           sheetFlow.sections.length === 0 && savedTests === 0
-            ? `Connected to "${exam.title}" Sheet, no flow or questions found yet. Fill the "Rules & Flow" / "Questions" tab and click Sync Flow again.`
-            : `Synced "${exam.title}" from Google Sheet: ${sheetFlow.sections.length} sections & ${savedTests} tests (${sheetFlow.questions.length} questions) are now live!`
+            ? `Connected to "${wbLabel}", no flow or questions found yet. Check "Exam Catalog" and its "Sheet Tab Name" rows.`
+            : `Synced "${wbLabel}"${tabSuffix}: ${savedTests} tests (${rowsSummary || `${sheetFlow.questions.length} Q`}) live & cache refreshed!${catWarnSuffix}`
         );
       } catch (err) {
-        showNotice(err instanceof Error ? err.message : 'Could not sync exam flow.', 'error');
+        const msg = err instanceof Error ? err.message : 'Could not sync exam flow.';
+        failSyncJob('exam_flow', msg, {
+          stage: 'Sync Paused',
+          onRetry: () => {
+            void handleSyncExamFlow(exam, src);
+          },
+        });
+        showNotice(msg, 'error');
       } finally {
         setBusyKey(null);
       }
     },
-    [ensureWorkspaceReady, upscNodes, showNotice]
-  );
-
-  const copyAnyLink = useCallback(
-    async (url: string, label: string) => {
-      try {
-        await navigator.clipboard.writeText(url);
-        showNotice(`Copied ${label} link.`);
-      } catch {
-        showNotice('Could not copy link.', 'error');
-      }
-    },
-    [showNotice]
+    [ensureWorkspaceReady, upscNodes, onExamsChanged, showNotice]
   );
 
   const handleDeleteExam = useCallback(
@@ -1268,40 +1842,286 @@ export function AdminControlPanel({
       setDeletingId(exam.id);
       setNotice(null);
       try {
-        await deleteUpscTreeNodeCascade(exam.id, upscNodes);
+        const examTitleLower = exam.title.trim().toLowerCase();
+        const examSlug = examTitleLower.replace(/[^a-z0-9]+/g, '_');
+        const codeSlug = (exam.shortCode || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+
+        // 1. Collect all matching ExamSheetSource links (Drive folder, Sheet, Doc)
         const existingSources = Array.isArray(masterConfig?.examSources) ? masterConfig.examSources : [];
-        const filtered = existingSources.filter(
-          (s) => s.examNodeId !== exam.id && s.label.toLowerCase() !== exam.title.toLowerCase()
+        const matchingSources = existingSources.filter(
+          (s) =>
+            (s.examNodeId && s.examNodeId === exam.id) ||
+            s.examKey.toLowerCase() === examSlug ||
+            (codeSlug && s.examKey.toLowerCase() === codeSlug) ||
+            s.label.trim().toLowerCase() === examTitleLower
         );
-        if (filtered.length !== existingSources.length) {
-          await saveMasterSheetConfig({ examSources: filtered });
+
+        // 2. Collect ALL descendant upscTree nodes (sub-exams, sections, tests, chunked parts)
+        const idsToDelete = new Set<string>([exam.id]);
+        let expanded = true;
+        while (expanded) {
+          expanded = false;
+          for (const n of upscNodes) {
+            if (!idsToDelete.has(n.id) && idsToDelete.has(n.parentId)) {
+              idsToDelete.add(n.id);
+              expanded = true;
+            }
+          }
+        }
+        // Also catch any orphaned test node tagged with this exact catalogExam name
+        const extraOrphanTestIds = upscNodes
+          .filter((n) => {
+            if (n.nodeType !== 'test' || idsToDelete.has(n.id)) return false;
+            const meta = extractTestExtendedMeta(n);
+            return (
+              typeof meta.catalogExam === 'string' &&
+              meta.catalogExam.trim().toLowerCase() === examTitleLower
+            );
+          })
+          .map((n) => n.id);
+        extraOrphanTestIds.forEach((id) => idsToDelete.add(id));
+
+        const deletedTestsCount = upscNodes.filter(
+          (n) => n.nodeType === 'test' && idsToDelete.has(n.id)
+        ).length;
+
+        // 3. Trash complete Google Drive folder (+ Sheet, Images, Doc inside) FIRST if linked
+        let driveTrashedCount = 0;
+        const driveWarnings: string[] = [];
+        const hasDriveLinks = matchingSources.some(
+          (s) => Boolean(s.driveFolderUrlOrId?.trim() || s.sheetUrlOrId?.trim() || s.docUrlOrId?.trim())
+        );
+        if (hasDriveLinks || getWorkspaceAccessToken()) {
+          try {
+            if (!getWorkspaceAccessToken()) {
+              await connectGoogleWorkspace(REQUIRED_WORKSPACE_OWNER_EMAIL);
+            }
+            if (matchingSources.length > 0) {
+              for (const src of matchingSources) {
+                const res = await trashExamWorkspaceBundle({
+                  examTitle: src.label || exam.title,
+                  folderUrlOrId: src.driveFolderUrlOrId,
+                  sheetUrlOrId: src.sheetUrlOrId,
+                  docUrlOrId: src.docUrlOrId,
+                });
+                driveTrashedCount += res.trashedCount;
+                driveWarnings.push(...res.errors);
+              }
+            } else {
+              const res = await trashExamWorkspaceBundle({ examTitle: exam.title });
+              driveTrashedCount += res.trashedCount;
+              driveWarnings.push(...res.errors);
+            }
+          } catch (driveErr) {
+            driveWarnings.push(
+              driveErr instanceof Error ? driveErr.message : 'Google Drive folder could not be trashed.'
+            );
+          }
+        }
+
+        // 4. Delete complete upscTree exam hierarchy + any orphan test nodes
+        await deleteUpscTreeNodeCascade(exam.id, upscNodes);
+        for (const orphanId of extraOrphanTestIds) {
+          await deleteUpscTreeNodeCascade(orphanId, upscNodes).catch(() => undefined);
+        }
+
+        // 5. Delete every Home Button linked to this exam (never remove the 2 core default tabs)
+        const matchingButtons = hubButtons.filter((btn) => {
+          if (btn.id === 'hub_btn_test_series' || btn.id === 'hub_btn_active_recall') return false;
+          if (btn.rootNodeId && idsToDelete.has(btn.rootNodeId)) return true;
+          const btnTitle = btn.title.trim().toLowerCase();
+          const btnIdLower = btn.id.toLowerCase();
+          if (
+            btn.targetType === 'custom_tree' &&
+            (btnTitle === examTitleLower ||
+              btnTitle.replace(/[^a-z0-9]+/g, '_') === examSlug ||
+              btnIdLower.includes(examSlug) ||
+              (codeSlug && btnIdLower.endsWith(`_${codeSlug}`)))
+          ) {
+            return true;
+          }
+          return false;
+        });
+        for (const btn of matchingButtons) {
+          await deleteCustomHubButtonWithBoard(btn).catch(() => undefined);
+        }
+
+        // 6. Delete linked Active Recall nodes & games for this exam
+        const recallIdsToDelete = new Set<string>();
+        for (const rn of activeRecallNodes) {
+          if (
+            idsToDelete.has(rn.id) ||
+            idsToDelete.has(rn.parentId) ||
+            rn.title.trim().toLowerCase() === examTitleLower
+          ) {
+            recallIdsToDelete.add(rn.id);
+          }
+        }
+        const matchingRecallGames = activeRecallGames.filter(
+          (g) =>
+            idsToDelete.has(g.examId) ||
+            (g.nodeId && recallIdsToDelete.has(g.nodeId)) ||
+            (g.examTitle || '').trim().toLowerCase() === examTitleLower
+        );
+        for (const g of matchingRecallGames) {
+          await deleteActiveRecallGame(g.id).catch(() => undefined);
+        }
+        for (const rnId of recallIdsToDelete) {
+          await deleteActiveRecallTreeNodeCascade(rnId, activeRecallNodes).catch(() => undefined);
+        }
+
+        // 7. Delete matching legacy exams/subjects/tests/questions if any exist
+        const matchingLegacyExams = exams.filter(
+          (ex) => ex.id === exam.id || ex.name.trim().toLowerCase() === examTitleLower
+        );
+        for (const leg of matchingLegacyExams) {
+          await deleteExamCascade(leg.id, exams, subjects, tests).catch(() => undefined);
+        }
+
+        // 8. Clear freeSampleTestId if it pointed to one of the deleted tests
+        if (siteSettings.freeSampleTestId && idsToDelete.has(siteSettings.freeSampleTestId)) {
+          const { updatedAt: _omit, ...base } = siteSettings;
+          void _omit;
+          await saveSiteSettings({ ...base, freeSampleTestId: '' }).catch(() => undefined);
+        }
+
+        // 9. Remove deleted exam IDs from PricingPlan accessScopes (deactivate if a single-exam plan becomes empty)
+        let updatedPlansCount = 0;
+        for (const plan of pricingPlans) {
+          const scope = plan.accessScope;
+          if (!scope || scope.isAllAccess || !Array.isArray(scope.allowedExams) || scope.allowedExams.length === 0) {
+            continue;
+          }
+          const filteredExams = scope.allowedExams.filter(
+            (exRef) => !idsToDelete.has(exRef) && exRef.trim().toLowerCase() !== examTitleLower
+          );
+          if (filteredExams.length !== scope.allowedExams.length) {
+            const hasRemainingCategories =
+              Array.isArray(scope.allowedCategories) && scope.allowedCategories.length > 0;
+            await savePricingPlan({
+              ...plan,
+              isActive: filteredExams.length === 0 && !hasRemainingCategories ? false : plan.isActive,
+              accessScope: {
+                ...scope,
+                allowedExams: filteredExams,
+              },
+            }).catch(() => undefined);
+            updatedPlansCount += 1;
+          }
+        }
+
+        // 10. Remove matching examSources from master_sheet_config & clear header warnings
+        const filteredSources = existingSources.filter((s) => !matchingSources.includes(s));
+        if (filteredSources.length !== existingSources.length) {
+          await saveMasterSheetConfig({ examSources: filteredSources });
           await refreshConfig();
         }
-        setConfirmDeleteId(null);
-        showNotice(`Removed "${exam.title}" from the website (its Google files stay safe in Drive).`);
+        setHeaderWarnings((prev) => {
+          if (!prev[exam.id]) return prev;
+          const next = { ...prev };
+          delete next[exam.id];
+          return next;
+        });
+
+        try {
+          window.sessionStorage.removeItem('sv_catalog_trail_v1');
+        } catch {
+          // ignore storage errors
+        }
+        onExamsChanged?.();
+
+        const parts = [
+          `${deletedTestsCount} test(s)`,
+          ...(matchingButtons.length > 0 ? [`${matchingButtons.length} button(s)`] : []),
+          ...(matchingRecallGames.length > 0 ? [`${matchingRecallGames.length} game(s)`] : []),
+          ...(updatedPlansCount > 0 ? [`${updatedPlansCount} plan link(s) cleaned`] : []),
+          ...(driveTrashedCount > 0 ? [`${driveTrashedCount} Drive item(s) moved to Trash`] : []),
+        ];
+        if (driveWarnings.length > 0) {
+          showNotice(
+            `Deleted "${exam.title}" from website (${parts.join(', ')}), but Drive had an issue: ${driveWarnings[0]}`,
+            'error'
+          );
+        } else {
+          showNotice(`Deleted "${exam.title}" completely (${parts.join(', ')}).`);
+        }
       } catch (err) {
         showNotice(err instanceof Error ? err.message : 'Could not delete exam.', 'error');
       } finally {
         setDeletingId(null);
       }
     },
-    [upscNodes, masterConfig?.examSources, refreshConfig, showNotice]
+    [
+      masterConfig?.examSources,
+      upscNodes,
+      hubButtons,
+      activeRecallNodes,
+      activeRecallGames,
+      pricingPlans,
+      exams,
+      subjects,
+      tests,
+      siteSettings,
+      refreshConfig,
+      onExamsChanged,
+      showNotice,
+    ]
   );
 
   const copyHeadersToClipboard = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(SIMPLE_EXAM_SHEET_HEADERS.join(' | '));
-      showNotice('Copied sheet headings! Paste into Gemini externally if you want to generate rows.');
+      showNotice('Copied all 22 clean headers (A1:V1: Test ID | Test Name | ... | Tip).');
     } catch {
-      showNotice('Could not copy automatically. Headings are in Row 1 of your Sheet.', 'error');
+      showNotice('Could not copy automatically. Headings are in Row 1 (A1:V1) of your Sheet.', 'error');
     }
   }, [showNotice]);
 
   // Derived data for feature-level mini-analyses
   const topExamsList = useMemo(
-    () => upscNodes.filter((n) => n.nodeType === 'exam').sort((a, b) => a.title.localeCompare(b.title)),
+    () =>
+      upscNodes
+        .filter((n) => n.nodeType === 'exam' && Boolean(n.title?.trim()))
+        .sort((a, b) => a.title.localeCompare(b.title)),
     [upscNodes]
   );
+
+  const handleShareAllWithCoOwner = useCallback(async () => {
+    setBusyKey('share_co_owner');
+    setNotice(null);
+    try {
+      await ensureWorkspaceReady();
+      const urls: string[] = [];
+      for (const v of Object.values(modulesMap)) {
+        if (typeof v === 'string' && v.trim()) urls.push(v.trim());
+      }
+      if (masterConfig?.masterDriveFolderUrlOrId) urls.push(masterConfig.masterDriveFolderUrlOrId);
+      if (masterConfig?.sheetUrlOrId) urls.push(masterConfig.sheetUrlOrId);
+      if (masterConfig?.controlSheetUrlOrId) urls.push(masterConfig.controlSheetUrlOrId);
+      if (masterConfig?.handbookDocUrlOrId) urls.push(masterConfig.handbookDocUrlOrId);
+      for (const s of masterConfig?.examSources || []) {
+        if (s.sheetUrlOrId) urls.push(s.sheetUrlOrId);
+        if (s.driveFolderUrlOrId) urls.push(s.driveFolderUrlOrId);
+        if (s.docUrlOrId) urls.push(s.docUrlOrId);
+      }
+      const res = await grantCoOwnerEditorToAllFiles(urls);
+      if (res.total === 0) {
+        showNotice('No Google files linked yet.');
+      } else {
+        showNotice(
+          `Editor access checked for ${CO_OWNER_EMAIL} across ${res.total} file(s): ${res.granted} newly shared, ${res.already} already active.`
+        );
+      }
+    } catch (err) {
+      if (err instanceof WorkspaceAuthExpiredError) {
+        showNotice(`Reconnect ${REQUIRED_WORKSPACE_OWNER_EMAIL} to share files.`, 'error');
+      } else {
+        showNotice(err instanceof Error ? err.message : 'Failed to share Google files.', 'error');
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  }, [ensureWorkspaceReady, modulesMap, masterConfig, showNotice]);
 
   const findSourceForExam = useCallback(
     (exam: UpscTreeNode): ExamSheetSource | undefined => {
@@ -1318,13 +2138,6 @@ export function AdminControlPanel({
     },
     [masterConfig?.examSources]
   );
-
-  const groupedModules = useMemo(() => {
-    const map = new Map<GoogleModuleGroup, GoogleAdminModuleDef[]>();
-    for (const g of HANDBOOK_GROUP_ORDER) map.set(g, []);
-    for (const m of GOOGLE_ADMIN_MODULES) map.get(m.group)?.push(m);
-    return map;
-  }, []);
 
   const miniAnalytics = useMemo(() => {
     const validPayments = payments.filter((p) => p.status === 'captured' || p.status === 'test_captured');
@@ -1408,25 +2221,462 @@ export function AdminControlPanel({
     };
   }, [payments, donations, attempts, users, comments, coupons, referrals, banners, siteSettings]);
 
-  const activeNavMeta = useMemo(() => {
-    for (const g of SIDEBAR_GROUPS) {
-      const hit = g.items.find((i) => i.id === section);
-      if (hit) return hit;
-    }
-    return SIDEBAR_GROUPS[0].items[0];
-  }, [section]);
+  const activeTreeItem = useMemo(
+    () => (section === 'points_rate' || section === 'analysis' ? undefined : findTreeItem(section)),
+    [section]
+  );
 
-  const activeModuleHref = activeNavMeta.moduleKey && modulesMap[activeNavMeta.moduleKey]
-    ? withOwnerAuth(modulesMap[activeNavMeta.moduleKey])
-    : '';
-  const driveRootHref = modulesMap.admin_root ? withOwnerAuth(modulesMap.admin_root) : DRIVE_HOME_URL;
+  const currentNavSnapshot = useCallback(
+    (): AdminNavSnapshot => ({
+      section,
+      overviewTab,
+      examsTab,
+      teamTab,
+      moneyTab,
+      paymentsTab,
+      studentsTab,
+      alertsTab,
+      settingsTab,
+      docsTab,
+      analysisPage,
+      examTierFilter,
+      folderHomeId,
+      scrollTop: mainScrollRef.current?.scrollTop || 0,
+    }),
+    [
+      section,
+      overviewTab,
+      examsTab,
+      teamTab,
+      moneyTab,
+      paymentsTab,
+      studentsTab,
+      alertsTab,
+      settingsTab,
+      docsTab,
+      analysisPage,
+      examTierFilter,
+      folderHomeId,
+    ]
+  );
 
-  const selectSection = useCallback((id: SectionId) => {
-    setSection(id);
+  const applyNavSnapshot = useCallback((snap: AdminNavSnapshot) => {
+    setSection(snap.section);
+    setOverviewTab(snap.overviewTab);
+    setExamsTab(snap.examsTab);
+    setTeamTab(snap.teamTab);
+    setMoneyTab(snap.moneyTab);
+    setPaymentsTab(snap.paymentsTab);
+    setStudentsTab(snap.studentsTab);
+    setAlertsTab(snap.alertsTab);
+    setSettingsTab(snap.settingsTab);
+    setDocsTab(snap.docsTab);
+    setAnalysisPage(snap.analysisPage || 'overview');
+    setExamTierFilter(snap.examTierFilter);
+    setFolderHomeId(snap.folderHomeId);
+    pendingScrollTopRef.current = snap.scrollTop || 0;
     setMobileNavOpen(false);
     setNotice(null);
-    mainScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
+
+  // Restore exact scroll offset after Back/Forward re-renders the view
+  useEffect(() => {
+    if (pendingScrollTopRef.current === null) return;
+    const targetTop = pendingScrollTopRef.current;
+    pendingScrollTopRef.current = null;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        mainScrollRef.current?.scrollTo({ top: targetTop, behavior: 'auto' });
+      });
+    });
+  }, [
+    section,
+    overviewTab,
+    examsTab,
+    teamTab,
+    moneyTab,
+    paymentsTab,
+    studentsTab,
+    alertsTab,
+    settingsTab,
+    docsTab,
+    analysisPage,
+    examTierFilter,
+    folderHomeId,
+  ]);
+
+  // Seed initial history entry with Admin snapshot so even the first Back step restores accurately
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const curState = (window.history.state || {}) as Record<string, unknown>;
+    if (!curState.svAdmin) {
+      const snap = currentNavSnapshot();
+      window.history.replaceState({ ...curState, svAdmin: snap, svAdminDepth: 0 }, '');
+      adminHistoryDepthRef.current = 0;
+    } else if (typeof curState.svAdminDepth === 'number') {
+      adminHistoryDepthRef.current = curState.svAdminDepth;
+      setCanGoBackInAdmin(curState.svAdminDepth > 0);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Listen to browser/device Back & Forward buttons to restore exact Admin state & scroll
+  useEffect(() => {
+    const onPopState = (ev: PopStateEvent) => {
+      if (mobileNavOpenRef.current) {
+        setMobileNavOpen(false);
+      }
+      const state = ev.state as { svAdmin?: AdminNavSnapshot; svAdminDepth?: number } | null;
+      if (state?.svAdmin) {
+        const depth = typeof state.svAdminDepth === 'number' ? state.svAdminDepth : 0;
+        adminHistoryDepthRef.current = depth;
+        setCanGoBackInAdmin(depth > 0);
+        applyNavSnapshot(state.svAdmin);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [applyNavSnapshot]);
+
+  const navigateNav = useCallback(
+    (patch: Partial<Omit<AdminNavSnapshot, 'scrollTop'>>, resetScroll = false) => {
+      const current = currentNavSnapshot();
+      const next: AdminNavSnapshot = {
+        ...current,
+        ...patch,
+        scrollTop: resetScroll ? 0 : current.scrollTop,
+      };
+      if (areNavSnapshotsEqual(current, next)) return;
+
+      // Save exact outgoing scroll position into the current history entry before pushing
+      const existingState = (window.history.state || {}) as Record<string, unknown>;
+      window.history.replaceState(
+        { ...existingState, svAdmin: current, svAdminDepth: adminHistoryDepthRef.current },
+        ''
+      );
+
+      const nextDepth = adminHistoryDepthRef.current + 1;
+      adminHistoryDepthRef.current = nextDepth;
+      setCanGoBackInAdmin(true);
+      window.history.pushState(
+        { ...existingState, svAdmin: next, svAdminDepth: nextDepth },
+        ''
+      );
+      applyNavSnapshot(next);
+    },
+    [currentNavSnapshot, applyNavSnapshot]
+  );
+
+  const handleAdminBack = useCallback(() => {
+    if (mobileNavOpen) {
+      setMobileNavOpen(false);
+      return;
+    }
+    if (adminHistoryDepthRef.current > 0) {
+      window.history.back();
+      return;
+    }
+    if (section !== 'overview' || folderHomeId !== null || overviewTab !== 'folders') {
+      navigateNav({ section: 'overview', folderHomeId: null, overviewTab: 'folders' }, true);
+      return;
+    }
+    onExitAdmin();
+  }, [mobileNavOpen, section, folderHomeId, overviewTab, navigateNav, onExitAdmin]);
+
+  const selectSection = useCallback(
+    (id: SectionId) => {
+      if (id === 'free_mocks') {
+        navigateNav({ section: 'exams', examTierFilter: 'sample', examsTab: 'sheets' }, true);
+      } else if (id === 'coupons') {
+        navigateNav({ section: 'plans', moneyTab: 'coupons' }, true);
+      } else if (id === 'referrals') {
+        navigateNav({ section: 'plans', moneyTab: 'referrals' }, true);
+      } else if (id === 'manual_qr') {
+        navigateNav({ section: 'payments', paymentsTab: 'qr' }, true);
+      } else if (id === 'locations') {
+        navigateNav({ section: 'students', studentsTab: 'locations' }, true);
+      } else if (id === 'faqs') {
+        navigateNav({ section: 'notifications', alertsTab: 'faqs' }, true);
+      } else if (id === 'comments') {
+        navigateNav({ section: 'notifications', alertsTab: 'reviews' }, true);
+      } else if (id === 'features') {
+        navigateNav({ section: 'settings', settingsTab: 'features' }, true);
+      } else if (id === 'contact') {
+        navigateNav({ section: 'settings', settingsTab: 'contact' }, true);
+      } else if (id === 'policies') {
+        navigateNav({ section: 'google_files', docsTab: 'policies' }, true);
+      } else if (id === 'handbook') {
+        navigateNav({ section: 'google_files', docsTab: 'handbook' }, true);
+      } else if (id === 'overview') {
+        navigateNav({ section: 'overview', folderHomeId: null, overviewTab: 'folders' }, true);
+      } else {
+        navigateNav({ section: id }, true);
+      }
+    },
+    [navigateNav]
+  );
+
+  const handleCleanHomeAction = useCallback(
+    (id: CleanHomeActionId) => {
+      switch (id) {
+        case 'exams':
+          navigateNav({ section: 'exams', examsTab: 'sheets' }, true);
+          break;
+        case 'sync_status':
+          navigateNav({ section: 'google_files', docsTab: 'sync_status' }, true);
+          break;
+        case 'students':
+          navigateNav({ section: 'students', studentsTab: 'directory' }, true);
+          break;
+        case 'payments':
+          navigateNav({ section: 'payments', paymentsTab: 'orders' }, true);
+          break;
+        case 'points_rate':
+          navigateNav({ section: 'points_rate' }, true);
+          break;
+        case 'switches':
+          navigateNav({ section: 'settings', settingsTab: 'features' }, true);
+          break;
+        case 'errors':
+          navigateNav({ section: 'errors' }, true);
+          break;
+        case 'plans':
+          navigateNav({ section: 'plans', moneyTab: 'plans' }, true);
+          break;
+        case 'sheet_access':
+          navigateNav({ section: 'google_files', docsTab: 'access' }, true);
+          break;
+        case 'manual_qr':
+          navigateNav({ section: 'payments', paymentsTab: 'qr' }, true);
+          break;
+        case 'notifications':
+          navigateNav({ section: 'notifications', alertsTab: 'banners' }, true);
+          break;
+        case 'memory_games':
+          navigateNav({ section: 'memory_games' }, true);
+          break;
+        case 'hub_buttons':
+          navigateNav({ section: 'hub_buttons' }, true);
+          break;
+        case 'team':
+          navigateNav({ section: 'team' }, true);
+          break;
+        case 'locations':
+          navigateNav({ section: 'students', studentsTab: 'locations' }, true);
+          break;
+        case 'analytics':
+          navigateNav({ section: 'analysis', analysisPage: 'overview' }, true);
+          break;
+        case 'settings':
+          navigateNav({ section: 'settings', settingsTab: 'general' }, true);
+          break;
+        case 'env_vars':
+          navigateNav({ section: 'env_vars' }, true);
+          break;
+        case 'policies':
+          navigateNav({ section: 'google_files', docsTab: 'policies' }, true);
+          break;
+        case 'handbook':
+          navigateNav({ section: 'google_files', docsTab: 'handbook' }, true);
+          break;
+        case 'google_files':
+          navigateNav({ section: 'google_files', docsTab: 'files' }, true);
+          break;
+      }
+    },
+    [navigateNav]
+  );
+
+  const activeSidebarTarget = useMemo((): SidebarNavTarget => {
+    if (section === 'overview') return overviewTab === 'analytics' ? 'analysis_overview' : 'overview';
+    if (section === 'exams') {
+      if (examsTab === 'tree') return 'exams_tree';
+      if (examTierFilter === 'free' || examTierFilter === 'sample') return 'exams_free';
+      return 'exams_sheets';
+    }
+    if (section === 'memory_games') return 'memory_games';
+    if (section === 'hub_buttons') return 'hub_buttons';
+    if (section === 'students') return studentsTab === 'locations' ? 'locations' : 'students_list';
+    if (section === 'points_rate') return 'points_rate';
+    if (section === 'plans') {
+      if (moneyTab === 'coupons') return 'coupons';
+      if (moneyTab === 'referrals') return 'referrals';
+      return 'plans';
+    }
+    if (section === 'payments') return paymentsTab === 'qr' ? 'payments_qr' : 'payments_orders';
+    if (section === 'notifications') {
+      if (alertsTab === 'push') return 'alerts_push';
+      if (alertsTab === 'queries') return 'alerts_queries';
+      if (alertsTab === 'faqs') return 'alerts_faqs';
+      if (alertsTab === 'reviews') return 'alerts_reviews';
+      return 'alerts_banners';
+    }
+    if (section === 'analysis') {
+      if (analysisPage === 'revenue') return 'analysis_revenue';
+      if (analysisPage === 'students') return 'analysis_students';
+      if (analysisPage === 'tests') return 'analysis_tests';
+      if (analysisPage === 'offers') return 'analysis_offers';
+      if (analysisPage === 'features') return 'analysis_features';
+      if (analysisPage === 'errors') return 'analysis_errors';
+      return 'analysis_overview';
+    }
+    if (section === 'google_files') {
+      if (docsTab === 'access') return 'sheet_access';
+      if (docsTab === 'policies') return 'policies';
+      if (docsTab === 'handbook') return 'handbook';
+      if (docsTab === 'files') return 'google_files';
+      return 'sync_status';
+    }
+    if (section === 'settings') {
+      if (settingsTab === 'features') return 'switches';
+      if (settingsTab === 'appearance') return 'settings_appearance';
+      if (settingsTab === 'contact') return 'settings_contact';
+      return 'settings_general';
+    }
+    if (section === 'team') return teamTab === 'tree' ? 'team_tree' : 'team_simple';
+    if (section === 'errors') return 'errors';
+    if (section === 'env_vars') return 'env_vars';
+    return 'overview';
+  }, [
+    section,
+    overviewTab,
+    examsTab,
+    examTierFilter,
+    studentsTab,
+    moneyTab,
+    paymentsTab,
+    alertsTab,
+    analysisPage,
+    docsTab,
+    settingsTab,
+    teamTab,
+  ]);
+
+  const handleSidebarSelect = useCallback(
+    (target: SidebarNavTarget) => {
+      switch (target) {
+        case 'overview':
+          navigateNav({ section: 'overview', overviewTab: 'folders', folderHomeId: null }, true);
+          break;
+        case 'exams_sheets':
+          navigateNav({ section: 'exams', examsTab: 'sheets', examTierFilter: 'all' }, true);
+          break;
+        case 'exams_tree':
+          navigateNav({ section: 'exams', examsTab: 'tree' }, true);
+          break;
+        case 'exams_free':
+          navigateNav({ section: 'exams', examsTab: 'sheets', examTierFilter: 'free' }, true);
+          break;
+        case 'memory_games':
+          navigateNav({ section: 'memory_games' }, true);
+          break;
+        case 'hub_buttons':
+          navigateNav({ section: 'hub_buttons' }, true);
+          break;
+        case 'students_list':
+          navigateNav({ section: 'students', studentsTab: 'directory' }, true);
+          break;
+        case 'sheet_access':
+          navigateNav({ section: 'google_files', docsTab: 'access' }, true);
+          break;
+        case 'points_rate':
+          navigateNav({ section: 'points_rate' }, true);
+          break;
+        case 'locations':
+          navigateNav({ section: 'students', studentsTab: 'locations' }, true);
+          break;
+        case 'plans':
+          navigateNav({ section: 'plans', moneyTab: 'plans' }, true);
+          break;
+        case 'coupons':
+          navigateNav({ section: 'plans', moneyTab: 'coupons' }, true);
+          break;
+        case 'referrals':
+          navigateNav({ section: 'plans', moneyTab: 'referrals' }, true);
+          break;
+        case 'payments_orders':
+          navigateNav({ section: 'payments', paymentsTab: 'orders' }, true);
+          break;
+        case 'payments_qr':
+          navigateNav({ section: 'payments', paymentsTab: 'qr' }, true);
+          break;
+        case 'alerts_banners':
+          navigateNav({ section: 'notifications', alertsTab: 'banners' }, true);
+          break;
+        case 'alerts_push':
+          navigateNav({ section: 'notifications', alertsTab: 'push' }, true);
+          break;
+        case 'alerts_queries':
+          navigateNav({ section: 'notifications', alertsTab: 'queries' }, true);
+          break;
+        case 'alerts_faqs':
+          navigateNav({ section: 'notifications', alertsTab: 'faqs' }, true);
+          break;
+        case 'alerts_reviews':
+          navigateNav({ section: 'notifications', alertsTab: 'reviews' }, true);
+          break;
+        case 'analysis_overview':
+          navigateNav({ section: 'analysis', analysisPage: 'overview' }, true);
+          break;
+        case 'analysis_revenue':
+          navigateNav({ section: 'analysis', analysisPage: 'revenue' }, true);
+          break;
+        case 'analysis_students':
+          navigateNav({ section: 'analysis', analysisPage: 'students' }, true);
+          break;
+        case 'analysis_tests':
+          navigateNav({ section: 'analysis', analysisPage: 'tests' }, true);
+          break;
+        case 'analysis_offers':
+          navigateNav({ section: 'analysis', analysisPage: 'offers' }, true);
+          break;
+        case 'analysis_features':
+          navigateNav({ section: 'analysis', analysisPage: 'features' }, true);
+          break;
+        case 'analysis_errors':
+          navigateNav({ section: 'analysis', analysisPage: 'errors' }, true);
+          break;
+        case 'sync_status':
+          navigateNav({ section: 'google_files', docsTab: 'sync_status' }, true);
+          break;
+        case 'google_files':
+          navigateNav({ section: 'google_files', docsTab: 'files' }, true);
+          break;
+        case 'switches':
+          navigateNav({ section: 'settings', settingsTab: 'features' }, true);
+          break;
+        case 'settings_general':
+          navigateNav({ section: 'settings', settingsTab: 'general' }, true);
+          break;
+        case 'settings_appearance':
+          navigateNav({ section: 'settings', settingsTab: 'appearance' }, true);
+          break;
+        case 'settings_contact':
+          navigateNav({ section: 'settings', settingsTab: 'contact' }, true);
+          break;
+        case 'team_simple':
+          navigateNav({ section: 'team', teamTab: 'simple' }, true);
+          break;
+        case 'team_tree':
+          navigateNav({ section: 'team', teamTab: 'tree' }, true);
+          break;
+        case 'errors':
+          navigateNav({ section: 'errors' }, true);
+          break;
+        case 'env_vars':
+          navigateNav({ section: 'env_vars' }, true);
+          break;
+        case 'policies':
+          navigateNav({ section: 'google_files', docsTab: 'policies' }, true);
+          break;
+        case 'handbook':
+          navigateNav({ section: 'google_files', docsTab: 'handbook' }, true);
+          break;
+      }
+      setMobileNavOpen(false);
+    },
+    [navigateNav]
+  );
 
   useEffect(() => {
     if (!mobileNavOpen) return;
@@ -1441,1033 +2691,1159 @@ export function AdminControlPanel({
     notice?.tone === 'error' && /403|access_denied|test user|verification/i.test(notice.message)
   );
 
-  const buildChipsForSection = (secId: SectionId, primaryModuleKey?: string): LinkedProductChip[] => {
-    const chips: LinkedProductChip[] = [];
-    if (primaryModuleKey) {
-      const def = GOOGLE_ADMIN_MODULES.find((m) => m.key === primaryModuleKey);
-      const raw = modulesMap[primaryModuleKey]?.trim();
-      if (def && raw) {
-        chips.push({
-          label: `${def.label} (${productLabel(def.product)})`,
-          product: def.product,
-          href: withOwnerAuth(raw),
-        });
-      }
-    }
-    if (secId === 'overview' || secId === 'handbook' || secId === 'settings') {
-      if (modulesMap.guide_slides?.trim()) {
-        chips.push({ label: 'Admin Deck (Slides)', product: 'slides', href: withOwnerAuth(modulesMap.guide_slides) });
-      }
-    }
-    if (secId === 'overview' && modulesMap.admin_root?.trim()) {
-      chips.push({ label: 'Score Vault - Admin (Drive)', product: 'folder', href: withOwnerAuth(modulesMap.admin_root) });
-    }
-    const extras = SECTION_EXTRA_PRODUCTS[secId] || [];
-    for (const ex of extras) {
-      if (!chips.some((c) => c.label === ex.label)) chips.push(ex);
-    }
-    return chips;
-  };
+  const renderGoogleConnectionCard = () => {
+    const missingTotal = missingModulesCount + missingExamNodes.length;
+    const hasPermanentLinks = createdModulesCount > 0;
 
-  const renderProductLinkStrip = (secId: SectionId, primaryModuleKey?: string) => {
-    const chips = buildChipsForSection(secId, primaryModuleKey);
-    const modDef = primaryModuleKey ? GOOGLE_ADMIN_MODULES.find((m) => m.key === primaryModuleKey) : undefined;
-    const missingPrimary = Boolean(primaryModuleKey && modDef && !modulesMap[primaryModuleKey]?.trim());
-
-    if (chips.length === 0 && !missingPrimary) return null;
+    const isLive = liveConnStatus === 'live';
+    const isChecking = liveConnStatus === 'checking';
+    const isLinked = isLive || isWorkspaceAccountLinked() || hasPermanentLinks;
 
     return (
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2.5">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">
-          Google Links
-        </span>
-        {chips.map((chip) => (
-          <div
-            key={`${chip.product}-${chip.label}`}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold ${chipBadgeClass(chip.product)}`}
-          >
-            <a
-              href={chip.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 hover:underline"
+      <div
+        className={`rounded-xl border px-3.5 py-2.5 ${
+          isLive
+            ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/25'
+            : isLinked
+            ? 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+            : 'border-amber-200 dark:border-amber-900/60 bg-amber-50/60 dark:bg-amber-950/25'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <span
+              className={`inline-flex items-center gap-1.5 text-xs font-bold ${
+                isLive
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : isChecking
+                  ? 'text-slate-600 dark:text-slate-300'
+                  : isLinked
+                  ? 'text-slate-700 dark:text-slate-200'
+                  : 'text-amber-700 dark:text-amber-400'
+              }`}
             >
-              <ProductChipIcon product={chip.product} />
-              <span>{chip.label}</span>
-              <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
-            </a>
-            <button
-              type="button"
-              onClick={() => void copyAnyLink(chip.href, chip.label)}
-              aria-label={`Copy ${chip.label} link`}
-              className="ml-0.5 opacity-60 hover:opacity-100 cursor-pointer"
-              title="Copy direct link"
-            >
-              <ClipboardCopy className="w-3 h-3" />
-            </button>
-          </div>
-        ))}
-        {missingPrimary && modDef && (
-          settingUp ? (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-              <Loader2 className="w-3 h-3 animate-spin" />
-              Creating {setupProgress || `${modDef.label}…`}
+              {isChecking ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    isLive ? 'bg-emerald-500' : isLinked ? 'bg-blue-500' : 'bg-amber-500'
+                  }`}
+                />
+              )}
+              {isLive ? 'Live' : isChecking ? 'Checking…' : isLinked ? 'Linked' : 'Offline'}
             </span>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void handleSetupGoogle()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-emerald-400 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 cursor-pointer"
-            >
-              <Plus className="w-3 h-3" />
-              Finish Auto-Setup ({missingModulesCount + missingExamNodes.length} left)
-            </button>
-          )
-        )}
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate">
+              {wsEmail || getWorkspaceLinkedEmail() || REQUIRED_WORKSPACE_OWNER_EMAIL}
+            </span>
+            <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              {createdModulesCount}/{GOOGLE_ADMIN_MODULES.length} linked
+              {missingExamNodes.length > 0 ? ` · ${missingExamNodes.length} pending` : ''}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isOwnerLevel && !isLive && (
+              <button
+                type="button"
+                onClick={() => void handleConnect()}
+                disabled={connecting || settingUp}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-slate-900 dark:bg-[#FACC15] text-white dark:text-[#0F172A] hover:opacity-90 text-xs font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                {connecting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {isLinked ? 'Refresh Session' : 'Connect Google'}
+              </button>
+            )}
+
+            {isOwnerLevel && missingTotal > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleSetupGoogle()}
+                disabled={settingUp || connecting}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                {settingUp && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {settingUp ? setupProgress || 'Creating…' : `Create Missing (${missingTotal})`}
+              </button>
+            )}
+
+          </div>
+        </div>
       </div>
     );
   };
 
-  const renderSectionHeader = (title: string, subtitle: string, moduleKey?: string, extra?: React.ReactNode) => {
-    const raw = moduleKey ? modulesMap[moduleKey]?.trim() : '';
-    const href = raw ? withOwnerAuth(raw) : '';
-    const modDef = moduleKey ? GOOGLE_ADMIN_MODULES.find((m) => m.key === moduleKey) : undefined;
+  const renderSectionHeader = (title: string, _subtitle: string, moduleKey?: string, extra?: React.ReactNode) => {
+    const isPoliciesDoc = moduleKey === 'policies_doc';
+    const sheetTarget = !isPoliciesDoc && moduleKey ? resolveModuleSheetTarget(modulesMap, moduleKey) : null;
+    const resolvedKey = !isPoliciesDoc && moduleKey ? resolveWorkbookKey(moduleKey) : undefined;
+    const modDef = resolvedKey ? GOOGLE_ADMIN_MODULES.find((m) => m.key === resolvedKey) : undefined;
+
+    let href = '';
+    let label = '';
+    let linkTitle = '';
+    let iconProduct: GoogleModuleProduct = 'sheet';
+
+    if (isPoliciesDoc) {
+      const rawDoc = masterConfig?.handbookDocUrlOrId?.trim() || modulesMap.handbook_doc?.trim() || '';
+      href = rawDoc ? buildExactDocUrl(rawDoc) : '';
+      label = 'Open Policies Doc';
+      linkTitle = 'Open Score Vault - Admin Handbook & Policies in Google Docs';
+      iconProduct = 'doc';
+    } else if (moduleKey) {
+      const raw = sheetTarget?.url || (resolvedKey ? modulesMap[resolvedKey]?.trim() || modulesMap[moduleKey]?.trim() : '');
+      iconProduct = modDef?.product || 'sheet';
+      href = raw ? buildExactProductFileUrl(iconProduct, raw) : '';
+      if (sheetTarget?.tabName) {
+        label = `Open "${sheetTarget.tabName}" Tab`;
+        linkTitle = `Open ${modDef?.fileName || 'Google Sheet'} — switch to the "${sheetTarget.tabName}" tab`;
+      } else {
+        label = `Open ${modDef ? productLabel(modDef.product) : 'File'}`;
+        linkTitle = modDef?.fileName ? `Open ${modDef.fileName}` : label;
+      }
+    }
+
     return (
-      <div className="space-y-3">
+      <div className="pb-3 border-b border-slate-200 dark:border-slate-800">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">{title}</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-white">{title}</h2>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {extra}
-            {href && (
+            {href ? (
               <a
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
+                title={linkTitle}
                 className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold whitespace-nowrap"
               >
-                {modDef && <ProductIcon product={modDef.product} />}
-                Open {modDef ? productLabel(modDef.product) : 'File'}
+                <ProductIcon product={iconProduct} />
+                {label}
                 <ExternalLink className="w-3 h-3 text-slate-400" />
               </a>
-            )}
-            <button
-              type="button"
-              onClick={() => void handleSync()}
-              disabled={syncing}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 text-xs font-semibold cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              Sync
-            </button>
+            ) : modDef && isOwnerLevel ? (
+              <button
+                type="button"
+                onClick={() => void handleSetupGoogle()}
+                disabled={settingUp}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-dashed border-emerald-400 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {settingUp ? 'Creating…' : `Create ${productLabel(modDef.product)}`}
+              </button>
+            ) : null}
           </div>
         </div>
-        {renderProductLinkStrip(section, moduleKey)}
       </div>
     );
   };
 
   const renderSectionBody = () => {
     switch (section) {
-      case 'overview':
+      case 'analysis': {
+        const analysisModKey =
+          analysisPage === 'tests'
+            ? 'exams_folder'
+            : analysisPage === 'students'
+            ? 'students'
+            : analysisPage === 'revenue'
+            ? 'payments'
+            : analysisPage === 'offers'
+            ? 'coupons'
+            : analysisPage === 'features'
+            ? 'features'
+            : analysisPage === 'errors'
+            ? 'error_logs'
+            : undefined;
+        const analysisExtra =
+          analysisPage === 'overview' ? (
+            <>
+              <GoogleLinkBtn label="Firebase Analytics" href={GOOGLE_PRODUCT_LINKS.firebaseAnalytics} />
+              <GoogleLinkBtn label="Google Analytics" href={ANALYTICS_URL} />
+            </>
+          ) : analysisPage === 'revenue' ? (
+            <GoogleLinkBtn label="Looker Studio" href={LOOKER_URL} title="Connect Payments Sheet in Looker Studio" />
+          ) : analysisPage === 'students' ? (
+            <GoogleLinkBtn label="Firebase Auth" href={GOOGLE_PRODUCT_LINKS.firebaseAuthUsers} />
+          ) : undefined;
         return (
-          <div className="space-y-5">
-            {renderProductLinkStrip('overview', 'admin_root')}
-            <AdminAllAnalytics
-              siteSettings={siteSettings}
-              pricingPlans={pricingPlans}
-              coupons={coupons}
-              referrals={referrals}
-              banners={banners}
-              comments={comments}
-              hierarchyMembers={hierarchyMembers}
-              tests={tests}
-              upscNodes={upscNodes}
-              hubButtons={hubButtons}
-              activeRecallGames={activeRecallGames}
+          <div className="space-y-4">
+            {renderSectionHeader('Reports', '', analysisModKey, analysisExtra)}
+            <SubTabBar
+              items={[
+                { id: 'overview', label: 'Overview' },
+                { id: 'tests', label: 'Tests' },
+                { id: 'students', label: 'Students' },
+                { id: 'revenue', label: 'Revenue' },
+                { id: 'offers', label: 'Offers' },
+                { id: 'features', label: 'Features' },
+                { id: 'errors', label: 'Errors', count: errorLogs.filter((e) => e.status === 'open').length || undefined },
+              ]}
+              active={analysisPage}
+              onChange={(nextPage) => navigateNav({ analysisPage: nextPage }, true)}
+            />
+            <AdminAnalysisPages
+              page={analysisPage}
               users={users}
+              tests={tests}
               passes={passes}
               payments={payments}
-              subscriptions={subscriptions}
-              attempts={attempts}
               donations={donations}
+              attempts={attempts}
+              coupons={coupons}
+              referrals={referrals}
+              comments={comments}
+              errorLogs={errorLogs}
+              siteSettings={siteSettings}
+              upscNodes={upscNodes}
+              activeRecallGames={activeRecallGames}
+              hubButtons={hubButtons}
+              pricingPlans={pricingPlans}
+              banners={banners}
+              hierarchyMembers={hierarchyMembers}
               googleLinkedCount={createdModulesCount}
               googleTotalCount={GOOGLE_ADMIN_MODULES.length}
-              openErrorCount={errorLogs.filter((e) => e.status === 'open' || e.status === 'investigating').length}
-              onJumpToTab={(tab) => selectSection(tab as SectionId)}
+              onOpenPage={(nextPage) => navigateNav({ analysisPage: nextPage }, true)}
             />
           </div>
         );
+      }
 
-      case 'handbook':
-        return (
+      case 'overview':
+        return overviewTab === 'analytics' ? (
           <div className="space-y-5">
             {renderSectionHeader(
-              'Admin Handbook',
-              'Simple Step → Step guide for every button and Google file.',
-              'handbook_doc'
+              'Summary & Goals',
+              '',
+              undefined,
+              <>
+                <GoogleLinkBtn label="Firebase Analytics" href={GOOGLE_PRODUCT_LINKS.firebaseAnalytics} />
+                <GoogleLinkBtn label="Google Analytics" href={ANALYTICS_URL} />
+              </>
             )}
-            <div className="rounded-2xl border border-indigo-200 dark:border-indigo-900/60 bg-white dark:bg-slate-900 px-5 py-4">
-              <ArrowSteps
-                steps={[
-                  'Type 1–3 short lines in any tab',
-                  'Auto-saves to Google file',
-                  'Edit more inside Google anytime',
-                  'Click Sync once',
-                ]}
-              />
-            </div>
-
-            {HANDBOOK_GROUP_ORDER.map((group) => {
-              const items = groupedModules.get(group) || [];
-              return (
-                <section key={group} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                  <div className="px-5 py-2.5 border-b border-slate-200 dark:border-slate-800">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">{group}</h3>
-                  </div>
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {items.map((mod) => {
-                      const href = modulesMap[mod.key] ? withOwnerAuth(modulesMap[mod.key]) : '';
-                      return (
-                        <div key={mod.key} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                          <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4 min-w-0">
-                            <div className="flex items-center gap-2 sm:w-52 shrink-0 min-w-0">
-                              <ProductIcon product={mod.product} />
-                              <span className="text-sm font-semibold truncate">{mod.label}</span>
-                            </div>
-                            <ArrowSteps steps={MODULE_STEPS[mod.key] || ['Open file', mod.hint, 'Click Sync']} />
-                          </div>
-                          {href ? (
-                            <a href={href} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline shrink-0 inline-flex items-center gap-1">
-                              Open <ExternalLink className="w-3 h-3" />
-                            </a>
-                          ) : (
-                            <span className="text-[11px] text-slate-400 shrink-0">Click Setup Google</span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              );
-            })}
-
-            <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-              <div className="px-5 py-2.5 border-b border-slate-200 dark:border-slate-800">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Other Google Tools</h3>
-              </div>
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {EXTRA_TOOLS.map((t) => (
-                  <div key={t.name} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4">
-                      <span className="text-sm font-semibold sm:w-52 shrink-0">{t.name}</span>
-                      <ArrowSteps steps={t.steps} />
-                    </div>
-                    <a href={t.url} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline shrink-0 inline-flex items-center gap-1">
-                      Open <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </div>
-                ))}
-              </div>
-            </section>
+            <AdminAnalysisPages
+              page="overview"
+              users={users}
+              tests={tests}
+              passes={passes}
+              payments={payments}
+              donations={donations}
+              attempts={attempts}
+              coupons={coupons}
+              referrals={referrals}
+              comments={comments}
+              errorLogs={errorLogs}
+              siteSettings={siteSettings}
+              upscNodes={upscNodes}
+              activeRecallGames={activeRecallGames}
+              hubButtons={hubButtons}
+              pricingPlans={pricingPlans}
+              banners={banners}
+              hierarchyMembers={hierarchyMembers}
+              googleLinkedCount={createdModulesCount}
+              googleTotalCount={GOOGLE_ADMIN_MODULES.length}
+              onOpenPage={(nextPage) => navigateNav({ section: 'analysis', analysisPage: nextPage }, true)}
+            />
           </div>
+        ) : (
+          <AdminCleanHome
+            counts={{
+              exams: topExamsList.length,
+              tests: tests.length,
+              students: users.length,
+              orders: miniAnalytics.passOrders,
+              revenueInr: miniAnalytics.totalRev,
+              openErrors: errorLogs.filter((e) => e.status === 'open').length,
+              plans: pricingPlans.length || passPlans.length,
+              featuresEnabled: miniAnalytics.featuresStats.on,
+              featuresTotal: miniAnalytics.featuresStats.total,
+              pointsPerUnit: Math.max(1, Math.floor(Number(ptsPerUnit) || 1)),
+              rupeesPerUnit: Math.max(1, Math.floor(Number(rsPerUnit) || 1)),
+              pointsEnabled: ptsCashEnabled,
+            }}
+            modulesMap={modulesMap}
+            withOwnerAuth={withOwnerAuth}
+            isOwnerLevel={isOwnerLevel}
+            wsConnected={wsConnected}
+            wsEmail={wsEmail}
+            syncing={syncing}
+            settingUp={settingUp}
+            onAction={handleCleanHomeAction}
+            onConnectGoogle={() => void handleConnect()}
+            onSetupGoogle={() => void handleSetupGoogle()}
+            onSyncNow={() => void handleSync()}
+          />
         );
 
-      case 'exams':
+      case 'exams': {
+        const allTestNodes = upscNodes.filter((n) => n.nodeType === 'test');
+        const tierCounts = { free: 0, sample: 0, paid: 0 };
+        for (const t of allTestNodes) {
+          tierCounts[classifyTestTier(t, siteSettings.freeSampleTestId)] += 1;
+        }
+        const examRows = topExamsList.map((exam) => {
+          const childSections = upscNodes.filter((n) => n.parentId === exam.id && n.nodeType === 'category');
+          const childSecIds = new Set(childSections.map((c) => c.id));
+          const childTests = allTestNodes.filter((n) => childSecIds.has(n.parentId) || n.parentId === exam.id);
+          const counts = { free: 0, sample: 0, paid: 0 };
+          for (const t of childTests) {
+            counts[classifyTestTier(t, siteSettings.freeSampleTestId)] += 1;
+          }
+          const matchingTests =
+            examTierFilter === 'all'
+              ? childTests
+              : childTests.filter((t) => classifyTestTier(t, siteSettings.freeSampleTestId) === examTierFilter);
+          return { exam, childSections, childTests, counts, matchingTests };
+        });
+
+        const visibleExamRows =
+          examTierFilter === 'all'
+            ? examRows
+            : examRows.filter((row) => row.matchingTests.length > 0);
+
         return (
-          <div className="space-y-5">
-            {renderSectionHeader(
-              'Exams & Tests',
-              'Type just an exam name to create its own Drive folder, Google Sheet, Rules Doc & Images folder.',
-              'exams_folder',
-              <button
-                type="button"
-                onClick={() => void copyHeadersToClipboard()}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer"
-              >
-                <ClipboardCopy className="w-3.5 h-3.5 text-indigo-600" />
-                Copy Headers
-              </button>
-            )}
-            <MiniStats
+          <div className="space-y-4">
+            {renderSectionHeader('Exams', '', 'exams_folder')}
+            <SubTabBar
               items={[
-                { label: 'Exams', value: topExamsList.length },
-                { label: 'Mock Tests', value: tests.length },
-                { label: 'Attempts', value: attempts.length },
-                { label: 'Avg Accuracy', value: `${miniAnalytics.avgAccuracy}%`, accent: 'text-blue-700 dark:text-blue-400' },
+                { id: 'sheets', label: 'Exams', count: topExamsList.length },
+                { id: 'tree', label: 'Edit Catalog', count: allTestNodes.length },
               ]}
+              active={examsTab}
+              onChange={(id) => navigateNav({ examsTab: id }, true)}
             />
-            <form onSubmit={(e) => void handleCreateExam(e)} className="rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-white dark:bg-slate-900 p-4 flex flex-col sm:flex-row gap-2">
+
+            {examsTab === 'tree' ? (
+              <AdminUpscTreeTab
+                nodes={upscNodes}
+                recallNodes={activeRecallNodes}
+                recallGames={activeRecallGames}
+                hubButtons={hubButtons}
+                seeding={seeding}
+                onSeedUpscTree={onSeedUpscTree}
+                onDeleteExam={handleDeleteExam}
+                onNotify={showNotice}
+              />
+            ) : (
+            <>
+            <form onSubmit={(e) => void handleCreateExam(e)} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
                 value={examName}
                 onChange={(e) => setExamName(e.target.value)}
-                placeholder="Exam name (e.g. SQL, SBI Clerk)"
-                className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+                placeholder="New exam name (e.g. SBI Clerk, UPSC)"
+                className="flex-1 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
               />
               <input
                 type="text"
                 value={examNote}
                 onChange={(e) => setExamNote(e.target.value)}
-                placeholder="Short note (optional)"
-                className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+                placeholder="Note (optional)"
+                className="sm:w-52 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
               />
               <button
                 type="submit"
                 disabled={busyKey === 'exams' || examName.trim().length < 2}
-                className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 disabled:opacity-50 text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
                 {busyKey === 'exams' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-                Create in Google
+                Add Exam
               </button>
             </form>
 
-            {miniAnalytics.topExams.length > 0 && (
-              <ChartCard title="Top Exams by Attempts">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={miniAnalytics.topExams} layout="vertical" margin={{ top: 4, right: 16, left: 10, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
-                    <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                    <YAxis type="category" dataKey="name" width={115} tick={{ fontSize: 11, fill: '#475569' }} axisLine={false} tickLine={false} />
-                    <Tooltip contentStyle={TOOLTIP_STYLE} />
-                    <Bar dataKey="count" fill="#2563eb" radius={[0, 6, 6, 0]} maxBarSize={22} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </ChartCard>
-            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <SubTabBar
+                items={[
+                  { id: 'all', label: 'All Exams', count: allTestNodes.length },
+                  { id: 'free', label: 'Free', count: tierCounts.free },
+                  { id: 'sample', label: 'Sample', count: tierCounts.sample },
+                  { id: 'paid', label: 'Paid', count: tierCounts.paid },
+                ]}
+                active={examTierFilter}
+                onChange={(id) => navigateNav({ examTierFilter: id }, false)}
+              />
+            </div>
 
             <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-              <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                Step 1: Open Sheet (or Copy Link → give to Gemini) · Step 2: Click Sync Flow to build sections &amp; tests
+              <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500">
+                {examTierFilter === 'all'
+                  ? `All Exam Files (${visibleExamRows.length})`
+                  : `${examTierFilter.charAt(0).toUpperCase() + examTierFilter.slice(1)} Exams (${visibleExamRows.length})`}
               </div>
-              {topExamsList.length === 0 ? (
-                <p className="p-6 text-xs text-slate-500 text-center">No exams yet. Type an exam name above to create its Google Drive folder, Sheet &amp; Doc.</p>
+              {visibleExamRows.length === 0 ? (
+                <p className="p-6 text-xs text-slate-500 text-center">
+                  {examTierFilter === 'all'
+                    ? 'No exams yet. Enter an exam name above to create its single Sheet and Drive folder.'
+                    : `No ${examTierFilter} tests found yet. Set "${examTierFilter.charAt(0).toUpperCase() + examTierFilter.slice(1)}" in an exam's Sheet and click Sync Flow.`}
+                </p>
               ) : (
                 <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {topExamsList.map((exam) => {
+                  {visibleExamRows.map(({ exam, childSections, childTests, counts, matchingTests }) => {
                     const src = findSourceForExam(exam);
-                    const sheetHref = src?.sheetUrlOrId ? buildDirectSheetUrl(src.sheetUrlOrId) : '';
-                    const docHref = src?.docUrlOrId ? buildDirectDocUrl(src.docUrlOrId) : '';
-                    const folderHref = src?.driveFolderUrlOrId ? buildDirectFolderUrl(src.driveFolderUrlOrId) : '';
-                    const confirming = confirmDeleteId === exam.id;
+                    const hasSheet = Boolean(src?.sheetUrlOrId?.trim());
+                    const singleLink = resolveSingleExamLink(src);
                     const deleting = deletingId === exam.id;
                     const syncingFlow = busyKey === `flow_${exam.id}`;
-                    const childSections = upscNodes.filter((n) => n.parentId === exam.id && n.nodeType === 'category');
-                    const childSecIds = new Set(childSections.map((c) => c.id));
-                    const childTests = upscNodes.filter((n) => n.nodeType === 'test' && childSecIds.has(n.parentId));
+                    const missingCols = headerWarnings[exam.id] || [];
 
                     return (
-                      <div key={exam.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                        <div className="min-w-0">
-                          {sheetHref ? (
-                            <a href={sheetHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 text-sm font-semibold hover:text-blue-600 hover:underline truncate max-w-full">
-                              <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
-                              <span className="truncate">{exam.title}</span>
-                              <ExternalLink className="w-3 h-3 text-slate-400 shrink-0" />
-                            </a>
-                          ) : (
-                            <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 dark:text-slate-300 truncate">
-                              <FileSpreadsheet className="w-4 h-4 text-slate-400 shrink-0" />
-                              <span className="truncate">{exam.title}</span>
-                            </span>
-                          )}
-                          <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                            {childSections.length} sections · {childTests.length} tests on website
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2.5 text-xs font-semibold shrink-0">
-                          {sheetHref && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => void copyAnyLink(sheetHref, `${exam.title} Sheet`)}
-                                className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 hover:text-blue-600 cursor-pointer"
+                      <div key={exam.id} className="px-5 py-3.5 space-y-2">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                          <div className="min-w-0">
+                            {singleLink ? (
+                              <a
+                                href={singleLink.href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={singleLink.label}
+                                className="inline-flex items-center gap-2 text-sm font-semibold hover:text-blue-600 hover:underline truncate max-w-full"
                               >
-                                <ClipboardCopy className="w-3 h-3" />
-                                Copy Link
-                              </button>
+                                {singleLink.kind === 'folder' ? (
+                                  <FolderOpen className="w-4 h-4 text-amber-500 shrink-0" />
+                                ) : singleLink.kind === 'doc' ? (
+                                  <FileText className="w-4 h-4 text-blue-600 shrink-0" />
+                                ) : (
+                                  <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+                                )}
+                                <span className="truncate">{exam.title}</span>
+                                <ExternalLink className="w-3 h-3 text-slate-400 shrink-0" />
+                              </a>
+                            ) : (
+                              <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 dark:text-slate-300 truncate">
+                                <FileSpreadsheet className="w-4 h-4 text-slate-400 shrink-0" />
+                                <span className="truncate">{exam.title}</span>
+                              </span>
+                            )}
+                            <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                              {childSections.length} sections · {childTests.length} tests
+                              {childTests.length > 0 && (
+                                <>
+                                  {' · '}
+                                  <span className="text-emerald-700 dark:text-emerald-400 font-semibold">{counts.free} Free</span>
+                                  {' · '}
+                                  <span className="text-indigo-700 dark:text-indigo-400 font-semibold">{counts.sample} Sample</span>
+                                  {' · '}
+                                  <span className="text-amber-700 dark:text-amber-400 font-semibold">{counts.paid} Paid</span>
+                                </>
+                              )}
+                            </p>
+                            {missingCols.length > 0 && (
+                              <div className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-[11px] font-semibold text-amber-900 dark:text-amber-200">
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                                <span>Header Lock: sync aborted — missing {missingCols.join(', ')}</span>
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold shrink-0">
+                            {src?.sheetUrlOrId?.trim() && (
+                              <a
+                                href={buildDirectSheetUrl(src.sheetUrlOrId)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={`Open ${exam.title} Google Sheet`}
+                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 whitespace-nowrap"
+                              >
+                                <FileSpreadsheet className="w-3 h-3" />
+                                Sheet
+                              </a>
+                            )}
+                            {src?.docUrlOrId?.trim() && (
+                              <a
+                                href={buildDirectDocUrl(src.docUrlOrId)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={`Open ${exam.title} Rules Doc`}
+                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 whitespace-nowrap"
+                              >
+                                <FileText className="w-3 h-3" />
+                                Doc
+                              </a>
+                            )}
+                            {src?.driveFolderUrlOrId?.trim() && (
+                              <a
+                                href={buildDirectFolderUrl(src.driveFolderUrlOrId)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={`Open ${exam.title} Google Drive folder`}
+                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 whitespace-nowrap"
+                              >
+                                <FolderOpen className="w-3 h-3" />
+                                Drive
+                              </a>
+                            )}
+                            {hasSheet && (
                               <button
                                 type="button"
                                 disabled={syncingFlow}
                                 onClick={() => void handleSyncExamFlow(exam, src)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer disabled:opacity-50"
+                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer disabled:opacity-50"
                               >
                                 <RefreshCw className={`w-3 h-3 ${syncingFlow ? 'animate-spin' : ''}`} />
-                                {syncingFlow ? 'Syncing…' : 'Sync Flow'}
+                                {syncingFlow ? 'Syncing…' : 'Sync'}
                               </button>
-                            </>
-                          )}
-                          {docHref && <a href={docHref} target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 hover:underline">Doc</a>}
-                          {folderHref && <a href={folderHref} target="_blank" rel="noopener noreferrer" className="text-amber-600 dark:text-amber-400 hover:underline">Folder</a>}
-                          {confirming ? (
-                            <div className="flex items-center gap-2">
-                              <button type="button" disabled={deleting} onClick={() => void handleDeleteExam(exam)} className="text-rose-600 hover:underline cursor-pointer">
-                                {deleting ? '…' : 'Confirm'}
-                              </button>
-                              <button type="button" disabled={deleting} onClick={() => setConfirmDeleteId(null)} className="text-slate-500 hover:underline cursor-pointer">
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
-                            <button type="button" onClick={() => setConfirmDeleteId(exam.id)} aria-label={`Delete ${exam.title}`} className="text-slate-400 hover:text-rose-600 cursor-pointer">
-                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => navigateNav({ section: 'exams', examsTab: 'tree' }, true)}
+                              aria-label={`Edit ${exam.title}`}
+                              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              Edit
                             </button>
-                          )}
+                            <button
+                              type="button"
+                              disabled={deleting}
+                              onClick={() =>
+                                requestDoubleConfirm({
+                                  title: exam.title,
+                                  message: `This will permanently delete "${exam.title}", all ${childSections.length} section(s), ${childTests.length} test(s), all related buttons/links/features, Active Recall games, and move its Google Drive folder & Sheet to Trash.`,
+                                  confirmLabel: 'Yes, Delete Exam (2/2)',
+                                  onConfirm: () => handleDeleteExam(exam),
+                                })
+                              }
+                              aria-label={`Delete ${exam.title}`}
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer disabled:opacity-50"
+                            >
+                              {deleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                            </button>
+                          </div>
                         </div>
+
+                        {examTierFilter !== 'all' && matchingTests.length > 0 && (
+                          <div className="pl-6 flex flex-wrap gap-1.5">
+                            {matchingTests.slice(0, 12).map((t) => (
+                              <span
+                                key={t.id}
+                                className={`text-[11px] font-medium px-2 py-0.5 rounded-md ${
+                                  examTierFilter === 'paid'
+                                    ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
+                                    : examTierFilter === 'sample'
+                                    ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-800 dark:text-indigo-300'
+                                    : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300'
+                                }`}
+                              >
+                                {t.title}
+                              </span>
+                            ))}
+                            {matchingTests.length > 12 && (
+                              <span className="text-[11px] text-slate-400">+{matchingTests.length - 12} more</span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
                 </div>
               )}
             </section>
+
+            </>
+            )}
           </div>
         );
+      }
 
       case 'memory_games':
         return (
           <div className="space-y-5">
-            {renderSectionHeader('Memory Games', 'Active recall games synced cleanly to Google Sheets.', 'memory_games')}
-            <MiniStats
-              items={[
-                { label: 'Total Games', value: activeRecallGames.length },
-                { label: 'Live', value: activeRecallGames.filter((g) => g.isPublished).length, accent: 'text-emerald-700 dark:text-emerald-400' },
-                { label: 'Drafts', value: activeRecallGames.filter((g) => !g.isPublished).length },
-                { label: 'Feature', value: siteSettings.activeRecallEnabled !== false ? 'ON' : 'OFF' },
-              ]}
+            {renderSectionHeader('Memory Games', 'Manage flashcards & active recall games.', 'memory_games')}
+            <AdminActiveRecallTab
+              treeNodes={activeRecallNodes}
+              games={activeRecallGames}
+              upscNodes={upscNodes}
+              hubButtons={hubButtons}
+              onNotify={showNotice}
             />
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-              {activeRecallGames.length === 0 ? (
-                <p className="p-6 text-xs text-slate-500 text-center">No memory games yet. Edit in the Memory Games Sheet and click Sync.</p>
-              ) : (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {activeRecallGames.slice(0, 30).map((g) => (
-                    <div key={g.id} className="px-5 py-3 flex items-center justify-between gap-3 text-sm">
-                      <div className="min-w-0">
-                        <p className="font-semibold truncate">{g.title}</p>
-                        <p className="text-xs text-slate-500 truncate">{g.examTitle} · {g.subject} · {g.gameType}</p>
-                      </div>
-                      <span className={`text-[11px] font-bold ${g.isPublished ? 'text-emerald-600' : 'text-slate-400'}`}>
-                        {g.isPublished ? 'LIVE' : 'DRAFT'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        );
-
-      case 'free_mocks':
-        return (
-          <div className="space-y-5">
-            {renderSectionHeader('Free Sample Tests', '2 quick switches + 1 note line — auto-updates Free Sample Tests Sheet.', 'free_mocks')}
-            <MiniStats
-              items={[
-                { label: 'Free Sample', value: siteSettings.freeSampleEnabled !== false ? 'ON' : 'OFF', accent: 'text-emerald-700 dark:text-emerald-400' },
-                { label: 'Monthly Live', value: siteSettings.monthlyFreeMockEnabled ? 'ON' : 'OFF' },
-                { label: 'Free Tests', value: tests.filter((t) => t.isFreeSample).length },
-                { label: 'Total Tests', value: tests.length },
-              ]}
-            />
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <ToggleRow label="Free Sample Test (Home Page)" checked={freeSampleOn} onChange={setFreeSampleOn} />
-                <ToggleRow label="Monthly All-India Live Mock" checked={monthlyMockOn} onChange={setMonthlyMockOn} />
-              </div>
-              <input
-                type="text"
-                value={mockNote}
-                onChange={(e) => setMockNote(e.target.value)}
-                placeholder="Short live mock notice (optional)"
-                className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
-              />
-              <button
-                type="button"
-                disabled={busyKey === 'free_mocks'}
-                onClick={() =>
-                  void patchSiteSettingsAndPush(
-                    'free_mocks',
-                    { freeSampleEnabled: freeSampleOn, monthlyFreeMockEnabled: monthlyMockOn, announcementText: mockNote.trim() },
-                    'Saved Free Sample settings & updated Google Sheet.'
-                  )
-                }
-                className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-              >
-                {busyKey === 'free_mocks' ? 'Saving…' : 'Save & Update Sheet'}
-              </button>
-            </div>
           </div>
         );
 
       case 'hub_buttons':
         return (
           <div className="space-y-5">
-            {renderSectionHeader('Home Buttons', 'Add a button in 2 lines → auto-writes to Home Buttons Sheet.', 'hub_buttons')}
-            <MiniStats
-              items={[
-                { label: 'Total', value: hubButtons.length },
-                { label: 'Live', value: hubButtons.filter((b) => b.isPublished).length, accent: 'text-emerald-700 dark:text-emerald-400' },
-                { label: 'Hidden', value: hubButtons.filter((b) => !b.isPublished).length },
-                { label: 'Sheet Sync', value: modulesMap.hub_buttons ? 'Linked' : 'Setup' },
-              ]}
-            />
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!btnTitle.trim()) return;
-                setBusyKey('hub_buttons');
-                try {
-                  const msg = await quickCreateModuleItem({
-                    kind: 'button',
-                    text: btnTitle,
-                    extra: { subtitle: btnSubtitle },
-                    modules: modulesMap,
-                  });
-                  setBtnTitle('');
-                  setBtnSubtitle('');
-                  showNotice(msg);
-                } catch (err) {
-                  showNotice(err instanceof Error ? err.message : 'Failed.', 'error');
-                } finally {
-                  setBusyKey(null);
-                }
+            {renderSectionHeader('Home Buttons', 'Manage homepage & hub navigation cards.', 'hub_buttons')}
+            <AdminHubButtonsTab
+              hubButtons={hubButtons}
+              upscNodes={upscNodes}
+              activeRecallNodes={activeRecallNodes}
+              activeRecallGames={activeRecallGames}
+              onOpenTree={(target) => {
+                if (target === 'active_recall') selectSection('memory_games');
+                else navigateNav({ section: 'exams', examsTab: 'tree' }, true);
               }}
-              className="rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-white dark:bg-slate-900 p-4 flex flex-col sm:flex-row gap-2"
-            >
-              <input value={btnTitle} onChange={(e) => setBtnTitle(e.target.value)} placeholder="Button title" className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              <input value={btnSubtitle} onChange={(e) => setBtnSubtitle(e.target.value)} placeholder="Short subtitle" className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              <button type="submit" disabled={busyKey === 'hub_buttons' || !btnTitle.trim()} className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap">
-                {busyKey === 'hub_buttons' ? 'Adding…' : 'Add & Send to Sheet'}
-              </button>
-            </form>
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-              {hubButtons.length === 0 ? (
-                <p className="p-6 text-xs text-slate-500 text-center">No home buttons yet.</p>
-              ) : (
-                hubButtons.map((b) => (
-                  <div key={b.id} className="px-5 py-3 flex items-center justify-between gap-3 text-sm">
-                    <div className="min-w-0">
-                      <p className="font-semibold truncate">{b.title}</p>
-                      <p className="text-xs text-slate-500 truncate">{b.subtitle}</p>
-                    </div>
-                    <span className={`text-[11px] font-bold ${b.isPublished ? 'text-emerald-600' : 'text-slate-400'}`}>
-                      {b.isPublished ? 'LIVE' : 'OFF'}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
+              onNotify={showNotice}
+            />
           </div>
         );
 
-      case 'plans':
-        return (
-          <div className="space-y-5">
-            {renderSectionHeader('Prices & Passes', 'Type name, ₹ price & days → auto-saved to site & Sheet.', 'plans')}
-            <MiniStats
-              items={[
-                { label: 'Active Plans', value: pricingPlans.filter((p) => p.isActive).length },
-                { label: 'Revenue', value: `₹${miniAnalytics.totalRev.toLocaleString('en-IN')}`, accent: 'text-emerald-700 dark:text-emerald-400' },
-                { label: 'Orders', value: miniAnalytics.passOrders },
-                { label: 'Total Plans', value: pricingPlans.length },
-              ]}
-            />
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!passName.trim()) return;
-                setBusyKey('plans');
-                try {
-                  const msg = await quickCreateModuleItem({
-                    kind: 'pass',
-                    text: passName,
-                    extra: { priceInr: Number(passPrice) || 199, days: Number(passDays) || 90 },
-                    modules: modulesMap,
-                  });
-                  setPassName('');
-                  showNotice(msg);
-                } catch (err) {
-                  showNotice(err instanceof Error ? err.message : 'Failed.', 'error');
-                } finally {
-                  setBusyKey(null);
-                }
-              }}
-              className="rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-white dark:bg-slate-900 p-4 flex flex-col sm:flex-row gap-2"
-            >
-              <input value={passName} onChange={(e) => setPassName(e.target.value)} placeholder="Pass name (e.g. All Exams 90d)" className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              <input type="number" value={passPrice} onChange={(e) => setPassPrice(e.target.value)} placeholder="₹ Price" className="w-full sm:w-28 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              <input type="number" value={passDays} onChange={(e) => setPassDays(e.target.value)} placeholder="Days" className="w-full sm:w-24 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              <button type="submit" disabled={busyKey === 'plans' || !passName.trim()} className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap">
-                {busyKey === 'plans' ? 'Adding…' : 'Add & Send to Sheet'}
-              </button>
-            </form>
-            {miniAnalytics.revByPlan.length > 0 && (
-              <ChartCard title="Revenue by Plan">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={miniAnalytics.revByPlan} layout="vertical" margin={{ top: 4, right: 16, left: 10, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
-                    <XAxis type="number" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                    <YAxis type="category" dataKey="name" width={115} tick={{ fontSize: 11, fill: '#475569' }} axisLine={false} tickLine={false} />
-                    <Tooltip formatter={(val) => [`₹${Number(val || 0).toLocaleString('en-IN')}`, 'Revenue']} contentStyle={TOOLTIP_STYLE} />
-                    <Bar dataKey="amount" fill="#059669" radius={[0, 6, 6, 0]} maxBarSize={22} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </ChartCard>
-            )}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-              {pricingPlans.length === 0 ? (
-                <p className="p-6 text-xs text-slate-500 text-center">No plans yet.</p>
-              ) : (
-                pricingPlans.map((p) => (
-                  <div key={p.id} className="px-5 py-3 flex items-center justify-between gap-3 text-sm">
-                    <span className="font-semibold truncate">{p.title}</span>
-                    <div className="flex items-center gap-4 text-xs font-mono tabular-nums shrink-0">
-                      <span className="font-bold text-emerald-700 dark:text-emerald-400">₹{p.priceINR}</span>
-                      <span className="text-slate-500">{p.validityDays}d</span>
-                      <span className={`font-sans font-bold ${p.isActive ? 'text-emerald-600' : 'text-slate-400'}`}>{p.isActive ? 'ON' : 'OFF'}</span>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        );
+      case 'plans': {
+        const headerMeta =
+          moneyTab === 'coupons'
+            ? { title: 'Discount Codes', desc: 'Type code & amount → auto-saved to Discount Codes Sheet.', modKey: 'coupons' }
+            : moneyTab === 'referrals'
+            ? { title: 'Refer & Earn', desc: 'Equal points awarded to BOTH the referrer and the new user.', modKey: 'referrals' }
+            : { title: 'Passes & Offers', desc: 'Manage passes, discount codes & Refer & Earn in one place.', modKey: 'plans' };
 
-      case 'coupons':
         return (
-          <div className="space-y-5">
-            {renderSectionHeader('Discount Codes', 'Type code & amount → auto-saved to Discount Codes Sheet.', 'coupons')}
-            <MiniStats
+          <div className="space-y-4">
+            {renderSectionHeader('Payments', '', headerMeta.modKey)}
+            <SubTabBar
               items={[
-                { label: 'Active Coupons', value: miniAnalytics.activeCoupons },
-                { label: 'Total Coupons', value: coupons.length },
-                { label: 'Total Uses', value: miniAnalytics.totalCouponUses, accent: 'text-indigo-700 dark:text-indigo-400' },
-                { label: 'Sheet Sync', value: modulesMap.coupons ? 'Linked' : 'Setup' },
+                { id: 'orders', label: 'Orders', count: payments.length },
+                { id: 'plans', label: 'Plans', count: pricingPlans.length },
+                { id: 'qr', label: 'QR' },
+                { id: 'coupons', label: 'Coupons', count: coupons.length },
+                { id: 'referrals', label: 'Referrals' },
               ]}
-            />
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!couponCode.trim()) return;
-                setBusyKey('coupons');
-                try {
-                  const msg = await quickCreateModuleItem({
-                    kind: 'coupon',
-                    text: couponCode,
-                    extra: { discountType: couponType, discountValue: Number(couponValue) || 10 },
-                    modules: modulesMap,
-                  });
-                  setCouponCode('');
-                  showNotice(msg);
-                } catch (err) {
-                  showNotice(err instanceof Error ? err.message : 'Failed.', 'error');
-                } finally {
-                  setBusyKey(null);
-                }
+              active={moneyTab}
+              onChange={(id) => {
+                if (id === 'orders') navigateNav({ section: 'payments', paymentsTab: 'orders' }, true);
+                else if (id === 'qr') navigateNav({ section: 'payments', paymentsTab: 'qr' }, true);
+                else navigateNav({ section: 'plans', moneyTab: id as 'plans' | 'coupons' | 'referrals' }, true);
               }}
-              className="rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-white dark:bg-slate-900 p-4 flex flex-col sm:flex-row gap-2"
-            >
-              <input value={couponCode} onChange={(e) => setCouponCode(e.target.value)} placeholder="Code (e.g. SAVE20)" className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm uppercase" />
-              <select value={couponType} onChange={(e) => setCouponType(e.target.value as 'percent' | 'flat')} className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm">
-                <option value="percent">% Off</option>
-                <option value="flat">₹ Flat</option>
-              </select>
-              <input type="number" value={couponValue} onChange={(e) => setCouponValue(e.target.value)} placeholder="Value" className="w-full sm:w-24 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              <button type="submit" disabled={busyKey === 'coupons' || !couponCode.trim()} className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap">
-                {busyKey === 'coupons' ? 'Adding…' : 'Add & Send to Sheet'}
-              </button>
-            </form>
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-              {coupons.length === 0 ? (
-                <p className="p-6 text-xs text-slate-500 text-center">No coupons yet.</p>
-              ) : (
-                coupons.map((c) => (
-                  <div key={c.id} className="px-5 py-3 flex items-center justify-between gap-3 text-sm">
-                    <span className="font-mono font-bold">{c.code}</span>
-                    <div className="flex items-center gap-4 text-xs shrink-0">
-                      <span className="font-semibold">{c.discountType === 'flat' ? `₹${c.discountValue}` : `${c.discountValue}%`} off</span>
-                      <span className="text-slate-500 tabular-nums">{c.usedCount} used</span>
-                      <span className={`font-bold ${c.isActive ? 'text-emerald-600' : 'text-slate-400'}`}>{c.isActive ? 'ON' : 'OFF'}</span>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        );
-
-      case 'referrals': {
-        const draftPts = Math.max(0, Math.min(100000, Math.round(Number(refPoints) || 0)));
-        const draftInrEach = pointsToInr(draftPts, siteSettings);
-        const liveRefCfg = resolveReferralPointsConfig(siteSettings);
-        return (
-          <div className="space-y-5">
-            {renderSectionHeader('Refer & Earn', 'Equal points awarded to BOTH the referrer and the new user.', 'referrals')}
-            <MiniStats
-              items={[
-                { label: 'Claims', value: referrals.length },
-                { label: 'Rewards Paid', value: `₹${miniAnalytics.refRewards.toLocaleString('en-IN')}`, accent: 'text-emerald-700 dark:text-emerald-400' },
-                { label: 'Reward Each', value: `${formatPoints(liveRefCfg.rewardPoints)}` },
-                { label: 'Program', value: siteSettings.referralEnabled ? 'ON' : 'OFF' },
-              ]}
             />
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
-              <ToggleRow label="Refer & Earn Program" checked={refEnabled} onChange={setRefEnabled} />
-              <div className="space-y-1.5">
-                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400">
-                  Points per Referral (credited equally to BOTH friends)
-                </label>
-                <div className="flex flex-wrap items-center gap-3">
-                  <input
-                    type="number"
-                    min={0}
-                    max={100000}
-                    value={refPoints}
-                    onChange={(e) => setRefPoints(e.target.value)}
-                    placeholder="e.g. 250"
-                    className="h-9 w-44 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-mono font-bold"
-                  />
-                  <span className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold">
-                    = ₹{draftInrEach} discount each ({formatConversionRate(siteSettings)})
-                  </span>
+
+            {moneyTab === 'plans' && (
+              <>
+                <MiniStats
+                  items={[
+                    { label: 'Active Plans', value: pricingPlans.filter((p) => p.isActive).length },
+                    { label: 'Revenue', value: `₹${miniAnalytics.totalRev.toLocaleString('en-IN')}`, accent: 'text-emerald-700 dark:text-emerald-400' },
+                    { label: 'Orders', value: miniAnalytics.passOrders },
+                    { label: 'Total Plans', value: pricingPlans.length },
+                  ]}
+                />
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!passName.trim()) return;
+                    setBusyKey('plans');
+                    try {
+                      const msg = await quickCreateModuleItem({
+                        kind: 'pass',
+                        text: passName,
+                        extra: { priceInr: Number(passPrice) || 199, days: Number(passDays) || 90 },
+                        modules: modulesMap,
+                      });
+                      setPassName('');
+                      showNotice(msg);
+                    } catch (err) {
+                      showNotice(err instanceof Error ? err.message : 'Failed.', 'error');
+                    } finally {
+                      setBusyKey(null);
+                    }
+                  }}
+                  className="rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-white dark:bg-slate-900 p-4 flex flex-col sm:flex-row gap-2"
+                >
+                  <input value={passName} onChange={(e) => setPassName(e.target.value)} placeholder="Pass name (e.g. All Exams 90d)" className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
+                  <input type="number" value={passPrice} onChange={(e) => setPassPrice(e.target.value)} placeholder="₹ Price" className="w-full sm:w-28 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
+                  <input type="number" value={passDays} onChange={(e) => setPassDays(e.target.value)} placeholder="Days" className="w-full sm:w-24 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
+                  <button type="submit" disabled={busyKey === 'plans' || !passName.trim()} className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap">
+                    {busyKey === 'plans' ? 'Adding…' : 'Add & Send to Sheet'}
+                  </button>
+                </form>
+                {miniAnalytics.revByPlan.length > 0 && (
+                  <ChartCard title="Revenue by Plan">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={miniAnalytics.revByPlan} layout="vertical" margin={{ top: 4, right: 16, left: 10, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
+                        <XAxis type="number" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                        <YAxis type="category" dataKey="name" width={115} tick={{ fontSize: 11, fill: '#475569' }} axisLine={false} tickLine={false} />
+                        <Tooltip formatter={(val) => [`₹${Number(val || 0).toLocaleString('en-IN')}`, 'Revenue']} contentStyle={TOOLTIP_STYLE} />
+                        <Bar dataKey="amount" fill="#059669" radius={[0, 6, 6, 0]} maxBarSize={22} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </ChartCard>
+                )}
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
+                  {pricingPlans.length === 0 ? (
+                    <p className="p-6 text-xs text-slate-500 text-center">No plans yet.</p>
+                  ) : (
+                    pricingPlans.map((p) => (
+                      <div key={p.id} className="px-5 py-3 flex items-center justify-between gap-3 text-sm">
+                        <span className="font-semibold truncate">{p.title}</span>
+                        <div className="flex items-center gap-4 text-xs font-mono tabular-nums shrink-0">
+                          <span className="font-bold text-emerald-700 dark:text-emerald-400">₹{p.priceINR}</span>
+                          <span className="text-slate-500">{p.validityDays}d</span>
+                          <span className={`font-sans font-bold ${p.isActive ? 'text-emerald-600' : 'text-slate-400'}`}>{p.isActive ? 'ON' : 'OFF'}</span>
+                        </div>
+                      </div>
+                    ))
+                  )}
                 </div>
-              </div>
-              <button
-                type="button"
-                disabled={busyKey === 'referrals'}
-                onClick={() =>
-                  void patchSiteSettingsAndPush(
-                    'referrals',
-                    {
-                      referralEnabled: refEnabled,
-                      referralRewardPoints: draftPts,
-                      referralReferrerRewardInr: draftInrEach,
-                      referralFriendRewardInr: draftInrEach,
-                    },
-                    `Saved! Both friends now earn ${formatPoints(draftPts)} (₹${draftInrEach} each).`
-                  )
-                }
-                className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-              >
-                {busyKey === 'referrals' ? 'Saving…' : 'Save & Update Sheet'}
-              </button>
-            </div>
+              </>
+            )}
+
+            {moneyTab === 'coupons' && (
+              <AdminCouponsTab
+                coupons={coupons}
+                plans={passPlans}
+                exams={exams}
+                onNotify={showNotice}
+              />
+            )}
+
+            {moneyTab === 'referrals' && (
+              <AdminReferralsTab
+                siteSettings={siteSettings}
+                referrals={referrals}
+                onNotify={showNotice}
+              />
+            )}
           </div>
         );
       }
 
       case 'payments':
         return (
-          <div className="space-y-5">
-            {renderSectionHeader('Payments & Orders', 'Live revenue breakdown exported automatically to Payments & Orders Sheet.', 'payments')}
-            <MiniStats
+          <div className="space-y-4">
+            {renderSectionHeader(
+              'Payments',
+              '',
+              paymentsTab === 'qr' ? 'manual_qr' : 'payments',
+              paymentsTab === 'orders' ? (
+                <GoogleLinkBtn label="Firestore Data" href={GOOGLE_PRODUCT_LINKS.firestoreData} title="Inspect live payment records in Firestore" />
+              ) : undefined
+            )}
+            <SubTabBar
               items={[
-                { label: 'Total Revenue', value: `₹${miniAnalytics.totalRev.toLocaleString('en-IN')}`, accent: 'text-emerald-700 dark:text-emerald-400' },
-                { label: 'Pass Orders', value: miniAnalytics.passOrders },
-                { label: 'Donations', value: miniAnalytics.donationCount },
-                { label: 'Subscriptions', value: subscriptions.length },
+                { id: 'orders', label: 'Orders', count: payments.length },
+                { id: 'plans', label: 'Plans', count: pricingPlans.length },
+                { id: 'qr', label: 'QR' },
+                { id: 'coupons', label: 'Coupons', count: coupons.length },
+                { id: 'referrals', label: 'Referrals' },
               ]}
+              active={paymentsTab}
+              onChange={(id) => {
+                if (id === 'orders' || id === 'qr') navigateNav({ section: 'payments', paymentsTab: id }, true);
+                else navigateNav({ section: 'plans', moneyTab: id as 'plans' | 'coupons' | 'referrals' }, true);
+              }}
             />
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-              {payments.length === 0 ? (
-                <p className="p-6 text-xs text-slate-500 text-center">No payments recorded yet.</p>
-              ) : (
-                payments.slice(0, 25).map((p) => {
-                  const ms = toEpochMs(p.createdAt);
-                  return (
-                    <div key={p.id} className="px-5 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm">
-                      <div className="min-w-0">
-                        <p className="font-semibold truncate">{p.planTitle || p.title}</p>
-                        <p className="text-xs text-slate-500 truncate">{p.userEmail || 'Student'} {ms > 0 ? `· ${new Date(ms).toLocaleDateString('en-IN')}` : ''}</p>
+
+            {paymentsTab === 'orders' ? (
+              <AdminPaymentsTab
+                payments={payments}
+                subscriptions={subscriptions}
+                users={users}
+                onNotify={showNotice}
+              />
+            ) : (
+              <AdminManualQrTab
+                siteSettings={siteSettings}
+                adminAccess={adminAccess}
+                users={users}
+                pricingPlans={pricingPlans}
+                coupons={coupons}
+                onNotify={showNotice}
+                embeddedMode
+              />
+            )}
+          </div>
+        );
+
+      case 'notifications': {
+        const alertHeader =
+          alertsTab === 'faqs'
+            ? { title: 'Help FAQs', desc: 'Add Question & Answer in 2 lines → auto-added to Help FAQs Sheet.', modKey: 'faqs' }
+            : alertsTab === 'reviews'
+            ? { title: 'Comments & Reviews', desc: 'Ratings & feedback analysis synced straight to Google Sheets.', modKey: 'comments' }
+            : { title: 'Alerts, FAQs & Reviews', desc: 'Manage front-page banners, FAQs & student reviews in one place.', modKey: 'notifications' };
+        return (
+          <div className="space-y-4">
+            {renderSectionHeader(
+              'Alerts',
+              '',
+              alertHeader.modKey,
+              alertsTab === 'banners' ? (
+                <GoogleLinkBtn label="Calendar" href={CALENDAR_URL} title="Schedule campaign & exam reminders in Google Calendar" />
+              ) : alertsTab === 'queries' ? (
+                <>
+                  <GoogleLinkBtn label="Forms" href={FORMS_URL} title="Manage feedback forms in Google Forms" />
+                  <GoogleLinkBtn label="Gmail" href={GMAIL_URL} title={`Reply from ${REQUIRED_WORKSPACE_OWNER_EMAIL}`} />
+                </>
+              ) : undefined
+            )}
+            <SubTabBar
+              items={[
+                { id: 'banners', label: 'Banners', count: banners.length },
+                { id: 'push', label: 'Push' },
+                { id: 'queries', label: 'Queries' },
+                { id: 'faqs', label: 'FAQs' },
+                { id: 'reviews', label: 'Reviews' },
+              ]}
+              active={alertsTab}
+              onChange={(id) => navigateNav({ alertsTab: id }, true)}
+            />
+
+            {alertsTab === 'banners' && (
+              <>
+                <MiniStats
+                  items={[
+                    { label: 'Active', value: banners.filter((b) => b.isActive).length, accent: 'text-emerald-700 dark:text-emerald-400' },
+                    { label: 'Total', value: banners.length },
+                    { label: 'Bell Switch', value: siteSettings.notificationsEnabled !== false ? 'ON' : 'OFF' },
+                    { label: 'Slots Used', value: miniAnalytics.activeBannersBySlot.length },
+                  ]}
+                />
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!offerTitle.trim()) return;
+                    setBusyKey('notifications');
+                    try {
+                      const msg = await quickCreateModuleItem({
+                        kind: 'offer',
+                        text: offerTitle,
+                        extra: {
+                          subtitle: offerMsg,
+                          slot: offerSlot,
+                          ctaUrl: offerUrl.trim(),
+                          imageUrl: offerImageUrl.trim(),
+                        },
+                        modules: modulesMap,
+                      });
+                      setOfferTitle('');
+                      setOfferMsg('');
+                      setOfferUrl('');
+                      setOfferImageUrl('');
+                      showNotice(msg);
+                    } catch (err) {
+                      showNotice(err instanceof Error ? err.message : 'Failed.', 'error');
+                    } finally {
+                      setBusyKey(null);
+                    }
+                  }}
+                  className="rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-white dark:bg-slate-900 p-4 space-y-2.5"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <select value={offerSlot} onChange={(e) => setOfferSlot(e.target.value as BannerSlot)} className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm">
+                      <option value="welcome_ad">Front-Page Banner Popup</option>
+                      <option value="top_bar">Top Bar</option>
+                      <option value="floating_offer">Corner Card</option>
+                      <option value="urgent_alert">Urgent Alert</option>
+                    </select>
+                    <input value={offerTitle} onChange={(e) => setOfferTitle(e.target.value)} placeholder="Banner title" className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
+                    <input value={offerMsg} onChange={(e) => setOfferMsg(e.target.value)} placeholder="Short message" className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      value={offerUrl}
+                      onChange={(e) => setOfferUrl(e.target.value)}
+                      placeholder="Link URL (opens on click & X close — e.g. https://... or /passes)"
+                      className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+                    />
+                    <input
+                      value={offerImageUrl}
+                      onChange={(e) => setOfferImageUrl(e.target.value)}
+                      placeholder="Banner image URL (optional)"
+                      className="sm:w-64 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+                    />
+                    <button type="submit" disabled={busyKey === 'notifications' || !offerTitle.trim()} className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap">
+                      {busyKey === 'notifications' ? 'Publishing…' : 'Publish Banner'}
+                    </button>
+                  </div>
+                </form>
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
+                  {banners.length === 0 ? (
+                    <p className="p-6 text-xs text-slate-500 text-center">No banners or alerts yet.</p>
+                  ) : (
+                    banners.map((b) => (
+                      <div key={b.id} className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3 text-sm">
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold truncate">{b.title}</p>
+                          <p className="text-xs text-slate-500 truncate">
+                            {b.slot === 'welcome_ad' ? 'Front-Page Popup' : b.slot.replace(/_/g, ' ')} · {b.message}
+                            {b.ctaUrl ? ` · → ${b.ctaUrl}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void upsertBroadcastBanner({
+                                id: b.id,
+                                slot: b.slot,
+                                badgeText: b.badgeText,
+                                title: b.title,
+                                message: b.message,
+                                ctaLabel: b.ctaLabel,
+                                ctaAction: b.ctaAction,
+                                ctaUrl: b.ctaUrl,
+                                imageUrl: b.imageUrl,
+                                highlightCode: b.highlightCode,
+                                theme: b.theme,
+                                audience: b.audience,
+                                priority: b.priority,
+                                isActive: !b.isActive,
+                                dismissible: b.dismissible,
+                              })
+                                .then(() => showNotice(`${b.title} turned ${!b.isActive ? 'ON' : 'OFF'}.`))
+                                .catch((err) => showNotice(err instanceof Error ? err.message : 'Failed.', 'error'))
+                            }
+                            className={`h-7 px-2.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                              b.isActive
+                                ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+                            }`}
+                          >
+                            {b.isActive ? 'ON' : 'OFF'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              requestDoubleConfirm({
+                                title: b.title,
+                                message: `This will permanently remove the banner "${b.title}" from the website.`,
+                                confirmLabel: 'Yes, Delete Banner (2/2)',
+                                onConfirm: () =>
+                                  deleteBroadcastBanner(b.id)
+                                    .then(() => showNotice(`Deleted "${b.title}".`))
+                                    .catch((err) => showNotice(err instanceof Error ? err.message : 'Failed.', 'error')),
+                              })
+                            }
+                            aria-label={`Delete ${b.title}`}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                      <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 shrink-0 tabular-nums">₹{p.amountINR}</span>
-                    </div>
-                  );
-                })
-              )}
-            </div>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
+
+            {alertsTab === 'push' && (
+              <AdminPushNotificationsTab onNotify={showNotice} />
+            )}
+
+            {alertsTab === 'queries' && (
+              <AdminQueriesInboxTab
+                adminEmail={adminAccess.email}
+                onNotify={showNotice}
+              />
+            )}
+
+            {alertsTab === 'faqs' && (
+              <AdminFaqManagerTab
+                siteSettings={siteSettings}
+                onNotify={showNotice}
+              />
+            )}
+
+            {alertsTab === 'reviews' && (
+              <AdminCommentsTab
+                siteSettings={siteSettings}
+                comments={comments}
+                onNotify={showNotice}
+              />
+            )}
           </div>
         );
+      }
 
-      case 'manual_qr':
+      case 'points_rate': {
         return (
-          <div className="space-y-5">
-            {renderSectionHeader('UPI QR Settings', '3 quick fields — auto-updates UPI QR Settings Sheet.', 'manual_qr')}
-            <MiniStats
+          <div className="space-y-4">
+            {renderSectionHeader('Payments', '', 'referrals')}
+            <SubTabBar
               items={[
-                { label: 'Manual QR', value: siteSettings.manualQrModeEnabled ? 'ON' : 'OFF' },
-                { label: 'Razorpay', value: siteSettings.razorpayEnabled !== false ? 'ON' : 'OFF', accent: 'text-emerald-700 dark:text-emerald-400' },
-                { label: 'UPI ID', value: siteSettings.manualQrUpiId ? 'Set' : 'Missing' },
-                { label: 'Payee', value: siteSettings.manualQrPayeeName ? 'Set' : 'Missing' },
+                { id: 'orders', label: 'Orders', count: payments.length },
+                { id: 'plans', label: 'Plans', count: pricingPlans.length },
+                { id: 'qr', label: 'QR' },
+                { id: 'coupons', label: 'Coupons', count: coupons.length },
+                { id: 'referrals', label: 'Referrals' },
               ]}
-            />
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
-              <ToggleRow label="Show UPI QR Checkout Option" checked={qrEnabled} onChange={setQrEnabled} />
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input value={qrPayee} onChange={(e) => setQrPayee(e.target.value)} placeholder="Payee name" className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-                <input value={qrUpi} onChange={(e) => setQrUpi(e.target.value)} placeholder="UPI ID (name@upi)" className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              </div>
-              <button
-                type="button"
-                disabled={busyKey === 'manual_qr'}
-                onClick={() =>
-                  void patchSiteSettingsAndPush(
-                    'manual_qr',
-                    { manualQrModeEnabled: qrEnabled, manualQrPayeeName: qrPayee.trim(), manualQrUpiId: qrUpi.trim() },
-                    'Saved UPI QR settings & updated Sheet.'
-                  )
-                }
-                className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-              >
-                {busyKey === 'manual_qr' ? 'Saving…' : 'Save & Update Sheet'}
-              </button>
-            </div>
-          </div>
-        );
-
-      case 'notifications':
-        return (
-          <div className="space-y-5">
-            {renderSectionHeader('Notifications & Offers', 'Add an offer in 2 lines → auto-saves to site & Sheet.', 'notifications')}
-            <MiniStats
-              items={[
-                { label: 'Active', value: banners.filter((b) => b.isActive).length, accent: 'text-emerald-700 dark:text-emerald-400' },
-                { label: 'Total', value: banners.length },
-                { label: 'Bell Switch', value: siteSettings.notificationsEnabled !== false ? 'ON' : 'OFF' },
-                { label: 'Slots Used', value: miniAnalytics.activeBannersBySlot.length },
-              ]}
-            />
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!offerTitle.trim()) return;
-                setBusyKey('notifications');
-                try {
-                  const msg = await quickCreateModuleItem({
-                    kind: 'offer',
-                    text: offerTitle,
-                    extra: { subtitle: offerMsg, slot: offerSlot },
-                    modules: modulesMap,
-                  });
-                  setOfferTitle('');
-                  setOfferMsg('');
-                  showNotice(msg);
-                } catch (err) {
-                  showNotice(err instanceof Error ? err.message : 'Failed.', 'error');
-                } finally {
-                  setBusyKey(null);
-                }
+              active="referrals"
+              onChange={(id) => {
+                if (id === 'orders' || id === 'qr') navigateNav({ section: 'payments', paymentsTab: id }, true);
+                else navigateNav({ section: 'plans', moneyTab: id as 'plans' | 'coupons' | 'referrals' }, true);
               }}
-              className="rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-white dark:bg-slate-900 p-4 flex flex-col sm:flex-row gap-2"
-            >
-              <select value={offerSlot} onChange={(e) => setOfferSlot(e.target.value as BannerSlot)} className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm">
-                <option value="top_bar">Top Bar</option>
-                <option value="welcome_ad">Popup</option>
-                <option value="floating_offer">Corner Card</option>
-                <option value="urgent_alert">Alert</option>
-              </select>
-              <input value={offerTitle} onChange={(e) => setOfferTitle(e.target.value)} placeholder="Title" className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              <input value={offerMsg} onChange={(e) => setOfferMsg(e.target.value)} placeholder="Short message" className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              <button type="submit" disabled={busyKey === 'notifications' || !offerTitle.trim()} className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap">
-                {busyKey === 'notifications' ? 'Adding…' : 'Publish & Send'}
-              </button>
-            </form>
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-              {banners.length === 0 ? (
-                <p className="p-6 text-xs text-slate-500 text-center">No banners or alerts yet.</p>
-              ) : (
-                banners.map((b) => (
-                  <div key={b.id} className="px-5 py-3 flex items-center justify-between gap-3 text-sm">
-                    <div className="min-w-0">
-                      <p className="font-semibold truncate">{b.title}</p>
-                      <p className="text-xs text-slate-500 truncate">{b.slot.replace(/_/g, ' ')} · {b.message}</p>
-                    </div>
-                    <span className={`text-[11px] font-bold ${b.isActive ? 'text-emerald-600' : 'text-slate-400'}`}>{b.isActive ? 'ON' : 'OFF'}</span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        );
-
-      case 'faqs': {
-        const faqs = siteSettings.chatbotFaqs || [];
-        return (
-          <div className="space-y-5">
-            {renderSectionHeader('Help FAQs', 'Add Question & Answer in 2 lines → auto-added to Help FAQs Sheet.', 'faqs')}
-            <MiniStats
-              items={[
-                { label: 'Total FAQs', value: faqs.length },
-                { label: 'Active', value: faqs.filter((f) => f.isActive).length, accent: 'text-emerald-700 dark:text-emerald-400' },
-                { label: 'Help Bot', value: siteSettings.chatbotEnabled !== false ? 'ON' : 'OFF' },
-                { label: 'FAQ Drawer', value: siteSettings.faqDrawerEnabled !== false ? 'ON' : 'OFF' },
-              ]}
             />
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!faqQ.trim()) return;
-                setBusyKey('faqs');
-                try {
-                  const ans = faqA.trim() || 'Answer coming soon.';
-                  const nextFaqs = [...faqs, { id: `faq_${Date.now().toString(36)}`, question: faqQ.trim(), answer: ans, keywords: [], isActive: true }];
-                  await patchSiteSettingsAndPush('faqs', { chatbotFaqs: nextFaqs }, `Added FAQ "${faqQ.trim()}" & updated Sheet.`);
-                  setFaqQ('');
-                  setFaqA('');
-                } finally {
-                  setBusyKey(null);
-                }
-              }}
-              className="rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-white dark:bg-slate-900 p-4 flex flex-col sm:flex-row gap-2"
-            >
-              <input value={faqQ} onChange={(e) => setFaqQ(e.target.value)} placeholder="Question" className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              <input value={faqA} onChange={(e) => setFaqA(e.target.value)} placeholder="Short answer" className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              <button type="submit" disabled={busyKey === 'faqs' || !faqQ.trim()} className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap">
-                {busyKey === 'faqs' ? 'Adding…' : 'Add & Send to Sheet'}
-              </button>
-            </form>
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-              {faqs.length === 0 ? (
-                <p className="p-6 text-xs text-slate-500 text-center">No FAQs yet.</p>
-              ) : (
-                faqs.map((f) => (
-                  <div key={f.id} className="px-5 py-3 text-sm">
-                    <p className="font-semibold">{f.question}</p>
-                    <p className="text-xs text-slate-500 mt-0.5">{f.answer}</p>
-                  </div>
-                ))
-              )}
-            </div>
+            <AdminReferralsTab
+              siteSettings={siteSettings}
+              referrals={referrals}
+              onNotify={showNotice}
+            />
           </div>
         );
       }
 
       case 'students':
         return (
-          <div className="space-y-5">
-            {renderSectionHeader('Students', 'Click Sync to export the full student directory to Google Sheets.', 'students')}
-            <MiniStats
-              items={[
-                { label: 'Total Students', value: users.length },
-                { label: 'All-Access / Pass', value: users.filter((u) => u.hasAllAccessPass || toEpochMs(u.validUntil) > Date.now()).length, accent: 'text-emerald-700 dark:text-emerald-400' },
-                { label: 'Avg Streak', value: `${miniAnalytics.avgStreak}d` },
-                { label: 'States', value: miniAnalytics.topStates.length },
-              ]}
-            />
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-              {users.length === 0 ? (
-                <p className="p-6 text-xs text-slate-500 text-center">No students yet.</p>
+          <div className="space-y-4">
+            {renderSectionHeader(
+              'Students',
+              '',
+              studentsTab === 'locations' ? 'locations' : 'students',
+              studentsTab === 'locations' ? (
+                <GoogleLinkBtn label="Google Maps API" href={GOOGLE_PRODUCT_LINKS.mapsPlatform} title="Google Maps Platform API & quotas" />
               ) : (
-                users.slice(0, 30).map((u) => (
-                  <div key={u.uid} className="px-5 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm">
-                    <div className="min-w-0">
-                      <p className="font-semibold truncate">{u.displayName || 'Student'}</p>
-                      <p className="text-xs text-slate-500 truncate">{u.email} {u.state ? `· ${u.state}` : ''}</p>
-                    </div>
-                    <span className="text-xs font-mono text-slate-600 dark:text-slate-300 shrink-0 tabular-nums">{u.xp || 0} XP</span>
-                  </div>
-                ))
-              )}
-            </div>
+                <GoogleLinkBtn label="Firebase Auth" href={GOOGLE_PRODUCT_LINKS.firebaseAuthUsers} title="Manage student accounts in Firebase Auth" />
+              )
+            )}
+            <SubTabBar
+              items={[
+                { id: 'directory', label: 'Students', count: users.length },
+                { id: 'locations', label: 'Locations' },
+              ]}
+              active={studentsTab}
+              onChange={(id) => navigateNav({ studentsTab: id }, true)}
+            />
+
+            {studentsTab === 'directory' ? (
+              <AdminUsersTab
+                users={users}
+                plans={passPlans}
+                pricingPlans={pricingPlans}
+                passes={passes}
+                payments={payments}
+                attempts={attempts}
+                donations={donations}
+                hierarchyMembers={hierarchyMembers}
+                siteSettings={siteSettings}
+                adminAccess={adminAccess}
+                onNotify={showNotice}
+              />
+            ) : (
+              <AdminLocationsTab
+                adminAccess={adminAccess}
+                siteSettings={siteSettings}
+                users={users}
+                hierarchyMembers={hierarchyMembers}
+                onNotify={showNotice}
+              />
+            )}
           </div>
         );
 
-      case 'locations':
-        return (
-          <div className="space-y-5">
-            {renderSectionHeader('Locations', 'City & state breakdown exports straight to Google Sheets for Looker Studio.', 'locations')}
-            <MiniStats
-              items={[
-                { label: 'States', value: miniAnalytics.topStates.length },
-                { label: 'Cities', value: miniAnalytics.citiesCount },
-                { label: 'Top State', value: miniAnalytics.topStates[0]?.name || '—' },
-                { label: 'Students', value: users.length },
-              ]}
-            />
-            <ChartCard title="Students by State" empty={miniAnalytics.topStates.length === 0} emptyText="State data appears as students complete profiles.">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={miniAnalytics.topStates} layout="vertical" margin={{ top: 4, right: 16, left: 10, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
-                  <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                  <YAxis type="category" dataKey="name" width={115} tick={{ fontSize: 11, fill: '#475569' }} axisLine={false} tickLine={false} />
-                  <Tooltip contentStyle={TOOLTIP_STYLE} />
-                  <Bar dataKey="count" fill="#d97706" radius={[0, 6, 6, 0]} maxBarSize={22} />
-                </BarChart>
-              </ResponsiveContainer>
-            </ChartCard>
-          </div>
-        );
+      case 'team': {
+        const canManageTeam = Boolean(adminAccess.isRootOwner || adminAccess.level === 0);
+        // Co-Owner separate; strictly 3 Admin Levels: Level 3 (Highest) -> Level 2 -> Level 1 (Lowest)
+        const levelGroups: Array<{
+          level: 0 | 1 | 2 | 3;
+          title: string;
+          tierTag: string;
+          badgeClass: string;
+        }> = [
+          {
+            level: 0,
+            title: 'Owners & Co-Owners (Separate)',
+            tierTag: 'Co-Owner',
+            badgeClass:
+              'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-500/20 dark:text-[#FACC15] dark:border-amber-400/40',
+          },
+          {
+            level: 1,
+            title: 'Level 3 Admin — Highest Admin',
+            tierTag: 'Level 3',
+            badgeClass:
+              'bg-indigo-100 text-indigo-800 border-indigo-300 dark:bg-indigo-500/20 dark:text-indigo-200 dark:border-indigo-400/40',
+          },
+          {
+            level: 2,
+            title: 'Level 2 Admin — Middle Admin',
+            tierTag: 'Level 2',
+            badgeClass:
+              'bg-sky-100 text-sky-800 border-sky-300 dark:bg-sky-500/20 dark:text-sky-200 dark:border-sky-400/40',
+          },
+          {
+            level: 3,
+            title: 'Level 1 Admin — Lowest Admin',
+            tierTag: 'Level 1',
+            badgeClass:
+              'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-200 dark:border-emerald-400/40',
+          },
+        ];
 
-      case 'comments':
-        return (
-          <div className="space-y-5">
-            {renderSectionHeader('Comments & Reviews', 'Ratings & feedback analysis synced straight to Google Sheets.', 'comments')}
-            <MiniStats
-              items={[
-                { label: 'Comments', value: comments.length },
-                { label: 'Avg Rating', value: miniAnalytics.ratingCount > 0 ? `${miniAnalytics.avgRating}★` : '—', accent: 'text-amber-600' },
-                { label: 'Pinned', value: comments.filter((c) => c.isPinned).length },
-                { label: 'Issues', value: comments.filter((c) => c.category === 'question_issue').length },
-              ]}
-            />
-            <ChartCard title="Ratings Distribution (1★ – 5★)" empty={miniAnalytics.ratingCount === 0} emptyText="No ratings yet.">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={miniAnalytics.ratingBuckets} margin={{ top: 6, right: 8, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis dataKey="rating" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                  <Tooltip contentStyle={TOOLTIP_STYLE} />
-                  <Bar dataKey="count" fill="#f59e0b" radius={[6, 6, 0, 0]} maxBarSize={32} />
-                </BarChart>
-              </ResponsiveContainer>
-            </ChartCard>
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-              {comments.length === 0 ? (
-                <p className="p-6 text-xs text-slate-500 text-center">No comments yet.</p>
-              ) : (
-                comments.slice(0, 20).map((c) => (
-                  <div key={c.id} className="px-5 py-3 text-sm">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold truncate">{c.authorName || 'Student'}</span>
-                      <span className="text-xs text-amber-600 font-bold shrink-0">{c.rating ? `${c.rating}★` : c.category.replace(/_/g, ' ')}</span>
-                    </div>
-                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 line-clamp-2">{c.body}</p>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        );
+        const parentCandidates = hierarchyMembers.filter((m) => m.isActive && m.level < teamLevel);
 
-      case 'team':
         return (
-          <div className="space-y-5">
-            {renderSectionHeader('Admin Team', 'Owner-only: add helper Gmail + role → auto-added to Admin Team Sheet.', 'team')}
+          <div className="space-y-4">
+            {renderSectionHeader(
+              'Team',
+              '',
+              'team',
+              <GoogleLinkBtn label="Firebase Auth" href={GOOGLE_PRODUCT_LINKS.firebaseAuthUsers} title="Check admin accounts in Firebase Auth" />
+            )}
+            <SubTabBar
+              items={[
+                { id: 'simple', label: 'Members', count: hierarchyMembers.length },
+                { id: 'tree', label: 'Org & Log' },
+              ]}
+              active={teamTab}
+              onChange={(id) => navigateNav({ teamTab: id }, true)}
+            />
+
+            {teamTab === 'tree' ? (
+              <AdminHierarchyTab
+                adminAccess={adminAccess}
+                members={hierarchyMembers}
+                auditLogs={auditLogs}
+                onNotify={showNotice}
+              />
+            ) : (
+            <>
             <MiniStats
               items={[
-                { label: 'Members', value: hierarchyMembers.length },
-                { label: 'Active', value: hierarchyMembers.filter((m) => m.isActive).length, accent: 'text-emerald-700 dark:text-emerald-400' },
-                { label: 'Owners', value: hierarchyMembers.filter((m) => m.level === 0).length },
-                { label: 'Helpers', value: hierarchyMembers.filter((m) => m.level > 0).length },
+                {
+                  label: 'Owners / Co-Owners',
+                  value: hierarchyMembers.filter((m) => m.level === 0).length,
+                  accent: 'text-amber-600 dark:text-[#FACC15]',
+                },
+                {
+                  label: 'Level 3 (Highest)',
+                  value: hierarchyMembers.filter((m) => m.level === 1).length,
+                  accent: 'text-indigo-600 dark:text-indigo-300',
+                },
+                {
+                  label: 'Level 2 (Middle)',
+                  value: hierarchyMembers.filter((m) => m.level === 2).length,
+                  accent: 'text-sky-600 dark:text-sky-300',
+                },
+                {
+                  label: 'Level 1 (Lowest)',
+                  value: hierarchyMembers.filter((m) => m.level === 3).length,
+                  accent: 'text-emerald-700 dark:text-emerald-400',
+                },
               ]}
             />
-            {adminAccess.isRootOwner && (
+
+            {canManageTeam && (
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  if (!teamEmail.trim()) return;
+                  const cleanEmail = teamEmail.trim().toLowerCase();
+                  if (!isValidEmailStrict(cleanEmail)) {
+                    showNotice(
+                      'Enter a valid email address (for example: name@gmail.com).',
+                      'error'
+                    );
+                    return;
+                  }
                   setBusyKey('team');
                   try {
                     const msg = await quickCreateModuleItem({
                       kind: 'team',
-                      text: teamEmail,
-                      extra: { roleTitle: teamRole },
+                      text: cleanEmail,
+                      extra: {
+                        displayName: teamName.trim() || undefined,
+                        roleTitle: teamRole.trim() || TEAM_LEVEL_PRESETS[teamLevel].defaultRole,
+                        targetLevel: teamLevel,
+                        driveAccessLevel: teamDrive,
+                        parentMember:
+                          hierarchyMembers.find(
+                            (p) => p.email.toLowerCase() === teamParent.toLowerCase()
+                          ) || null,
+                      },
                       modules: modulesMap,
                       actor: adminAccess,
                     });
                     setTeamEmail('');
+                    setTeamName('');
                     showNotice(msg);
                   } catch (err) {
                     showNotice(err instanceof Error ? err.message : 'Failed.', 'error');
@@ -2475,347 +3851,545 @@ export function AdminControlPanel({
                     setBusyKey(null);
                   }
                 }}
-                className="rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-white dark:bg-slate-900 p-4 flex flex-col sm:flex-row gap-2"
+                className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3"
               >
-                <input type="email" value={teamEmail} onChange={(e) => setTeamEmail(e.target.value)} placeholder="Teammate Gmail" className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-                <input value={teamRole} onChange={(e) => setTeamRole(e.target.value)} placeholder="Role (e.g. Question Manager)" className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-                <button type="submit" disabled={busyKey === 'team' || !teamEmail.trim()} className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap">
-                  {busyKey === 'team' ? 'Adding…' : 'Add & Send to Sheet'}
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <input
+                    type="email"
+                    required
+                    value={teamEmail}
+                    onChange={(e) => setTeamEmail(e.target.value)}
+                    placeholder="Gmail (name@gmail.com)"
+                    className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+                  />
+                  <input
+                    value={teamName}
+                    onChange={(e) => setTeamName(e.target.value)}
+                    placeholder="Display Name"
+                    className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+                  />
+                  <input
+                    value={teamRole}
+                    onChange={(e) => setTeamRole(e.target.value)}
+                    placeholder="Role Title"
+                    className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+                  />
+                  <select
+                    value={teamLevel}
+                    onChange={(e) => {
+                      const lv = Number(e.target.value) as 0 | 1 | 2 | 3;
+                      setTeamLevel(lv);
+                      setTeamRole(TEAM_LEVEL_PRESETS[lv].defaultRole);
+                      setTeamDrive(TEAM_LEVEL_PRESETS[lv].defaultDrive);
+                      setTeamParent('');
+                    }}
+                    className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+                  >
+                    <option value={0}>Co-Owner (Separate · Full Power)</option>
+                    <option value={1}>Level 3 Admin (Highest)</option>
+                    <option value={2}>Level 2 Admin (Middle)</option>
+                    <option value={3}>Level 1 Admin (Lowest)</option>
+                  </select>
+                  <select
+                    value={teamDrive}
+                    onChange={(e) =>
+                      setTeamDrive(e.target.value as 'none' | 'view' | 'comment' | 'edit')
+                    }
+                    className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+                  >
+                    <option value="edit">Drive: Edit</option>
+                    <option value="comment">Drive: Comment</option>
+                    <option value="view">Drive: View</option>
+                    <option value="none">Drive: None</option>
+                  </select>
+                  <select
+                    value={teamParent}
+                    onChange={(e) => setTeamParent(e.target.value)}
+                    className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+                  >
+                    <option value="">Reports To: Me</option>
+                    {parentCandidates.map((pc) => {
+                      const pLv = (pc.level <= 0 ? 0 : pc.level === 1 ? 1 : pc.level === 2 ? 2 : 3) as 0 | 1 | 2 | 3;
+                      return (
+                        <option key={pc.id} value={pc.email}>
+                          {pc.displayName || pc.email} ({TEAM_LEVEL_PRESETS[pLv].sheetLabel})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={busyKey === 'team' || !teamEmail.trim()}
+                    className="h-9 px-5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {busyKey === 'team'
+                      ? 'Adding…'
+                      : `Add ${TEAM_LEVEL_PRESETS[teamLevel].label}`}
+                  </button>
+                </div>
               </form>
             )}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-              {hierarchyMembers.map((m) => (
-                <div key={m.id} className="px-5 py-3 flex items-center justify-between gap-3 text-sm">
-                  <div className="min-w-0">
-                    <p className="font-semibold truncate">{m.displayName || m.email}</p>
-                    <p className="text-xs text-slate-500 truncate">{m.email} · {m.roleTitle}</p>
-                  </div>
-                  <span className={`text-[11px] font-bold ${m.isActive ? 'text-emerald-600' : 'text-slate-400'}`}>L{m.level}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        );
 
-      case 'features':
-        return (
-          <div className="space-y-5">
-            {renderSectionHeader('Features On/Off', 'Toggle any of the 23 website switches → auto-updates Features Sheet.', 'features')}
-            <MiniStats
-              items={[
-                { label: 'Total Switches', value: miniAnalytics.featuresStats.total },
-                { label: 'ON', value: miniAnalytics.featuresStats.on, accent: 'text-emerald-700 dark:text-emerald-400' },
-                { label: 'OFF', value: miniAnalytics.featuresStats.off },
-                { label: 'Maintenance', value: siteSettings.maintenanceMode ? 'ON' : 'OFF' },
-              ]}
-            />
-            <ChartCard title="Features Health (ON vs OFF)">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={[
-                    { name: 'ON', count: miniAnalytics.featuresStats.on, fill: '#059669' },
-                    { name: 'OFF', count: miniAnalytics.featuresStats.off, fill: '#94a3b8' },
-                  ]}
-                  margin={{ top: 10, right: 16, left: -20, bottom: 0 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#475569' }} axisLine={false} tickLine={false} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                  <Tooltip contentStyle={TOOLTIP_STYLE} />
-                  <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={56}>
-                    <Cell fill="#059669" />
-                    <Cell fill="#94a3b8" />
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </ChartCard>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {FEATURE_SWITCHES.map((sw) => {
-                const raw = siteSettings[sw.key];
-                const isOn = typeof raw === 'boolean' ? raw : sw.defaultOn;
+            <div className="space-y-4">
+              {levelGroups.map((grp) => {
+                const members = hierarchyMembers
+                  .filter((m) => m.level === grp.level)
+                  .sort((a, b) => Number(b.isActive) - Number(a.isActive) || a.email.localeCompare(b.email));
+                if (members.length === 0) return null;
                 return (
-                  <ToggleRow
-                    key={String(sw.key)}
-                    label={sw.label}
-                    checked={isOn}
-                    disabled={busyKey === 'features'}
-                    onChange={(next) =>
-                      void patchSiteSettingsAndPush(
-                        'features',
-                        { [sw.key]: next } as Partial<Omit<SiteSettings, 'updatedAt'>>,
-                        `${sw.label} turned ${next ? 'ON' : 'OFF'} & synced to Sheet.`
-                      )
-                    }
-                  />
+                  <div
+                    key={grp.level}
+                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
+                  >
+                    <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-slate-700 dark:text-slate-200">
+                        {grp.title}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${grp.badgeClass}`}>
+                        {grp.tierTag} · {members.length}
+                      </span>
+                    </div>
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {members.map((m) => {
+                        const isRoot = m.email.toLowerCase() === REQUIRED_WORKSPACE_OWNER_EMAIL;
+                        const canToggle =
+                          canManageTeam &&
+                          !isRoot &&
+                          m.email.toLowerCase() !== adminAccess.email.toLowerCase();
+                        return (
+                          <div
+                            key={m.id}
+                            className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <p className="font-semibold truncate">
+                                  {m.displayName || m.email}
+                                </p>
+                                {isRoot && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-500/20 text-[10px] font-bold text-amber-800 dark:text-[#FACC15]">
+                                    Root
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-slate-500 truncate">
+                                {m.email} · {m.roleTitle} · Drive: {m.driveAccessLevel || 'view'}
+                                {m.parentEmail ? ` · Under ${m.parentEmail}` : ''}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              {canToggle ? (
+                                <button
+                                  type="button"
+                                  disabled={busyKey === `toggle_${m.id}`}
+                                  onClick={async () => {
+                                    setBusyKey(`toggle_${m.id}`);
+                                    try {
+                                      await upsertAdminHierarchyMember({
+                                        actor: adminAccess,
+                                        email: m.email,
+                                        displayName: m.displayName,
+                                        roleTitle: m.roleTitle,
+                                        targetLevel: m.level as 0 | 1 | 2 | 3,
+                                        parentMember:
+                                          hierarchyMembers.find(
+                                            (p) =>
+                                              p.email.toLowerCase() === m.parentEmail?.toLowerCase()
+                                          ) || null,
+                                        permissions: m.permissions,
+                                        driveAccessLevel: m.driveAccessLevel || 'view',
+                                        isActive: !m.isActive,
+                                        existingMember: m,
+                                      });
+                                      showNotice(
+                                        `${m.displayName || m.email} marked ${!m.isActive ? 'Active' : 'Paused'}.`
+                                      );
+                                    } catch (err) {
+                                      showNotice(
+                                        err instanceof Error ? err.message : 'Update failed.',
+                                        'error'
+                                      );
+                                    } finally {
+                                      setBusyKey(null);
+                                    }
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                                    m.isActive
+                                      ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                      : 'border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {m.isActive ? 'Active' : 'Paused'}
+                                </button>
+                              ) : (
+                                <span
+                                  className={`text-[11px] font-bold ${
+                                    m.isActive ? 'text-emerald-600' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {m.isActive ? 'Active' : 'Paused'}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 );
               })}
             </div>
+            </>
+            )}
           </div>
         );
+      }
 
-      case 'settings':
+      case 'settings': {
+        const settingsHeader =
+          settingsTab === 'features'
+            ? { title: 'Feature Switches', desc: 'Turn any platform feature On or Off cleanly.', modKey: 'features' }
+            : settingsTab === 'appearance'
+            ? { title: 'Appearance & Theme', desc: 'Customize site colors, brand visuals, and layout.', modKey: 'settings' }
+            : settingsTab === 'contact'
+            ? { title: 'Contact & Social Links', desc: 'Support details & social handles shown across the site.', modKey: 'contact' }
+            : { title: 'Website Settings', desc: 'General branding, feature switches, appearance & contact details.', modKey: 'settings' };
         return (
-          <div className="space-y-5">
-            {renderSectionHeader('Website Settings', '3 main lines here — full details live inside Website Settings Sheet.', 'settings')}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
-              <input value={setTitle} onChange={(e) => setSetTitle(e.target.value)} placeholder="Website name" className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              <input value={setHeadline} onChange={(e) => setSetHeadline(e.target.value)} placeholder="Home headline" className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              <input value={siteAnnouncement} onChange={(e) => setSiteAnnouncement(e.target.value)} placeholder="Top announcement message" className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              <button
-                type="button"
-                disabled={busyKey === 'settings'}
-                onClick={() =>
-                  void patchSiteSettingsAndPush(
-                    'settings',
-                    { siteTitle: setTitle.trim() || 'Score Vault', heroHeadline: setHeadline.trim(), announcementText: siteAnnouncement.trim() },
-                    'Saved Website Settings & updated Sheet.'
-                  )
-                }
-                className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-              >
-                {busyKey === 'settings' ? 'Saving…' : 'Save & Update Sheet'}
-              </button>
-            </div>
-          </div>
-        );
-
-      case 'contact':
-        return (
-          <div className="space-y-5">
-            {renderSectionHeader('Contact & Social', '3 quick lines here — all social links live in Contact & Social Sheet.', 'contact')}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
-              <input type="email" value={conEmail} onChange={(e) => setConEmail(e.target.value)} placeholder="Support email" className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              <input value={conPhone} onChange={(e) => setConPhone(e.target.value)} placeholder="Support phone (optional)" className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              <input value={conWhatsapp} onChange={(e) => setConWhatsapp(e.target.value)} placeholder="WhatsApp link (https://...)" className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
-              <button
-                type="button"
-                disabled={busyKey === 'contact'}
-                onClick={() =>
-                  void patchSiteSettingsAndPush(
-                    'contact',
-                    { supportEmail: conEmail.trim(), supportPhone: conPhone.trim(), socialWhatsappUrl: conWhatsapp.trim() },
-                    'Saved Contact details & updated Sheet.'
-                  )
-                }
-                className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-              >
-                {busyKey === 'contact' ? 'Saving…' : 'Save & Update Sheet'}
-              </button>
-            </div>
-          </div>
-        );
-
-      case 'policies':
-        return (
-          <div className="space-y-5">
-            {renderSectionHeader('Terms, Privacy & Refund', 'Edit full policies directly inside Google Docs under TERMS / PRIVACY / REFUND.', 'policies_doc')}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3 text-sm">
-              <div>
-                <p className="text-xs font-bold uppercase text-emerald-600">TERMS</p>
-                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">{siteSettings.policyTermsNote || 'Managed inside Google Doc.'}</p>
-              </div>
-              <div>
-                <p className="text-xs font-bold uppercase text-emerald-600">PRIVACY</p>
-                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">{siteSettings.policyPrivacyNote || 'Managed inside Google Doc.'}</p>
-              </div>
-              <div>
-                <p className="text-xs font-bold uppercase text-emerald-600">REFUND</p>
-                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">{siteSettings.policyRefundNote || 'Managed inside Google Doc.'}</p>
-              </div>
-            </div>
-          </div>
-        );
-
-      case 'google_files':
-        return (
-          <div className="space-y-5">
-            {renderSectionHeader('All Google Files', 'Every admin feature has its own separate Sheet, Doc, Slides Deck, or Drive Folder.', 'admin_root')}
-            <MiniStats
+          <div className="space-y-4">
+            {renderSectionHeader(
+              'Settings',
+              '',
+              settingsTab === 'appearance' ? 'policies_doc' : settingsHeader.modKey,
+              settingsTab === 'general' ? (
+                <GoogleLinkBtn
+                  label="Search Console"
+                  href={buildSearchConsoleUrl(siteSettings.publicWebsiteUrl)}
+                  title="Indexing & SEO in Google Search Console"
+                />
+              ) : settingsTab === 'contact' ? (
+                <GoogleLinkBtn
+                  label="Gmail"
+                  href={GMAIL_URL}
+                  title={`Open ${REQUIRED_WORKSPACE_OWNER_EMAIL} in Gmail`}
+                />
+              ) : undefined
+            )}
+            <SubTabBar
               items={[
-                { label: 'Created Files', value: `${createdModulesCount}/${GOOGLE_ADMIN_MODULES.length}`, accent: 'text-emerald-700 dark:text-emerald-400' },
-                { label: 'Missing', value: missingModulesCount },
-                { label: 'Connection', value: wsConnected ? 'Connected' : 'Off' },
-                { label: 'Exams Linked', value: masterConfig?.examSources?.length || 0 },
+                { id: 'features', label: 'Switches' },
+                { id: 'general', label: 'General' },
+                { id: 'appearance', label: 'Theme' },
+                { id: 'contact', label: 'Contact' },
               ]}
+              active={settingsTab}
+              onChange={(id) => navigateNav({ settingsTab: id }, true)}
             />
-            {HANDBOOK_GROUP_ORDER.map((group) => (
-              <section key={group} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                <div className="px-5 py-2.5 border-b border-slate-200 dark:border-slate-800 text-xs font-bold uppercase tracking-wider text-slate-500">
-                  {group}
+
+            {settingsTab === 'general' && (
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+                <input value={setTitle} onChange={(e) => setSetTitle(e.target.value)} placeholder="Website name" className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
+                <input value={setHeadline} onChange={(e) => setSetHeadline(e.target.value)} placeholder="Home headline" className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
+                <input value={siteAnnouncement} onChange={(e) => setSiteAnnouncement(e.target.value)} placeholder="Top announcement message" className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm" />
+                <button
+                  type="button"
+                  disabled={busyKey === 'settings'}
+                  onClick={() =>
+                    void patchSiteSettingsAndPush(
+                      'settings',
+                      { siteTitle: setTitle.trim() || 'Score Vault', heroHeadline: setHeadline.trim(), announcementText: siteAnnouncement.trim() },
+                      'Saved Website Settings & updated Sheet.'
+                    )
+                  }
+                  className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {busyKey === 'settings' ? 'Saving…' : 'Save & Update Sheet'}
+                </button>
+              </div>
+            )}
+
+            {settingsTab === 'features' && (
+              <AdminFeatureSwitchesTab
+                siteSettings={siteSettings}
+                hubButtons={hubButtons}
+                onNotify={showNotice}
+              />
+            )}
+
+            {settingsTab === 'appearance' && (
+              <AdminAppearanceTab
+                siteSettings={siteSettings}
+                tests={tests}
+                upscNodes={upscNodes}
+                onNotify={showNotice}
+              />
+            )}
+
+            {settingsTab === 'contact' && (
+              <AdminContactLinksTab
+                siteSettings={siteSettings}
+                onNotify={showNotice}
+              />
+            )}
+          </div>
+        );
+      }
+
+      case 'google_files': {
+        return (
+          <div className="space-y-4">
+            {renderSectionHeader(
+              'Sync & Links',
+              '',
+              docsTab === 'policies' ? 'policies_doc' : undefined,
+              docsTab === 'sync_status' ? (
+                <>
+                  <GoogleLinkBtn label="Cloud APIs" href={GOOGLE_APIS_LIBRARY_URL} title="Enable Drive, Sheets & Maps APIs" />
+                  <GoogleLinkBtn label="OAuth Consent" href={GOOGLE_OAUTH_CONSENT_FIX_URL} title="Manage Workspace test users & login" />
+                  <GoogleLinkBtn label="Apps Script" href={GOOGLE_PRODUCT_LINKS.appsScript} title="Manage sheet automation scripts" />
+                </>
+              ) : undefined
+            )}
+            {(docsTab === 'sync_status' || docsTab === 'files' || docsTab === 'access') && (
+              <SubTabBar
+                items={[
+                  { id: 'sync_status', label: 'Sync' },
+                  { id: 'files', label: 'Links' },
+                  { id: 'access', label: 'Access' },
+                ]}
+                active={docsTab}
+                onChange={(id) => navigateNav({ docsTab: id }, true)}
+              />
+            )}
+
+            {docsTab === 'sync_status' && (
+              <AdminSyncStatusTab
+                adminAccess={adminAccess}
+                tests={tests}
+                upscNodes={upscNodes}
+                onNotify={showNotice}
+              />
+            )}
+
+            {docsTab === 'access' && (
+              <AdminSheetAccessPanel onNotify={showNotice} />
+            )}
+
+            {docsTab === 'files' && (
+              <div className="space-y-3">
+                {renderGoogleConnectionCard()}
+                <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Google Links ({GOOGLE_ADMIN_MODULES.length})
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {isOwnerLevel && (
+                      <button
+                        type="button"
+                        onClick={() => void handleShareAllWithCoOwner()}
+                        disabled={busyKey === 'share_co_owner'}
+                        className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 text-[11px] font-semibold cursor-pointer hover:bg-emerald-100 disabled:opacity-50"
+                      >
+                        {busyKey === 'share_co_owner' ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+                        Share Co-Owner
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {(groupedModules.get(group) || []).map((mod) => {
-                    const href = modulesMap[mod.key] ? withOwnerAuth(modulesMap[mod.key]) : '';
+                <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:gap-px bg-slate-100 dark:bg-slate-800">
+                  {GOOGLE_ADMIN_MODULES.map((mod) => {
+                    const rawVal = modulesMap[mod.key]?.trim() || '';
+                    const href = rawVal ? buildExactProductFileUrl(mod.product, rawVal) : '';
                     return (
-                      <div key={mod.key} className="px-5 py-3 flex items-center justify-between gap-3">
+                      <div key={mod.key} className="px-4 py-3 bg-white dark:bg-slate-900 flex items-center justify-between gap-3">
                         <div className="flex items-center gap-2.5 min-w-0">
                           <ProductIcon product={mod.product} />
                           <div className="min-w-0">
                             <p className="text-sm font-semibold truncate">{mod.label}</p>
-                            <p className="text-xs text-slate-500 truncate">{mod.hint}</p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{mod.hint}</p>
                           </div>
                         </div>
                         {href ? (
-                          <a href={href} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline shrink-0 inline-flex items-center gap-1">
-                            Open <ExternalLink className="w-3 h-3" />
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={`Open ${mod.fileName}`}
+                            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 text-xs font-semibold shrink-0 whitespace-nowrap"
+                          >
+                            Open {productLabel(mod.product)} <ExternalLink className="w-3 h-3" />
                           </a>
+                        ) : isOwnerLevel ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleSetupGoogle()}
+                            disabled={settingUp}
+                            className="h-8 px-3 rounded-lg border border-emerald-300 dark:border-emerald-800 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 shrink-0 cursor-pointer"
+                          >
+                            Create
+                          </button>
                         ) : (
-                          <span className="text-[11px] text-slate-400 shrink-0">Setup Google</span>
+                          <span className="text-[11px] text-slate-400 shrink-0">Pending</span>
                         )}
                       </div>
                     );
                   })}
-                </div>
               </section>
-            ))}
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => selectSection('errors')}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 cursor-pointer"
-              >
-                <AlertTriangle className="w-3.5 h-3.5" />
-                Error Audit Log ({errorLogs.length})
-              </button>
-              {EXTRA_TOOLS.map((t) => (
-                <a
-                  key={t.name}
-                  href={t.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold hover:border-blue-400"
-                >
-                  {t.name} <ExternalLink className="w-3 h-3 text-slate-400" />
-                </a>
-              ))}
-            </div>
+              </div>
+            )}
+
+            {docsTab === 'policies' && (
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4 text-sm">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    Terms, Privacy &amp; Refund Policies
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => navigateNav({ section: 'settings', settingsTab: 'appearance' }, true)}
+                    className="inline-flex items-center gap-1 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    Edit
+                  </button>
+                </div>
+                <div className="space-y-1">
+                  <p className="text-xs font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+                    Terms &amp; Conditions
+                  </p>
+                  <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                    {siteSettings.policyTermsNote?.trim() || DEFAULT_POLICY_NOTES.terms}
+                  </p>
+                </div>
+                <div className="space-y-1 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <p className="text-xs font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+                    Privacy Policy
+                  </p>
+                  <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                    {siteSettings.policyPrivacyNote?.trim() || DEFAULT_POLICY_NOTES.privacy}
+                  </p>
+                </div>
+                <div className="space-y-1 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <p className="text-xs font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+                    Refund &amp; Cancellation Policy
+                  </p>
+                  <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                    {siteSettings.policyRefundNote?.trim() || DEFAULT_POLICY_NOTES.refund}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {docsTab === 'handbook' && (
+              <div className="space-y-4">
+                <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">Questions Header (A1:V1)</h3>
+                    <button
+                      type="button"
+                      onClick={() => void copyHeadersToClipboard()}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                    >
+                      <ClipboardCopy className="w-3.5 h-3.5" />
+                      Copy
+                    </button>
+                  </div>
+                  <p className="font-mono text-[11px] text-slate-600 dark:text-slate-300 break-words">
+                    Test ID | Test Name | Section | Q No | Passage ID | Access | Visible | Unlock Date | Section Lock | Difficulty | Badge | Topic | Question | Table | Image | Option A | Option B | Option C | Option D | Answer | Solution | Tip
+                  </p>
+                </section>
+              </div>
+            )}
           </div>
         );
+      }
+
+      case 'env_vars':
+        return <AdminEnvVarsTab onNotify={showNotice} />;
 
       case 'errors':
         return (
           <div className="space-y-5">
             {renderSectionHeader(
-              'Error Audit Log',
-              'Every crash, broken image, or test failure with exact date, time (IST), user & likely reason — auto-saved to Google Sheet.',
+              'Errors',
+              '',
               'error_logs',
-              <button
-                type="button"
-                onClick={() => void handleExportErrorLogSheet()}
-                disabled={busyKey === 'error_logs'}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-              >
-                {busyKey === 'error_logs' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
-                Save to Sheet
-              </button>
+              <>
+                <GoogleLinkBtn label="Firestore Data" href={GOOGLE_PRODUCT_LINKS.firestoreData} title="Inspect live database in Firestore" />
+                <button
+                  type="button"
+                  onClick={() => void handleExportErrorLogSheet()}
+                  disabled={busyKey === 'error_logs'}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {busyKey === 'error_logs' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
+                  Save to Sheet
+                </button>
+              </>
             )}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <ChartCard title="Errors by Type" empty={errorChartData.byCategory.length === 0}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={errorChartData.byCategory}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                    <Tooltip />
-                    <Bar dataKey="count" fill="#2563eb" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </ChartCard>
-              <ChartCard title="Errors by Severity" empty={errorLogs.length === 0}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={errorChartData.bySeverity}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                    <Tooltip />
-                    <Bar dataKey="count" radius={[6, 6, 0, 0]}>
-                      {errorChartData.bySeverity.map((entry) => (
-                        <Cell key={entry.name} fill={entry.fill} />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </ChartCard>
-            </div>
             <AdminErrorFlagsTab
               adminEmail={adminAccess.email}
               tests={tests}
               upscNodes={upscNodes}
               onNotify={(msg, tone) => showNotice(msg, tone || 'success')}
             />
+            {errorLogs.length > 0 && (
+              <details className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                <summary className="px-4 py-3 text-xs font-extrabold text-slate-700 dark:text-slate-200 cursor-pointer list-none hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                  Error Breakdown Charts ({errorLogs.length})
+                </summary>
+                <div className="p-4 pt-2 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <ChartCard title="Errors by Type" empty={errorChartData.byCategory.length === 0}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={errorChartData.byCategory}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                        <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                        <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                        <Tooltip />
+                        <Bar dataKey="count" fill="#2563eb" radius={[6, 6, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </ChartCard>
+                  <ChartCard title="Errors by Severity" empty={errorLogs.length === 0}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={errorChartData.bySeverity}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                        <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                        <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                        <Tooltip />
+                        <Bar dataKey="count" radius={[6, 6, 0, 0]}>
+                          {errorChartData.bySeverity.map((entry) => (
+                            <Cell key={entry.name} fill={entry.fill} />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </ChartCard>
+                </div>
+              </details>
+            )}
           </div>
         );
     }
   };
 
   const renderSidebarContent = () => (
-    <nav className="p-3 pb-16 space-y-5 overflow-y-auto overscroll-contain h-full">
-      {SIDEBAR_GROUPS.map((group) => (
-        <div key={group.heading} className="space-y-1">
-          <p className="px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            {group.heading}
-          </p>
-          {group.items.map((item) => {
-            const Icon = item.icon;
-            const active = section === item.id;
-            const rawDirect = item.moduleKey ? modulesMap[item.moduleKey]?.trim() : '';
-            const directHref = rawDirect
-              ? withOwnerAuth(rawDirect)
-              : item.id === 'locations'
-              ? MAPS_URL
-              : item.id === 'overview'
-              ? ANALYTICS_URL
-              : '';
-            const modDef = item.moduleKey ? GOOGLE_ADMIN_MODULES.find((m) => m.key === item.moduleKey) : undefined;
-            const directTitle = modDef
-              ? `Open ${modDef.label} (${productLabel(modDef.product)})`
-              : item.id === 'locations'
-              ? 'Open Google Maps'
-              : item.id === 'overview'
-              ? 'Open Google Analytics'
-              : 'Open Google';
-
-            return (
-              <div
-                key={item.id}
-                className={`group flex items-center gap-1 rounded-lg transition-colors ${
-                  active
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => selectSection(item.id)}
-                  className="flex-1 min-w-0 flex items-center gap-2.5 px-2.5 py-2 text-xs font-semibold cursor-pointer text-left"
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{item.label}</span>
-                </button>
-                {directHref && (
-                  <a
-                    href={directHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={directTitle}
-                    aria-label={directTitle}
-                    onClick={(e) => e.stopPropagation()}
-                    className={`mr-1 p-1 rounded shrink-0 transition-opacity ${
-                      active
-                        ? 'text-white/80 hover:text-white hover:bg-white/15'
-                        : 'text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-200/70 dark:hover:bg-slate-700/70'
-                    }`}
-                  >
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      ))}
-    </nav>
+    <AdminOrganizedSidebar
+      activeTarget={activeSidebarTarget}
+      onSelect={handleSidebarSelect}
+      modulesMap={modulesMap}
+      withOwnerAuth={withOwnerAuth}
+      counts={{
+        exams: topExamsList.length,
+        students: users.length,
+        payments: payments.length,
+        plans: pricingPlans.length || passPlans.length,
+        openErrors: errorLogs.filter((e) => e.status === 'open').length,
+        banners: banners.length,
+      }}
+    />
   );
 
   return (
@@ -2825,91 +4399,104 @@ export function AdminControlPanel({
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
-            onClick={() => setMobileNavOpen((prev) => !prev)}
-            aria-label={mobileNavOpen ? 'Close menu' : 'Open menu'}
-            aria-expanded={mobileNavOpen}
-            title={mobileNavOpen ? 'Close menu' : 'Open menu'}
+            onClick={() => {
+              if (window.innerWidth >= 1024) setDesktopNavOpen((prev) => !prev);
+              else setMobileNavOpen((prev) => !prev);
+            }}
+            aria-label="Toggle admin menu"
+            title="Toggle admin menu"
             className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer shrink-0"
           >
             <Menu className="w-4 h-4" />
           </button>
           <button
             type="button"
-            onClick={onExitAdmin}
+            onClick={canGoBackInAdmin || section !== 'overview' || folderHomeId !== null || overviewTab !== 'folders' ? handleAdminBack : onExitAdmin}
             className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            Site
+            {canGoBackInAdmin || section !== 'overview' || folderHomeId !== null || overviewTab !== 'folders' ? 'Back' : 'Site'}
           </button>
           <div className="h-4 w-px bg-slate-200 dark:bg-slate-700 shrink-0" />
-          <h1 className="text-sm font-bold tracking-tight truncate">{activeNavMeta.label}</h1>
+          <h1 className="text-sm font-semibold tracking-tight truncate">
+            {section === 'overview'
+              ? overviewTab === 'analytics'
+                ? 'Analysis'
+                : 'Admin'
+              : section === 'points_rate'
+              ? 'Points Rate'
+              : section === 'analysis'
+              ? analysisPage === 'overview'
+                ? 'Summary & Goals'
+                : analysisPage === 'revenue'
+                ? 'Revenue Analysis'
+                : analysisPage === 'students'
+                ? 'Students Analysis'
+                : analysisPage === 'tests'
+                ? 'Tests & Scores Analysis'
+                : analysisPage === 'offers'
+                ? 'Offers & Ratings Analysis'
+                : analysisPage === 'features'
+                ? 'Website & Features Analysis'
+                : 'Errors Analysis'
+              : activeTreeItem?.label || 'Admin'}
+          </h1>
           {wsConnected && (
-            <span className="hidden xl:inline text-[11px] font-medium text-emerald-700 dark:text-emerald-400 truncate">
+            <span className="hidden xl:inline text-xs text-slate-400 dark:text-slate-500 truncate">
               · {wsEmail || REQUIRED_WORKSPACE_OWNER_EMAIL}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {!wsConnected && (
+        <div className="flex items-center gap-2 shrink-0">
+          {!wsConnected && isOwnerLevel && !(section === 'google_files' && docsTab === 'files') && (
             <button
               type="button"
               onClick={() => void handleConnect()}
               disabled={connecting}
-              className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               {connecting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              Connect
+              {createdModulesCount > 0 ? 'Enable Edit' : 'Connect'}
             </button>
           )}
-          {(missingModulesCount > 0 || missingExamNodes.length > 0 || settingUp) && (
+          {isOwnerLevel && !(section === 'google_files' && docsTab === 'files') && (missingModulesCount > 0 || missingExamNodes.length > 0 || settingUp) && (
             <button
               type="button"
               onClick={() => void handleSetupGoogle()}
               disabled={settingUp}
-              className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               {settingUp && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              {settingUp ? setupProgress || 'Setting up…' : `Auto-Setup (${missingModulesCount + missingExamNodes.length})`}
+              {settingUp ? setupProgress || 'Setting up…' : `Setup (${missingModulesCount + missingExamNodes.length})`}
             </button>
           )}
-          {activeModuleHref && (
-            <a
-              href={activeModuleHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hidden md:inline-flex items-center gap-1 h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-xs font-semibold whitespace-nowrap"
+          {!(section === 'google_files' && docsTab === 'sync_status') && (
+            <button
+              type="button"
+              onClick={() => void handleSync()}
+              disabled={syncing || settingUp}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              aria-label="Sync"
             >
-              Open File <ExternalLink className="w-3 h-3 text-slate-400" />
-            </a>
+              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Sync</span>
+            </button>
           )}
-          <button
-            type="button"
-            onClick={() => void handleSync()}
-            disabled={syncing || settingUp}
-            className="inline-flex items-center gap-1 h-8 px-2.5 sm:px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-xs font-semibold cursor-pointer disabled:opacity-50"
-            aria-label="Sync"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">Sync</span>
-          </button>
-          <a
-            href={driveRootHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 h-8 px-2.5 sm:px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-xs font-semibold whitespace-nowrap"
-            aria-label="Drive"
-          >
-            <FolderOpen className="w-3.5 h-3.5 text-amber-600" />
-            <span className="hidden sm:inline">Drive</span>
-          </a>
         </div>
       </header>
 
       <div className="relative flex flex-1 min-h-0 overflow-hidden">
-        {/* Slide-Out Left Drawer (all screen sizes — opens only on 3-line toggle, closes on toggle or outside click) */}
+        {/* Docked Folder Tree Sidebar on Desktop (lg+) */}
+        {desktopNavOpen && (
+          <aside className="hidden lg:flex w-64 xl:w-72 shrink-0 flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 min-h-0 overflow-hidden">
+            {renderSidebarContent()}
+          </aside>
+        )}
+
+        {/* Slide-Out Folder Tree Drawer on Mobile (< lg) */}
         <div
-          className={`absolute inset-0 z-40 flex transition-opacity duration-200 ${
+          className={`lg:hidden absolute inset-0 z-40 flex transition-opacity duration-200 ${
             mobileNavOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
           }`}
           aria-hidden={!mobileNavOpen}
@@ -2919,12 +4506,12 @@ export function AdminControlPanel({
             onClick={() => setMobileNavOpen(false)}
           />
           <aside
-            className={`relative w-64 max-w-[82vw] bg-white dark:bg-slate-900 h-full border-r border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col z-10 pb-safe transition-transform duration-200 ease-out ${
+            className={`relative w-72 max-w-[85vw] bg-white dark:bg-slate-900 h-full border-r border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col z-10 pb-safe transition-transform duration-200 ease-out ${
               mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
             }`}
           >
             <div className="h-12 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
-              <span className="text-sm font-bold">Score Vault Admin</span>
+              <span className="text-sm font-bold">Folders &amp; Files</span>
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(false)}
@@ -2946,7 +4533,7 @@ export function AdminControlPanel({
           <div className="max-w-6xl mx-auto w-full p-4 sm:p-6 pb-24 space-y-5">
             {notice && (
               <div
-                className={`rounded-xl border px-4 py-2.5 flex items-start gap-2 text-xs ${
+                className={`rounded-xl border px-4 py-2.5 flex items-start gap-2.5 text-xs overflow-hidden max-w-full ${
                   notice.tone === 'error'
                     ? 'border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200'
                     : 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
@@ -2958,24 +4545,42 @@ export function AdminControlPanel({
                   <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
                 )}
                 <div className="space-y-1 flex-1 min-w-0">
-                  <p className="font-medium">{notice.message}</p>
+                  <p className="font-medium leading-relaxed break-words [overflow-wrap:anywhere]">
+                    {notice.message}
+                  </p>
                   {show403Help && (
-                    <div className="flex gap-3 font-semibold underline">
+                    <div className="flex flex-wrap gap-3 font-semibold underline">
                       <a href={GOOGLE_OAUTH_CONSENT_FIX_URL} target="_blank" rel="noopener noreferrer">Test Users</a>
                       <a href={GOOGLE_APIS_LIBRARY_URL} target="_blank" rel="noopener noreferrer">Cloud APIs</a>
                     </div>
                   )}
                 </div>
-                <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss" className="opacity-60 hover:opacity-100 cursor-pointer">
+                <button
+                  type="button"
+                  onClick={() => setNotice(null)}
+                  aria-label="Dismiss"
+                  className="shrink-0 opacity-60 hover:opacity-100 cursor-pointer p-0.5"
+                >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             )}
 
-            {renderSectionBody()}
+            <Suspense
+              fallback={
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 flex items-center justify-center gap-2.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                  Loading panel…
+                </div>
+              }
+            >
+              {renderSectionBody()}
+            </Suspense>
           </div>
         </main>
       </div>
+      <FloatingSyncProgressDock hidden={section === 'google_files' && docsTab === 'sync_status'} />
+      <DoubleConfirmModal request={doubleConfirmRequest} onClose={closeDoubleConfirm} />
     </div>
   );
 }

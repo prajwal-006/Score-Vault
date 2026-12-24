@@ -159,7 +159,7 @@ export function WorkspaceDriveLinkerCard({
   };
 
   const handleDisconnect = () => {
-    disconnectGoogleWorkspace();
+    disconnectGoogleWorkspace(true);
     setSpreadsheets([]);
     setFolders([]);
     setSelectedSheetId('');
@@ -201,7 +201,7 @@ export function WorkspaceDriveLinkerCard({
         label: bundle.label,
         sheetUrlOrId: bundle.sheetUrl,
         driveFolderUrlOrId: bundle.folderUrl,
-        tabNames: [bundle.tabName],
+        tabNames: [],
       });
       setLastCreated(bundle);
       setConfirmCreateOpen(false);

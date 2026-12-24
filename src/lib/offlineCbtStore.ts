@@ -5,6 +5,12 @@ import {
   getAdaptiveDriveImageUrl,
   isSlowOrSaveData,
 } from './resilientFetch';
+import {
+  completeSyncJob,
+  failSyncJob,
+  startSyncJob,
+  updateSyncJob,
+} from './syncProgress';
 
 export type SyncIndicatorState = 'synced' | 'syncing' | 'offline';
 
@@ -207,6 +213,60 @@ export async function getCachedTestBundle<T = unknown>(testId: string): Promise<
     }
   }
   return null;
+}
+
+/**
+ * Clears cached test bundles (IndexedDB + localStorage fallback) and Service Worker
+ * API SWR cache so a fresh Sheet Sync reflects renamed tabs, Stage hierarchy, and
+ * newly populated question sets immediately. Never deletes student drafts or queued submissions.
+ */
+export async function clearStaleCachesForFreshSync(): Promise<void> {
+  const db = await openCbtDb();
+  if (db) {
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(STORE_TESTS, 'readwrite');
+        tx.objectStore(STORE_TESTS).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      const toRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith(`${LS_PREFIX}test_`)) toRemove.push(k);
+      }
+      toRemove.forEach((k) => window.localStorage.removeItem(k));
+    } catch {
+      // ignore storage errors
+    }
+    if ('caches' in window) {
+      try {
+        const keys = await window.caches.keys();
+        await Promise.all(
+          keys
+            .filter((k) => k.startsWith('scorevault-api-swr'))
+            .map((k) => window.caches.delete(k))
+        );
+      } catch {
+        // ignore Cache API errors
+      }
+    }
+    if ('serviceWorker' in navigator) {
+      try {
+        const reg = await navigator.serviceWorker.getRegistration();
+        reg?.active?.postMessage({ type: 'SV_CLEAR_SWR_CACHE' });
+        navigator.serviceWorker.controller?.postMessage({ type: 'SV_CLEAR_SWR_CACHE' });
+      } catch {
+        // ignore SW message errors
+      }
+    }
+  }
 }
 
 export async function saveOfflineDraft(draft: Omit<OfflineCbtDraft, 'key'>): Promise<void> {
@@ -429,11 +489,23 @@ export async function flushPendingSubmissions(): Promise<number> {
   }
   flushInFlight = true;
   setSyncIndicatorState('syncing');
+  startSyncJob({
+    id: 'offline_outbox',
+    label: 'Offline Queue',
+    stage: 'Flushing Offline Outbox',
+    total: items.length,
+    unit: 'items',
+    onRetry: () => {
+      void flushPendingSubmissions();
+    },
+  });
   let verifiedCount = 0;
+  let processed = 0;
   try {
     const remaining: QueuedAttemptSubmission[] = [];
     for (const item of items) {
       const res = await verifySubmissionWithServer(item);
+      processed += 1;
       if (res.ok) {
         await idbDelete(STORE_QUEUE, item.clientAttemptId);
         verifiedCount++;
@@ -450,6 +522,12 @@ export async function flushPendingSubmissions(): Promise<number> {
       } else {
         remaining.push({ ...item, retries: (item.retries || 0) + 1 });
       }
+      updateSyncJob('offline_outbox', {
+        stage: `Flushing Outbox`,
+        completed: processed,
+        total: items.length,
+        unit: 'items',
+      });
     }
     saveQueueFallback(remaining);
     currentStatus = {
@@ -458,6 +536,22 @@ export async function flushPendingSubmissions(): Promise<number> {
       pendingSubmissions: remaining.length,
     };
     notifyStatus();
+    if (remaining.length === 0) {
+      completeSyncJob('offline_outbox', 'Outbox Synced', items.length, items.length);
+    } else {
+      failSyncJob(
+        'offline_outbox',
+        `${remaining.length} item(s) still queued — will retry automatically.`,
+        {
+          partial: verifiedCount > 0,
+          stage: 'Outbox Waiting',
+          logToErrorFlags: false,
+          onRetry: () => {
+            void flushPendingSubmissions();
+          },
+        }
+      );
+    }
     return verifiedCount;
   } finally {
     flushInFlight = false;

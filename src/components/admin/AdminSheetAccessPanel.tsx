@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Bell,
   Check,
   CheckCircle2,
   ClipboardCopy,
   Clock,
   Copy,
   Loader2,
-  Mail,
   QrCode,
   RefreshCw,
-  Save,
-  Send,
   Sheet,
   Ticket,
   XCircle,
@@ -19,15 +17,11 @@ import {
 import {
   fetchAdminAccessOverview,
   formatDaysRemainingLabel,
-  parseReminderDaysInput,
-  runExpiryReminderCheckNow,
-  saveMasterSheetConfig,
   sortByExpiryAsc,
   triggerSheetAutoSync,
   type AdminAccessOverviewResponse,
   type StudentAccessRow,
 } from '../../lib/sheetAccessService';
-import { formatIstDateTime } from '../../lib/istTime';
 import { GoogleSheetsSyncModal } from './GoogleSheetsSyncModal';
 
 interface AdminSheetAccessPanelProps {
@@ -61,14 +55,9 @@ export function AdminSheetAccessPanel({ onNotify }: AdminSheetAccessPanelProps) 
   const [data, setData] = useState<AdminAccessOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
-  const [savingEmail, setSavingEmail] = useState(false);
-  const [runningEmails, setRunningEmails] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
-  const [reminderDaysText, setReminderDaysText] = useState('7, 1, 0');
-  const [autoEmailEnabled, setAutoEmailEnabled] = useState(true);
-  const [emailCheckIntervalHours, setEmailCheckIntervalHours] = useState(6);
   const [expiryFilter, setExpiryFilter] = useState<'all' | 'lte3' | 'lte7' | 'expired'>('all');
   const [copiedRenewal, setCopiedRenewal] = useState(false);
 
@@ -77,13 +66,6 @@ export function AdminSheetAccessPanel({ onNotify }: AdminSheetAccessPanelProps) 
     try {
       const res = await fetchAdminAccessOverview();
       setData(res);
-      setReminderDaysText(
-        res.config.reminderDaysBefore?.length
-          ? res.config.reminderDaysBefore.join(', ')
-          : '7, 1, 0'
-      );
-      setAutoEmailEnabled(res.config.autoEmailEnabled !== false);
-      setEmailCheckIntervalHours(res.config.emailCheckIntervalHours || 6);
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : 'Could not load Google Sheet access tracker.',
@@ -114,45 +96,6 @@ export function AdminSheetAccessPanel({ onNotify }: AdminSheetAccessPanelProps) 
       onNotify(err instanceof Error ? err.message : 'Force sync failed.', 'error');
     } finally {
       setSyncing(false);
-    }
-  };
-
-  const handleSaveEmailSchedule = async () => {
-    setSavingEmail(true);
-    try {
-      const days = parseReminderDaysInput(reminderDaysText);
-      const saved = await saveMasterSheetConfig({
-        reminderDaysBefore: days,
-        autoEmailEnabled,
-        emailCheckIntervalHours,
-      });
-      setReminderDaysText(saved.reminderDaysBefore.join(', '));
-      onNotify(
-        `Saved expiry email schedule (${days.join(', ')} day(s) before expiry, checked every ${emailCheckIntervalHours}h).`,
-        'success'
-      );
-      await loadOverview();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not save email frequency.', 'error');
-    } finally {
-      setSavingEmail(false);
-    }
-  };
-
-  const handleRunRemindersNow = async () => {
-    setRunningEmails(true);
-    try {
-      const res = await runExpiryReminderCheckNow();
-      onNotify(
-        res.note ||
-          `Reminder check finished: ${res.sentCount} sent, ${res.skippedCount} skipped, ${res.failedCount} failed.`,
-        res.failedCount > 0 ? 'error' : 'success'
-      );
-      await loadOverview();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not run reminder check.', 'error');
-    } finally {
-      setRunningEmails(false);
     }
   };
 
@@ -309,84 +252,12 @@ export function AdminSheetAccessPanel({ onNotify }: AdminSheetAccessPanelProps) 
             </div>
           </div>
 
-          {/* Admin-Configurable Automated Expiry Email Schedule */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Mail className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                <p className="text-xs font-extrabold text-slate-900 dark:text-white">
-                  Automated Expiry Reminder Email Frequency
-                </p>
-              </div>
-              <span className="text-[10px] font-semibold text-slate-500">
-                {data?.emailConfigured
-                  ? 'Backend email sender ready'
-                  : 'Using Apps Script daily trigger inside Google Sheet (configure SMTP/Resend env to send from server too)'}
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
-              <label className="space-y-1">
-                <span className="block text-[10px] font-bold text-slate-500 uppercase">
-                  Days Before Expiry
-                </span>
-                <input
-                  type="text"
-                  value={reminderDaysText}
-                  onChange={(e) => setReminderDaysText(e.target.value)}
-                  placeholder="7, 1, 0"
-                  className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-slate-900 dark:text-white"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="block text-[10px] font-bold text-slate-500 uppercase">
-                  Check Cadence
-                </span>
-                <select
-                  value={emailCheckIntervalHours}
-                  onChange={(e) => setEmailCheckIntervalHours(Number(e.target.value))}
-                  className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white"
-                >
-                  <option value={1}>Every 1 hour</option>
-                  <option value={6}>Every 6 hours</option>
-                  <option value={12}>Every 12 hours</option>
-                  <option value={24}>Once daily (24h)</option>
-                </select>
-              </label>
-              <label className="h-9 inline-flex items-center gap-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={autoEmailEnabled}
-                  onChange={(e) => setAutoEmailEnabled(e.target.checked)}
-                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                />
-                Auto-send ON
-              </label>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={savingEmail}
-                  onClick={() => void handleSaveEmailSchedule()}
-                  className="h-9 flex-1 inline-flex items-center justify-center gap-1.5 px-3 rounded-lg bg-[#0F172A] dark:bg-slate-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-                >
-                  {savingEmail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                  Save
-                </button>
-                <button
-                  type="button"
-                  disabled={runningEmails}
-                  onClick={() => void handleRunRemindersNow()}
-                  className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                >
-                  {runningEmails ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                  Check Now
-                </button>
-              </div>
-            </div>
-            {data?.lastEmailRunAt && (
-              <p className="text-[10px] text-slate-500">
-                Last automated reminder check: {formatIstDateTime(data.lastEmailRunAt)} · Duplicate tags (`7D_SENT`, `1D_SENT`, `EXPIRED_SENT`) block repeat emails automatically.
-              </p>
-            )}
+          {/* Personalized In-App Renewal Notice */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40 px-4 py-3 flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300">
+            <Bell className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>
+              Pass expiry and renewal alerts appear automatically inside each student&apos;s personalized <strong>Notifications</strong> inbox.
+            </span>
           </div>
 
           {/* Student_Access Table — Auto-Sorted Ascending by expiresAt */}

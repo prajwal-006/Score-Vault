@@ -327,32 +327,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
       await cred.user.getIdToken(true).catch(() => undefined);
 
-      let profile: UserProfile;
-      try {
-        profile = await Promise.race([
-          ensureUserProfile(cred.user),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Profile sync timed out.')), 6000)
-          ),
-        ]);
-      } catch {
-        profile = {
-          uid: cred.user.uid,
-          email: cred.user.email || '',
-          displayName:
-            sanitizeNameInput(cred.user.displayName || '').trim() ||
-            cred.user.email?.split('@')[0] ||
-            'Learner',
-          photoUrl: cred.user.photoURL || '',
-          phone: cred.user.phoneNumber || '',
-          authMethod: 'google',
-          registrationCompleted: true,
-          activePassPlanId: '',
-          activePassName: '',
-          validUntil: null,
-          lastPassId: '',
-        };
-      }
+      let timeoutId: number | undefined;
+      const ensuredGoogle = await Promise.race([
+        ensureUserProfile(cred.user)
+          .catch(() => null)
+          .finally(() => {
+            if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+          }),
+        new Promise<null>((resolve) => {
+          timeoutId = window.setTimeout(() => resolve(null), 5000);
+        }),
+      ]);
+      let profile: UserProfile = ensuredGoogle ?? {
+        uid: cred.user.uid,
+        email: cred.user.email || '',
+        displayName:
+          sanitizeNameInput(cred.user.displayName || '').trim() ||
+          cred.user.email?.split('@')[0] ||
+          'Learner',
+        photoUrl: cred.user.photoURL || '',
+        phone: cred.user.phoneNumber || '',
+        authMethod: 'google',
+        registrationCompleted: true,
+        activePassPlanId: '',
+        activePassName: '',
+        validUntil: null,
+        lastPassId: '',
+      };
 
       if (!profile.registrationCompleted) {
         try {
@@ -514,12 +515,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           return;
         }
 
-        const profile = await Promise.race([
-          ensureUserProfile(cred.user),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Profile sync timed out.')), 6000)
-          ),
+        let signupTimeoutId: number | undefined;
+        const ensuredSignup = await Promise.race([
+          ensureUserProfile(cred.user)
+            .catch(() => null)
+            .finally(() => {
+              if (signupTimeoutId !== undefined) window.clearTimeout(signupTimeoutId);
+            }),
+          new Promise<null>((resolve) => {
+            signupTimeoutId = window.setTimeout(() => resolve(null), 5000);
+          }),
         ]);
+        const profile: UserProfile = ensuredSignup ?? {
+          uid: cred.user.uid,
+          email: cred.user.email || trimmedEmail,
+          displayName: cleanName,
+          photoUrl: cred.user.photoURL || '',
+          phone: cred.user.phoneNumber || '',
+          authMethod: 'email',
+          registrationCompleted: false,
+          activePassPlanId: '',
+          activePassName: '',
+          validUntil: null,
+          lastPassId: '',
+        };
         const loc = resolveEnteredLocationFields();
         const finalState = profile.state || loc.storedState;
         const finalCity = profile.city || loc.storedCity;
@@ -580,32 +599,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         return;
       }
 
-      let profile: UserProfile;
-      try {
-        profile = await Promise.race([
-          ensureUserProfile(cred.user),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Profile sync timed out.')), 6000)
-          ),
-        ]);
-      } catch {
-        profile = {
-          uid: cred.user.uid,
-          email: cred.user.email || trimmedEmail,
-          displayName:
-            sanitizeNameInput(cred.user.displayName || '').trim() ||
-            trimmedEmail.split('@')[0] ||
-            'Learner',
-          photoUrl: cred.user.photoURL || '',
-          phone: cred.user.phoneNumber || '',
-          authMethod: 'email',
-          registrationCompleted: true,
-          activePassPlanId: '',
-          activePassName: '',
-          validUntil: null,
-          lastPassId: '',
-        };
-      }
+      let loginTimeoutId: number | undefined;
+      const ensuredLogin = await Promise.race([
+        ensureUserProfile(cred.user)
+          .catch(() => null)
+          .finally(() => {
+            if (loginTimeoutId !== undefined) window.clearTimeout(loginTimeoutId);
+          }),
+        new Promise<null>((resolve) => {
+          loginTimeoutId = window.setTimeout(() => resolve(null), 5000);
+        }),
+      ]);
+      let profile: UserProfile = ensuredLogin ?? {
+        uid: cred.user.uid,
+        email: cred.user.email || trimmedEmail,
+        displayName:
+          sanitizeNameInput(cred.user.displayName || '').trim() ||
+          trimmedEmail.split('@')[0] ||
+          'Learner',
+        photoUrl: cred.user.photoURL || '',
+        phone: cred.user.phoneNumber || '',
+        authMethod: 'email',
+        registrationCompleted: true,
+        activePassPlanId: '',
+        activePassName: '',
+        validUntil: null,
+        lastPassId: '',
+      };
       if (!profile.registrationCompleted) {
         const fallbackName =
           sanitizeNameInput(profile.displayName || cred.user.displayName || '').trim() ||
@@ -713,12 +733,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setError('Email not verified yet. Open the verification link in your inbox, then tap again.');
         return;
       }
-      const profile = await Promise.race([
-        ensureUserProfile(activeUser),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('Profile sync timed out.')), 6000)
-        ),
+      let verifyTimeoutId: number | undefined;
+      const ensuredVerify = await Promise.race([
+        ensureUserProfile(activeUser)
+          .catch(() => null)
+          .finally(() => {
+            if (verifyTimeoutId !== undefined) window.clearTimeout(verifyTimeoutId);
+          }),
+        new Promise<null>((resolve) => {
+          verifyTimeoutId = window.setTimeout(() => resolve(null), 5000);
+        }),
       ]);
+      const profile: UserProfile = ensuredVerify ?? {
+        uid: activeUser.uid,
+        email: activeUser.email || '',
+        displayName: pendingName || activeUser.displayName || 'Aspirant',
+        photoUrl: activeUser.photoURL || '',
+        phone: activeUser.phoneNumber || '',
+        authMethod: 'email',
+        registrationCompleted: false,
+        activePassPlanId: '',
+        activePassName: '',
+        validUntil: null,
+        lastPassId: '',
+      };
       const finalName = pendingName || profile.displayName || activeUser.displayName || 'Aspirant';
       const loc = resolveEnteredLocationFields();
       const finalState = profile.state || loc.storedState;
@@ -797,14 +835,32 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setError(null);
     try {
       const loc = resolveEnteredLocationFields();
-      const baseProfile =
-        pendingProfile ||
-        (await Promise.race([
-          ensureUserProfile(targetUser),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Profile sync timed out.')), 6000)
-          ),
-        ]));
+      let completeTimeoutId: number | undefined;
+      const ensuredComplete = pendingProfile
+        ? pendingProfile
+        : await Promise.race([
+            ensureUserProfile(targetUser)
+              .catch(() => null)
+              .finally(() => {
+                if (completeTimeoutId !== undefined) window.clearTimeout(completeTimeoutId);
+              }),
+            new Promise<null>((resolve) => {
+              completeTimeoutId = window.setTimeout(() => resolve(null), 5000);
+            }),
+          ]);
+      const baseProfile: UserProfile = ensuredComplete ?? {
+        uid: targetUser.uid,
+        email: targetUser.email || '',
+        displayName: cleanName,
+        photoUrl: targetUser.photoURL || '',
+        phone: targetUser.phoneNumber || '',
+        authMethod: targetUser.providerData[0]?.providerId === 'google.com' ? 'google' : 'email',
+        registrationCompleted: false,
+        activePassPlanId: '',
+        activePassName: '',
+        validUntil: null,
+        lastPassId: '',
+      };
       await completeStudentRegistration(targetUser.uid, {
         displayName: cleanName,
         authMethod:

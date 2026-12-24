@@ -34,7 +34,7 @@ const rawDatabaseId = (
   firebaseConfig as { firestoreDatabaseId?: string }
 ).firestoreDatabaseId?.trim();
 const namedDatabaseId =
-  rawDatabaseId && rawDatabaseId !== '(default)' ? rawDatabaseId : undefined;
+  rawDatabaseId && rawDatabaseId !== '(default)' ? rawDatabaseId : '';
 
 function initOptimizedFirestore(): Firestore {
   try {
@@ -86,8 +86,8 @@ export let authPersistenceSettled = false;
 export const authPersistenceReady: Promise<void> = setPersistence(auth, browserLocalPersistence)
   .catch(() => setPersistence(auth, browserSessionPersistence))
   .catch(() => setPersistence(auth, inMemoryPersistence))
-  .catch((err) => {
-    console.warn('Auth persistence fallback:', err);
+  .catch(() => {
+    // Expected fallback on restricted WebViews or private browsing modes
   })
   .finally(() => {
     authPersistenceSettled = true;
@@ -114,8 +114,8 @@ if (typeof window !== 'undefined' && recaptchaSiteKey) {
           : new ReCaptchaEnterpriseProvider(recaptchaSiteKey),
       isTokenAutoRefreshEnabled: true,
     });
-  } catch (err) {
-    console.warn('App Check init skipped:', err);
+  } catch {
+    // App Check remains optional when initialization is unavailable
   }
 }
 

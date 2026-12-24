@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { DoubleConfirmModal, useDoubleConfirm } from './DoubleConfirmModal';
 import {
   AlertCircle,
   Check,
@@ -61,7 +62,7 @@ export function AdminCouponsTab({
 }: AdminCouponsTabProps) {
   const [draft, setDraft] = useState<CouponDraft | null>(null);
   const [saving, setSaving] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const { doubleConfirmRequest, requestDoubleConfirm, closeDoubleConfirm } = useDoubleConfirm();
   const [examFilter, setExamFilter] = useState<CouponFilterKey>('all');
 
   const activePlans = useMemo(() => plans.filter((p) => p.isActive), [plans]);
@@ -211,7 +212,6 @@ export function AdminCouponsTab({
     setSaving(true);
     try {
       await deleteCoupon(c.id);
-      setConfirmDeleteId(null);
       onNotify(`Coupon ${c.code} deleted.`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to delete coupon.', 'error');
@@ -261,15 +261,9 @@ export function AdminCouponsTab({
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-            Exam Coupon Codes &amp; Offers
-          </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
-            Create global or exam-specific percentage and flat ₹ discount codes. Exam-scoped coupons
-            are enforced automatically in Checkout, Server API, and Firestore Rules.
-          </p>
-        </div>
+        <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+          Coupons
+        </h2>
 
         <div className="flex items-center gap-2 shrink-0">
           {coupons.length === 0 && (
@@ -480,13 +474,6 @@ export function AdminCouponsTab({
                     }`}
                   >
                     <p className="text-xs font-bold">{mode.label}</p>
-                    <p
-                      className={`text-[11px] mt-0.5 ${
-                        selected ? 'text-blue-100' : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      {mode.hint}
-                    </p>
                   </button>
                 );
               })}
@@ -829,34 +816,21 @@ export function AdminCouponsTab({
                       Edit
                     </button>
 
-                    {confirmDeleteId === c.id ? (
-                      <div className="flex items-center gap-1 bg-red-50 dark:bg-rose-950/60 border border-red-200 dark:border-rose-800 rounded-md px-2 py-1 text-[11px]">
-                        <button
-                          type="button"
-                          onClick={() => void handleDelete(c)}
-                          className="font-semibold text-[#DC2626] dark:text-rose-400 cursor-pointer"
-                        >
-                          Delete
-                        </button>
-                        <span className="text-slate-300 dark:text-slate-600">|</span>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="text-slate-600 dark:text-slate-300 cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(c.id)}
-                        className="p-1.5 text-slate-400 hover:text-[#DC2626] hover:bg-red-50 dark:hover:bg-rose-950/50 rounded-lg cursor-pointer"
-                        title="Delete coupon"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        requestDoubleConfirm({
+                          title: c.code,
+                          message: `This will permanently delete coupon code "${c.code}".`,
+                          confirmLabel: 'Yes, Delete Coupon (2/2)',
+                          onConfirm: () => handleDelete(c),
+                        })
+                      }
+                      className="p-1.5 text-slate-400 hover:text-[#DC2626] hover:bg-red-50 dark:hover:bg-rose-950/50 rounded-lg cursor-pointer"
+                      title="Delete coupon"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
               );
@@ -864,6 +838,7 @@ export function AdminCouponsTab({
           </div>
         )}
       </div>
+      <DoubleConfirmModal request={doubleConfirmRequest} onClose={closeDoubleConfirm} />
     </div>
   );
 }

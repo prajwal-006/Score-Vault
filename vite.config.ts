@@ -68,25 +68,27 @@ export default defineConfig(({ mode }) => {
             : {}),
           manualChunks(id) {
             if (!id.includes('node_modules')) return undefined;
-            if (id.includes('/firebase/') || id.includes('/@firebase/')) return 'vendor-firebase';
+            if (id.includes('/firebase/') || id.includes('/@firebase/')) {
+              return id.includes('/firestore') ? 'c-fs' : 'c-auth';
+            }
             if (
               id.includes('/node_modules/react/') ||
               id.includes('/node_modules/react-dom/') ||
               id.includes('/node_modules/scheduler/')
             ) {
-              return 'vendor-react';
+              return 'c-core';
             }
             if (
               id.includes('/node_modules/motion/') ||
               id.includes('/node_modules/framer-motion/')
             ) {
-              return 'vendor-motion';
+              return 'c-fx';
             }
             if (id.includes('/node_modules/lucide-react/')) {
-              return 'vendor-icons';
+              return 'c-ui';
             }
             if (id.includes('/node_modules/xlsx/')) {
-              return 'vendor-xlsx';
+              return 'c-tbl';
             }
             return undefined;
           },

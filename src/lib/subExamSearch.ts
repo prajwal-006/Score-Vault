@@ -9,7 +9,7 @@ export const RECENT_SEARCH_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days (1 full w
 export interface SubExamSearchEntry {
   id: string;
   source: 'tree';
-  kind: 'exam' | 'sub_exam' | 'test';
+  kind: 'category' | 'exam' | 'sub_exam';
   title: string;
   shortCode: string;
   description: string;
@@ -17,10 +17,8 @@ export interface SubExamSearchEntry {
   rootExamTitle: string;
   testCount: number;
   subTrackCount: number;
-  /** Full ancestor path starting at the top-level exam node down to this entry (excluding test/category leaves when navigating) */
+  /** Full ancestor path starting at the top-level category/exam node down to this entry */
   ancestorPathIds: string[];
-  /** Optional category/section node ID when jumping directly to a test */
-  categoryId?: string;
   /** Searchable normalized text for instant token matching */
   searchText: string;
 }
@@ -131,6 +129,48 @@ export function removeRecentSubExamSearch(id: string): RecentSubExamSearch[] {
   return next;
 }
 
+/**
+ * Checks whether a saved recent search still points to a real, live catalog entry.
+ * If subExamId is stored, it MUST still exist by exact ID (never falls back to another exam).
+ */
+export function isRecentSearchLive(
+  recent: RecentSubExamSearch,
+  entries: SubExamSearchEntry[],
+  entryById: Map<string, SubExamSearchEntry>
+): boolean {
+  if (recent.subExamId) {
+    return entryById.has(recent.subExamId);
+  }
+  const q = recent.query.trim().toLowerCase();
+  if (!q) return false;
+  return entries.some(
+    (entry) =>
+      entry.title.trim().toLowerCase() === q ||
+      (entry.shortCode && entry.shortCode.trim().toLowerCase() === q)
+  );
+}
+
+/**
+ * Removes any saved recent searches whose exams/sub-exams/tests are no longer
+ * live on the website, persisting the cleaned list back to localStorage.
+ */
+export function pruneStaleRecentSubExamSearches(
+  entries: SubExamSearchEntry[]
+): RecentSubExamSearch[] {
+  const existing = loadRecentSubExamSearches();
+  if (existing.length === 0) return existing;
+  const entryById = new Map(entries.map((e) => [e.id, e]));
+  const kept = existing.filter((r) => isRecentSearchLive(r, entries, entryById));
+  if (kept.length !== existing.length && typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(RECENT_SUBEXAM_SEARCH_KEY, JSON.stringify(kept));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return kept;
+}
+
 export function formatRecentSearchAge(timestamp: number): string {
   const diffMs = Math.max(0, Date.now() - timestamp);
   const mins = Math.floor(diffMs / 60000);
@@ -151,9 +191,13 @@ const EXCLUDED_SECTION_TAGS = new Set([
 
 function isVisibleCatalogNode(node: UpscTreeNode): boolean {
   if (node.isPublished === false) return false;
+  if (!node.title?.trim()) return false;
   if (node.sectionTag && EXCLUDED_SECTION_TAGS.has(node.sectionTag)) return false;
   if (node.parentId === 'active_recall_vault' || node.parentId === 'hub_buttons_root') return false;
   if (node.nodeType === 'test') {
+    const qLen = Array.isArray(node.questions) ? node.questions.length : 0;
+    const mainsLen = Array.isArray(node.mainsPrompts) ? node.mainsPrompts.length : 0;
+    if (qLen === 0 && mainsLen === 0) return false;
     const meta = extractTestExtendedMeta(node);
     const display = resolveTestDisplayState({
       isPublished: node.isPublished,
@@ -164,19 +208,49 @@ function isVisibleCatalogNode(node: UpscTreeNode): boolean {
   return true;
 }
 
+const SUBSECTION_OR_PART_PATTERN =
+  /\b(prelims?|preliminary|mains?|main exam|tier[\s-]*(?:1|2|3|i|ii|iii)|phase[\s-]*(?:1|2|3|i|ii|iii)|full[\s-]*length|full[\s-]*test|sectional|topic[\s-]*wise|subject[\s-]*wise|chapter[\s-]*test|mini[\s-]*mock|live[\s-]*test|mock[\s-]*test|pyqs?|previous[\s-]*year|paper[\s-]*(?:1|2|3|4|i|ii|iii|iv)|gs[\s-]*(?:1|2|3|4)|csat|essay|interview|test\s+\d+)\b/i;
+
+export function isSubsectionOrPartTitle(title: string): boolean {
+  const clean = title.trim();
+  if (!clean) return true;
+  return SUBSECTION_OR_PART_PATTERN.test(clean);
+}
+
 /**
- * Builds a search index strictly from live, published, visible exams, sub-exams,
- * and tests currently present in the website's Google Sheet / Firestore tree.
- * Empty placeholder nodes with zero visible tests are excluded.
+ * Builds a search index strictly from live, published top-level Categories
+ * (e.g., Banking, UPSC) and Exams / Sub-Exams (e.g., SBI Clerk, IBPS Clerk, IBPS PO).
+ * Individual tests and subsections/stages (Prelims, Mains, Full Length, Sectional, PYQ)
+ * are strictly excluded.
  */
 export function buildSubExamSearchIndex(
   upscNodes: UpscTreeNode[]
 ): SubExamSearchEntry[] {
+  const rawNodesById = new Map(upscNodes.map((n) => [n.id, n]));
   const publishedNodes = upscNodes.filter(isVisibleCatalogNode);
   const nodesById = new Map(publishedNodes.map((n) => [n.id, n]));
+
+  // Verify every ancestor in the RAW tree is still present & published (prevents orphaned/hidden children leaking into search)
+  const hasVisibleAncestorChain = (node: UpscTreeNode): boolean => {
+    const seen = new Set<string>();
+    let parentId = node.parentId;
+    while (parentId && parentId !== UPSC_BOARD_ID) {
+      if (seen.has(parentId)) return false;
+      seen.add(parentId);
+      const rawParent = rawNodesById.get(parentId);
+      if (!rawParent) return false;
+      if (rawParent.nodeType === 'board') return rawParent.isPublished !== false;
+      if (!isVisibleCatalogNode(rawParent)) return false;
+      parentId = rawParent.parentId;
+    }
+    return true;
+  };
+
+  const visibleNodes = publishedNodes.filter(hasVisibleAncestorChain);
+  const visibleNodesById = new Map(visibleNodes.map((n) => [n.id, n]));
   const childrenByParent = new Map<string, UpscTreeNode[]>();
 
-  for (const node of publishedNodes) {
+  for (const node of visibleNodes) {
     if (node.nodeType === 'board') continue;
     const arr = childrenByParent.get(node.parentId) || [];
     arr.push(node);
@@ -203,13 +277,16 @@ export function buildSubExamSearchIndex(
   const countSubTracks = (nodeId: string): number =>
     (childrenByParent.get(nodeId) || []).filter(
       (k) =>
-        (k.nodeType === 'sub_exam' || k.nodeType === 'exam' || k.nodeType === 'category') &&
+        (k.nodeType === 'sub_exam' || k.nodeType === 'exam') &&
+        !isSubsectionOrPartTitle(k.title) &&
         countTestsUnder(k.id) > 0
     ).length;
 
   const isTopLevelMainExam = (node: UpscTreeNode): boolean =>
     node.nodeType === 'exam' &&
-    (node.parentId === UPSC_BOARD_ID || !node.parentId || !nodesById.has(node.parentId));
+    (!node.parentId ||
+      node.parentId === UPSC_BOARD_ID ||
+      rawNodesById.get(node.parentId)?.nodeType === 'board');
 
   const buildAncestorChain = (node: UpscTreeNode): UpscTreeNode[] => {
     const chain: UpscTreeNode[] = [];
@@ -220,7 +297,7 @@ export function buildSubExamSearchIndex(
       if (cursor.nodeType === 'board') break;
       chain.unshift(cursor);
       if (!cursor.parentId || cursor.parentId === UPSC_BOARD_ID) break;
-      cursor = nodesById.get(cursor.parentId);
+      cursor = visibleNodesById.get(cursor.parentId) || nodesById.get(cursor.parentId);
     }
     return chain;
   };
@@ -228,57 +305,41 @@ export function buildSubExamSearchIndex(
   const entries: SubExamSearchEntry[] = [];
   const seenKeys = new Set<string>();
 
-  for (const node of publishedNodes) {
-    if (node.nodeType === 'board' || node.nodeType === 'category') continue;
-
-    const title = node.title.trim();
-    if (!title) continue;
-
-    const chain = buildAncestorChain(node);
-    const parentNodes = chain.slice(0, -1);
-    const parentTrail = parentNodes.map((p) => p.title).join(' › ');
-    const rootExamTitle = parentNodes[0]?.title || title;
-    const shortCode = (node.shortCode || '').trim();
-    const description = (node.description || '').trim();
-
-    if (node.nodeType === 'test') {
-      const parentCategory = parentNodes[parentNodes.length - 1];
-      const branchChain = parentNodes.filter((p) => p.nodeType !== 'category');
-      if (branchChain.length === 0) continue;
-      const dedupeKey = `test::${node.id}`;
-      if (seenKeys.has(dedupeKey)) continue;
-      seenKeys.add(dedupeKey);
-
-      entries.push({
-        id: node.id,
-        source: 'tree',
-        kind: 'test',
-        title,
-        shortCode,
-        description,
-        parentTrail: parentTrail || rootExamTitle,
-        rootExamTitle,
-        testCount: 1,
-        subTrackCount: 0,
-        ancestorPathIds: branchChain.map((c) => c.id),
-        categoryId: parentCategory?.nodeType === 'category' ? parentCategory.id : undefined,
-        searchText: `${title} ${shortCode} ${parentTrail} ${node.sectionTag || ''} ${description}`.toLowerCase(),
-      });
+  for (const node of visibleNodes) {
+    // Strictly exclude boards, category divisions (Full Length/Sectional/PYQ), and individual tests
+    if (
+      node.nodeType === 'board' ||
+      node.nodeType === 'category' ||
+      node.nodeType === 'test'
+    ) {
       continue;
     }
 
-    const isTopExam = isTopLevelMainExam(node);
+    const title = node.title.trim();
+    if (!title || isSubsectionOrPartTitle(title)) continue;
+
+    const isTopCategory = isTopLevelMainExam(node);
     const isSubExamNode =
       node.nodeType === 'sub_exam' ||
       (node.nodeType === 'exam' && Boolean(node.parentId && nodesById.has(node.parentId)));
 
-    if (!isTopExam && !isSubExamNode) continue;
+    if (!isTopCategory && !isSubExamNode) continue;
 
     const testCount = countTestsUnder(node.id);
-    // Skip empty/stale exams or sub-exams that currently have no visible tests on the site
     if (testCount <= 0) continue;
 
-    const kind: 'exam' | 'sub_exam' = isTopExam ? 'exam' : 'sub_exam';
+    const chain = buildAncestorChain(node);
+    const cleanParents = chain
+      .slice(0, -1)
+      .filter((p) => p.nodeType !== 'category' && !isSubsectionOrPartTitle(p.title));
+    const parentTrail = isTopCategory
+      ? 'Category'
+      : cleanParents.map((p) => p.title.trim()).join(' › ') || 'Exam';
+    const rootExamTitle = cleanParents[0]?.title.trim() || title;
+    const shortCode = (node.shortCode || '').trim();
+    const cleanDescription = '';
+
+    const kind: 'category' | 'exam' | 'sub_exam' = isTopCategory ? 'category' : 'exam';
     const dedupeKey = `${kind}::${rootExamTitle.toLowerCase()}::${title.toLowerCase()}`;
     if (seenKeys.has(dedupeKey)) continue;
     seenKeys.add(dedupeKey);
@@ -289,19 +350,18 @@ export function buildSubExamSearchIndex(
       kind,
       title,
       shortCode,
-      description,
-      parentTrail: isTopExam ? 'Exam Track' : parentTrail || rootExamTitle,
+      description: cleanDescription,
+      parentTrail,
       rootExamTitle,
       testCount,
       subTrackCount: countSubTracks(node.id),
       ancestorPathIds: chain.map((c) => c.id),
-      searchText: `${title} ${shortCode} ${parentTrail} ${description}`.toLowerCase(),
+      searchText: `${title} ${shortCode} ${isTopCategory ? '' : parentTrail}`.toLowerCase(),
     });
   }
 
-  const kindRank = (k: SubExamSearchEntry['kind']) => (k === 'sub_exam' ? 0 : k === 'exam' ? 1 : 2);
+  const kindRank = (k: SubExamSearchEntry['kind']) => (k === 'exam' || k === 'sub_exam' ? 0 : 1);
 
-  // Sort default suggestions: live sub-exams/exams with tests first, then individual tests
   return entries.sort(
     (a, b) =>
       kindRank(a.kind) - kindRank(b.kind) ||
@@ -333,14 +393,6 @@ function boundedEditDistance(a: string, b: string, maxDist = 2): number {
     [prev, curr] = [curr, prev];
   }
   return prev[n];
-}
-
-function isSubsequence(needle: string, haystack: string): boolean {
-  let i = 0;
-  for (let j = 0; j < haystack.length && i < needle.length; j += 1) {
-    if (haystack[j] === needle[i]) i += 1;
-  }
-  return i === needle.length;
 }
 
 /**
@@ -390,8 +442,6 @@ export function rankSubExamSuggestions(
         score += 38;
       } else if (entry.searchText.includes(token)) {
         score += 24;
-      } else if (token.length >= 3 && isSubsequence(token, titleLower)) {
-        score += 16;
       } else {
         allTokensMatch = false;
         break;
@@ -410,19 +460,20 @@ export function rankSubExamSuggestions(
       .slice(0, maxResults);
   }
 
-  // Typo-tolerant fuzzy fallback ("Did you mean...") when exact tokens return nothing
+  // Strict typo-tolerant fallback (only genuine close misspellings of live exam titles/codes — never unrelated exams)
   const fuzzyHits: RankedSubExamHit[] = [];
   for (const entry of entries) {
-    const words = `${entry.title} ${entry.shortCode} ${entry.parentTrail}`
+    const words = `${entry.title} ${entry.shortCode}`
       .toLowerCase()
       .split(/[\s/\-()›]+/)
-      .filter((w) => w.length >= 2);
+      .filter((w) => w.length >= 4);
     let bestDist = 99;
     for (const token of tokens) {
-      if (token.length < 3) continue;
+      if (token.length < 4) continue;
+      const allowedDist = token.length >= 6 ? 2 : 1;
       for (const word of words) {
-        const d = boundedEditDistance(token, word, 2);
-        if (d < bestDist) bestDist = d;
+        const d = boundedEditDistance(token, word, allowedDist);
+        if (d <= allowedDist && d < bestDist) bestDist = d;
       }
     }
     if (bestDist <= 2) {

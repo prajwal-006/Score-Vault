@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
-  ArrowLeft,
   Bell,
   BookOpen,
   Check,
@@ -53,7 +52,7 @@ interface RivalsFriendsPageProps {
   outgoingRequests: FriendRequestRecord[];
   friendships: FriendshipRecord[];
   initialQuery?: string;
-  onBack: () => void;
+  onBack?: () => void;
   onOpenAuth: () => void;
   onOpenFocusVault: () => void;
   onOpenRequestsTab: () => void;
@@ -76,7 +75,6 @@ export function RivalsFriendsPage({
   outgoingRequests,
   friendships,
   initialQuery = '',
-  onBack,
   onOpenAuth,
   onOpenFocusVault,
   onOpenRequestsTab,
@@ -423,15 +421,6 @@ export function RivalsFriendsPage({
             >
               Sign In to Connect
             </CircuitButton>
-            <CircuitButton
-              variant="secondary"
-              size="lg"
-              circuitFrom="rivals"
-              circuitTo="portal"
-              onClick={onBack}
-            >
-              Back
-            </CircuitButton>
           </div>
         </div>
       </div>
@@ -444,18 +433,7 @@ export function RivalsFriendsPage({
       {dynamicRivalSeo}
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
       {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <CircuitButton
-          variant="secondary"
-          size="sm"
-          circuitFrom="rivals"
-          circuitTo="portal"
-          onClick={onBack}
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back</span>
-        </CircuitButton>
-
+      <div className="flex flex-wrap items-center justify-end gap-3 mb-4">
         <div className="flex items-center gap-2.5">
           {incomingRequests.length > 0 && (
             <CircuitButton

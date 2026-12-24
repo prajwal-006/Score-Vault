@@ -185,7 +185,7 @@ export const ProfileProgressShowcase: React.FC<ProfileProgressShowcaseProps> = (
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 pt-1">
                 {courseProgress.totalAvailable === 0
-                  ? 'No published tests available yet.'
+                  ? 'No published tests yet.'
                   : courseProgress.overallRemaining === 0
                   ? 'Every published test completed.'
                   : `${courseProgress.overallRemaining} ${courseProgress.overallRemaining === 1 ? 'test' : 'tests'} left across ${visibleCourses.length} ${visibleCourses.length === 1 ? 'course' : 'courses'}`}

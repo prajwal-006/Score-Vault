@@ -23,7 +23,14 @@ import type {
   UpscTreeNode,
   UpscTreeQuestion,
 } from '../types/platform';
-import { extractTestExtendedMeta, isTestMetaMarker } from './testDisplayState';
+import {
+  buildTestMetaMarker,
+  extractTestExtendedMeta,
+  isTestMetaMarker,
+  type CatalogTestStatus,
+  type TestDifficultyLabel,
+  type UnifiedTestAccess,
+} from './testDisplayState';
 import {
   compactCatalogNodes,
   LOCAL_CLOUD_IDB_KEYS,
@@ -203,6 +210,17 @@ export async function saveUpscTestNode(input: {
   sortOrder?: number;
   questions: UpscTreeQuestion[];
   mainsPrompts?: MainsPromptItem[];
+  unlockDate?: string;
+  difficulty?: TestDifficultyLabel;
+  badgeText?: string;
+  catalogCategory?: string;
+  catalogExam?: string;
+  catalogSubExam?: string;
+  catalogStage?: string;
+  catalogDivision?: string;
+  catalogAccess?: UnifiedTestAccess;
+  catalogDisplayOrder?: number;
+  catalogStatus?: CatalogTestStatus;
   existingCreatedAt?: UpscTreeNode['createdAt'];
 }): Promise<string> {
   const id = sanitizeNodeId(input.id, 'test', input.title);
@@ -357,7 +375,26 @@ export async function saveUpscTestNode(input: {
       isPublished: input.isPublished !== false,
       sortOrder: safeSortOrder,
       questions: cleanedQuestions,
-      ...(cleanedMainsPrompts.length > 0 ? { mainsPrompts: cleanedMainsPrompts } : {}),
+      ...(() => {
+        const metaMarker = buildTestMetaMarker({
+          unlockDate: input.unlockDate,
+          difficulty: input.difficulty,
+          badgeText: input.badgeText,
+          catalogCategory: input.catalogCategory,
+          catalogExam: input.catalogExam,
+          catalogSubExam: input.catalogSubExam,
+          catalogStage: input.catalogStage,
+          catalogDivision: input.catalogDivision,
+          catalogAccess: input.catalogAccess,
+          catalogDisplayOrder: input.catalogDisplayOrder,
+          catalogStatus: input.catalogStatus,
+        });
+        const mergedMains =
+          testStage === 'prelims_mcq' && metaMarker
+            ? [metaMarker, ...cleanedMainsPrompts].slice(0, 50)
+            : cleanedMainsPrompts;
+        return mergedMains.length > 0 ? { mainsPrompts: mergedMains } : {};
+      })(),
       createdAt: existingData?.createdAt ?? input.existingCreatedAt ?? serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -602,6 +639,20 @@ export async function toggleUpscTestFree(testId: string, isFree: boolean): Promi
 }
 
 /**
+ * Safely hides or publishes a test node without deleting any student attempts or history.
+ */
+export async function setUpscTestVisibility(testId: string, isPublished: boolean): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'upscTree', testId), {
+      isPublished: Boolean(isPublished),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `upscTree/${testId}`);
+  }
+}
+
+/**
  * Inserts a new intermediate level (`exam` when under a board root, otherwise `sub_exam`)
  * under `parentId`, and reparents any selected direct children (`childIdsToMove`) inside it
  * while preserving each child's existing `nodeType` and `createdAt`.
@@ -698,7 +749,14 @@ export function adaptUpscTestNodeToMockTest(
 
   const positiveMarks = testNode.marksPerCorrect ?? nearestExamNode?.defaultMarking?.positive ?? 1;
   const negativeMarks = testNode.negativeMarks ?? nearestExamNode?.defaultMarking?.negative ?? 0.25;
-  const rawQuestions = Array.isArray(testNode.questions) ? testNode.questions : [];
+  const rawQuestions = (Array.isArray(testNode.questions) ? testNode.questions : [])
+    .map((q, idx) => ({ q, idx }))
+    .sort((a, b) => {
+      const oa = typeof a.q.questionOrder === 'number' && a.q.questionOrder > 0 ? a.q.questionOrder : a.idx + 1;
+      const ob = typeof b.q.questionOrder === 'number' && b.q.questionOrder > 0 ? b.q.questionOrder : b.idx + 1;
+      return oa - ob || a.idx - b.idx;
+    })
+    .map((entry) => entry.q);
   const rawMainsPrompts = Array.isArray(testNode.mainsPrompts)
     ? testNode.mainsPrompts.filter((p) => !isTestMetaMarker(p))
     : [];
@@ -711,6 +769,31 @@ export function adaptUpscTestNodeToMockTest(
     testStage === 'mains_qcab' && rawMainsPrompts.length > 0
       ? rawMainsPrompts.reduce((sum, item) => sum + item.marks, 0)
       : Math.max(1, rawQuestions.length * positiveMarks);
+
+  // Derive ordered sectional timers & strict one-way lock from question metadata (Rules & Flow)
+  const orderedSecTimers: Array<{ section: string; durationMinutes: number }> = [];
+  const seenSecNames = new Set<string>();
+  let anySectionLock = false;
+  for (const q of rawQuestions) {
+    if (q.sectionLockOneWay) anySectionLock = true;
+    const secLabel = (q.sectionName || q.topic || '').trim();
+    if (!secLabel) continue;
+    const secKey = secLabel.toLowerCase();
+    if (!seenSecNames.has(secKey)) {
+      seenSecNames.add(secKey);
+      if (typeof q.sectionDurationMins === 'number' && q.sectionDurationMins > 0) {
+        orderedSecTimers.push({
+          section: secLabel,
+          durationMinutes: Math.max(1, Math.round(q.sectionDurationMins)),
+        });
+      }
+    }
+  }
+  const hasMultiSectionLock = seenSecNames.size > 1 && anySectionLock;
+  const computedDuration =
+    orderedSecTimers.length > 1
+      ? orderedSecTimers.reduce((sum, st) => sum + st.durationMinutes, 0)
+      : testNode.durationMinutes ?? 60;
 
   const mockTest: MockTest = {
     id: testNode.id,
@@ -729,7 +812,7 @@ export function adaptUpscTestNodeToMockTest(
     mainsPrompts: rawMainsPrompts.length > 0 ? rawMainsPrompts : undefined,
     isLiveWindow: Boolean(testNode.isLiveWindow || testNode.liveWindow),
     ...(testNode.liveWindow ? { liveWindow: testNode.liveWindow } : {}),
-    durationMinutes: testNode.durationMinutes ?? 60,
+    durationMinutes: computedDuration,
     positiveMarks,
     negativeMarks,
     questionCount: testStage === 'mains_qcab' ? rawMainsPrompts.length : rawQuestions.length,
@@ -741,30 +824,77 @@ export function adaptUpscTestNodeToMockTest(
     ...(extendedMeta.unlockDate ? { unlockDate: extendedMeta.unlockDate } : {}),
     ...(extendedMeta.difficulty ? { difficulty: extendedMeta.difficulty } : {}),
     ...(extendedMeta.badgeText ? { badgeText: extendedMeta.badgeText } : {}),
-    allowSectionSwitching: true,
+    allowSectionSwitching: !hasMultiSectionLock,
+    ...(hasMultiSectionLock ? { sectionLockOneWay: true } : {}),
+    ...(orderedSecTimers.length > 1 ? { sectionalTimers: orderedSecTimers } : {}),
     expectedCutoff: Math.round(maxScore * 0.52 * 100) / 100,
     benchmarkAvgScore: Math.round(maxScore * 0.46 * 100) / 100,
     benchmarkTopperScore: Math.round(maxScore * 0.78 * 100) / 100,
   };
 
-  const questions: TestQuestion[] = rawQuestions.map((q, idx) => ({
-    id: q.id || `${testNode.id}_q_${idx + 1}`,
-    testId: testNode.id,
-    examId: examNodeId,
-    subjectId: categoryNode?.id || '',
-    topic: q.topic || testNode.sectionTag || 'General Studies',
-    questionType: q.questionType || 'single_mcq',
-    statements: q.statements,
-    prompt: q.prompt,
-    options: q.options,
-    correctIndex: q.correctIndex,
-    explanation: q.explanation,
-    shortcutTip: q.shortcutTip,
-    pyqTag: q.pyqTag,
-    orderIndex: idx,
-    isFreeSample: mockTest.isFreeSample,
-    isPublished: true,
-  }));
+  const questions: TestQuestion[] = rawQuestions.map((q, idx) => {
+    const safeOpts = Array.isArray(q.options) ? q.options : [];
+    const normalizedOptions: [string, string, string, string] = [
+      String(safeOpts[0] ?? ''),
+      String(safeOpts[1] ?? ''),
+      String(safeOpts[2] ?? ''),
+      String(safeOpts[3] ?? ''),
+    ];
+    const safeOrder =
+      typeof q.questionOrder === 'number' && q.questionOrder > 0 ? q.questionOrder : idx + 1;
+    const safePassageId = typeof q.passageId === 'string' && q.passageId.trim() ? q.passageId.trim() : '';
+    const safeTableData = typeof q.tableData === 'string' && q.tableData.trim() ? q.tableData.trim() : '';
+    const safeImageUrl = typeof q.imageUrl === 'string' && q.imageUrl.trim() ? q.imageUrl.trim() : '';
+    const safePromptAlt = typeof q.promptAltLang === 'string' && q.promptAltLang.trim() ? q.promptAltLang.trim() : '';
+    return {
+      id: q.id || `${testNode.id}_q_${safeOrder}`,
+      testId: testNode.id,
+      examId: examNodeId,
+      subjectId: categoryNode?.id || '',
+      topic: q.topic || testNode.sectionTag || 'General Studies',
+      ...(q.sectionName ? { sectionName: q.sectionName } : {}),
+      ...(typeof q.sectionOrder === 'number' && q.sectionOrder > 0 ? { sectionOrder: q.sectionOrder } : {}),
+      ...(typeof q.sectionDurationMins === 'number' && q.sectionDurationMins > 0
+        ? { sectionDurationMins: q.sectionDurationMins }
+        : {}),
+      ...(q.sectionLockOneWay ? { sectionLockOneWay: true } : {}),
+      ...(safePassageId ? { passageId: safePassageId } : {}),
+      ...(safeTableData ? { tableData: safeTableData } : {}),
+      ...(safeImageUrl ? { imageUrl: safeImageUrl } : {}),
+      ...(safePromptAlt ? { promptAltLang: safePromptAlt } : {}),
+      ...(Array.isArray(q.optionsAlt) && q.optionsAlt.some((o) => String(o ?? '').trim())
+        ? {
+            optionsAlt: [
+              String(q.optionsAlt[0] ?? ''),
+              String(q.optionsAlt[1] ?? ''),
+              String(q.optionsAlt[2] ?? ''),
+              String(q.optionsAlt[3] ?? ''),
+            ] as [string, string, string, string],
+          }
+        : {}),
+      ...(q.difficulty
+        ? {
+            difficulty: (q.difficulty === 'easy'
+              ? 1
+              : q.difficulty === 'hard'
+              ? 3
+              : 2) as 1 | 2 | 3,
+          }
+        : {}),
+      questionType: q.questionType || 'single_mcq',
+      statements: Array.isArray(q.statements) ? q.statements : undefined,
+      prompt: String(q.prompt ?? ''),
+      options: normalizedOptions,
+      correctIndex: q.correctIndex,
+      explanation: q.explanation,
+      shortcutTip: q.shortcutTip,
+      pyqTag: q.pyqTag,
+      questionOrder: safeOrder,
+      orderIndex: safeOrder,
+      isFreeSample: mockTest.isFreeSample,
+      isPublished: true,
+    };
+  });
 
   return { mockTest, questions, examName, examNodeId, categoryTitle };
 }

@@ -54,7 +54,7 @@ export function FaqPage({ siteSettings, plans, isSignedIn = false }: FaqPageProp
         categoryLabel: 'Exams & Tests',
         question: 'Which mock tests can I attempt for free before buying a pass?',
         answer:
-          'Score Vault provides 1 permanent full-length Free Sample Mock Test per exam category plus 1 Monthly Free All-India Live Mock Test with rank/percentile analysis and detailed solutions so you can evaluate the CBT interface before purchasing any course.',
+          'Score Vault provides 1 permanent full-length Free Sample Mock Test per exam category with detailed solutions so you can evaluate the CBT interface before purchasing any course.',
       },
       {
         id: 'faq-negative-marking',
@@ -153,18 +153,10 @@ export function FaqPage({ siteSettings, plans, isSignedIn = false }: FaqPageProp
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-8">
-      {/* Header */}
-      <header className="space-y-3">
-        <p className="text-xs font-semibold text-[#B45309] dark:text-[#FACC15]">
-          Help Center · Frequently Asked Questions
-        </p>
-        <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white [text-wrap:balance]">
-          Everything you need to know about {siteSettings.siteTitle || 'Score Vault'}
+      <header className="space-y-1">
+        <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+          FAQs
         </h1>
-        <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
-          Clear answers on mock tests, Active Recall games, exam passes, coupon codes, and account
-          privacy.
-        </p>
       </header>
 
       {/* Search & Category Filter Controls */}
@@ -175,7 +167,7 @@ export function FaqPage({ siteSettings, plans, isSignedIn = false }: FaqPageProp
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search questions (e.g. negative marking, coupon, active recall, pass renewal)..."
+            placeholder="Search FAQs"
             className="w-full pl-10 pr-4 py-2.5 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
           />
         </div>

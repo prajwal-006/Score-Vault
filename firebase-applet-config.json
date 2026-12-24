@@ -1,11 +1,11 @@
 {
   "projectId": "score-vault-edtech",
-  "appId": "1:929436782738:web:14db57eda4efd67fe5964b",
+  "appId": "1:929436782738:web:0e26870f413def2be5964b",
   "apiKey": "AIzaSyBc5O53QwZ-TatS2cjuNFt6tz1OvR315SA",
   "authDomain": "score-vault-edtech.firebaseapp.com",
   "storageBucket": "score-vault-edtech.firebasestorage.app",
   "messagingSenderId": "929436782738",
-  "measurementId": "G-CF61BCS4TW",
+  "measurementId": "G-13SF0TZBHC",
   "firestoreDatabaseId": "ai-studio-scorevault-ee68c95a-9451-40eb-80fc-067edcd99aa5",
   "recaptchaSiteKey": ""
 }

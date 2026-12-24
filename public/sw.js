@@ -1,4 +1,4 @@
-const CACHE_NAME = 'scorevault-shell-v30';
+const CACHE_NAME = 'scorevault-shell-v85';
 const DRIVE_IMAGE_CACHE = 'scorevault-drive-images-v1';
 const API_SWR_CACHE = 'scorevault-api-swr-v1';
 const NAV_TIMEOUT_MS = 6000;
@@ -231,6 +231,25 @@ self.addEventListener('sync', (event) => {
           client.postMessage({ type: 'SV_FLUSH_SUBMISSIONS' });
         }
       })
+    );
+  }
+});
+
+// Clear API SWR cache immediately when Admin triggers a fresh Sheet Sync
+self.addEventListener('message', (event) => {
+  const data = event.data;
+  if (data && data.type === 'SV_CLEAR_SWR_CACHE') {
+    event.waitUntil(
+      caches
+        .keys()
+        .then((keys) =>
+          Promise.all(
+            keys
+              .filter((key) => key.startsWith('scorevault-api-swr'))
+              .map((key) => caches.delete(key))
+          )
+        )
+        .catch(() => undefined)
     );
   }
 });

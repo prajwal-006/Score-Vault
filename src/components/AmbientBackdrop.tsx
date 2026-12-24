@@ -63,7 +63,22 @@ export const AmbientBackdrop = memo(function AmbientBackdrop({
       <div className="absolute -inset-[6%] sv-ambient-drift-2" />
       <div
         className={`absolute inset-x-0 -top-[18%] h-[82%] sv-ambient-rays ${
-          isLandingPortal ? 'opacity-100' : 'opacity-72'
+          isLandingPortal ? 'opacity-90' : 'opacity-60'
+        }`}
+      />
+      {/* Soft morphing architectural light-shapes (compositor-only, calm low contrast) */}
+      <div
+        className={`sv-organic-shape hidden md:block absolute -top-28 -left-24 w-[460px] h-[420px] blur-3xl ${
+          isDark
+            ? 'bg-gradient-to-br from-sky-500/[0.08] via-indigo-500/[0.05] to-transparent'
+            : 'bg-gradient-to-br from-teal-500/[0.09] via-emerald-300/[0.06] to-transparent'
+        }`}
+      />
+      <div
+        className={`sv-organic-shape-alt hidden md:block absolute -bottom-32 -right-24 w-[520px] h-[460px] blur-3xl ${
+          isDark
+            ? 'bg-gradient-to-tl from-indigo-500/[0.09] via-amber-400/[0.04] to-transparent'
+            : 'bg-gradient-to-tl from-amber-300/[0.11] via-teal-400/[0.06] to-transparent'
         }`}
       />
 

@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react';
 import {
   AlertOctagon,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
-  Layers,
   Timer,
   Zap,
   AlertTriangle,
@@ -81,6 +82,8 @@ export default function AutopsyTimeTrapsTab({ test, result }: AutopsyTimeTrapsTa
   const [selectedQuadrant, setSelectedQuadrant] = useState<PaceQuadrant | 'all'>(() =>
     counts.time_trap.length > 0 ? 'time_trap' : 'all'
   );
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 10;
 
   const totalTrapSeconds = counts.time_trap.reduce((acc, item) => acc + item.timeSpentSeconds, 0);
   const avgSecPerQuestion =
@@ -92,8 +95,9 @@ export default function AutopsyTimeTrapsTab({ test, result }: AutopsyTimeTrapsTa
     if (selectedQuadrant === 'all') return classified;
     return counts[selectedQuadrant];
   }, [selectedQuadrant, classified, counts]);
-
-  const sortedTopics = [...result.topicPerformance].sort((a, b) => a.accuracyPct - b.accuracyPct);
+  const totalPages = Math.max(1, Math.ceil(visibleItems.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageItems = visibleItems.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   const quadrantCards: Array<{
     id: PaceQuadrant;
@@ -195,9 +199,10 @@ export default function AutopsyTimeTrapsTab({ test, result }: AutopsyTimeTrapsTa
               <button
                 key={card.id}
                 type="button"
-                onClick={() =>
-                  setSelectedQuadrant((prev) => (prev === card.id ? 'all' : card.id))
-                }
+                onClick={() => {
+                  setSelectedQuadrant((prev) => (prev === card.id ? 'all' : card.id));
+                  setPage(1);
+                }}
                 className={`text-left rounded-xl border p-4 transition-all cursor-pointer space-y-2 ${card.tone} ${
                   isSelected ? card.activeRing : 'hover:opacity-95'
                 }`}
@@ -229,7 +234,10 @@ export default function AutopsyTimeTrapsTab({ test, result }: AutopsyTimeTrapsTa
             {selectedQuadrant !== 'all' && (
               <button
                 type="button"
-                onClick={() => setSelectedQuadrant('all')}
+                onClick={() => {
+                  setSelectedQuadrant('all');
+                  setPage(1);
+                }}
                 className="text-xs font-bold text-[#4A7C59] dark:text-emerald-400 hover:underline cursor-pointer"
               >
                 Show all {classified.length} questions
@@ -246,7 +254,7 @@ export default function AutopsyTimeTrapsTab({ test, result }: AutopsyTimeTrapsTa
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {visibleItems.slice(0, 24).map((item) => {
+              {pageItems.map((item) => {
                 const isTrap = item.quadrant === 'time_trap';
                 const isFastRight = item.quadrant === 'fast_right';
                 const isSlowRight = item.quadrant === 'slow_right';
@@ -314,44 +322,32 @@ export default function AutopsyTimeTrapsTab({ test, result }: AutopsyTimeTrapsTa
               })}
             </div>
           )}
-        </div>
-      </section>
 
-      {/* Subject-Wise Accuracy Bars */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <Layers className="w-4 h-4 text-[#EAB308]" />
-          <h3 className="text-base font-bold text-[#0F172A] dark:text-white">
-            Subject-Wise Accuracy Breakdown
-          </h3>
-        </div>
-
-        <div className="space-y-3.5">
-          {sortedTopics.map((topic) => {
-            const barColor =
-              topic.accuracyPct >= 75
-                ? 'bg-emerald-500'
-                : topic.accuracyPct >= 50
-                ? 'bg-[#EAB308]'
-                : 'bg-red-500';
-            return (
-              <div key={topic.topic} className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-[#0F172A] dark:text-white">{topic.topic}</span>
-                  <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                    <strong className="text-[#0F172A] dark:text-white">{topic.accuracyPct}%</strong>{' '}
-                    ({topic.correct}✓ / {topic.incorrect}✗ / {topic.skipped} skip)
-                  </span>
-                </div>
-                <div className="h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all ${barColor}`}
-                    style={{ width: `${Math.max(3, Math.min(100, topic.accuracyPct))}%` }}
-                  />
-                </div>
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between pt-2 text-xs">
+              <span className="font-mono text-slate-500 tabular-nums">
+                Page {safePage} of {totalPages}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 font-semibold cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" /> Prev
+                </button>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 font-semibold cursor-pointer"
+                >
+                  Next <ChevronRight className="w-3.5 h-3.5" />
+                </button>
               </div>
-            );
-          })}
+            </div>
+          )}
         </div>
       </section>
     </div>

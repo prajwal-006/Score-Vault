@@ -16,6 +16,7 @@ import {
 import { DEFAULT_CHATBOT_FAQS } from '../../data/seedPlatform';
 import { saveSiteSettings } from '../../lib/platformService';
 import type { ChatbotFaqItem, SiteSettings } from '../../types/platform';
+import { DoubleConfirmModal, useDoubleConfirm } from './DoubleConfirmModal';
 
 interface AdminFaqManagerTabProps {
   siteSettings: SiteSettings;
@@ -30,6 +31,7 @@ export function AdminFaqManagerTab({ siteSettings, onNotify }: AdminFaqManagerTa
 
   const [faqs, setFaqs] = useState<ChatbotFaqItem[]>(initialFaqs);
   const [saving, setSaving] = useState(false);
+  const { doubleConfirmRequest, requestDoubleConfirm, closeDoubleConfirm } = useDoubleConfirm();
 
   // Add new FAQ state
   const [newQuestion, setNewQuestion] = useState('');
@@ -382,7 +384,14 @@ export function AdminFaqManagerTab({ siteSettings, onNotify }: AdminFaqManagerTa
                       <button
                         type="button"
                         disabled={saving}
-                        onClick={() => void handleDelete(item.id)}
+                        onClick={() =>
+                          requestDoubleConfirm({
+                            title: item.question.slice(0, 48),
+                            message: `This will permanently remove the FAQ "${item.question}" from the sidebar and FAQ page.`,
+                            confirmLabel: 'Yes, Delete FAQ (2/2)',
+                            onConfirm: () => handleDelete(item.id),
+                          })
+                        }
                         aria-label="Delete FAQ"
                         className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
                       >
@@ -396,6 +405,7 @@ export function AdminFaqManagerTab({ siteSettings, onNotify }: AdminFaqManagerTa
           })
         )}
       </div>
+      <DoubleConfirmModal request={doubleConfirmRequest} onClose={closeDoubleConfirm} />
     </div>
   );
 }

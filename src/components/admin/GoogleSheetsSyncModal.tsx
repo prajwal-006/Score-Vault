@@ -7,7 +7,6 @@ import {
   Download,
   FolderOpen,
   Loader2,
-  Mail,
   Plus,
   RefreshCw,
   Save,
@@ -34,7 +33,6 @@ import {
 } from './GoogleWorkspaceHubCard';
 import {
   fetchMasterSheetConfig,
-  parseReminderDaysInput,
   saveMasterSheetConfig,
   triggerSheetAutoSync,
   type ExamSheetSource,
@@ -49,6 +47,7 @@ import type {
   DriveAccessLevel,
   UpscTreeNode,
 } from '../../types/platform';
+import { DoubleConfirmModal, useDoubleConfirm } from './DoubleConfirmModal';
 
 interface GoogleSheetsSyncModalProps {
   isOpen: boolean;
@@ -63,12 +62,6 @@ interface GoogleSheetsSyncModalProps {
 }
 
 const SYNC_INTERVAL_OPTIONS = [15, 20, 30, 60];
-const EMAIL_INTERVAL_OPTIONS = [
-  { value: 1, label: 'Every 1 hour' },
-  { value: 6, label: 'Every 6 hours' },
-  { value: 12, label: 'Every 12 hours' },
-  { value: 24, label: 'Once daily (24h)' },
-];
 
 export function GoogleSheetsSyncModal({
   isOpen,
@@ -83,6 +76,7 @@ export function GoogleSheetsSyncModal({
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const { doubleConfirmRequest, requestDoubleConfirm, closeDoubleConfirm } = useDoubleConfirm();
 
   const [sheetUrlOrId, setSheetUrlOrId] = useState('');
   const [masterDriveFolderUrlOrId, setMasterDriveFolderUrlOrId] = useState('');
@@ -100,13 +94,9 @@ export function GoogleSheetsSyncModal({
   const [autoSyncEnabled, setAutoSyncEnabled] = useState(true);
   const [autoSyncIntervalSeconds, setAutoSyncIntervalSeconds] = useState(20);
 
-  const [autoEmailEnabled, setAutoEmailEnabled] = useState(true);
-  const [reminderDaysText, setReminderDaysText] = useState('7, 1, 0');
-  const [emailCheckIntervalHours, setEmailCheckIntervalHours] = useState(6);
   const [appsScriptWebhookUrl, setAppsScriptWebhookUrl] = useState('');
 
   const [lastSyncedAt, setLastSyncedAt] = useState<string | undefined>(undefined);
-  const [lastEmailRunAt, setLastEmailRunAt] = useState<string | undefined>(undefined);
   const [lastResult, setLastResult] = useState<SheetAutoSyncResult | null>(null);
 
   const [showAppsScript, setShowAppsScript] = useState(false);
@@ -131,16 +121,8 @@ export function GoogleSheetsSyncModal({
         setAccessPassesTab(cfg.accessPassesTab || 'Access_Passes');
         setAutoSyncEnabled(cfg.autoSyncEnabled !== false);
         setAutoSyncIntervalSeconds(cfg.autoSyncIntervalSeconds || 20);
-        setAutoEmailEnabled(cfg.autoEmailEnabled !== false);
-        setReminderDaysText(
-          Array.isArray(cfg.reminderDaysBefore) && cfg.reminderDaysBefore.length > 0
-            ? cfg.reminderDaysBefore.join(', ')
-            : '7, 1, 0'
-        );
-        setEmailCheckIntervalHours(cfg.emailCheckIntervalHours || 6);
         setAppsScriptWebhookUrl(cfg.appsScriptWebhookUrl || '');
         setLastSyncedAt(cfg.lastSyncedAt);
-        setLastEmailRunAt(cfg.lastEmailRunAt);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -205,7 +187,7 @@ export function GoogleSheetsSyncModal({
       label: cleanLabel,
       sheetUrlOrId: cleanSheet,
       driveFolderUrlOrId: folderId ? `https://drive.google.com/drive/folders/${folderId}` : '',
-      tabNames: [cleanKey],
+      tabNames: [],
     };
     setExamSources((prev) => [...prev, entry].slice(0, 30));
     setNewExamKey('');
@@ -245,9 +227,7 @@ export function GoogleSheetsSyncModal({
     accessPassesTab: accessPassesTab.trim() || 'Access_Passes',
     autoSyncEnabled,
     autoSyncIntervalSeconds,
-    autoEmailEnabled,
-    reminderDaysBefore: parseReminderDaysInput(reminderDaysText),
-    emailCheckIntervalHours,
+    autoEmailEnabled: false,
     appsScriptWebhookUrl: appsScriptWebhookUrl.trim(),
   });
 
@@ -299,7 +279,6 @@ export function GoogleSheetsSyncModal({
     try {
       const saved = await saveMasterSheetConfig(buildConfigPayload());
       setLastSyncedAt(saved.lastSyncedAt);
-      setLastEmailRunAt(saved.lastEmailRunAt);
       if (Array.isArray(saved.examSources)) setExamSources(saved.examSources);
       saveGoogleSheetConfig({
         sheetUrlOrId: saved.sheetUrlOrId,
@@ -494,7 +473,14 @@ export function GoogleSheetsSyncModal({
                           {canEditDrive && (
                             <button
                               type="button"
-                              onClick={() => handleRemoveExamSource(src.id)}
+                              onClick={() =>
+                                requestDoubleConfirm({
+                                  title: src.label,
+                                  message: `This will unlink "${src.label}" from your Sheet sync list. Click Save Settings after confirming to apply.`,
+                                  confirmLabel: 'Yes, Remove Source (2/2)',
+                                  onConfirm: () => handleRemoveExamSource(src.id),
+                                })
+                              }
                               aria-label={`Remove ${src.label}`}
                               className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-rose-300 hover:text-rose-600 flex items-center justify-center text-slate-500 cursor-pointer"
                             >
@@ -773,56 +759,6 @@ export function GoogleSheetsSyncModal({
                     </select>
                   </label>
 
-                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-                    <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                      <Mail className="w-3.5 h-3.5 text-blue-500" />
-                      4. Expiry Reminder Email Frequency
-                    </p>
-                    <label className="flex items-center justify-between gap-3 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
-                      <span>Enable automated expiry reminders</span>
-                      <input
-                        type="checkbox"
-                        checked={autoEmailEnabled}
-                        onChange={(e) => setAutoEmailEnabled(e.target.checked)}
-                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                      />
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="space-y-1">
-                        <span className="block text-[10px] font-bold text-slate-500 uppercase">
-                          Days Before Expiry
-                        </span>
-                        <input
-                          type="text"
-                          value={reminderDaysText}
-                          onChange={(e) => setReminderDaysText(e.target.value)}
-                          placeholder="7, 1, 0"
-                          className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-slate-900 dark:text-slate-100"
-                        />
-                      </label>
-                      <label className="space-y-1">
-                        <span className="block text-[10px] font-bold text-slate-500 uppercase">
-                          Check Frequency
-                        </span>
-                        <select
-                          value={emailCheckIntervalHours}
-                          onChange={(e) => setEmailCheckIntervalHours(Number(e.target.value))}
-                          className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-slate-100"
-                        >
-                          {EMAIL_INTERVAL_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                    {lastEmailRunAt && (
-                      <p className="text-[10px] text-slate-500">
-                        Last reminder check: {new Date(lastEmailRunAt).toLocaleString()}
-                      </p>
-                    )}
-                  </div>
                 </div>
               </div>
 
@@ -956,6 +892,7 @@ export function GoogleSheetsSyncModal({
           </div>
         </div>
       </div>
+      <DoubleConfirmModal request={doubleConfirmRequest} onClose={closeDoubleConfirm} />
     </div>
   );
 }

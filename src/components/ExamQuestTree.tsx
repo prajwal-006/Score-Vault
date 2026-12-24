@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { ComingSoonState } from './ComingSoonState';
 import {
   ArrowUp,
   Award,
@@ -53,9 +54,11 @@ import {
   type TestAccessDescriptor,
 } from '../lib/accessControl';
 import {
+  formatShortTestTitle,
   getDifficultyBadgeClasses,
   resolveTestDisplayState,
 } from '../lib/testDisplayState';
+import { isSubsectionOrPartTitle } from '../lib/subExamSearch';
 import { AnimatedPadlock, UnlockSheenOverlay } from './MotionPrimitives';
 import { CircuitButton } from './CircuitPrimitives';
 import {
@@ -356,13 +359,11 @@ export function ExamQuestTree({
   attemptCountsByTest,
   profile,
   isAdmin,
-  seeding = false,
   initialExamId,
   onStartTest,
   onStartBlitz,
   onUnlockPass,
   onUnlockTest,
-  onSeedQuestTree,
 }: ExamQuestTreeProps) {
   const [rattlingTestId, setRattlingTestId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('tree');
@@ -390,8 +391,20 @@ export function ExamQuestTree({
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  const activeExams = useMemo(() => sortExams(exams.filter((e) => e.isActive)), [exams]);
-  const publishedTests = useMemo(() => tests.filter((t) => t.isPublished), [tests]);
+  const activeExams = useMemo(
+    () => sortExams(exams.filter((e) => e.isActive && Boolean(e.name?.trim()))),
+    [exams]
+  );
+  const publishedTests = useMemo(
+    () =>
+      tests.filter(
+        (t) =>
+          t.isPublished &&
+          Boolean(t.title?.trim()) &&
+          (t.questionCount ?? 0) > 0
+      ),
+    [tests]
+  );
   const examById = useMemo(() => new Map(activeExams.map((e) => [e.id, e])), [activeExams]);
 
   const gameProfile = useMemo(
@@ -501,14 +514,16 @@ export function ExamQuestTree({
         tierNumber: 1,
         tierLabel: 'Main Exam Categories',
         parentNode: null,
-        nodes: rootCategories,
+        nodes: rootCategories.filter((ex) => (statsByExamId.get(ex.id)?.totalTests ?? 0) > 0),
         selectedId: validPath[0]?.id ?? null,
       },
     ];
 
     for (let depth = 0; depth < validPath.length; depth += 1) {
       const node = validPath[depth];
-      const children = getChildExams(activeExams, node.id);
+      const children = getChildExams(activeExams, node.id).filter(
+        (ex) => (statsByExamId.get(ex.id)?.totalTests ?? 0) > 0
+      );
       if (children.length === 0) break;
       const tierLabel =
         depth === 0
@@ -525,7 +540,7 @@ export function ExamQuestTree({
       });
     }
     return levels;
-  }, [rootCategories, validPath, activeExams]);
+  }, [rootCategories, validPath, activeExams, statsByExamId]);
 
   const deepestSelectedExam = validPath[validPath.length - 1] ?? null;
   const deepestHasChildren = deepestSelectedExam
@@ -641,19 +656,27 @@ export function ExamQuestTree({
     });
   }, [stageFilteredTests, selectedTypeTab, selectedSubjectKey, subjects]);
 
-  // Sidebar search results (instant jump across any exam node)
+  // Sidebar search results (instant jump strictly across exams that have at least 1 live published test)
   const sidebarSearchMatches = useMemo(() => {
     const q = treeSearch.trim().toLowerCase();
     if (!q) return [];
+    const examIdsWithTests = new Set(publishedTests.map((t) => t.examId));
     return activeExams
-      .filter(
-        (e) =>
+      .filter((e) => {
+        if (isSubsectionOrPartTitle(e.name)) return false;
+        const textHit =
           e.name.toLowerCase().includes(q) ||
-          e.shortCode.toLowerCase().includes(q) ||
-          e.description.toLowerCase().includes(q)
-      )
+          e.shortCode.toLowerCase().includes(q);
+        if (!textHit) return false;
+        if (examIdsWithTests.has(e.id)) return true;
+        const subtree = getDescendantExamIds(activeExams, e.id);
+        for (const id of subtree) {
+          if (examIdsWithTests.has(id)) return true;
+        }
+        return false;
+      })
       .slice(0, 14);
-  }, [activeExams, treeSearch]);
+  }, [activeExams, publishedTests, treeSearch]);
 
   const handleJumpToExamNode = (nodeId: string) => {
     const trail = getExamAncestors(activeExams, nodeId).map((e) => e.id);
@@ -821,15 +844,12 @@ export function ExamQuestTree({
                   <span className="w-7 h-7 rounded-lg bg-[#FACC15] text-[#0F172A] flex items-center justify-center shrink-0">
                     <Network className="w-4 h-4" />
                   </span>
-                  <div className="min-w-0">
-                    <p className="text-xs font-extrabold truncate">Exam Tree Navigator</p>
-                    <p className="text-[10px] text-slate-400 truncate">1-click jump across 4 tiers</p>
-                  </div>
+                  <p className="text-xs font-extrabold truncate">Exams</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSidebarOpen(false)}
-                  aria-label="Collapse exam tree sidebar"
+                  aria-label="Collapse exams"
                   className="p-1 text-slate-400 hover:text-[#FACC15] rounded-lg cursor-pointer"
                 >
                   <PanelLeftClose className="w-4 h-4" />
@@ -843,7 +863,7 @@ export function ExamQuestTree({
                     type="text"
                     value={treeSearch}
                     onChange={(e) => setTreeSearch(e.target.value)}
-                    placeholder="Search available exams..."
+                    placeholder="Search exams"
                     className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#FFFDF7] dark:bg-slate-800 text-[#0F172A] dark:text-slate-100 placeholder:text-slate-400 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
                   />
                   {treeSearch && (
@@ -901,7 +921,7 @@ export function ExamQuestTree({
                     >
                       <span className="inline-flex items-center gap-1.5">
                         <Trophy className="w-3.5 h-3.5" />
-                        All Exam Categories
+                        All Exams
                       </span>
                       <span className="font-mono text-[10px]">{publishedTests.length}</span>
                     </button>
@@ -1186,14 +1206,7 @@ export function ExamQuestTree({
           {/* NESTED TIERS 1 → 2 → 3 (DYNAMICALLY DRIVEN BY FIRESTORE) */}
           <div className="relative rounded-3xl border border-[#FDE68A] dark:border-slate-700 bg-gradient-to-b from-[#FFFDF7] via-white to-[#FEF9C3]/25 dark:from-slate-900 dark:via-slate-900 dark:to-slate-950 p-4 sm:p-6 space-y-5 shadow-xs">
             {rootCategories.length === 0 ? (
-              <div className="bg-white dark:bg-slate-800 border border-[#FDE68A] dark:border-slate-700 rounded-2xl p-10 text-center space-y-2">
-                <p className="text-base font-bold text-[#0F172A] dark:text-white">
-                  No exams published in this catalog yet
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                  Add exams, sub-exams, and mock tests anytime from the Admin Panel.
-                </p>
-              </div>
+              <ComingSoonState label="Exam Catalog" />
             ) : (
               treeLevels.map((lvl, depthIdx) => {
                 const activeIdx = lvl.nodes.findIndex((n) => n.id === lvl.selectedId);
@@ -1472,27 +1485,25 @@ export function ExamQuestTree({
 
                   {/* TEST SERIES LIST CARDS */}
                   {filteredTests.length === 0 ? (
-                    <div className="bg-white dark:bg-slate-800/80 border border-dashed border-[#EAB308] rounded-2xl p-8 text-center space-y-2">
-                      <p className="text-sm font-bold text-[#0F172A] dark:text-white">
-                        No tests published in this filter yet
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                        Try switching back to &ldquo;All Tests&rdquo; or &ldquo;All Stages&rdquo;, or publish new mocks for {activeLeafExam.name} from the Admin Panel.
-                      </p>
-                      {(selectedTypeTab !== 'all' || selectedStageToggle !== 'all' || selectedSubjectKey !== 'all') && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedTypeTab('all');
-                            setSelectedStageToggle('all');
-                            setSelectedSubjectKey('all');
-                          }}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer mt-2"
-                        >
-                          Show All {leafTests.length} Tests
-                        </button>
-                      )}
-                    </div>
+                    <ComingSoonState
+                      compact
+                      label={activeLeafExam.name}
+                      action={
+                        selectedTypeTab !== 'all' || selectedStageToggle !== 'all' || selectedSubjectKey !== 'all' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedTypeTab('all');
+                              setSelectedStageToggle('all');
+                              setSelectedSubjectKey('all');
+                            }}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-extrabold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl cursor-pointer"
+                          >
+                            Show All {leafTests.length} Tests
+                          </button>
+                        ) : undefined
+                      }
+                    />
                   ) : (
                     <div className="space-y-3">
                       {filteredTests.map((test, idx) => {
@@ -1628,7 +1639,7 @@ export function ExamQuestTree({
                                   </div>
 
                                   <h3 className="text-sm sm:text-base font-extrabold text-[#0F172A] dark:text-white leading-snug">
-                                    {test.title}
+                                    {formatShortTestTitle(test.title, idx)}
                                   </h3>
 
                                   {/* Question Count · Total Marks · Duration · Syllabus Tooltip Button */}

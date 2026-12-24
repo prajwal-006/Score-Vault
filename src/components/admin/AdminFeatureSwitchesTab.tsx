@@ -14,8 +14,6 @@ import {
   Megaphone,
   MessageSquarePlus,
   Mic,
-  QrCode,
-  Radio,
   RotateCcw,
   ShoppingBag,
   Sparkles,
@@ -38,7 +36,6 @@ type FeatureKey =
   | 'focusVaultEnabled'
   | 'dailySprintEnabled'
   | 'freeSampleEnabled'
-  | 'monthlyFreeMockEnabled'
   | 'friendsEnabled'
   | 'showSidebarFeedbackButton'
   | 'referralEnabled'
@@ -48,8 +45,6 @@ type FeatureKey =
   | 'donationsEnabled'
   | 'faqDrawerEnabled'
   | 'queryWidgetEnabled'
-  | 'razorpayEnabled'
-  | 'manualQrModeEnabled'
   | 'voiceInputEnabled'
   | 'showAnnouncement'
   | 'maintenanceMode';
@@ -107,13 +102,6 @@ const FEATURE_GROUPS: FeatureGroup[] = [
         icon: Sparkles,
         defaultOn: true,
       },
-      {
-        key: 'monthlyFreeMockEnabled',
-        label: 'Monthly Live Mock',
-        description: 'Enable scheduled monthly free All-India live mock',
-        icon: Radio,
-        defaultOn: true,
-      },
     ],
   },
   {
@@ -157,28 +145,14 @@ const FEATURE_GROUPS: FeatureGroup[] = [
     ],
   },
   {
-    title: 'Store, Payments & Alerts',
+    title: 'Store & Alerts',
     items: [
       {
         key: 'passesEnabled',
         label: 'Courses & Pricing Store',
-        description: 'Show Courses & Pricing tab in sidebar & mobile nav',
+        description: 'Show pricing tab in navigation',
         icon: ShoppingBag,
         defaultOn: true,
-      },
-      {
-        key: 'razorpayEnabled',
-        label: 'Razorpay Checkout Gateway',
-        description: 'ON = Cards, UPI & AutoPay active (auto-uses QR if switched OFF)',
-        icon: Zap,
-        defaultOn: true,
-      },
-      {
-        key: 'manualQrModeEnabled',
-        label: 'Manual QR & UTR Verification',
-        description: 'ON = UPI QR + UTR approval active (auto-uses Razorpay if switched OFF)',
-        icon: QrCode,
-        defaultOn: false,
       },
       {
         key: 'notificationsEnabled',
@@ -244,6 +218,39 @@ export function AdminFeatureSwitchesTab({
   onNotify,
 }: AdminFeatureSwitchesTabProps) {
   const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [maxAttemptsInput, setMaxAttemptsInput] = useState<string>(() =>
+    String(
+      typeof siteSettings.maxAttemptsPerTest === 'number' &&
+        Number.isFinite(siteSettings.maxAttemptsPerTest)
+        ? Math.max(1, Math.min(20, Math.floor(siteSettings.maxAttemptsPerTest)))
+        : 3
+    )
+  );
+
+  const handleSaveMaxAttempts = async () => {
+    if (pendingKey) return;
+    const parsed = Math.floor(Number(maxAttemptsInput));
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 20) {
+      onNotify('Enter a number between 1 and 20.', 'error');
+      return;
+    }
+    setPendingKey('__maxAttempts__');
+    try {
+      await saveSiteSettings({
+        ...siteSettings,
+        maxAttemptsPerTest: parsed,
+      });
+      setMaxAttemptsInput(String(parsed));
+      onNotify(`Max attempts per test set to ${parsed}.`);
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Could not update attempt limit.',
+        'error'
+      );
+    } finally {
+      setPendingKey(null);
+    }
+  };
 
   const isEnabled = (item: FeatureItem): boolean => {
     const val = siteSettings[item.key];
@@ -256,20 +263,11 @@ export function AdminFeatureSwitchesTab({
     const nextValue = !isEnabled(item);
     setPendingKey(item.key);
     try {
-      const updates: Partial<SiteSettings> = { [item.key]: nextValue };
-      let failoverNote = '';
-      if (item.key === 'razorpayEnabled' && !nextValue && !siteSettings.manualQrModeEnabled) {
-        updates.manualQrModeEnabled = true;
-        failoverNote = ' Manual QR auto-enabled so checkouts keep working.';
-      } else if (item.key === 'manualQrModeEnabled' && !nextValue && siteSettings.razorpayEnabled === false) {
-        updates.razorpayEnabled = true;
-        failoverNote = ' Razorpay auto-enabled so checkouts keep working.';
-      }
       await saveSiteSettings({
         ...siteSettings,
-        ...updates,
+        [item.key]: nextValue,
       });
-      onNotify(`${item.label} turned ${nextValue ? 'ON' : 'OFF'}.${failoverNote}`);
+      onNotify(`${item.label} turned ${nextValue ? 'ON' : 'OFF'}.`);
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : `Could not update ${item.label}.`,
@@ -292,7 +290,6 @@ export function AdminFeatureSwitchesTab({
         focusVaultEnabled: true,
         dailySprintEnabled: true,
         freeSampleEnabled: true,
-        monthlyFreeMockEnabled: true,
         friendsEnabled: true,
         showSidebarFeedbackButton: true,
         referralEnabled: true,
@@ -339,6 +336,36 @@ export function AdminFeatureSwitchesTab({
           <span>Turn All Features ON</span>
         </button>
       </div>
+
+      <section className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-5 py-3.5">
+        <div className="min-w-0">
+          <h3 className="text-xs font-extrabold text-slate-900 dark:text-white">
+            Max Attempts / Test
+          </h3>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Default 3 · Range 1–20
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            type="number"
+            min={1}
+            max={20}
+            value={maxAttemptsInput}
+            onChange={(e) => setMaxAttemptsInput(e.target.value)}
+            aria-label="Max attempts per test"
+            className="w-20 h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-sm font-bold text-slate-900 dark:text-white text-center focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-[#FACC15]"
+          />
+          <button
+            type="button"
+            disabled={pendingKey !== null}
+            onClick={() => void handleSaveMaxAttempts()}
+            className="h-9 px-4 rounded-xl bg-[#0F172A] dark:bg-[#FACC15] text-white dark:text-[#0F172A] text-xs font-bold hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-50"
+          >
+            {pendingKey === '__maxAttempts__' ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      </section>
 
       <div className="space-y-5">
         {FEATURE_GROUPS.map((group) => (

@@ -83,6 +83,7 @@ function mapSubscriptionDoc(id: string, raw: Record<string, unknown>): UserSubsc
     billingType: (raw.billingType as BillingType) || 'autopay',
     status: (raw.status as SubscriptionStatus) || 'created',
     currentPeriodEnd: toEpochMs(raw.currentPeriodEnd),
+    proAccessUntil: toEpochMs(raw.proAccessUntil || raw.currentPeriodEnd),
     graceUntil: raw.graceUntil ? toEpochMs(raw.graceUntil) : null,
     cancelAtCycleEnd: Boolean(raw.cancelAtCycleEnd),
     amountPaise,
@@ -651,26 +652,17 @@ export async function launchOneTimePlanCheckout(params: {
         void (async () => {
           try {
             const headers = await getAuthHeaders();
-            const verifyResp = await fetch('/api/verify-razorpay-payment', {
+            const verifyResp = await fetch('/api/billing/verify-order', {
               method: 'POST',
               headers,
               body: JSON.stringify({
                 razorpay_order_id: rawOrderId,
                 razorpay_payment_id: rawPaymentId,
                 razorpay_signature: rawSignature,
-                username: (params.profile?.usernameLower || params.profile?.username || '').slice(0, 40),
-                displayName,
-                userEmail: email,
-                paymentType: 'exam_pass',
-                itemId: params.plan.id,
-                title: params.plan.title,
-                amountINR: params.plan.priceINR,
-                passConfig: {
-                  planId: params.plan.id,
-                  planTitle: params.plan.title,
-                  validityDays: params.plan.validityDays,
-                  accessScope: params.plan.accessScope,
-                },
+                planId: params.plan.id,
+                planTitle: params.plan.title,
+                validityDays: params.plan.validityDays,
+                accessScope: params.plan.accessScope,
               }),
             });
             const json = (await verifyResp.json().catch(() => ({}))) as {
@@ -823,6 +815,52 @@ export async function cancelOwnSubscriptionAtCycleEnd(
   };
 }
 
+export async function pauseOwnSubscription(
+  subscriptionId: string
+): Promise<{ ok: boolean; message: string }> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/billing/pause-subscription', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ subscriptionId }),
+  });
+  const json = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    message?: string;
+    error?: string;
+  };
+  if (!resp.ok) {
+    throw new Error(json.error || 'Unable to pause AutoPay right now.');
+  }
+  return {
+    ok: true,
+    message: json.message || 'AutoPay paused. You can resume anytime from your profile.',
+  };
+}
+
+export async function resumeOwnSubscription(
+  subscriptionId: string
+): Promise<{ ok: boolean; message: string }> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/billing/resume-subscription', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ subscriptionId }),
+  });
+  const json = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    message?: string;
+    error?: string;
+  };
+  if (!resp.ok) {
+    throw new Error(json.error || 'Unable to resume AutoPay right now.');
+  }
+  return {
+    ok: true,
+    message: json.message || 'AutoPay resumed.',
+  };
+}
+
 // =========================================================================
 // 4. Admin Payments Control Panel API Wrappers (/api/admin/payments/*)
 // =========================================================================
@@ -923,4 +961,26 @@ export async function adminGrantManualAccessDays(params: {
     message: json.message || `Granted ${params.days} days of full access.`,
     expiresAt: json.expiresAt || Date.now() + params.days * 86400000,
   };
+}
+
+export interface PaymentAuditLogEntry {
+  id: string;
+  adminId: string;
+  adminEmail: string;
+  action: 'pause' | 'resume' | 'cancel' | 'refund' | 'manual_grant';
+  targetType: 'subscription' | 'payment' | 'user';
+  targetId: string;
+  reason: string;
+  createdAt: number;
+}
+
+export async function fetchPaymentAuditLogs(): Promise<PaymentAuditLogEntry[]> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/admin/payments/audit-logs', {
+    method: 'GET',
+    headers,
+  });
+  if (!resp.ok) return [];
+  const json = (await resp.json().catch(() => ({}))) as { logs?: PaymentAuditLogEntry[] };
+  return Array.isArray(json.logs) ? json.logs : [];
 }

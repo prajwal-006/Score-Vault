@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { DoubleConfirmModal, useDoubleConfirm } from './DoubleConfirmModal';
 import {
   ArrowDown,
   ArrowLeft,
@@ -105,7 +106,7 @@ export function AdminPassPlansTab({
   // List filters
   const [statusFilter, setStatusFilter] = useState<'all' | 'live' | 'paused'>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const { doubleConfirmRequest, requestDoubleConfirm, closeDoubleConfirm } = useDoubleConfirm();
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
 
@@ -369,7 +370,6 @@ export function AdminPassPlansTab({
     setDeletingId(plan.id);
     try {
       await deletePricingPlan(plan.id);
-      setConfirmDeleteId(null);
       onNotify(`Deleted "${plan.title}".`, 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to delete pass.', 'error');
@@ -570,7 +570,6 @@ export function AdminPassPlansTab({
             const type = classifyPlanType(plan);
             const typeLabel =
               PASS_TYPE_OPTIONS.find((o) => o.id === type)?.label || 'Custom Pass';
-            const confirmingDelete = confirmDeleteId === plan.id;
 
             return (
               <div
@@ -629,80 +628,67 @@ export function AdminPassPlansTab({
                     {plan.isActive ? 'Live · Pause' : 'Paused · Go Live'}
                   </button>
 
-                  {confirmingDelete ? (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        disabled={deletingId === plan.id}
-                        onClick={() => void handleDelete(plan)}
-                        className="h-7 px-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
-                      >
-                        {deletingId === plan.id && <Loader2 className="w-3 h-3 animate-spin" />}
-                        Confirm Delete
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={fullIdx <= 0}
-                        onClick={() => void handleReorder(fullIdx, -1)}
-                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
-                        title="Move up"
-                      >
-                        <ArrowUp className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={fullIdx < 0 || fullIdx >= effectivePlans.length - 1}
-                        onClick={() => void handleReorder(fullIdx, 1)}
-                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
-                        title="Move down"
-                      >
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openDuplicateWizard(plan)}
-                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                        title="Duplicate pass"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEditWizard(plan, 2)}
-                        className="h-8 px-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-500/10 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 inline-flex items-center gap-1 cursor-pointer"
-                        title="Map exam tree nodes unlocked by this pass"
-                      >
-                        <FolderTree className="w-3.5 h-3.5" />
-                        <span>Map Tree</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEditWizard(plan, 1)}
-                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>Edit</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(plan.id)}
-                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-red-300 text-slate-500 hover:text-red-600 cursor-pointer"
-                        title="Delete pass"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={fullIdx <= 0}
+                      onClick={() => void handleReorder(fullIdx, -1)}
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                      title="Move up"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={fullIdx < 0 || fullIdx >= effectivePlans.length - 1}
+                      onClick={() => void handleReorder(fullIdx, 1)}
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                      title="Move down"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openDuplicateWizard(plan)}
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                      title="Duplicate pass"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditWizard(plan, 2)}
+                      className="h-8 px-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-500/10 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 inline-flex items-center gap-1 cursor-pointer"
+                      title="Map exam tree nodes unlocked by this pass"
+                    >
+                      <FolderTree className="w-3.5 h-3.5" />
+                      <span>Map Tree</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditWizard(plan, 1)}
+                      className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === plan.id}
+                      onClick={() =>
+                        requestDoubleConfirm({
+                          title: plan.title,
+                          message: `This will permanently delete the pass plan "${plan.title}".`,
+                          confirmLabel: 'Yes, Delete Pass (2/2)',
+                          onConfirm: () => handleDelete(plan),
+                        })
+                      }
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-red-300 text-slate-500 hover:text-red-600 cursor-pointer disabled:opacity-50"
+                      title="Delete pass"
+                    >
+                      {deletingId === plan.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -1288,6 +1274,7 @@ export function AdminPassPlansTab({
           </div>
         </div>
       )}
+      <DoubleConfirmModal request={doubleConfirmRequest} onClose={closeDoubleConfirm} />
     </div>
   );
 }

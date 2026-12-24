@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertOctagon,
   Bookmark,
-  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   StickyNote,
   Trash2,
@@ -58,10 +59,10 @@ export default function AutopsySolutionsTwinsTab({
   examName,
   testTitle,
   userId,
-  isGuest,
-  onSignInToSave,
 }: AutopsySolutionsTwinsTabProps) {
   const [filter, setFilter] = useState<'all' | 'incorrect' | 'time_trap' | 'guess' | 'skipped' | 'correct'>('all');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 10;
   const [vaultItems, setVaultItems] = useState<SavedVaultQuestion[]>(() => loadStudyVault(userId));
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
@@ -135,6 +136,9 @@ export default function AutopsySolutionsTwinsTab({
       return true;
     });
   }, [result.solutions, filter, timeTrapThreshold]);
+  const totalPages = Math.max(1, Math.ceil(filteredSolutions.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageSolutions = filteredSolutions.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   const handleToggleBookmark = (sol: GradedResult['solutions'][number]) => {
     const existing = vaultById.get(sol.id);
@@ -267,7 +271,10 @@ export default function AutopsySolutionsTwinsTab({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setFilter(tab.id)}
+              onClick={() => {
+                setFilter(tab.id);
+                setPage(1);
+              }}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 filter === tab.id
                   ? 'bg-[#0F172A] text-[#FACC15] dark:bg-[#FACC15] dark:text-[#0F172A]'
@@ -284,8 +291,9 @@ export default function AutopsySolutionsTwinsTab({
       </div>
 
       {/* Solution Cards */}
-      <div className="space-y-4">
-        {filteredSolutions.map((sol, idx) => {
+      <div className="space-y-3.5">
+        {pageSolutions.map((sol, idx) => {
+          const displayNum = (safePage - 1) * PAGE_SIZE + idx + 1;
           const savedItem = vaultById.get(sol.id);
           const isSaved = Boolean(savedItem);
           const isBookmarked = Boolean(savedItem?.isBookmarked);
@@ -294,13 +302,13 @@ export default function AutopsySolutionsTwinsTab({
           return (
             <article
               key={sol.id}
-              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4"
+              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3"
             >
               {/* Meta Strip */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono font-extrabold text-[#0F172A] dark:text-white">
-                    Q{idx + 1}
+                    Q{displayNum}
                   </span>
                   <span className="font-semibold text-amber-700 dark:text-[#FACC15]">
                     {sol.topic}
@@ -522,6 +530,35 @@ export default function AutopsySolutionsTwinsTab({
           );
         })}
       </div>
+
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between pt-2 text-xs">
+          <span className="font-mono text-slate-500 tabular-nums">
+            Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filteredSolutions.length)} of {filteredSolutions.length}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:opacity-40 font-semibold cursor-pointer"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" /> Prev
+            </button>
+            <span className="font-mono px-2 text-slate-500 tabular-nums">
+              {safePage}/{totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:opacity-40 font-semibold cursor-pointer"
+            >
+              Next <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

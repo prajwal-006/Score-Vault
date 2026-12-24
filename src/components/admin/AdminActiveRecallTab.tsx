@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Brain,
   CheckCircle2,
   Loader2,
   RefreshCw,
@@ -144,15 +143,11 @@ export const AdminActiveRecallTab: React.FC<AdminActiveRecallTabProps> = ({
     <div className="space-y-5">
       <section className="rounded-3xl bg-[#0F172A] text-white border border-slate-800 p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-lg">
         <div className="space-y-1.5 min-w-0">
-          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300">
-            <Brain className="w-4 h-4 text-[#FACC15]" />
-            100% Google-Sheets-Driven (No Excel / CSV / JSON / Manual Builders)
-          </div>
-          <h2 className="font-display text-xl sm:text-2xl font-extrabold">
-            Active Recall Decks Tree (Read-Only Mirror)
+          <h2 className="font-display text-lg sm:text-xl font-bold">
+            Memory Games
           </h2>
-          <p className="text-xs text-slate-300 max-w-2xl">
-            Manage all Active Recall flashcards, decks, and folders directly inside the connected Master Google Sheet (<span className="font-mono text-[#FACC15]">category = Active Recall</span>). Sync runs automatically every {config?.autoSyncIntervalSeconds ?? 20}s.
+          <p className="text-xs text-slate-300">
+            Synced from Sheet · Every {config?.autoSyncIntervalSeconds ?? 20}s
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-slate-300">
             <span className="inline-flex items-center gap-1">

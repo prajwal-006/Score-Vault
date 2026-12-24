@@ -14,6 +14,7 @@ import {
   Search,
   Settings2,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { DEFAULT_HUB_BUTTONS } from '../../lib/hubButtonsService';
 import {
@@ -47,6 +48,7 @@ import type {
 import { AdminCreateExamModal } from './AdminCreateExamModal';
 import { GoogleSheetsSyncModal } from './GoogleSheetsSyncModal';
 import { VisualDataTree, type VisualTreeNode } from './VisualDataTree';
+import { DoubleConfirmModal, useDoubleConfirm } from './DoubleConfirmModal';
 
 interface AdminUpscTreeTabProps {
   nodes: UpscTreeNode[];
@@ -55,6 +57,7 @@ interface AdminUpscTreeTabProps {
   hubButtons?: HubButtonConfig[];
   seeding: boolean;
   onSeedUpscTree: () => void;
+  onDeleteExam?: (exam: UpscTreeNode) => Promise<void>;
   onNotify: (message: string, tone?: 'success' | 'error') => void;
 }
 
@@ -91,6 +94,7 @@ export function AdminUpscTreeTab({
   recallNodes = [],
   recallGames = [],
   hubButtons = [],
+  onDeleteExam,
   onNotify,
 }: AdminUpscTreeTabProps) {
   const [config, setConfig] = useState<MasterSheetConfig | null>(null);
@@ -99,6 +103,8 @@ export function AdminUpscTreeTab({
   const [syncingExamId, setSyncingExamId] = useState<string | null>(null);
   const [aiExamId, setAiExamId] = useState<string | null>(null);
   const [settingUpExamId, setSettingUpExamId] = useState<string | null>(null);
+  const [deletingExamId, setDeletingExamId] = useState<string | null>(null);
+  const { doubleConfirmRequest, requestDoubleConfirm, closeDoubleConfirm } = useDoubleConfirm();
   const [searchQuery, setSearchQuery] = useState('');
   const [showTree, setShowTree] = useState(false);
 
@@ -120,9 +126,9 @@ export function AdminUpscTreeTab({
 
   // Fallback modal for adding a sub-exam or linking an existing exam
   const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [modalMode, setModalMode] = useState<'create' | 'link_existing'>('create');
-  const [targetExam, setTargetExam] = useState<UpscTreeNode | null>(null);
-  const [defaultParentId, setDefaultParentId] = useState<string>(UPSC_BOARD_ID);
+  const [modalMode] = useState<'create' | 'link_existing'>('create');
+  const [targetExam] = useState<UpscTreeNode | null>(null);
+  const [defaultParentId] = useState<string>(UPSC_BOARD_ID);
 
   const refreshConfig = useCallback(async () => {
     try {
@@ -209,7 +215,7 @@ export function AdminUpscTreeTab({
           sheetUrlOrId: bundle.sheetUrl,
           driveFolderUrlOrId: bundle.folderUrl,
           ...(bundle.docUrl ? { docUrlOrId: bundle.docUrl } : {}),
-          tabNames: [bundle.tabName],
+          tabNames: [],
           storageMode: 'dedicated_sheet',
           examNodeId: nodeId,
         };
@@ -279,7 +285,7 @@ export function AdminUpscTreeTab({
               sheetUrlOrId: bundle.sheetUrl,
               driveFolderUrlOrId: bundle.folderUrl,
               ...(bundle.docUrl ? { docUrlOrId: bundle.docUrl } : {}),
-              tabNames: [bundle.tabName],
+              tabNames: [],
               storageMode: 'dedicated_sheet',
               examNodeId: exam.id,
             },
@@ -535,14 +541,9 @@ export function AdminUpscTreeTab({
       {/* Ultra-Simple 1-Line Exam Creator — Just type the name! */}
       <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white tracking-tight">
-              Exams
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Type an exam name. We create its own Drive folder, Sheet, Rules Doc &amp; Gemini prompt automatically.
-            </p>
-          </div>
+          <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+            Exams
+          </h2>
           <button
             type="button"
             disabled={syncingAll}
@@ -594,34 +595,18 @@ export function AdminUpscTreeTab({
             </p>
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
               <a
-                href={lastCreated.sheetUrl}
+                href={lastCreated.folderUrl || lastCreated.sheetUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white"
               >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                {lastCreated.label} - Questions
+                {lastCreated.folderUrl ? (
+                  <FolderOpen className="w-3.5 h-3.5" />
+                ) : (
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                )}
+                {lastCreated.folderUrl ? `Open ${lastCreated.label} Folder` : `${lastCreated.label} - Questions`}
                 <ExternalLink className="w-3 h-3 opacity-80" />
-              </a>
-              {lastCreated.docUrl && (
-                <a
-                  href={lastCreated.docUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40"
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  Rules Doc
-                </a>
-              )}
-              <a
-                href={lastCreated.folderUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
-                <FolderOpen className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                Folder
               </a>
               <button
                 type="button"
@@ -681,28 +666,41 @@ export function AdminUpscTreeTab({
               const sheetHref = src?.sheetUrlOrId ? normalizeHref(src.sheetUrlOrId, 'sheet') : '';
               const docHref = src?.docUrlOrId ? normalizeHref(src.docUrlOrId, 'doc') : '';
               const driveHref = src?.driveFolderUrlOrId ? normalizeHref(src.driveFolderUrlOrId, 'drive') : '';
+              const singleHref = driveHref || sheetHref || docHref;
+              const singleKind: 'folder' | 'sheet' | 'doc' = driveHref ? 'folder' : sheetHref ? 'sheet' : 'doc';
               const testCount = countTestsUnder(exam.id);
               const isSettingUp = settingUpExamId === exam.id;
               const isGenerating = aiExamId === exam.id;
               const isSyncing = syncingExamId === exam.id;
+              const isDeleting = deletingExamId === exam.id;
 
               return (
                 <div
                   key={exam.id}
                   className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
                 >
-                  {/* Clicking the exam name itself opens its exact Google Sheet directly */}
+                  {/* Single Smart Link: Folder when bundle exists, direct file when single item */}
                   <div className={`flex items-center gap-2 min-w-0 ${isSub ? 'pl-5' : ''}`}>
                     {isSub && <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
-                    {sheetHref ? (
+                    {singleHref ? (
                       <a
-                        href={sheetHref}
+                        href={singleHref}
                         target="_blank"
                         rel="noopener noreferrer"
-                        title={`Open "${exam.title} - Questions" in Google Sheets`}
+                        title={
+                          singleKind === 'folder'
+                            ? `Open "${exam.title}" Folder (all files inside)`
+                            : `Open "${exam.title}"`
+                        }
                         className="group inline-flex items-center gap-2 min-w-0"
                       >
-                        <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        {singleKind === 'folder' ? (
+                          <FolderOpen className="w-4 h-4 text-amber-500 shrink-0" />
+                        ) : singleKind === 'doc' ? (
+                          <FileText className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                        ) : (
+                          <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        )}
                         <span className="font-semibold text-sm text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 group-hover:underline truncate">
                           {exam.title}
                         </span>
@@ -735,26 +733,6 @@ export function AdminUpscTreeTab({
                   <div className="flex items-center gap-2.5 text-xs font-semibold shrink-0">
                     {src ? (
                       <>
-                        {docHref && (
-                          <a
-                            href={docHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-blue-700 dark:text-blue-400 hover:underline"
-                          >
-                            Doc
-                          </a>
-                        )}
-                        {driveHref && (
-                          <a
-                            href={driveHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-amber-700 dark:text-amber-400 hover:underline"
-                          >
-                            Folder
-                          </a>
-                        )}
                         <button
                           type="button"
                           disabled={isGenerating}
@@ -791,6 +769,33 @@ export function AdminUpscTreeTab({
                           <Plus className="w-3 h-3" />
                         )}
                         {isSettingUp ? 'Creating...' : 'Create Files'}
+                      </button>
+                    )}
+                    {onDeleteExam && (
+                      <button
+                        type="button"
+                        disabled={isDeleting}
+                        onClick={() =>
+                          requestDoubleConfirm({
+                            title: exam.title,
+                            message: `This will delete "${exam.title}", its sections, ${testCount} test(s), linked Home buttons, Active Recall games, and move its Google Drive folder & files to Trash.`,
+                            confirmLabel: 'Yes, Delete Exam (2/2)',
+                            onConfirm: async () => {
+                              setDeletingExamId(exam.id);
+                              try {
+                                await onDeleteExam(exam);
+                                await refreshConfig();
+                              } finally {
+                                setDeletingExamId(null);
+                              }
+                            },
+                          })
+                        }
+                        aria-label={`Delete ${exam.title}`}
+                        title="Delete exam, folder, buttons & tests"
+                        className="text-slate-400 hover:text-rose-600 cursor-pointer disabled:opacity-50"
+                      >
+                        {isDeleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                       </button>
                     )}
                   </div>
@@ -850,6 +855,7 @@ export function AdminUpscTreeTab({
         onSynced={() => void refreshConfig()}
         onNotify={onNotify}
       />
+      <DoubleConfirmModal request={doubleConfirmRequest} onClose={closeDoubleConfirm} />
     </div>
   );
 }

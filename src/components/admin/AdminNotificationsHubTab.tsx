@@ -32,6 +32,7 @@ import type {
   SiteSettings,
 } from '../../types/platform';
 import { AdminPushNotificationsTab } from './AdminPushNotificationsTab';
+import { DoubleConfirmModal, useDoubleConfirm } from './DoubleConfirmModal';
 
 type HubSectionId = 'all' | BannerSlot | 'bell_push';
 
@@ -160,8 +161,8 @@ const QUICK_STARTERS: Array<{
     label: 'Exam Alert',
     slot: 'urgent_alert',
     badgeText: 'Urgent',
-    title: 'Live Mock Window Closing Soon',
-    message: 'Complete today’s scheduled test before midnight to see your All-India rank.',
+    title: 'Scheduled Mock Window Closing Soon',
+    message: 'Complete today’s scheduled test before midnight to see your score and solutions.',
     ctaLabel: 'Attempt Now',
     ctaAction: 'exams',
     theme: 'urgent',
@@ -216,6 +217,7 @@ export function AdminNotificationsHubTab({
   const [saving, setSaving] = useState(false);
   const [togglingMaster, setTogglingMaster] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const { doubleConfirmRequest, requestDoubleConfirm, closeDoubleConfirm } = useDoubleConfirm();
 
   const notificationsEnabled = siteSettings.notificationsEnabled !== false;
 
@@ -604,7 +606,14 @@ export function AdminNotificationsHubTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() => void handleDelete(banner)}
+                        onClick={() =>
+                          requestDoubleConfirm({
+                            title: banner.title,
+                            message: `This will permanently delete the notification "${banner.title}".`,
+                            confirmLabel: 'Yes, Delete Post (2/2)',
+                            onConfirm: () => handleDelete(banner),
+                          })
+                        }
                         aria-label={`Delete ${banner.title}`}
                         className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-600 hover:border-rose-300 dark:hover:border-rose-500/40 inline-flex items-center justify-center cursor-pointer"
                       >
@@ -928,6 +937,7 @@ export function AdminNotificationsHubTab({
           </form>
         </div>
       )}
+      <DoubleConfirmModal request={doubleConfirmRequest} onClose={closeDoubleConfirm} />
     </div>
   );
 }

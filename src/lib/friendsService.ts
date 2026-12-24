@@ -434,8 +434,7 @@ export function subscribeToIncomingFriendRequests(
         .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
       onData(list);
     },
-    (err) => {
-      console.warn('Incoming friend requests subscription error:', err);
+    () => {
       onData([]);
     }
   );
@@ -462,8 +461,7 @@ export function subscribeToOutgoingFriendRequests(
         .filter((r) => r.status === 'pending');
       onData(list);
     },
-    (err) => {
-      console.warn('Outgoing friend requests subscription error:', err);
+    () => {
       onData([]);
     }
   );
@@ -490,8 +488,7 @@ export function subscribeToMyFriendships(
         .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
       onData(list);
     },
-    (err) => {
-      console.warn('Friendships subscription error:', err);
+    () => {
       onData([]);
     }
   );

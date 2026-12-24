@@ -472,7 +472,7 @@ export function AdminAppearanceTab({
               maxLength={240}
               value={form.announcementText}
               onChange={(e) => setForm({ ...form, announcementText: e.target.value })}
-              placeholder="e.g., Monthly Free All-India Live Banking Mock is now open!"
+              placeholder="e.g., New Banking Prelims mock tests are now live!"
               className="w-full px-3.5 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-[#EAB308]"
             />
           </div>

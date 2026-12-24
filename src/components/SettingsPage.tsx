@@ -1,5 +1,6 @@
 import type { User } from 'firebase/auth';
 import {
+  FileText,
   Languages,
   Monitor,
   Moon,
@@ -58,6 +59,7 @@ export function SettingsPage({
   user,
   prefs,
   onUpdatePrefs,
+  onNavigate,
   onOpenPermissions,
   onNotify,
 }: SettingsPageProps) {
@@ -173,6 +175,41 @@ export function SettingsPage({
             >
               <span>Manage</span>
             </CircuitButton>
+          </div>
+        </section>
+      )}
+
+      {/* Tablet-only Policies placement (Phone uses the slide drawer; Laptop & Desktop use the Footer) */}
+      {onNavigate && (
+        <section className="hidden md:block lg:hidden sv-card-slate p-5 space-y-3">
+          <div className="flex items-center gap-2 text-sm font-bold text-[var(--sv-ink)]">
+            <FileText className="w-4 h-4 text-[#0F766E] dark:text-[#38BDF8]" />
+            <h2>Policies &amp; Info</h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-semibold">
+            {(isSignedIn
+              ? ([
+                  { section: 'about', label: 'About' },
+                  { section: 'contact', label: 'Contact' },
+                  { section: 'terms', label: 'Terms' },
+                  { section: 'privacy', label: 'Privacy' },
+                  { section: 'refund', label: 'Refunds' },
+                ] as const)
+              : ([
+                  { section: 'terms', label: 'Terms' },
+                  { section: 'privacy', label: 'Privacy' },
+                  { section: 'refund', label: 'Refunds' },
+                ] as const)
+            ).map((item) => (
+              <button
+                key={item.section}
+                type="button"
+                onClick={() => onNavigate({ view: 'legal', section: item.section })}
+                className="text-slate-700 dark:text-slate-300 hover:text-[#3B5BDB] dark:hover:text-[#60A5FA] hover:underline transition-colors cursor-pointer"
+              >
+                {item.label}
+              </button>
+            ))}
           </div>
         </section>
       )}

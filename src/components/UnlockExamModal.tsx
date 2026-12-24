@@ -321,12 +321,11 @@ export function UnlockExamModal({
                   )}
 
                   {matchingPlans.length === 0 ? (
-                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-5 text-center space-y-2">
-                      <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                        No one-time packs match this exam yet.
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Switch to AutoPay above or visit the Store for all available plans.
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/50 p-4 text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                      <p className="font-bold text-slate-900 dark:text-white">No bundle matched this test yet</p>
+                      <p>
+                        View all active exam passes on the Passes page or contact{' '}
+                        <span className="font-mono font-semibold">scorevault47@gmail.com</span> for assistance.
                       </p>
                     </div>
                   ) : (

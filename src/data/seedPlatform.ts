@@ -5,14 +5,15 @@ import type {
   SiteSettings,
 } from '../types/platform';
 import { FIXED_BANKING_PASS_PLANS, SCORE_VAULT_BUSINESS } from './scoreVaultCatalog';
+import { DEFAULT_POLICY_NOTES } from './legalPolicies';
 
 export const DEFAULT_CHATBOT_FAQS: ChatbotFaqItem[] = [
   {
     id: 'faq_free_sample_monthly',
     question: 'What free mock tests are available before buying a course?',
-    keywords: ['free', 'sample', 'monthly', 'all-india', 'live', 'trial'],
+    keywords: ['free', 'sample', 'trial'],
     answer:
-      'Score Vault offers two free educational options: (1) a permanent full-length Free Sample Mock Test per exam category so you can test our interface, timer, solutions, and analytics before enrolling, and (2) a Monthly Free All-India Live Mock Test with rank/percentile analysis and detailed solutions. Both are strictly educational with no cash prizes or lucky draws.',
+      'Score Vault offers a permanent full-length Free Sample Mock Test per exam category so you can test our interface, timer, solutions, and analytics before enrolling. It is strictly educational with no cash prizes or lucky draws.',
     isActive: true,
   },
   {
@@ -89,22 +90,14 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   freeSampleTitle: 'Free Sample Full-Length Mock Test',
   freeSampleSubtitle:
     '1 permanent full-length free sample mock test per exam category so you can evaluate the CBT interface, timer, solutions, and analytics before purchasing.',
-  monthlyFreeMockEnabled: true,
-  monthlyFreeMockStatus: 'scheduled',
-  monthlyFreeMockTestId: '',
-  monthlyFreeMockExamName: 'SBI & IBPS Banking Combined Prelims',
-  monthlyFreeMockTitle: 'Monthly Free All-India Live Mock Test',
-  monthlyFreeMockOpenAt: '2026-12-20T09:00',
-  monthlyFreeMockCloseAt: '2026-12-21T21:00',
-  monthlyFreeMockResultsVisible: true,
   businessBrandName: SCORE_VAULT_BUSINESS.brandName,
   businessProprietor: SCORE_VAULT_BUSINESS.proprietor,
   businessUdyamNumber: SCORE_VAULT_BUSINESS.udyamNumber,
   businessAddress: SCORE_VAULT_BUSINESS.address,
   paymentGatewayStatus: 'active',
-  policyTermsNote: '',
-  policyPrivacyNote: '',
-  policyRefundNote: '',
+  policyTermsNote: DEFAULT_POLICY_NOTES.terms,
+  policyPrivacyNote: DEFAULT_POLICY_NOTES.privacy,
+  policyRefundNote: DEFAULT_POLICY_NOTES.refund,
   referralEnabled: true,
   referralRewardPoints: 250,
   referralReferrerRewardInr: 25,
@@ -143,6 +136,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   faqDrawerEnabled: true,
   queryWidgetEnabled: true,
   notificationsEnabled: true,
+  maxAttemptsPerTest: 3,
 };
 
 export const DEFAULT_COUPONS: Omit<CouponCode, 'createdAt' | 'updatedAt'>[] = [];

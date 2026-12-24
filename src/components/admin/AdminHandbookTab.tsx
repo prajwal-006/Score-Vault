@@ -17,7 +17,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { buildOwnerControlSheetUrl, buildOwnerDocUrl } from '../../lib/googleControlCenter';
-import { REQUIRED_WORKSPACE_OWNER_EMAIL } from '../../lib/workspaceDriveService';
+import { buildExactFolderUrl, GOOGLE_PRODUCT_LINKS } from '../../lib/googleProductLinks';
 import type { MasterSheetConfig } from '../../lib/sheetAccessService';
 
 interface AdminHandbookTabProps {
@@ -28,10 +28,8 @@ interface AdminHandbookTabProps {
 }
 
 const CHECKLIST_STORAGE_KEY = 'sv_admin_handbook_done_v1';
-const OWNER_AUTH_QUERY = `authuser=${encodeURIComponent(REQUIRED_WORKSPACE_OWNER_EMAIL)}`;
-const GMAIL_URL = `https://mail.google.com/mail/?${OWNER_AUTH_QUERY}`;
-const CALENDAR_URL = `https://calendar.google.com/calendar/r?${OWNER_AUTH_QUERY}`;
-const DRIVE_URL = `https://drive.google.com/drive/my-drive?${OWNER_AUTH_QUERY}`;
+const GMAIL_URL = GOOGLE_PRODUCT_LINKS.gmail;
+const CALENDAR_URL = GOOGLE_PRODUCT_LINKS.calendar;
 
 interface ChecklistStep {
   id: string;
@@ -310,8 +308,15 @@ export function AdminHandbookTab({
   }, [finderQuery]);
 
   const progressPct = Math.round((doneIds.size / CHECKLIST_STEPS.length) * 100);
-  const controlSheetUrl = buildOwnerControlSheetUrl(masterConfig?.controlSheetUrlOrId);
-  const docUrl = buildOwnerDocUrl(masterConfig?.handbookDocUrlOrId);
+  const controlSheetUrl = buildOwnerControlSheetUrl(
+    masterConfig?.controlSheetUrlOrId || masterConfig?.googleModules?.settings || masterConfig?.sheetUrlOrId
+  );
+  const docUrl = buildOwnerDocUrl(
+    masterConfig?.handbookDocUrlOrId || masterConfig?.googleModules?.handbook_doc
+  );
+  const driveUrl =
+    buildExactFolderUrl(masterConfig?.masterDriveFolderUrlOrId || masterConfig?.googleModules?.exams_folder) ||
+    GOOGLE_PRODUCT_LINKS.driveHome;
 
   const renderActionBtn = (kind: TaskFinderItem['actionKind']) => {
     const baseCls =
@@ -339,7 +344,7 @@ export function AdminHandbookTab({
     }
     if (kind === 'drive') {
       return (
-        <a href={DRIVE_URL} target="_blank" rel="noopener noreferrer" className={baseCls}>
+        <a href={driveUrl} target="_blank" rel="noopener noreferrer" className={baseCls}>
           <FolderOpen className="w-3.5 h-3.5" /> Open
         </a>
       );

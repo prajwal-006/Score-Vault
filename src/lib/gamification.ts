@@ -94,18 +94,24 @@ export function resolveGamificationConfig(
     advanceWithoutPassing: siteSettings?.advanceWithoutPassing !== false,
     pointsPerLevel: Math.max(50, Math.min(2000, Number(siteSettings?.pointsPerLevel) || 150)),
     totalTrackLevels: Math.max(5, Math.min(20, Number(siteSettings?.totalTrackLevels) || 10)),
-    pointsToCashEnabled: false,
+    pointsToCashEnabled: siteSettings?.pointsToCashEnabled !== false,
     pointsPerCashUnit: Math.max(
-      10,
-      Math.min(10000, Math.floor(Number(siteSettings?.pointsPerCashUnit) || 100))
+      1,
+      Math.min(10000, Math.floor(Number(siteSettings?.pointsPerCashUnit) || 10))
     ),
     rupeesPerCashUnit: Math.max(
       1,
-      Math.min(1000, Math.floor(Number(siteSettings?.rupeesPerCashUnit) || 10))
+      Math.min(1000, Math.floor(Number(siteSettings?.rupeesPerCashUnit) || 1))
     ),
     minPointsToConvert: Math.max(
-      10,
-      Math.min(50000, Math.floor(Number(siteSettings?.minPointsToConvert) || 100))
+      1,
+      Math.min(
+        50000,
+        Math.floor(
+          Number(siteSettings?.minPointsToConvert) ||
+            Math.max(1, Math.floor(Number(siteSettings?.pointsPerCashUnit) || 10))
+        )
+      )
     ),
     maxMonthlyCashoutInr: Math.max(
       10,

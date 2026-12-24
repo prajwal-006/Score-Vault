@@ -275,12 +275,12 @@ export async function requestBrowserHighAccuracyPosition(): Promise<CapturedPosi
   let lastBrowserErr: unknown = null;
 
   if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
-    // Tier 1: High-accuracy GPS
+    // Tier 1: Fresh high-accuracy GPS (give real mobile/laptop radios enough time to lock)
     try {
       const gps = await getCurrentPositionOnce({
         enableHighAccuracy: true,
-        timeout: 3500,
-        maximumAge: 60000,
+        timeout: 12000,
+        maximumAge: 0,
       });
       return { ...gps, source: 'gps' };
     } catch (err) {
@@ -290,29 +290,41 @@ export async function requestBrowserHighAccuracyPosition(): Promise<CapturedPosi
           ? Number((err as { code?: number }).code)
           : 0;
 
-      // Tier 2: Standard Wi-Fi / network accuracy via browser geolocation
+      // Strictly respect explicit user denial — never substitute an unrelated IP/server pin
+      if (code === 1) {
+        throw err;
+      }
+
+      // Tier 2: Standard Wi-Fi / cell positioning via browser geolocation
       if (code === 2 || code === 3) {
         try {
           const wifi = await getCurrentPositionOnce({
             enableHighAccuracy: false,
-            timeout: 3500,
-            maximumAge: 300000,
+            timeout: 10000,
+            maximumAge: 30000,
           });
           return { ...wifi, source: 'wifi' };
         } catch (err2) {
           lastBrowserErr = err2;
+          const code2 =
+            typeof err2 === 'object' && err2 !== null && 'code' in err2
+              ? Number((err2 as { code?: number }).code)
+              : 0;
+          if (code2 === 1) {
+            throw err2;
+          }
         }
       }
     }
   }
 
-  // Tier 3: Authenticated server-side geolocation proxy
+  // Tier 3: Only fall back to server-side geolocation if browser truly has no valid public fix
   const serverGeo = await requestServerNetworkGeolocation();
   if (serverGeo) {
     return serverGeo;
   }
 
-  throw lastBrowserErr || new Error('Unable to detect location.');
+  throw lastBrowserErr || new Error('Unable to detect your exact location. Please allow browser location access.');
 }
 
 /**
@@ -396,7 +408,7 @@ export async function recordUserExactLocation(params: {
       window.dispatchEvent(new CustomEvent('sv-location-updated', { detail: { uid } }));
     }
     return { ok: true };
-  } catch (error) {
+  } catch {
     // Secondary safeguard: attempt saving summary document alone if batch history write failed
     try {
       await setDoc(doc(db, 'user_locations', uid), summaryPayload, { merge: true });
@@ -405,7 +417,6 @@ export async function recordUserExactLocation(params: {
       }
       return { ok: true };
     } catch (fallbackErr) {
-      console.warn('Location check-in sync failed:', error, fallbackErr);
       return {
         ok: false,
         error: fallbackErr instanceof Error ? fallbackErr.message : 'Unable to save location.',

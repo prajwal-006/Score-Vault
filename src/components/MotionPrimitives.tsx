@@ -305,29 +305,100 @@ export function BreathingVaultLoader({
           <motion.span
             key={ring}
             aria-hidden="true"
-            initial={{ scale: 0.65 + ring * 0.16, opacity: 0.18 }}
+            initial={{ scale: 0.65 + ring * 0.16, opacity: 0.16 }}
             animate={{
               scale: [0.65 + ring * 0.16, 1.05 + ring * 0.18, 0.65 + ring * 0.16],
-              opacity: [0.18, 0.55 - ring * 0.12, 0.18],
+              opacity: [0.16, 0.5 - ring * 0.11, 0.16],
             }}
             transition={{
-              duration: 2.4,
+              duration: 2.5,
               repeat: Infinity,
-              delay: ring * 0.28,
+              delay: ring * 0.3,
               ease: 'easeInOut',
             }}
-            className="absolute inset-0 rounded-full border-2 border-[#6E9C87] dark:border-emerald-400/70 will-change-transform"
+            className="absolute inset-0 rounded-full border-[1.75px] border-[#0F766E]/60 dark:border-sky-400/55 will-change-transform"
           />
         ))}
         <motion.span
           animate={{ scale: [0.94, 1.06, 0.94], opacity: [0.85, 1, 0.85] }}
-          transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
-          className="w-5 h-5 rounded-full bg-[#0F172A] dark:bg-[#FACC15] shadow-xs"
+          transition={{ duration: 2.5, repeat: Infinity, ease: 'easeInOut' }}
+          className="w-4.5 h-4.5 rounded-full bg-[#0F766E] dark:bg-[#FACC15] shadow-xs"
         />
       </div>
-      <p className="text-xs font-semibold tracking-wide text-slate-600 dark:text-slate-300">
+      <p className="text-xs font-semibold tracking-wide text-[var(--sv-ink-muted)]">
         {label}
       </p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 6b. Animated Exam Paper Skeleton Loader (Smooth In-Test Entry)
+// ---------------------------------------------------------------------------
+export function ExamPaperLoader({ title }: { title?: string }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      className="min-h-[100dvh] bg-[var(--sv-canvas)] flex flex-col items-center justify-center p-5 sm:p-8 pb-safe"
+    >
+      <motion.div
+        initial={{ opacity: 0, y: 12, scale: 0.985 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.38, ease: SOFT_EASE }}
+        className="w-full max-w-2xl sv-card overflow-hidden"
+      >
+        {/* Top Paper Header */}
+        <div className="px-6 py-4.5 border-b border-[var(--sv-border)] dark:border-slate-700/70 flex items-center justify-between gap-4">
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="font-display text-sm sm:text-base font-bold text-[var(--sv-ink)] truncate">
+              {title || 'Exam Paper'}
+            </p>
+            <p className="text-xs font-medium text-[var(--sv-ink-muted)]">
+              Preparing your exam paper...
+            </p>
+          </div>
+          <div className="w-20 h-7 rounded-lg sv-shimmer shrink-0" />
+        </div>
+
+        {/* Sweeping Calm Progress Rail */}
+        <div className="relative h-1 w-full bg-[var(--sv-surface-soft)] dark:bg-slate-800 overflow-hidden">
+          <div className="sv-loader-sweep absolute inset-y-0 left-0 w-2/5 bg-gradient-to-r from-transparent via-[#0F766E] dark:via-[#FACC15] to-transparent" />
+        </div>
+
+        {/* Question Prompt + Staggered Option Skeleton Cards */}
+        <div className="p-6 sm:p-8 space-y-6">
+          <div className="flex items-center gap-2.5">
+            <div className="h-5 w-16 rounded-md sv-shimmer" />
+            <div className="h-4 w-24 rounded-md sv-shimmer" />
+          </div>
+
+          <div className="space-y-2.5">
+            <div className="h-4 w-full rounded-md sv-shimmer" />
+            <div className="h-4 w-[92%] rounded-md sv-shimmer" />
+            <div className="h-4 w-[68%] rounded-md sv-shimmer" />
+          </div>
+
+          <div className="space-y-3 pt-1">
+            {[0, 1, 2, 3].map((optIdx) => (
+              <motion.div
+                key={optIdx}
+                initial={{ opacity: 0, x: -6 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: 0.3, delay: 0.06 + optIdx * 0.06, ease: SOFT_EASE }}
+                className="flex items-center gap-3.5 p-3.5 rounded-2xl border border-[var(--sv-border)] dark:border-slate-700/60 bg-[var(--sv-surface-soft)]/55 dark:bg-slate-800/40"
+              >
+                <div className="w-7 h-7 rounded-full sv-shimmer shrink-0" />
+                <div
+                  className="h-3.5 rounded-md sv-shimmer"
+                  style={{ width: `${58 + (optIdx % 3) * 14}%` }}
+                />
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      </motion.div>
     </div>
   );
 }

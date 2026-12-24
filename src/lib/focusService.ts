@@ -217,8 +217,7 @@ export async function recordCompletedFocusSession(params: {
       updatedAt: serverTimestamp(),
     });
     return { updatedStats: nextStats, xpAwarded, syncedToCloud: true };
-  } catch (err) {
-    console.warn('Focus session cloud sync skipped:', err);
+  } catch {
     return { updatedStats: nextStats, xpAwarded, syncedToCloud: false };
   }
 }

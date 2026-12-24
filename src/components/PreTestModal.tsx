@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
+  BarChart3,
   Clock,
   Globe,
   Infinity as InfinityIcon,
   Lock,
+  RotateCcw,
   ShieldCheck,
   X,
 } from 'lucide-react';
 import { getAllowedExamLanguages } from '../lib/examLanguages';
+import { formatShortTestTitle } from '../lib/testDisplayState';
 import type { ExamCategory, ExamHallStyle, ExamMode, MockTest } from '../types/platform';
 
 interface PreTestModalProps {
@@ -16,6 +20,14 @@ interface PreTestModalProps {
   examName: string;
   examCategory?: ExamCategory | string;
   defaultHallStyle?: ExamHallStyle;
+  previousAttemptsCount?: number;
+  maxAttemptsPerTest?: number;
+  latestAttemptScore?: {
+    score: number;
+    maxScore: number;
+    accuracyPct: number;
+  } | null;
+  onViewLatestResult?: () => void;
   onClose: () => void;
   onBegin: (
     test: MockTest,
@@ -29,6 +41,10 @@ export function PreTestModal({
   test,
   examName,
   examCategory,
+  previousAttemptsCount = 0,
+  maxAttemptsPerTest = 3,
+  latestAttemptScore = null,
+  onViewLatestResult,
   onClose,
   onBegin,
 }: PreTestModalProps) {
@@ -43,11 +59,21 @@ export function PreTestModal({
   );
 
   const [examLanguage, setExamLanguage] = useState<string>('en');
+  const [choseRetake, setChoseRetake] = useState(false);
+
+  const safeMaxAttempts = Math.max(1, Math.min(20, Math.floor(maxAttemptsPerTest || 3)));
+  const hasPreviousAttempt = previousAttemptsCount > 0;
+  const attemptsLimitReached = hasPreviousAttempt && previousAttemptsCount >= safeMaxAttempts;
+  const showRepeatChoice = hasPreviousAttempt && !choseRetake;
 
   useEffect(() => {
     const allowedCodes = languagePolicy.languages.map((l) => l.code);
     setExamLanguage((prev) => (allowedCodes.includes(prev) ? prev : allowedCodes[0] || 'en'));
   }, [languagePolicy, test?.id]);
+
+  useEffect(() => {
+    setChoseRetake(false);
+  }, [test?.id]);
 
   useEffect(() => {
     if (!test) return;
@@ -90,7 +116,7 @@ export function PreTestModal({
               id="pretest-title"
               className="text-xl font-bold text-white leading-snug"
             >
-              {test.title}
+              {formatShortTestTitle(test.title)}
             </h2>
           </div>
           <button
@@ -126,109 +152,181 @@ export function PreTestModal({
             </div>
           </div>
 
-          {/* Language Selection */}
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label
-                htmlFor="pretest-exam-language"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200"
-              >
-                <Globe className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                <span>Exam Language</span>
-              </label>
-              <span className="text-xs text-slate-500 dark:text-slate-400">
-                {languagePolicy.policyLabel}
-              </span>
-            </div>
-
-            {languagePolicy.languages.length === 1 ? (
-              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200">
-                <span>
-                  {languagePolicy.languages[0].name} (Only permitted language for this exam)
+          {showRepeatChoice ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs">
+                <span className="font-semibold text-slate-700 dark:text-slate-200">
+                  Attempts:{' '}
+                  <strong className="font-mono tabular-nums">
+                    {previousAttemptsCount} / {safeMaxAttempts}
+                  </strong>
                 </span>
-                <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                {latestAttemptScore && (
+                  <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    Last: {latestAttemptScore.score}/{latestAttemptScore.maxScore} ·{' '}
+                    {latestAttemptScore.accuracyPct}%
+                  </span>
+                )}
               </div>
-            ) : (
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-                <select
-                  id="pretest-exam-language"
-                  value={examLanguage}
-                  onChange={(e) => setExamLanguage(e.target.value)}
-                  className="flex-1 h-10 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-medium text-slate-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 dark:focus-visible:ring-slate-100 cursor-pointer"
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => onViewLatestResult?.()}
+                  className="group text-left p-4 rounded-xl border-2 border-slate-900 dark:border-[#FACC15] bg-slate-900 dark:bg-[#FACC15]/10 text-white hover:bg-slate-800 dark:hover:bg-[#FACC15]/20 transition-colors cursor-pointer flex flex-col justify-between gap-3"
                 >
-                  {languagePolicy.languages.map((lang) => (
-                    <option key={lang.code} value={lang.code}>
-                      {lang.name}
-                      {lang.code !== 'en' ? ` (${lang.nativeName})` : ''}
-                    </option>
-                  ))}
-                </select>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  Switchable inside the test
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* ONLY 2 START OPTIONS: Timed Mode & Untimed Mode */}
-          <div className="space-y-3">
-            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Choose how you want to take this test
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <button
-                type="button"
-                onClick={() => onBegin(test, 'timed', launchHallStyle, examLanguage)}
-                className="group text-left p-5 rounded-xl border-2 border-slate-900 dark:border-emerald-500 bg-slate-900 dark:bg-emerald-950/50 text-white hover:bg-slate-800 dark:hover:bg-emerald-900/50 transition-colors cursor-pointer flex flex-col justify-between gap-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-slate-900 dark:focus-visible:ring-emerald-400"
-              >
-                <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 text-base font-bold text-white">
-                      <Clock className="w-4 h-4 text-emerald-400 shrink-0" />
-                      Timed Mode
+                    <span className="inline-flex items-center gap-2 text-sm font-bold text-white dark:text-[#FACC15]">
+                      <BarChart3 className="w-4 h-4 text-[#FACC15] shrink-0" />
+                      Result Analysis
                     </span>
                     <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0" />
                   </div>
-                  <p className="text-xs text-slate-300 leading-relaxed">
-                    Runs a live <span className="font-mono tabular-nums font-semibold text-white">{durationMins}-minute</span> countdown clock with a 5-minute alert and automatic submit at 00:00.
-                  </p>
-                </div>
-                <span className="text-xs font-semibold text-emerald-400 whitespace-nowrap">
-                  Start Timed Test
-                </span>
-              </button>
+                  <span className="text-xs font-semibold text-slate-300 dark:text-slate-200">
+                    View last attempt
+                  </span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => onBegin(test, 'practice', launchHallStyle, examLanguage)}
-                className="group text-left p-5 rounded-xl border border-slate-300 dark:border-slate-700 hover:border-slate-900 dark:hover:border-slate-400 bg-white dark:bg-slate-950 text-slate-900 dark:text-white transition-colors cursor-pointer flex flex-col justify-between gap-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-slate-900 dark:focus-visible:ring-slate-200"
-              >
-                <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={attemptsLimitReached}
+                  onClick={() => setChoseRetake(true)}
+                  className={`group text-left p-4 rounded-xl border transition-colors flex flex-col justify-between gap-3 ${
+                    attemptsLimitReached
+                      ? 'border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/20 text-red-700 dark:text-red-300 cursor-not-allowed'
+                      : 'border-slate-300 dark:border-slate-700 hover:border-slate-900 dark:hover:border-emerald-400 bg-white dark:bg-slate-950 text-slate-900 dark:text-white cursor-pointer'
+                  }`}
+                >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
-                      <InfinityIcon className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" />
-                      Untimed Mode
+                    <span className="inline-flex items-center gap-2 text-sm font-bold">
+                      {attemptsLimitReached ? (
+                        <Lock className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <RotateCcw className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      )}
+                      {attemptsLimitReached ? 'Limit Reached' : 'Retake Test'}
                     </span>
-                    <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-slate-900 dark:group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0" />
+                    {!attemptsLimitReached && (
+                      <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-slate-900 dark:group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0" />
+                    )}
                   </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Practice at your own pace with no countdown timer and instant explanations after answering.
-                  </p>
-                </div>
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                  Start Untimed Practice
-                </span>
-              </button>
+                  <span className="text-xs font-medium opacity-80">
+                    {attemptsLimitReached
+                      ? `Max ${safeMaxAttempts} attempts used`
+                      : `${safeMaxAttempts - previousAttemptsCount} left`}
+                  </span>
+                </button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <>
+              {hasPreviousAttempt && (
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setChoseRetake(false)}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Back
+                  </button>
+                  <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                    Attempt {previousAttemptsCount + 1} / {safeMaxAttempts}
+                  </span>
+                </div>
+              )}
 
-          {/* Quiet Auto-Save & Scoring Note */}
-          <div className="flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-400 pt-1">
-            <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+              {/* Language Selection */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+                <label
+                  htmlFor="pretest-exam-language"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200"
+                >
+                  <Globe className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                  <span>Language</span>
+                </label>
+
+                {languagePolicy.languages.length === 1 ? (
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200">
+                    <span>{languagePolicy.languages[0].name}</span>
+                    <Lock className="w-3 h-3 text-slate-400 shrink-0" />
+                  </div>
+                ) : (
+                  <select
+                    id="pretest-exam-language"
+                    value={examLanguage}
+                    onChange={(e) => setExamLanguage(e.target.value)}
+                    className="h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 dark:focus-visible:ring-slate-100 cursor-pointer"
+                  >
+                    {languagePolicy.languages.map((lang) => (
+                      <option key={lang.code} value={lang.code}>
+                        {lang.name}
+                        {lang.code !== 'en' ? ` (${lang.nativeName})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              {/* 2 Start Modes */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  disabled={attemptsLimitReached}
+                  onClick={() => onBegin(test, 'timed', launchHallStyle, examLanguage)}
+                  className="group text-left p-4 rounded-xl border-2 border-slate-900 dark:border-emerald-500 bg-slate-900 dark:bg-emerald-950/50 text-white hover:bg-slate-800 dark:hover:bg-emerald-900/50 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2 text-sm font-bold text-white">
+                        <Clock className="w-4 h-4 text-emerald-400 shrink-0" />
+                        Timed
+                      </span>
+                      <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0" />
+                    </div>
+                    <ul className="space-y-0.5 text-[11px] text-slate-300 list-disc pl-4">
+                      <li><strong className="text-white">{durationMins} min</strong> countdown</li>
+                      <li><strong className="text-white">Auto-submit</strong> at 00:00</li>
+                    </ul>
+                  </div>
+                  <span className="text-xs font-bold text-emerald-400">
+                    {attemptsLimitReached ? 'Limit Reached' : 'Start Test'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={attemptsLimitReached}
+                  onClick={() => onBegin(test, 'practice', launchHallStyle, examLanguage)}
+                  className="group text-left p-4 rounded-xl border border-slate-300 dark:border-slate-700 hover:border-slate-900 dark:hover:border-slate-400 bg-white dark:bg-slate-950 text-slate-900 dark:text-white transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                        <InfinityIcon className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" />
+                        Untimed
+                      </span>
+                      <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-slate-900 dark:group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0" />
+                    </div>
+                    <ul className="space-y-0.5 text-[11px] text-slate-600 dark:text-slate-400 list-disc pl-4">
+                      <li><strong className="text-slate-900 dark:text-white">No timer</strong></li>
+                      <li><strong className="text-slate-900 dark:text-white">Instant</strong> solutions</li>
+                    </ul>
+                  </div>
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    {attemptsLimitReached ? 'Limit Reached' : 'Start Practice'}
+                  </span>
+                </button>
+              </div>
+            </>
+          )}
+
+          {/* Crisp Scoring Meta */}
+          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span>
-              Your answers and question statuses auto-save locally so refreshes never lose progress.
-              {` Max score: ${maxScore} marks`}
-              {negativeMarks > 0 ? ` (-${negativeMarks} per wrong answer).` : ' (no negative marking).'}
+              Auto-saved · Max <strong className="text-slate-800 dark:text-slate-200">{maxScore}</strong>
+              {negativeMarks > 0 ? ` · -${negativeMarks} wrong` : ' · No penalty'}
             </span>
           </div>
         </div>
@@ -236,3 +334,4 @@ export function PreTestModal({
     </div>
   );
 }
+

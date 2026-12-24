@@ -339,6 +339,14 @@ export function NotificationBellMenu({
                       </p>
                       <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                         <span>{formatNotificationDateTime(createdMs)}</span>
+                        {notif.isPersonal && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-sans font-bold text-emerald-700 dark:text-emerald-400">
+                              Personal
+                            </span>
+                          </>
+                        )}
                         {notif.examCategory && (
                           <>
                             <span aria-hidden="true">·</span>

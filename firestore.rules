@@ -247,7 +247,7 @@ service cloud.firestore {
       return (exists(/databases/$(database)/documents/site_settings/global) &&
         'pointsPerCashUnit' in get(/databases/$(database)/documents/site_settings/global).data &&
         get(/databases/$(database)/documents/site_settings/global).data.pointsPerCashUnit is int &&
-        get(/databases/$(database)/documents/site_settings/global).data.pointsPerCashUnit >= 10)
+        get(/databases/$(database)/documents/site_settings/global).data.pointsPerCashUnit >= 1)
         ? get(/databases/$(database)/documents/site_settings/global).data.pointsPerCashUnit
         : 10;
     }
@@ -265,7 +265,7 @@ service cloud.firestore {
       return (exists(/databases/$(database)/documents/site_settings/global) &&
         'minPointsToConvert' in get(/databases/$(database)/documents/site_settings/global).data &&
         get(/databases/$(database)/documents/site_settings/global).data.minPointsToConvert is int &&
-        get(/databases/$(database)/documents/site_settings/global).data.minPointsToConvert >= 10)
+        get(/databases/$(database)/documents/site_settings/global).data.minPointsToConvert >= 1)
         ? get(/databases/$(database)/documents/site_settings/global).data.minPointsToConvert
         : 10;
     }
@@ -360,9 +360,12 @@ service cloud.firestore {
           'paymentGatewayStatus', 'policyTermsNote', 'policyPrivacyNote', 'policyRefundNote',
           'razorpayEnabled', 'manualQrModeEnabled', 'manualQrImageDataUrl', 'manualQrPayeeName', 'manualQrUpiId',
           'showSidebarFeedbackButton',
+          'showPublicContactInfo', 'publicWebsiteUrl', 'socialInstagramUrl', 'socialTelegramUrl',
+          'socialFacebookUrl', 'socialYouTubeUrl', 'socialWhatsappUrl', 'socialTwitterUrl', 'socialLinkedInUrl',
           'mistakeVaultEnabled', 'friendsEnabled', 'activeRecallEnabled', 'dailySprintEnabled',
           'focusVaultEnabled', 'donationsEnabled', 'faqDrawerEnabled', 'queryWidgetEnabled',
           'notificationsEnabled',
+          'maxAttemptsPerTest',
           'updatedAt'
         ]) &&
         strRng(data.siteTitle, 2, 60) &&
@@ -374,6 +377,15 @@ service cloud.firestore {
         data.maintenanceMode is bool &&
         (!('razorpayEnabled' in data) || data.razorpayEnabled is bool) &&
         (!('manualQrModeEnabled' in data) || data.manualQrModeEnabled is bool) &&
+        (!('showPublicContactInfo' in data) || data.showPublicContactInfo is bool) &&
+        optStr(data, 'publicWebsiteUrl', 260) &&
+        optStr(data, 'socialInstagramUrl', 260) &&
+        optStr(data, 'socialTelegramUrl', 260) &&
+        optStr(data, 'socialFacebookUrl', 260) &&
+        optStr(data, 'socialYouTubeUrl', 260) &&
+        optStr(data, 'socialWhatsappUrl', 260) &&
+        optStr(data, 'socialTwitterUrl', 260) &&
+        optStr(data, 'socialLinkedInUrl', 260) &&
         (!('chatbotFaqs' in data) || (data.chatbotFaqs is list && data.chatbotFaqs.size() <= 40)) &&
         optInt(data, 'referralRewardPoints', 0, 100000) &&
         optInt(data, 'referralReferrerRewardInr', 0, 5000) &&
@@ -384,10 +396,11 @@ service cloud.firestore {
         optInt(data, 'minPassPercentage', 10, 95) &&
         optInt(data, 'pointsPerLevel', 50, 5000) &&
         optInt(data, 'totalTrackLevels', 5, 20) &&
-        optInt(data, 'pointsPerCashUnit', 10, 10000) &&
+        optInt(data, 'pointsPerCashUnit', 1, 10000) &&
         optInt(data, 'rupeesPerCashUnit', 1, 1000) &&
-        optInt(data, 'minPointsToConvert', 10, 50000) &&
+        optInt(data, 'minPointsToConvert', 1, 50000) &&
         optInt(data, 'maxMonthlyCashoutInr', 10, 50000) &&
+        optInt(data, 'maxAttemptsPerTest', 1, 20) &&
         optStr(data, 'manualQrImageDataUrl', 350000) &&
         optStr(data, 'manualQrPayeeName', 100) &&
         optStr(data, 'manualQrUpiId', 100) &&
@@ -578,7 +591,8 @@ service cloud.firestore {
           'state', 'city', 'targetExam', 'qualification', 'registrationCompleted',
           'notes', 'activePassPlanId', 'activePassName', 'validUntil', 'lastPassId', 'passExpiresAt',
           'enrolledCategories', 'hasAllAccessPass',
-          'referralCode', 'walletEarnedInr', 'walletSpentInr',
+          'referralCode', 'referralPromptSeen', 'referralPromptDismissedAt',
+          'referredBy', 'referredAt', 'walletEarnedInr', 'walletSpentInr',
           'pointsRedeemed', 'pointsCashEarnedInr',
           'xp', 'level', 'currentStreakDays', 'longestStreakDays', 'lastActiveDate',
           'streakShields', 'badges', 'dailyQuestProgress', 'dailyDoubtUsage', 'lastSessionState',
@@ -603,6 +617,10 @@ service cloud.firestore {
         (!('enrolledCategories' in data) || isValidAllowedCategories(data.enrolledCategories)) &&
         optBool(data, 'hasAllAccessPass') &&
         optStr(data, 'referralCode', 32) &&
+        optBool(data, 'referralPromptSeen') &&
+        (!('referralPromptDismissedAt' in data) || data.referralPromptDismissedAt == null || data.referralPromptDismissedAt is timestamp) &&
+        optStr(data, 'referredBy', 128) &&
+        (!('referredAt' in data) || data.referredAt == null || data.referredAt is timestamp) &&
         optInt(data, 'walletEarnedInr', 0, 1000000) &&
         optInt(data, 'walletSpentInr', 0, 1000000) &&
         optInt(data, 'pointsRedeemed', 0, 10000000) &&
@@ -814,7 +832,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'slot', 'audience', 'theme', 'badgeText', 'title', 'message',
-          'ctaLabel', 'ctaAction', 'highlightCode', 'dismissible', 'priority',
+          'ctaLabel', 'ctaAction', 'ctaUrl', 'imageUrl', 'highlightCode', 'dismissible', 'priority',
           'isActive', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id == bannerId && isValidId(data.id) &&
@@ -826,6 +844,8 @@ service cloud.firestore {
         strRng(data.message, 2, 360) &&
         strMax(data.ctaLabel, 40) &&
         data.ctaAction in ['none', 'passes', 'refer', 'exams', 'leaderboard', 'planner'] &&
+        (!('ctaUrl' in data) || strMax(data.ctaUrl, 500)) &&
+        (!('imageUrl' in data) || strMax(data.imageUrl, 500)) &&
         strMax(data.highlightCode, 32) &&
         data.dismissible is bool &&
         intRng(data.priority, 0, 100) &&
@@ -925,9 +945,9 @@ service cloud.firestore {
         data.mode in ['timed', 'practice'] &&
         data.score is number && data.score >= -10000 && data.score <= 10000 &&
         data.maxScore is number && data.maxScore > 0 && data.maxScore <= 10000 &&
-        intRng(data.correctCount, 0, 500) &&
-        intRng(data.incorrectCount, 0, 500) &&
-        intRng(data.skippedCount, 0, 500) &&
+        intRng(data.correctCount, 0, 5000) &&
+        intRng(data.incorrectCount, 0, 5000) &&
+        intRng(data.skippedCount, 0, 5000) &&
         data.accuracyPct is number && data.accuracyPct >= 0 && data.accuracyPct <= 100 &&
         data.percentile is number && data.percentile >= 0 && data.percentile <= 100 &&
         intRng(data.durationSeconds, 0, 28800) &&
@@ -1410,10 +1430,25 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'username', 'usernameLower', 'photoUrl', 'phone', 'email', 'authMethod',
               'state', 'city', 'targetExam', 'qualification', 'registrationCompleted',
-              'referralCode', 'xp', 'level', 'currentStreakDays', 'longestStreakDays',
+              'referralCode', 'referralPromptSeen', 'referralPromptDismissedAt',
+              'xp', 'level', 'currentStreakDays', 'longestStreakDays',
               'lastActiveDate', 'streakShields', 'badges', 'dailyQuestProgress',
               'dailyDoubtUsage', 'lastSessionState', 'totalStudySeconds', 'updatedAt'
             ]) &&
+            (
+              !incoming().diff(existing()).affectedKeys().hasAny(['referralPromptSeen']) ||
+              (
+                incoming().referralPromptSeen == true &&
+                (!('referralPromptSeen' in existing()) || existing().referralPromptSeen != true)
+              )
+            ) &&
+            (
+              !incoming().diff(existing()).affectedKeys().hasAny(['referralPromptDismissedAt']) ||
+              (
+                incoming().referralPromptDismissedAt == request.time &&
+                (!('referralPromptDismissedAt' in existing()) || existing().referralPromptDismissedAt == null)
+              )
+            ) &&
             (
               !incoming().diff(existing()).affectedKeys().hasAny(['totalStudySeconds']) ||
               (
@@ -1551,18 +1586,28 @@ service cloud.firestore {
           (
             !exists(/databases/$(database)/documents/referrals/$(request.auth.uid)) &&
             existsAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['walletEarnedInr', 'updatedAt']) &&
             (
               (
                 userId != request.auth.uid &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['walletEarnedInr', 'updatedAt']) &&
                 getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referrerUid == userId &&
                 incoming().walletEarnedInr == existingWalletEarned(existing()) +
                   getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referrerRewardInr
               ) || (
                 userId == request.auth.uid &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'walletEarnedInr', 'referralPromptSeen', 'referralPromptDismissedAt',
+                  'referredBy', 'referredAt', 'updatedAt'
+                ]) &&
                 getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.refereeUid == userId &&
                 incoming().walletEarnedInr == existingWalletEarned(existing()) +
-                  getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.refereeRewardInr
+                  getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.refereeRewardInr &&
+                (!('referralPromptSeen' in existing()) || existing().referralPromptSeen != true) &&
+                (!('referredBy' in existing()) || existing().referredBy == '') &&
+                incoming().referralPromptSeen == true &&
+                incoming().referralPromptDismissedAt == request.time &&
+                incoming().referredBy == getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referrerUid &&
+                incoming().referredAt == request.time
               )
             )
           ) ||
@@ -1995,6 +2040,13 @@ service cloud.firestore {
         incoming().referrerRewardInr == expectedReferrerReward() &&
         incoming().refereeRewardInr == incoming().referrerRewardInr &&
         !exists(/databases/$(database)/documents/referrals/$(refereeUid)) &&
+        exists(/databases/$(database)/documents/users/$(refereeUid)) &&
+        (!('referralPromptSeen' in get(/databases/$(database)/documents/users/$(refereeUid)).data) ||
+          get(/databases/$(database)/documents/users/$(refereeUid)).data.referralPromptSeen != true) &&
+        (!('referredBy' in get(/databases/$(database)/documents/users/$(refereeUid)).data) ||
+          get(/databases/$(database)/documents/users/$(refereeUid)).data.referredBy == '') &&
+        get(/databases/$(database)/documents/users/$(refereeUid)).data.createdAt is timestamp &&
+        request.time <= get(/databases/$(database)/documents/users/$(refereeUid)).data.createdAt + duration.value(24, 'h') &&
         exists(/databases/$(database)/documents/referral_codes/$(incoming().referralCode)) &&
         get(/databases/$(database)/documents/referral_codes/$(incoming().referralCode)).data.ownerUid == incoming().referrerUid &&
         incoming().referrerUid != request.auth.uid;
@@ -3099,7 +3151,7 @@ service cloud.firestore {
           'id', 'userId', 'uid', 'userEmail', 'userName',
           'razorpaySubscriptionId', 'razorpayPaymentId', 'razorpayPlanId',
           'planId', 'planName', 'billingType', 'status',
-          'currentPeriodEnd', 'graceUntil', 'cancelAtCycleEnd',
+          'currentPeriodEnd', 'proAccessUntil', 'graceUntil', 'cancelAtCycleEnd',
           'amountPaise', 'amountINR', 'interval', 'webhookEventId',
           'manualAccessNote', 'createdAt', 'updatedAt'
         ]) &&
@@ -3116,6 +3168,7 @@ service cloud.firestore {
         data.billingType in ['autopay', 'one_time'] &&
         data.status in ['created', 'authenticated', 'active', 'pending', 'paused', 'halted', 'cancelled', 'completed'] &&
         data.currentPeriodEnd is int && data.currentPeriodEnd >= 0 &&
+        (!('proAccessUntil' in data) || (data.proAccessUntil is int && data.proAccessUntil >= 0)) &&
         (!('graceUntil' in data) || data.graceUntil == null || data.graceUntil is int) &&
         (!('cancelAtCycleEnd' in data) || data.cancelAtCycleEnd is bool) &&
         intRng(data.amountPaise, 0, 25000000) &&
@@ -3143,7 +3196,7 @@ service cloud.firestore {
         isValidSubscriptionRecord(incoming(), subscriptionId) &&
         (
           incoming().userId == request.auth.uid ||
-          hasAnyAdminPerm(['manage_plans', 'manage_users', 'view_overview'])
+          hasAnyAdminPerm(['manage_plans', 'manage_users'])
         );
       allow update: if isSignedIn() &&
         isValidId(subscriptionId) &&
@@ -3152,13 +3205,43 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         (
           existing().userId == request.auth.uid ||
-          hasAnyAdminPerm(['manage_plans', 'manage_users', 'view_overview'])
+          hasAnyAdminPerm(['manage_plans', 'manage_users'])
         );
       allow delete: if false;
     }
 
     match /webhook_events/{eventId} {
       allow read, write: if false;
+    }
+
+    function isValidPaymentAuditLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'adminId', 'adminEmail', 'action',
+          'targetType', 'targetId', 'reason', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'adminId', 'adminEmail', 'action',
+          'targetType', 'targetId', 'reason', 'metadata', 'createdAt'
+        ]) &&
+        data.id is string && data.id == logId && isValidId(data.id) &&
+        strRng(data.adminId, 2, 128) &&
+        strRng(data.adminEmail, 3, 200) &&
+        data.action in ['pause', 'resume', 'cancel', 'refund', 'manual_grant'] &&
+        data.targetType in ['subscription', 'payment', 'user'] &&
+        strRng(data.targetId, 1, 128) &&
+        strMax(data.reason, 300) &&
+        (!('metadata' in data) || data.metadata is map) &&
+        (data.createdAt is int || data.createdAt is timestamp);
+    }
+
+    match /payment_audit_logs/{logId} {
+      allow read: if isSignedIn() && hasAnyAdminPerm(['manage_plans', 'manage_users', 'view_overview']);
+      allow create: if isSignedIn() &&
+        isValidId(logId) &&
+        isValidPaymentAuditLog(incoming(), logId) &&
+        incoming().adminId == request.auth.uid &&
+        hasAnyAdminPerm(['manage_plans', 'manage_users']);
+      allow update, delete: if false;
     }
 
     match /pricing_plans/{planId} {

@@ -178,7 +178,6 @@ export function countEnabledSiteFeatures(s: SiteSettings): { on: number; off: nu
     s.gamificationEnabled !== false,
     Boolean(s.pointsToCashEnabled),
     s.freeSampleEnabled !== false,
-    Boolean(s.monthlyFreeMockEnabled),
     s.razorpayEnabled !== false,
     Boolean(s.manualQrModeEnabled),
     !s.maintenanceMode,

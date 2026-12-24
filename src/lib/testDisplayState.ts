@@ -1,11 +1,146 @@
 import { getTodayIsoIST, toIsoDateIST } from './istTime';
 
 export type TestDifficultyLabel = 'Easy' | 'Medium' | 'Hard';
+export type CatalogTestStatus = 'live' | 'coming_soon' | 'hidden' | 'draft';
+export type UnifiedTestAccess = 'Open' | 'Locked';
 
 export interface TestExtendedMeta {
   unlockDate?: string; // YYYY-MM-DD
   difficulty?: TestDifficultyLabel;
   badgeText?: string;
+  catalogCategory?: string;
+  catalogExam?: string;
+  catalogSubExam?: string;
+  catalogStage?: string;
+  catalogDivision?: string;
+  catalogAccess?: UnifiedTestAccess;
+  catalogDisplayOrder?: number;
+  catalogStatus?: CatalogTestStatus;
+}
+
+const UNIVERSAL_STAGE_TOKEN =
+  '(?:prelims?|pre|mains?|main|tier\\s*[-–]?\\s*(?:[1-9]|i{1,3}|iv|v)|paper\\s*[-–]?\\s*(?:[1-9]|i{1,3}|iv|v)|phase\\s*[-–]?\\s*(?:[1-9]|i{1,3}|iv|v)|cbt\\s*[-–]?\\s*(?:[1-9]|i{1,3}|iv|v)|stage\\s*[-–]?\\s*(?:[1-9]|i{1,3}|iv|v)|part\\s*[-–]?\\s*(?:[1-9]|i{1,3}|iv|v)|session\\s*[-–]?\\s*[1-9]|slot\\s*[-–]?\\s*[1-9]|round\\s*[-–]?\\s*[1-9]|level\\s*[-–]?\\s*[1-9]|module\\s*[-–]?\\s*[1-9]|shift\\s*[-–]?\\s*[1-9]|interview|descriptive|skill\\s*test|typing(?:\\s*test)?|essay|gs(?:\\s*[-–]?\\s*(?:[1-4]|i{1,3}|iv))?|csat|optional)(?:\\s+(?:19|20)\\d{2})?';
+
+/**
+ * Splits Sub-Exam values like "SBI Clerk - Prelims", "SSC CGL - Tier 1",
+ * "RRB NTPC (CBT 2)", or "IBPS PO - Pre 2025" into parent Sub-Exam and child Stage.
+ * An explicit Stage column always takes precedence.
+ */
+export function splitSubExamAndStage(
+  rawSubExam?: string,
+  explicitStage?: string
+): { subExam: string; stage: string } {
+  const cleanExplicit = (explicitStage || '').trim();
+  const cleanSub = (rawSubExam || '').trim();
+  if (cleanExplicit) {
+    return {
+      subExam: (cleanSub || 'Tests').slice(0, 80),
+      stage: cleanExplicit.slice(0, 48),
+    };
+  }
+  const sepRe = new RegExp(`^(.+?)\\s*[-–—:|/]\\s*(${UNIVERSAL_STAGE_TOKEN})$`, 'i');
+  const sepMatch = cleanSub.match(sepRe);
+  if (sepMatch?.[1] && sepMatch?.[2]) {
+    return {
+      subExam: sepMatch[1].trim().slice(0, 80),
+      stage: sepMatch[2].trim().slice(0, 48),
+    };
+  }
+  const parenRe = new RegExp(`^(.+?)\\s*\\(\\s*(${UNIVERSAL_STAGE_TOKEN})\\s*\\)\\s*$`, 'i');
+  const parenMatch = cleanSub.match(parenRe);
+  if (parenMatch?.[1] && parenMatch?.[2]) {
+    return {
+      subExam: parenMatch[1].trim().slice(0, 80),
+      stage: parenMatch[2].trim().slice(0, 48),
+    };
+  }
+  return {
+    subExam: (cleanSub || 'Tests').slice(0, 80),
+    stage: '',
+  };
+}
+
+/**
+ * Splits an explicit flow/breadcrumb path cell (e.g.
+ * "Banking > SBI > SBI Clerk > Prelims > Full Length") into trimmed segments.
+ */
+export function splitFlowPath(rawPath?: string): string[] {
+  const clean = (rawPath || '').trim();
+  if (!clean) return [];
+  const parts = clean
+    .split(/\s*(?:>|->|→|»|\||\/)\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return parts.length >= 2 ? parts : [];
+}
+
+/**
+ * Dynamically detects parent -> child stage pairs inside the same exam even when
+ * stage labels are custom (not in the standard token list). If 2+ distinct suffixes
+ * share the same parent prefix before a spaced separator (or match an existing parent
+ * sub-exam name), they are automatically grouped under that parent Sub-Exam.
+ */
+export function groupSubExamsBySharedPrefix<T>(
+  items: T[],
+  getSubExam: (item: T) => string,
+  getStage: (item: T) => string
+): Array<{ item: T; subExam: string; stage: string }> {
+  const splitCandidate = (raw: string): { parent: string; child: string } | null => {
+    const clean = raw.trim();
+    const spaced = clean.match(/^(.+?)\s+(?:[-–—:|/])\s+(.+)$/);
+    if (spaced?.[1] && spaced?.[2]) {
+      return { parent: spaced[1].trim(), child: spaced[2].trim() };
+    }
+    const paren = clean.match(/^(.+?)\s*\(([^()]{2,40})\)\s*$/);
+    if (paren?.[1] && paren?.[2]) {
+      return { parent: paren[1].trim(), child: paren[2].trim() };
+    }
+    return null;
+  };
+
+  const existingParents = new Set<string>();
+  const prefixChildren = new Map<string, Set<string>>();
+
+  for (const item of items) {
+    const sub = getSubExam(item).trim();
+    const stage = getStage(item).trim();
+    if (stage && sub) {
+      existingParents.add(sub.toLowerCase());
+      continue;
+    }
+    if (!sub) continue;
+    const cand = splitCandidate(sub);
+    if (!cand) {
+      existingParents.add(sub.toLowerCase());
+      continue;
+    }
+    const pk = cand.parent.toLowerCase();
+    let set = prefixChildren.get(pk);
+    if (!set) {
+      set = new Set<string>();
+      prefixChildren.set(pk, set);
+    }
+    set.add(cand.child.toLowerCase());
+  }
+
+  return items.map((item) => {
+    const sub = getSubExam(item).trim();
+    const stage = getStage(item).trim();
+    if (stage) return { item, subExam: sub || 'Tests', stage };
+    const cand = splitCandidate(sub);
+    if (cand) {
+      const pk = cand.parent.toLowerCase();
+      const childCount = prefixChildren.get(pk)?.size ?? 0;
+      if (childCount >= 2 || existingParents.has(pk)) {
+        return {
+          item,
+          subExam: cand.parent.slice(0, 80),
+          stage: cand.child.slice(0, 48),
+        };
+      }
+    }
+    return { item, subExam: (sub || 'Tests').slice(0, 80), stage: '' };
+  });
 }
 
 export type TestDisplayState = 'hidden' | 'coming_soon' | 'live';
@@ -60,6 +195,44 @@ export function extractTestExtendedMeta(source?: {
       if (typeof obj.badgeText === 'string' && obj.badgeText.trim()) {
         out.badgeText = obj.badgeText.trim().slice(0, 32);
       }
+      if (typeof obj.catalogCategory === 'string' && obj.catalogCategory.trim()) {
+        out.catalogCategory = obj.catalogCategory.trim().slice(0, 64);
+      }
+      if (typeof obj.catalogExam === 'string' && obj.catalogExam.trim()) {
+        out.catalogExam = obj.catalogExam.trim().slice(0, 80);
+      }
+      if (typeof obj.catalogSubExam === 'string' && obj.catalogSubExam.trim()) {
+        out.catalogSubExam = obj.catalogSubExam.trim().slice(0, 80);
+      }
+      if (typeof obj.catalogStage === 'string' && obj.catalogStage.trim()) {
+        out.catalogStage = obj.catalogStage.trim().slice(0, 48);
+      }
+      if (typeof obj.catalogDivision === 'string' && obj.catalogDivision.trim()) {
+        out.catalogDivision = obj.catalogDivision.trim().slice(0, 48);
+      }
+      if (obj.catalogAccess === 'Open' || obj.catalogAccess === 'Locked') {
+        out.catalogAccess = obj.catalogAccess;
+      }
+      if (
+        typeof obj.catalogDisplayOrder === 'number' &&
+        Number.isFinite(obj.catalogDisplayOrder) &&
+        obj.catalogDisplayOrder >= 0
+      ) {
+        out.catalogDisplayOrder = Math.floor(obj.catalogDisplayOrder);
+      } else if (
+        typeof obj.catalogDisplayOrder === 'string' &&
+        /^\d+$/.test(obj.catalogDisplayOrder.trim())
+      ) {
+        out.catalogDisplayOrder = Math.floor(Number(obj.catalogDisplayOrder.trim()));
+      }
+      if (
+        obj.catalogStatus === 'live' ||
+        obj.catalogStatus === 'coming_soon' ||
+        obj.catalogStatus === 'hidden' ||
+        obj.catalogStatus === 'draft'
+      ) {
+        out.catalogStatus = obj.catalogStatus;
+      }
     }
   }
 
@@ -84,8 +257,10 @@ export function extractTestExtendedMeta(source?: {
  * Builds the compact marker object written to `mainsPrompts[0]` when any
  * extended display control is set on a Prelims MCQ test.
  */
-export function buildTestMetaMarker(meta: TestExtendedMeta): Record<string, string> | null {
-  const marker: Record<string, string> = { kind: 'test_meta_v1' };
+export function buildTestMetaMarker(
+  meta: TestExtendedMeta
+): Record<string, string | number> | null {
+  const marker: Record<string, string | number> = { kind: 'test_meta_v1' };
   let hasAny = false;
   if (meta.unlockDate && /^\d{4}-\d{2}-\d{2}$/.test(meta.unlockDate)) {
     marker.unlockDate = meta.unlockDate;
@@ -97,6 +272,47 @@ export function buildTestMetaMarker(meta: TestExtendedMeta): Record<string, stri
   }
   if (meta.badgeText && meta.badgeText.trim()) {
     marker.badgeText = meta.badgeText.trim().slice(0, 32);
+    hasAny = true;
+  }
+  if (meta.catalogCategory && meta.catalogCategory.trim()) {
+    marker.catalogCategory = meta.catalogCategory.trim().slice(0, 64);
+    hasAny = true;
+  }
+  if (meta.catalogExam && meta.catalogExam.trim()) {
+    marker.catalogExam = meta.catalogExam.trim().slice(0, 80);
+    hasAny = true;
+  }
+  if (meta.catalogSubExam && meta.catalogSubExam.trim()) {
+    marker.catalogSubExam = meta.catalogSubExam.trim().slice(0, 80);
+    hasAny = true;
+  }
+  if (meta.catalogStage && meta.catalogStage.trim()) {
+    marker.catalogStage = meta.catalogStage.trim().slice(0, 48);
+    hasAny = true;
+  }
+  if (meta.catalogDivision && meta.catalogDivision.trim()) {
+    marker.catalogDivision = meta.catalogDivision.trim().slice(0, 48);
+    hasAny = true;
+  }
+  if (meta.catalogAccess === 'Open' || meta.catalogAccess === 'Locked') {
+    marker.catalogAccess = meta.catalogAccess;
+    hasAny = true;
+  }
+  if (
+    typeof meta.catalogDisplayOrder === 'number' &&
+    Number.isFinite(meta.catalogDisplayOrder) &&
+    meta.catalogDisplayOrder >= 0
+  ) {
+    marker.catalogDisplayOrder = Math.floor(meta.catalogDisplayOrder);
+    hasAny = true;
+  }
+  if (
+    meta.catalogStatus === 'live' ||
+    meta.catalogStatus === 'coming_soon' ||
+    meta.catalogStatus === 'hidden' ||
+    meta.catalogStatus === 'draft'
+  ) {
+    marker.catalogStatus = meta.catalogStatus;
     hasAny = true;
   }
   return hasAny ? marker : null;
@@ -240,3 +456,51 @@ export function getDifficultyBadgeClasses(difficulty?: TestDifficultyLabel): str
   }
   return 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800';
 }
+
+/**
+ * Formats verbose test titles (e.g. "Prelims Full Length Test Part 1",
+ * "SBI Clerk Prelims Mock Test #2", "Mains Sectional Test - 3") into concise
+ * student-facing labels ("Test 1", "Test 2", "Test 3") since the website's
+ * navigation flow already communicates exam, stage, and test type.
+ */
+export function formatShortTestTitle(rawTitle?: string, fallbackIndex?: number): string {
+  const clean = (rawTitle || '').trim();
+  if (!clean) {
+    return typeof fallbackIndex === 'number' && fallbackIndex >= 0
+      ? `Test ${fallbackIndex + 1}`
+      : 'Test';
+  }
+
+  // Prefer explicit "Test N" / "Mock N" / "Paper N" / "Set N" / "Part N" numbering.
+  // Use the last match for "part" when no digit follows "test" (e.g. "Prelims Full Length Test Part 1" -> "Test 1").
+  const testNumMatch = clean.match(/\b(?:mock\s*test|full[\s-]*length\s*test|sectional\s*test|test)\s*[-#:]?\s*(\d{1,3})\b/i);
+  if (testNumMatch?.[1]) {
+    const n = Number.parseInt(testNumMatch[1], 10);
+    if (Number.isFinite(n) && n > 0) return `Test ${n}`;
+  }
+
+  const partOrSetMatch = clean.match(/\b(?:part|mock|paper|set|series)\s*[-#:]?\s*(\d{1,3})\b/i);
+  if (partOrSetMatch?.[1]) {
+    const n = Number.parseInt(partOrSetMatch[1], 10);
+    if (Number.isFinite(n) && n > 0) return `Test ${n}`;
+  }
+
+  const hashMatch = clean.match(/#\s*(\d{1,3})\b/);
+  if (hashMatch?.[1]) {
+    const n = Number.parseInt(hashMatch[1], 10);
+    if (Number.isFinite(n) && n > 0) return `Test ${n}`;
+  }
+
+  const trailingMatch = clean.match(/(?:^|[\s\-–—:|])(\d{1,3})$/);
+  if (trailingMatch?.[1]) {
+    const n = Number.parseInt(trailingMatch[1], 10);
+    if (Number.isFinite(n) && n > 0) return `Test ${n}`;
+  }
+
+  if (typeof fallbackIndex === 'number' && fallbackIndex >= 0) {
+    return `Test ${fallbackIndex + 1}`;
+  }
+
+  return clean;
+}
+

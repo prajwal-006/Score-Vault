@@ -1,31 +1,19 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { doc, getDoc } from 'firebase/firestore';
 import { CheckCircle2, Gift, Loader2, X } from 'lucide-react';
 import { db } from '../lib/firebase';
-import { claimReferralCode } from '../lib/platformService';
+import {
+  claimReferralCode,
+  hasAnotherAccountClaimedReferralOnDevice,
+  hasLocalReferralPromptSeen,
+  markLocalReferralPromptSeen,
+  markReferralPromptSeen,
+} from '../lib/platformService';
 import {
   formatPoints,
   resolveReferralPointsConfig,
 } from '../lib/referralPoints';
 import type { SiteSettings, UserProfile } from '../types/platform';
-
-const SKIP_KEY_PREFIX = 'sv_ref_prompt_done_v1_';
-
-function hasDonePrompt(uid: string): boolean {
-  try {
-    return localStorage.getItem(`${SKIP_KEY_PREFIX}${uid}`) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function markPromptDone(uid: string): void {
-  try {
-    localStorage.setItem(`${SKIP_KEY_PREFIX}${uid}`, '1');
-  } catch {
-    // Ignore storage restrictions
-  }
-}
 
 interface ReferralWelcomeModalProps {
   profile: UserProfile;
@@ -34,6 +22,7 @@ interface ReferralWelcomeModalProps {
   initialCode?: string;
   onClaimed?: (code: string, rewardPoints: number, rewardInr: number) => void;
   onClearPendingCode?: () => void;
+  onDismiss?: () => void;
 }
 
 export function ReferralWelcomeModal({
@@ -43,16 +32,23 @@ export function ReferralWelcomeModal({
   initialCode = '',
   onClaimed,
   onClearPendingCode,
+  onDismiss,
 }: ReferralWelcomeModalProps) {
   const [visible, setVisible] = useState(false);
   const [code, setCode] = useState(initialCode.trim().toUpperCase());
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lockedAfterError, setLockedAfterError] = useState(false);
   const [claimedInfo, setClaimedInfo] = useState<{
     code: string;
     points: number;
     inr: number;
   } | null>(null);
+
+  const onClearPendingCodeRef = useRef(onClearPendingCode);
+  const onDismissRef = useRef(onDismiss);
+  onClearPendingCodeRef.current = onClearPendingCode;
+  onDismissRef.current = onDismiss;
 
   const refCfg = resolveReferralPointsConfig(siteSettings);
 
@@ -63,74 +59,102 @@ export function ReferralWelcomeModal({
 
   useEffect(() => {
     let active = true;
-    // Only prompt brand-new registered accounts (never existing users logging back in)
-    if (!isNewAccount) {
-      setVisible(false);
-      return;
-    }
-    if (siteSettings.referralEnabled === false) {
-      setVisible(false);
-      return;
-    }
-    if (hasDonePrompt(profile.uid)) {
+
+    // Strictly brand-new accounts that have never seen or redeemed a referral prompt
+    if (
+      !isNewAccount ||
+      siteSettings.referralEnabled === false ||
+      profile.referralPromptSeen === true ||
+      Boolean(profile.referredBy && profile.referredBy.trim() !== '') ||
+      hasLocalReferralPromptSeen(profile.uid)
+    ) {
       setVisible(false);
       return;
     }
 
-    // Check Firestore once to make sure this user hasn't already claimed a referral code
-    void getDoc(doc(db, 'referrals', profile.uid))
-      .then((snap) => {
+    if (hasAnotherAccountClaimedReferralOnDevice(profile.uid)) {
+      void markReferralPromptSeen(profile.uid);
+      onClearPendingCodeRef.current?.();
+      setVisible(false);
+      onDismissRef.current?.();
+      return;
+    }
+
+    // Verify against server records once before displaying (never re-trigger after cache clear)
+    void Promise.all([
+      getDoc(doc(db, 'referrals', profile.uid)),
+      getDoc(doc(db, 'users', profile.uid)),
+    ])
+      .then(([refSnap, userSnap]) => {
         if (!active) return;
-        if (snap.exists()) {
-          markPromptDone(profile.uid);
+        const serverUser = userSnap.exists()
+          ? (userSnap.data() as Partial<UserProfile>)
+          : null;
+        const alreadySeen =
+          refSnap.exists() ||
+          serverUser?.referralPromptSeen === true ||
+          Boolean(serverUser?.referredBy && serverUser.referredBy.trim() !== '');
+
+        if (alreadySeen) {
+          markLocalReferralPromptSeen(profile.uid);
+          if (serverUser?.referralPromptSeen !== true) {
+            void markReferralPromptSeen(profile.uid);
+          }
+          onClearPendingCodeRef.current?.();
           setVisible(false);
+          onDismissRef.current?.();
         } else {
           setVisible(true);
         }
       })
       .catch(() => {
-        // If offline / transient read error, do not nag aggressively
+        // Never nag aggressively on offline or transient read failure
       });
 
     return () => {
       active = false;
     };
-  }, [profile.uid, siteSettings.referralEnabled, isNewAccount]);
+  }, [
+    profile.uid,
+    profile.referralPromptSeen,
+    profile.referredBy,
+    siteSettings.referralEnabled,
+    isNewAccount,
+  ]);
 
-  const handleSkip = () => {
-    markPromptDone(profile.uid);
-    onClearPendingCode?.();
+  const handleClose = useCallback(() => {
+    if (!claimedInfo) {
+      void markReferralPromptSeen(profile.uid);
+      onClearPendingCodeRef.current?.();
+    }
     setVisible(false);
-  };
+    onDismissRef.current?.();
+  }, [claimedInfo, profile.uid]);
 
   useEffect(() => {
     if (!visible || submitting) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (claimedInfo) setVisible(false);
-        else {
-          markPromptDone(profile.uid);
-          onClearPendingCode?.();
-          setVisible(false);
-        }
+        handleClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [visible, submitting, claimedInfo, profile.uid, onClearPendingCode]);
+  }, [visible, submitting, handleClose]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (lockedAfterError || submitting) return;
     const cleaned = code.trim().toUpperCase();
     if (!cleaned) {
-      setError('Please enter a referral code.');
+      setError('Enter a referral code.');
       return;
     }
     setSubmitting(true);
     setError(null);
     try {
       const record = await claimReferralCode(profile, cleaned, siteSettings);
-      markPromptDone(profile.uid);
+      markLocalReferralPromptSeen(profile.uid);
       onClearPendingCode?.();
       const awardedPts = record.refereePoints ?? refCfg.rewardPoints;
       const awardedInr = record.refereeRewardInr ?? refCfg.rewardRupees;
@@ -142,14 +166,12 @@ export function ReferralWelcomeModal({
       onClaimed?.(record.referralCode, awardedPts, awardedInr);
     } catch (err) {
       const msg =
-        err instanceof Error
-          ? err.message
-          : 'Could not apply that referral code. Please check the spelling and try again.';
+        err instanceof Error ? err.message : 'Invalid referral code.';
       setError(msg);
-      if (msg.toLowerCase().includes('already applied')) {
-        markPromptDone(profile.uid);
-        onClearPendingCode?.();
-      }
+      setLockedAfterError(true);
+      // Permanently mark seen after invalid feedback so this prompt never reappears
+      void markReferralPromptSeen(profile.uid);
+      onClearPendingCode?.();
     } finally {
       setSubmitting(false);
     }
@@ -179,18 +201,13 @@ export function ReferralWelcomeModal({
                 id="sv-referral-welcome-title"
                 className="text-base font-extrabold text-slate-900 dark:text-white tracking-tight"
               >
-                {claimedInfo ? 'Referral Applied!' : 'Do you have a referral code?'}
+                {claimedInfo ? 'Referral Applied' : 'Referral Code'}
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {claimedInfo
-                  ? 'Both accounts have been credited.'
-                  : 'Welcome to Score Vault'}
-              </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={claimedInfo ? () => setVisible(false) : handleSkip}
+            onClick={handleClose}
             aria-label="Close"
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
           >
@@ -202,36 +219,26 @@ export function ReferralWelcomeModal({
           <div className="px-5 pb-5 space-y-4">
             <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/40 p-4 text-center space-y-1">
               <p className="text-sm font-bold text-emerald-800 dark:text-emerald-300">
-                +{formatPoints(claimedInfo.points)} each!
+                +{formatPoints(claimedInfo.points)}
               </p>
               <p className="text-xs text-emerald-700/90 dark:text-emerald-300/80">
-                Code <span className="font-mono font-bold">{claimedInfo.code}</span> added{' '}
-                <span className="font-semibold">₹{claimedInfo.inr}</span> pass discount to both
-                you and your friend.
+                <span className="font-mono font-bold">{claimedInfo.code}</span> · ₹{claimedInfo.inr}
               </p>
             </div>
             <button
               type="button"
-              onClick={() => setVisible(false)}
+              onClick={handleClose}
               className="w-full h-10 rounded-xl bg-slate-900 dark:bg-emerald-500 hover:bg-slate-800 dark:hover:bg-emerald-600 text-white dark:text-slate-950 text-xs font-bold cursor-pointer"
             >
-              Continue to Score Vault
+              Continue
             </button>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="px-5 pb-5 space-y-4">
-            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              Enter a friend&apos;s referral code and{' '}
-              <span className="font-bold text-slate-900 dark:text-white">
-                both of you earn {formatPoints(refCfg.rewardPoints)}
-              </span>{' '}
-              (₹{refCfg.rewardRupees} off any pass).
-            </p>
-
             <div className="space-y-1.5">
               <label
                 htmlFor="sv-referral-welcome-input"
-                className="block text-[11px] font-bold text-slate-600 dark:text-slate-400"
+                className="sr-only"
               >
                 Referral Code
               </label>
@@ -241,30 +248,50 @@ export function ReferralWelcomeModal({
                 value={code}
                 onChange={(e) => {
                   setCode(e.target.value.toUpperCase());
-                  if (error) setError(null);
+                  if (error && !lockedAfterError) setError(null);
                 }}
-                placeholder="e.g. SV-PRAJ4K"
+                placeholder="SV-XXXXXX"
                 autoComplete="off"
                 enterKeyHint="done"
                 maxLength={32}
-                disabled={submitting}
-                className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-mono font-bold uppercase tracking-wide text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                disabled={submitting || lockedAfterError}
+                className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-mono font-bold uppercase tracking-wide text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 disabled:opacity-60"
               />
               {error && (
-                <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">{error}</p>
+                <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                  {error}
+                </p>
               )}
             </div>
 
-            <div className="pt-1">
+            {lockedAfterError ? (
               <button
-                type="submit"
-                disabled={submitting}
-                className="w-full h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
+                type="button"
+                onClick={handleClose}
+                className="w-full h-10 rounded-xl bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-white text-white dark:text-slate-900 text-xs font-bold cursor-pointer"
               >
-                {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                {submitting ? 'Applying…' : 'Apply Code'}
+                Close
               </button>
-            </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  disabled={submitting}
+                  className="h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  Skip
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
+                >
+                  {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {submitting ? 'Applying…' : 'Apply'}
+                </button>
+              </div>
+            )}
           </form>
         )}
       </div>

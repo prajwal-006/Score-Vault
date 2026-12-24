@@ -18,7 +18,11 @@ import {
   getPrimaryActiveSubscription,
   isSubscriptionEntitled,
 } from '../data/subscriptionPlans';
-import { cancelOwnSubscriptionAtCycleEnd } from '../lib/billingService';
+import {
+  cancelOwnSubscriptionAtCycleEnd,
+  pauseOwnSubscription,
+  resumeOwnSubscription,
+} from '../lib/billingService';
 import {
   formatDaysRemainingLabel,
   redeemAccessPassCode,
@@ -170,6 +174,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   );
   const subEntitled = isSubscriptionEntitled(primarySubscription);
 
+  const [pausingSub, setPausingSub] = useState(false);
+
   const handleCancelAutoPay = async (subId: string) => {
     setCancellingSub(true);
     try {
@@ -180,6 +186,30 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       onNotify(err instanceof Error ? err.message : 'Unable to cancel AutoPay right now.', 'error');
     } finally {
       setCancellingSub(false);
+    }
+  };
+
+  const handlePauseAutoPay = async (subId: string) => {
+    setPausingSub(true);
+    try {
+      const res = await pauseOwnSubscription(subId);
+      onNotify(res.message);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to pause AutoPay right now.', 'error');
+    } finally {
+      setPausingSub(false);
+    }
+  };
+
+  const handleResumeAutoPay = async (subId: string) => {
+    setPausingSub(true);
+    try {
+      const res = await resumeOwnSubscription(subId);
+      onNotify(res.message);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to resume AutoPay right now.', 'error');
+    } finally {
+      setPausingSub(false);
     }
   };
 
@@ -806,20 +836,27 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               </div>
             </div>
 
-            {/* Self-Serve Cancel AutoPay at Cycle End */}
+            {/* Self-Serve Pause / Resume / Cancel AutoPay */}
             {primarySubscription &&
               primarySubscription.billingType === 'autopay' &&
               (primarySubscription.status === 'active' ||
                 primarySubscription.status === 'authenticated' ||
-                primarySubscription.status === 'pending') &&
+                primarySubscription.status === 'pending' ||
+                primarySubscription.status === 'paused') &&
               !primarySubscription.cancelAtCycleEnd && (
                 <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Cancelling stops future renewals while keeping full access until{' '}
-                    <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
-                      {formatShortDate(primarySubscription.currentPeriodEnd)}
-                    </span>
-                    .
+                    {primarySubscription.status === 'paused' ? (
+                      'Your AutoPay mandate is paused. Resume anytime to keep your plan renewing.'
+                    ) : (
+                      <>
+                        Pause renewals anytime or cancel to keep full access until{' '}
+                        <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+                          {formatShortDate(primarySubscription.currentPeriodEnd)}
+                        </span>
+                        .
+                      </>
+                    )}
                   </p>
                   {confirmCancelSubId === primarySubscription.id ? (
                     <div className="flex items-center gap-2 shrink-0">
@@ -842,16 +879,46 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                       </button>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmCancelSubId(primarySubscription.id)}
-                      className="h-9 px-4 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-xs font-bold transition-colors cursor-pointer shrink-0 self-start sm:self-center"
-                    >
-                      Cancel AutoPay at Cycle End
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
+                      {primarySubscription.status === 'paused' ? (
+                        <button
+                          type="button"
+                          disabled={pausingSub}
+                          onClick={() => void handleResumeAutoPay(primarySubscription.id)}
+                          className="h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          {pausingSub && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>Resume AutoPay</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={pausingSub}
+                          onClick={() => void handlePauseAutoPay(primarySubscription.id)}
+                          className="h-9 px-4 rounded-xl border border-amber-300 dark:border-amber-500/40 text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-500/10 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          {pausingSub && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>Pause AutoPay</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setConfirmCancelSubId(primarySubscription.id)}
+                        className="h-9 px-4 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-xs font-bold transition-colors cursor-pointer"
+                      >
+                        Cancel AutoPay
+                      </button>
+                    </div>
                   )}
                 </div>
               )}
+            {primarySubscription?.billingType === 'autopay' && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                Note: If you pause UPI AutoPay inside your UPI app (PhonePe, GPay, Paytm, etc.),
+                only you can resume it there. Buttons here control mandates managed through
+                Razorpay API.
+              </p>
+            )}
           </div>
 
           {/* Active Courses — Auto-Sorted Soonest Expiring First */}

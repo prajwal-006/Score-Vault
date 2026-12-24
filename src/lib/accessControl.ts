@@ -815,7 +815,7 @@ export const STARTER_PRICING_PLANS: Array<Omit<PricingPlan, 'updatedAt'>> = [
     passType: 'full_category',
     highlights: [
       'All Banking Category Exams & Sectional Timers',
-      'Live All-India Benchmarks & Speed Drills',
+      'Timed Mock Tests & Speed Drills',
       '6 Months Unlimited Re-Attempts',
     ],
     accessScope: {

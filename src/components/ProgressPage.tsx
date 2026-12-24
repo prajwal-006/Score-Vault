@@ -39,7 +39,6 @@ import {
 } from 'lucide-react';
 import { loadActiveRecallHistory } from '../lib/activeRecallService';
 import { computeDailyCommitmentSnapshot } from '../lib/dailyCommitment';
-import { computeGamificationProfile } from '../lib/gamification';
 import {
   formatDateShort,
   type AppRoute,
@@ -97,7 +96,6 @@ function saveStudyGoals(uid: string | null | undefined, goals: StudyGoals) {
 export default function ProgressPage({
   user,
   attempts,
-  siteSettings,
   onNavigate,
   onSignIn,
 }: ProgressPageProps) {
@@ -145,11 +143,6 @@ export default function ProgressPage({
         : 0;
     return recallHistory.filter((r) => (cutoffMs > 0 ? r.completedAtMs >= cutoffMs : true));
   }, [recallHistory, timeframe]);
-
-  const gamification = useMemo(
-    () => computeGamificationProfile(attempts, siteSettings),
-    [attempts, siteSettings]
-  );
 
   const commitment = useMemo(
     () => computeDailyCommitmentSnapshot(attempts, recallHistory, user?.uid),

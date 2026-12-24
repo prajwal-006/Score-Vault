@@ -41,7 +41,6 @@ export function CornerQueryWidget({
 }: CornerQueryWidgetProps) {
   const [category, setCategory] = useState<SupportQueryCategory>('course_payment');
   const [message, setMessage] = useState('');
-  const [contactInfo, setContactInfo] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
@@ -56,10 +55,7 @@ export function CornerQueryWidget({
     if (isOpen) {
       formOpenedAtRef.current = Date.now();
     }
-    if (isOpen && !contactInfo && (profile?.email || profile?.uid)) {
-      setContactInfo(profile.email || profile.uid);
-    }
-  }, [isOpen, profile?.email, profile?.uid, contactInfo]);
+  }, [isOpen]);
 
   const handleReset = () => {
     setMessage('');
@@ -91,7 +87,7 @@ export function CornerQueryWidget({
       const res = await submitSupportQuery({
         category,
         message,
-        contactInfo,
+        contactInfo: profile?.email || profile?.uid || '',
       });
       setSubmittedRef(res.referenceId);
       setMessage('');
@@ -137,12 +133,12 @@ export function CornerQueryWidget({
                 id="corner-query-title"
                 className="font-display text-sm font-extrabold tracking-tight"
               >
-                Send a Query
+                Query
               </h3>
               <button
                 type="button"
                 onClick={() => onToggle(false)}
-                aria-label="Close query box"
+                aria-label="Close"
                 className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -156,7 +152,7 @@ export function CornerQueryWidget({
                     <CheckCircle2 className="w-6 h-6" />
                   </div>
                   <h4 className="font-display text-base font-extrabold text-slate-950 dark:text-white">
-                    Query Submitted
+                    Submitted
                   </h4>
 
                   <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
@@ -177,19 +173,13 @@ export function CornerQueryWidget({
                     </button>
                   </div>
 
-                  {supportEmail && (
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Official email: <span className="font-mono">{supportEmail}</span>
-                    </p>
-                  )}
-
                   <div className="pt-1 flex items-center justify-center gap-2">
                     <button
                       type="button"
                       onClick={handleReset}
                       className="h-9 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                     >
-                      Submit Another
+                      New
                     </button>
                     <button
                       type="button"
@@ -207,7 +197,7 @@ export function CornerQueryWidget({
                       htmlFor="corner-query-category"
                       className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1"
                     >
-                      Category / Topic
+                      Topic
                     </label>
                     <select
                       id="corner-query-category"
@@ -228,11 +218,11 @@ export function CornerQueryWidget({
                       htmlFor="corner-query-message"
                       className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1"
                     >
-                      Query / Issue Details
+                      Details
                     </label>
                     <textarea
                       id="corner-query-message"
-                      rows={4}
+                      rows={3}
                       required
                       maxLength={1500}
                       value={message}
@@ -240,26 +230,8 @@ export function CornerQueryWidget({
                         setMessage(e.target.value);
                         setError(null);
                       }}
-                      placeholder="Describe your course, payment ID, technical issue, or general question…"
+                      placeholder="Write your query or issue"
                       className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="corner-query-contact"
-                      className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1"
-                    >
-                      Email or User ID <span className="font-normal text-slate-400">(Optional)</span>
-                    </label>
-                    <input
-                      id="corner-query-contact"
-                      type="text"
-                      maxLength={200}
-                      value={contactInfo}
-                      onChange={(e) => setContactInfo(e.target.value)}
-                      placeholder="yourname@email.com or User ID"
-                      className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#0F172A] dark:focus:border-[#FACC15]"
                     />
                   </div>
 
@@ -293,7 +265,7 @@ export function CornerQueryWidget({
                         className="text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-[#FACC15] inline-flex items-center gap-1 cursor-pointer"
                       >
                         <HelpCircle className="w-3.5 h-3.5" />
-                        <span>Check FAQs first</span>
+                        <span>FAQs</span>
                       </button>
                     ) : (
                       <span />
@@ -312,7 +284,7 @@ export function CornerQueryWidget({
                       ) : (
                         <>
                           <Send className="w-3.5 h-3.5" />
-                          <span>Submit Query</span>
+                          <span>Submit</span>
                         </>
                       )}
                     </button>
@@ -329,8 +301,8 @@ export function CornerQueryWidget({
         type="button"
         onClick={() => onToggle(!isOpen)}
         aria-expanded={isOpen}
-        aria-label={isOpen ? 'Close Query form' : 'Open Query / Report form'}
-        className="pointer-events-auto h-11 px-4 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-white dark:text-[#0F172A] border border-slate-700/80 dark:border-amber-300/60 shadow-lg text-xs font-extrabold inline-flex items-center gap-2 transition-transform hover:-translate-y-0.5 cursor-pointer"
+        aria-label={isOpen ? 'Close' : 'Query'}
+        className="pointer-events-auto h-10 px-3.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-white dark:text-[#0F172A] border border-slate-700/80 dark:border-amber-300/60 shadow-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-transform hover:-translate-y-0.5 cursor-pointer"
       >
         {isOpen ? (
           <>
@@ -340,7 +312,7 @@ export function CornerQueryWidget({
         ) : (
           <>
             <MessageSquareText className="w-4 h-4 shrink-0 text-[#FACC15] dark:text-[#0F172A]" />
-            <span>Query / Report</span>
+            <span>Query</span>
           </>
         )}
       </button>

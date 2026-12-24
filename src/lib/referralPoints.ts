@@ -38,7 +38,7 @@ export function resolveReferralPointsConfig(
 
   const rawPointsPerUnit = Number(siteSettings?.pointsPerCashUnit);
   const pointsPerCashUnit =
-    Number.isFinite(rawPointsPerUnit) && rawPointsPerUnit >= 10
+    Number.isFinite(rawPointsPerUnit) && rawPointsPerUnit >= 1
       ? Math.min(10000, Math.floor(rawPointsPerUnit))
       : DEFAULT_POINTS_PER_CASH_UNIT;
 

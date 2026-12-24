@@ -382,58 +382,11 @@ function createScoreVaultMasterSheet() {
 }
 
 /**
- * Scheduled Trigger: Sends automated expiry reminders based on REMINDER_DAYS_BEFORE.
- * Automatically tracks sent flags (7D_SENT, 1D_SENT, EXPIRED_SENT) so duplicates never send.
+ * Pass-renewal reminders are delivered directly inside each student's
+ * personalized in-app Notifications inbox (email notifications disabled).
  */
-function sendExpiryReminderEmails() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sh = ss.getSheetByName('Student_Access');
-  if (!sh) return;
-
-  var lastRow = sh.getLastRow();
-  if (lastRow < 2) return;
-  var range = sh.getRange(2, 1, lastRow - 1, 7);
-  var values = range.getValues();
-
-  var today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  for (var i = 0; i < values.length; i++) {
-    var email = String(values[i][0] || '').trim();
-    var name = String(values[i][1] || 'Student').trim();
-    var scope = String(values[i][2] || 'All Courses').trim();
-    var rawExp = values[i][4];
-    var isActive = String(values[i][5] || '').trim().toLowerCase();
-    var sentRaw = String(values[i][6] || '').trim();
-
-    if (!email || email.indexOf('@') === -1) continue;
-    if (isActive === 'no' || isActive === 'false' || isActive === '0') continue;
-
-    var expDate = rawExp instanceof Date ? new Date(rawExp) : new Date(String(rawExp));
-    if (isNaN(expDate.getTime())) continue;
-    expDate.setHours(0, 0, 0, 0);
-
-    var daysLeft = Math.round((expDate.getTime() - today.getTime()) / (24 * 60 * 60 * 1000));
-    var sentFlags = sentRaw ? sentRaw.split(/[,\\s|]+/).filter(Boolean) : [];
-
-    for (var j = 0; j < REMINDER_DAYS_BEFORE.length; j++) {
-      var targetDays = REMINDER_DAYS_BEFORE[j];
-      var tag = targetDays === 0 ? 'EXPIRED_SENT' : targetDays + 'D_SENT';
-      if (daysLeft === targetDays && sentFlags.indexOf(tag) === -1) {
-        var subject = targetDays === 0
-          ? '[' + SITE_NAME + '] Your ' + scope + ' pass expires today'
-          : '[' + SITE_NAME + '] Reminder: ' + scope + ' pass expires in ' + targetDays + ' day' + (targetDays === 1 ? '' : 's');
-        var body = 'Hi ' + name + ',\\n\\n'
-          + 'Your ' + SITE_NAME + ' access for "' + scope + '" '
-          + (targetDays === 0 ? 'expires today.' : 'expires in ' + targetDays + ' day(s).')
-          + '\\n\\nVisit ' + SITE_URL + ' to continue preparing or renew your pass.\\n\\nBest regards,\\n' + SITE_NAME;
-
-        MailApp.sendEmail(email, subject, body);
-        sentFlags.push(tag);
-        sh.getRange(i + 2, 7).setValue(sentFlags.join(', '));
-      }
-    }
-  }
+function markExpiredPassesNotice() {
+  return 'In-app personalized notifications handle pass renewal reminders.';
 }
 
 /**
@@ -731,21 +684,7 @@ function auditSheetAndDriveHealth() {
   var total = ef.getLastRow() - 1;
   if (total > 200) ef.deleteRows(2, total - 200);
 
-  // Cooldown-throttled CRITICAL owner email (max once per 30 mins)
-  var criticals = findings.filter(function(f) { return f.severity === 'CRITICAL'; });
-  if (criticals.length > 0) {
-    var props = PropertiesService.getScriptProperties();
-    var lastAlertMs = Number(props.getProperty('SV_LAST_CRIT_EMAIL_MS') || '0');
-    if (Date.now() - lastAlertMs > 30 * 60 * 1000) {
-      var ownerEmail = Session.getEffectiveUser().getEmail();
-      if (ownerEmail) {
-        var body = 'Score Vault Automated Sheet Audit (' + nowIst + ') detected ' + criticals.length + ' CRITICAL issue(s):\\n\\n' +
-          criticals.slice(0, 10).map(function(c) { return '- [' + c.errorCode + '] ' + c.affectedLabel + ': ' + c.summary; }).join('\\n');
-        MailApp.sendEmail(ownerEmail, '[Score Vault CRITICAL] ' + criticals.length + ' Sheet Audit Alert(s)', body);
-        props.setProperty('SV_LAST_CRIT_EMAIL_MS', String(Date.now()));
-      }
-    }
-  }
+  // Critical findings are recorded directly in Error_Flags (email alerts disabled).
 }`;
 
 export function loadSavedGoogleSheetConfig(): SavedGoogleSheetConfig {
@@ -2007,7 +1946,6 @@ function buildRecallSheetPayloadItem(
   isPublished: boolean
 ) {
   const prev = existingById.get(sheet.firestoreId);
-  const cardCount = sheet.cards.length;
   // Cap serialized JSON safely under 24,000 chars for Firestore rule bounds
   let cardsToSave = [...sheet.cards];
   let payloadJson = JSON.stringify({ cards: cardsToSave, deckTitle: sheet.testTitle });

@@ -2,6 +2,7 @@ import type { AccessScope, ActiveUserPass } from './accessControl';
 import { auth, getAppCheckTokenHeader } from './firebase';
 import { parseDateToIstStartMs } from './istTime';
 import { fetchWithRetry, fetchWithTimeout } from './resilientFetch';
+import { getWorkspaceAccessToken } from './workspaceDriveService';
 
 export interface ExamSheetSource {
   id: string;
@@ -86,15 +87,30 @@ export interface HeaderLockError {
   reason: string;
 }
 
+export interface SyncWorkbookDiagnostic {
+  examSourceId?: string;
+  label: string;
+  spreadsheetId: string;
+  spreadsheetTitle: string;
+  discoveredTabs: string[];
+  catalogFound: boolean;
+  rowsPerTab: Array<{ tabName: string; rows: number; ok: boolean; error?: string }>;
+  warnings: string[];
+  errors: string[];
+  syncedAt: string;
+}
+
 export interface SyncStatusOverviewResponse {
   ok: boolean;
   autoSyncPausedUntil: string;
   autoSyncEnabled: boolean;
   lastSyncedAt: string;
+  syncedTestCount?: number;
   lastDiff: SyncDiffSummary | null;
   lastDefaultsAppliedCount: number;
   lastHealthWarnings: SheetHealthWarning[];
   lastHeaderLockErrors?: HeaderLockError[];
+  lastDiagnostics?: SyncWorkbookDiagnostic[];
   examSources: Array<{
     id: string;
     examKey: string;
@@ -158,6 +174,7 @@ export interface SheetAutoSyncResult {
   headerLockErrors?: HeaderLockError[];
   abortedTabs?: string[];
   schemaWarnings?: string[];
+  diagnostics?: SyncWorkbookDiagnostic[];
   lastSyncedAt: string;
   tabSummaries: Array<{
     tabName: string;
@@ -311,6 +328,10 @@ export async function triggerSheetAutoSync(options?: {
   accessPassesTab?: string;
 }): Promise<SheetAutoSyncResult> {
   const headers = await getBearerHeaders(true);
+  const wsToken = getWorkspaceAccessToken();
+  if (wsToken) {
+    headers['x-workspace-token'] = wsToken;
+  }
   const resp = await fetchWithTimeout(
     '/api/admin/sheets/auto-sync',
     {
@@ -318,7 +339,7 @@ export async function triggerSheetAutoSync(options?: {
       headers,
       body: JSON.stringify(options || {}),
     },
-    45000
+    150000
   );
   const json = (await resp.json().catch(() => ({}))) as SheetAutoSyncResult & { error?: string };
   if (!resp.ok || !json.ok) {
@@ -516,22 +537,6 @@ export async function fetchAdminAccessOverview(): Promise<AdminAccessOverviewRes
     ...json,
     studentAccess: sortByExpiryAsc(json.studentAccess || []),
   };
-}
-
-export async function runExpiryReminderCheckNow(): Promise<ExpiryReminderRunResult> {
-  const headers = await getBearerHeaders(true);
-  const resp = await fetch('/api/admin/access/send-expiry-reminders', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({}),
-  });
-  const json = (await resp.json().catch(() => ({}))) as ExpiryReminderRunResult & {
-    error?: string;
-  };
-  if (!resp.ok || !json.ok) {
-    throw new Error(json.error || 'Could not run expiry reminder check.');
-  }
-  return json;
 }
 
 export function formatDaysRemainingLabel(row: StudentAccessRow): string {

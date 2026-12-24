@@ -1,6 +1,6 @@
-# Score Vault — Crawler & AI Search Access Policy
+# Score Vault — Search, Social & AI Crawler Access Policy
 # Public exam pages, mock test previews, pricing, rivals, and legal pages are open for search & AI indexing.
-# Private account, admin, test runner, and API endpoints are disallowed.
+# Private account, admin, test runner, notification, and API endpoints are disallowed.
 
 User-agent: *
 Allow: /
@@ -11,6 +11,7 @@ Allow: /active-recall
 Allow: /pricing
 Allow: /passes
 Allow: /rivals
+Allow: /refer
 Allow: /about
 Allow: /privacy
 Allow: /terms
@@ -18,6 +19,7 @@ Allow: /refunds
 Allow: /legal/
 Allow: /llms.txt
 Allow: /llms-full.txt
+Allow: /ai-catalog.json
 Disallow: /admin
 Disallow: /settings
 Disallow: /profile
@@ -26,6 +28,7 @@ Disallow: /revision
 Disallow: /runner
 Disallow: /result
 Disallow: /results
+Disallow: /notifications
 Disallow: /api/
 
 User-agent: Googlebot
@@ -38,6 +41,7 @@ Disallow: /revision
 Disallow: /runner
 Disallow: /result
 Disallow: /results
+Disallow: /notifications
 Disallow: /api/
 
 User-agent: Bingbot
@@ -50,6 +54,7 @@ Disallow: /revision
 Disallow: /runner
 Disallow: /result
 Disallow: /results
+Disallow: /notifications
 Disallow: /api/
 
 User-agent: OAI-SearchBot
@@ -62,6 +67,7 @@ Disallow: /revision
 Disallow: /runner
 Disallow: /result
 Disallow: /results
+Disallow: /notifications
 Disallow: /api/
 
 User-agent: GPTBot
@@ -74,6 +80,13 @@ Disallow: /revision
 Disallow: /runner
 Disallow: /result
 Disallow: /results
+Disallow: /notifications
+Disallow: /api/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /admin
+Disallow: /notifications
 Disallow: /api/
 
 User-agent: PerplexityBot
@@ -86,6 +99,7 @@ Disallow: /revision
 Disallow: /runner
 Disallow: /result
 Disallow: /results
+Disallow: /notifications
 Disallow: /api/
 
 User-agent: ClaudeBot
@@ -98,6 +112,25 @@ Disallow: /revision
 Disallow: /runner
 Disallow: /result
 Disallow: /results
+Disallow: /notifications
+Disallow: /api/
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /admin
+Disallow: /notifications
+Disallow: /api/
+
+User-agent: Claude-User
+Allow: /
+Disallow: /admin
+Disallow: /notifications
+Disallow: /api/
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /admin
+Disallow: /notifications
 Disallow: /api/
 
 User-agent: Applebot
@@ -110,26 +143,31 @@ Disallow: /revision
 Disallow: /runner
 Disallow: /result
 Disallow: /results
+Disallow: /notifications
 Disallow: /api/
 
-User-agent: Google-Extended
+User-agent: DuckAssistBot
 Allow: /
 Disallow: /admin
+Disallow: /notifications
 Disallow: /api/
 
-User-agent: ChatGPT-User
+User-agent: MistralAI-User
 Allow: /
 Disallow: /admin
+Disallow: /notifications
 Disallow: /api/
 
 User-agent: Amazonbot
 Allow: /
 Disallow: /admin
+Disallow: /notifications
 Disallow: /api/
 
 User-agent: Meta-ExternalAgent
 Allow: /
 Disallow: /admin
+Disallow: /notifications
 Disallow: /api/
 
 User-agent: facebookexternalhit
@@ -153,3 +191,4 @@ Allow: /
 Sitemap: https://scorevault.web.app/sitemap.xml
 # LLMs Summary: https://scorevault.web.app/llms.txt
 # Extended AI Reference: https://scorevault.web.app/llms-full.txt
+# Machine-Readable AI Catalog: https://scorevault.web.app/ai-catalog.json

@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
-  ArrowLeft,
   ArrowRight,
   BookOpen,
   CalendarClock,
@@ -66,7 +65,6 @@ interface PassesPageProps {
   onOpenRefer?: () => void;
   onOpenLegal?: (section: LegalSectionId) => void;
   onStartFreeSample?: () => void;
-  onStartMonthlyMock?: () => void;
   onRequireAuth?: () => void;
   onSuccessToast?: (message: string) => void;
 }
@@ -91,9 +89,9 @@ const CATEGORY_TABS: {
   label: string;
   icon: typeof LayoutGrid;
 }[] = [
-  { id: 'all', label: 'All Passes', icon: LayoutGrid },
-  { id: 'single', label: 'Single Exam', icon: BookOpen },
-  { id: 'multiple', label: 'Multiple Exam', icon: Layers },
+  { id: 'all', label: 'All', icon: LayoutGrid },
+  { id: 'single', label: 'Single', icon: BookOpen },
+  { id: 'multiple', label: 'Multiple', icon: Layers },
   { id: 'combo', label: 'Combo', icon: Sparkles },
 ];
 
@@ -133,20 +131,20 @@ export function PassesPage({
   walletBalanceInr = 0,
   justUnlockedPlanId = null,
   subscriptionBusyPlanId = null,
-  returnLabel = null,
   lockedTestTitle = null,
   highlightedDescriptor = null,
-  onReturnToTree,
   onSelectPlan,
   onSelectSubscriptionPlan,
   onOpenManageSubscription,
   onOpenRefer,
   onOpenLegal,
-  onStartFreeSample,
-  onStartMonthlyMock,
 }: PassesPageProps) {
   const isRazorpayActive = siteSettings.razorpayEnabled !== false;
   const isManualQrActive = Boolean(siteSettings.manualQrModeEnabled) || !isRazorpayActive;
+  const hasAutoPayPlans = isRazorpayActive && subscriptionPlans.length > 0 && Boolean(onSelectSubscriptionPlan);
+  const [billingMode, setBillingMode] = useState<'autopay' | 'one_time'>(
+    hasAutoPayPlans ? 'autopay' : 'one_time'
+  );
   const [selectedCategory, setSelectedCategory] = useState<PassCategoryTab>('all');
   const nowMs = Date.now();
   const knownTreeNodeIds = useMemo(() => collectKnownTreeNodeIds(upscNodes), [upscNodes]);
@@ -232,29 +230,16 @@ export function PassesPage({
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-9 space-y-6">
       {/* Compact Header & Segmented Category Filter Bar */}
       <header className="flex flex-col gap-4 border-b border-slate-200/90 dark:border-slate-800 pb-5">
-        {onReturnToTree && (
-          <div>
-            <button
-              type="button"
-              onClick={onReturnToTree}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-[#FACC15] cursor-pointer shadow-xs"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Back to {returnLabel || 'Exam Tree'}
-            </button>
-          </div>
-        )}
-
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-950 dark:text-white tracking-tight">
-              Courses &amp; Passes
+              Passes
             </h1>
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
-              {lockedTestTitle
-                ? `Unlock "${lockedTestTitle}" with a matching pass below — you will return straight back to this page once unlocked.`
-                : 'Structured mock test series, sectional drills, and previous year question papers across all active exam tracks.'}
-            </p>
+            {lockedTestTitle && (
+              <p className="text-xs font-semibold text-amber-700 dark:text-[#FACC15] mt-1">
+                {lockedTestTitle}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -277,46 +262,80 @@ export function PassesPage({
           </div>
         </div>
 
-        {/* Crisp Segmented Filter Tabs */}
-        <nav
-          aria-label="Filter exam passes"
-          className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-slate-100/90 dark:bg-[#0F1624] border border-slate-200/80 dark:border-slate-800 w-full sm:w-fit"
-        >
-          {CATEGORY_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = selectedCategory === tab.id;
-            const count = countByTab(tab.id);
+        {/* Pricing Mode Toggle: Monthly AutoPay vs One-Time Exam Pack */}
+        {hasAutoPayPlans && (
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-[#0F1624] border border-slate-200/80 dark:border-slate-800 w-full sm:w-fit">
+            <button
+              type="button"
+              onClick={() => setBillingMode('autopay')}
+              aria-pressed={billingMode === 'autopay'}
+              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer whitespace-nowrap ${
+                billingMode === 'autopay'
+                  ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+              }`}
+            >
+              <Repeat className="w-3.5 h-3.5 shrink-0" />
+              Monthly AutoPay — Cancel Anytime
+            </button>
+            <button
+              type="button"
+              onClick={() => setBillingMode('one_time')}
+              aria-pressed={billingMode === 'one_time'}
+              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer whitespace-nowrap ${
+                billingMode === 'one_time'
+                  ? 'bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+              }`}
+            >
+              One-Time Exam Pack
+            </button>
+          </div>
+        )}
 
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setSelectedCategory(tab.id)}
-                aria-pressed={isActive}
-                className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                  isActive
-                    ? 'bg-[#0F172A] dark:bg-[#FACC15] text-white dark:text-[#0F172A] shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/70'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{tab.label}</span>
-                <span
-                  className={`font-mono text-[11px] tabular-nums px-1.5 py-0.5 rounded-md ${
+        {/* Crisp Segmented Filter Tabs (One-Time Exam Packs) */}
+        {(!hasAutoPayPlans || billingMode === 'one_time') && (
+          <nav
+            aria-label="Filter exam passes"
+            className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-slate-100/90 dark:bg-[#0F1624] border border-slate-200/80 dark:border-slate-800 w-full sm:w-fit"
+          >
+            {CATEGORY_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = selectedCategory === tab.id;
+              const count = countByTab(tab.id);
+
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSelectedCategory(tab.id)}
+                  aria-pressed={isActive}
+                  className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                     isActive
-                      ? 'bg-white/15 dark:bg-[#0F172A]/15 text-slate-100 dark:text-[#0F172A]'
-                      : 'bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                      ? 'bg-[#0F172A] dark:bg-[#FACC15] text-white dark:text-[#0F172A] shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/70'
                   }`}
                 >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-        </nav>
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tab.label}</span>
+                  <span
+                    className={`font-mono text-[11px] tabular-nums px-1.5 py-0.5 rounded-md ${
+                      isActive
+                        ? 'bg-white/15 dark:bg-[#0F172A]/15 text-slate-100 dark:text-[#0F172A]'
+                        : 'bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
       </header>
 
-      {/* Equal-Height, Cleanly Aligned Pass Cards Grid */}
+      {/* Equal-Height, Cleanly Aligned Pass Cards Grid (shown for One-Time mode) */}
+      {(!hasAutoPayPlans || billingMode === 'one_time') && (
       <section
         aria-label="Available exam passes"
         className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 items-stretch"
@@ -423,7 +442,7 @@ export function PassesPage({
                   <span>
                     {isOwned
                       ? `Renew — ${pass.formattedPrice}`
-                      : `Unlock Pass — ${pass.formattedPrice}`}
+                      : `Buy — ${pass.formattedPrice}`}
                   </span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
                 </button>
@@ -432,9 +451,10 @@ export function PassesPage({
           })
         )}
       </section>
+      )}
 
-      {/* Recurring AutoPay Memberships (only shown when Razorpay gateway is ON) */}
-      {isRazorpayActive && subscriptionPlans.length > 0 && onSelectSubscriptionPlan && (
+      {/* Recurring AutoPay Memberships (shown in AutoPay mode when Razorpay gateway is ON) */}
+      {hasAutoPayPlans && billingMode === 'autopay' && onSelectSubscriptionPlan && (
         <section
           aria-label="AutoPay subscriptions"
           className="sv-card-indigo p-5 sm:p-6 space-y-4"
@@ -443,11 +463,8 @@ export function PassesPage({
             <div>
               <h2 className="font-display text-lg font-extrabold text-slate-950 dark:text-white flex items-center gap-2">
                 <Repeat className="w-4 h-4 text-[#1D4ED8] dark:text-[#FACC15]" />
-                Flexible AutoPay Memberships
+                AutoPay
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Start with a low monthly or quarterly plan. Cancel any time before renewal.
-              </p>
             </div>
             {userSubscriptions.some((s) => s.status === 'active' || s.status === 'pending') &&
               onOpenManageSubscription && (
@@ -456,7 +473,7 @@ export function PassesPage({
                   onClick={onOpenManageSubscription}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
                 >
-                  Manage AutoPay
+                  Manage Pass
                 </button>
               )}
           </div>
@@ -518,46 +535,25 @@ export function PassesPage({
         </section>
       )}
 
-      {/* Free Trials & Legal Trust Footer */}
-      {(onStartFreeSample || onStartMonthlyMock || onOpenLegal) && (
-        <footer className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200/80 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
-          <div className="flex flex-wrap items-center gap-2">
-            {onStartFreeSample && (
-              <button
-                type="button"
-                onClick={onStartFreeSample}
-                className="px-3.5 py-2 rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] hover:border-slate-400 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer shadow-xs"
-              >
-                Try a Free Sample Test
-              </button>
-            )}
-            {onStartMonthlyMock && (
-              <button
-                type="button"
-                onClick={onStartMonthlyMock}
-                className="px-3.5 py-2 rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] hover:border-slate-400 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer shadow-xs"
-              >
-                Attempt Monthly Live Mock
-              </button>
-            )}
-          </div>
-
+      {/* Legal Trust Footer */}
+      {onOpenLegal && (
+        <footer className="flex flex-wrap items-center justify-end gap-3 pt-3 border-t border-slate-200/80 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
           {onOpenLegal && (
             <div className="flex items-center gap-3">
               <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 {isRazorpayActive && isManualQrActive
-                  ? 'Razorpay & Verified UPI QR'
+                  ? 'Razorpay · UPI QR'
                   : isManualQrActive
-                  ? 'Verified UPI QR Checkout'
-                  : 'Secured by Razorpay'}
+                  ? 'UPI QR'
+                  : 'Razorpay'}
               </span>
               <button
                 type="button"
                 onClick={() => onOpenLegal('refund')}
                 className="hover:underline text-slate-600 dark:text-slate-300 cursor-pointer"
               >
-                Refund Policy
+                Refunds
               </button>
               <button
                 type="button"

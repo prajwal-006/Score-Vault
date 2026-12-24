@@ -104,8 +104,8 @@ export function DonateEducationBox({
             <span>Back the Vault — Support Score Vault</span>
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Optional platform support to keep Free Sample Mock Tests and Monthly Free All-India Mock
-            Tests running smoothly. Separate from fixed course fees.
+            Optional platform support to keep Free Sample Mock Tests running smoothly. Separate from
+            fixed course fees.
           </p>
         </div>
       )}

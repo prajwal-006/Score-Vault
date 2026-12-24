@@ -6,23 +6,18 @@ import {
   BookOpen,
   Brain,
   Calendar,
-  Check,
   CheckCircle2,
   ChevronRight,
-  Clock,
   Compass,
   FileText,
   Flame,
+  FolderOpen,
   GitBranch,
   Landmark,
   Layers,
   Loader2,
-  Lock,
-  LogIn,
-  Pencil,
   Play,
   Radio,
-  Sliders,
   Sparkles,
   Target,
   Timer,
@@ -30,6 +25,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
+import { ComingSoonState } from './ComingSoonState';
 import { AnimatedPadlock, UnlockSheenOverlay } from './MotionPrimitives';
 import { VaultHeroStage } from './VaultHeroStage';
 import {
@@ -39,12 +35,12 @@ import {
   type TestAccessDescriptor,
 } from '../lib/accessControl';
 import { DEFAULT_HUB_BUTTONS } from '../lib/hubButtonsService';
+import { getCategoryCardImage, getHubCardImage } from '../lib/visualAssets';
 import {
   LOCKED_BRANCH_BUTTON_CLASS,
   LOCKED_HUB_ARROW_CLASS,
   LOCKED_HUB_BUTTON_CLASS,
   LOCKED_HUB_ICON_BOX_CLASS,
-  LOCKED_HUB_SUBTITLE_CLASS,
   LOCKED_HUB_TITLE_CLASS,
   LOCKED_SECTION_TAB_ACTIVE_CLASS,
   LOCKED_SECTION_TAB_BASE_CLASS,
@@ -54,9 +50,12 @@ import {
 import { UPSC_BOARD_ID } from '../lib/upscTreeService';
 import {
   extractTestExtendedMeta,
+  formatShortTestTitle,
   getDifficultyBadgeClasses,
+  groupSubExamsBySharedPrefix,
   isTestMetaMarker,
   resolveTestDisplayState,
+  splitSubExamAndStage,
 } from '../lib/testDisplayState';
 import { listActiveExamDrafts, type ExamSessionDraft } from '../lib/studyVault';
 import {
@@ -98,6 +97,7 @@ interface UpscExplorerFlowProps {
   legacyExams?: Exam[];
   scheduledTests?: ScheduledTestEvent[];
   activeRecallGames?: ActiveRecallGame[];
+  allowedExamKeys?: Set<string> | null;
   userId?: string | null;
   loading: boolean;
   userAttempts: TestAttempt[];
@@ -141,7 +141,6 @@ interface UpscExplorerFlowProps {
   onUnlockTest?: (descriptor: TestAccessDescriptor) => void;
   onSeedUpscTree: () => void;
   onStartFreeSample?: () => void;
-  onStartMonthlyMock?: () => void;
   onNotify?: (message: string, tone?: 'success' | 'error') => void;
 }
 
@@ -167,6 +166,7 @@ export function UpscExplorerFlow({
   legacyExams = [],
   scheduledTests = [],
   activeRecallGames = [],
+  allowedExamKeys = null,
   userId = null,
   loading,
   userAttempts,
@@ -177,10 +177,8 @@ export function UpscExplorerFlow({
   profile,
   isAdmin,
   hasEffectivePass = false,
-  userTier,
   banners = [],
   onBannerAction,
-  isAllAccess = false,
   seeding,
   todaySprintCompleted = false,
   controlledView,
@@ -201,19 +199,16 @@ export function UpscExplorerFlow({
   onStartUpscTest,
   onStartDailyQuiz,
   onOpenTestCalendar,
-  onEditHomeSettings,
-  onEditHubButtons,
   onSignIn,
   onUnlockPass,
-  onSelectCoursePlan,
   onUnlockTest,
   onSeedUpscTree,
-  onStartFreeSample,
-  onStartMonthlyMock,
   onNotify,
 }: UpscExplorerFlowProps) {
   void todaySprintCompleted;
   void onStartDailyQuiz;
+  void seeding;
+  void onSeedUpscTree;
   void Flame;
   void Radio;
   const [rattlingNodeId, setRattlingNodeId] = useState<string | null>(null);
@@ -223,6 +218,31 @@ export function UpscExplorerFlow({
   const [internalRecallPathIds, setInternalRecallPathIds] = useState<string[]>([]);
   const [internalCategoryId, setInternalCategoryId] = useState<string | null>(null);
   const [activeSubjectTag, setActiveSubjectTag] = useState<string>('all');
+  const [catalogTrail, setCatalogTrail] = useState<{
+    categoryKey?: string;
+    examKey?: string;
+    subExamKey?: string;
+    stageKey?: string;
+    divisionName?: string;
+  }>(() => {
+    try {
+      const raw = window.sessionStorage.getItem('sv_catalog_trail_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return {};
+  });
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem('sv_catalog_trail_v1', JSON.stringify(catalogTrail));
+    } catch {
+      // ignore storage errors
+    }
+  }, [catalogTrail]);
 
   const isSignedIn = Boolean(userId);
   const rawView = controlledView ?? internalView;
@@ -313,8 +333,14 @@ export function UpscExplorerFlow({
           if (b.targetRoute === 'refer' && siteSettings?.referralEnabled === false) return false;
           if (b.targetRoute === 'faq' && siteSettings?.faqDrawerEnabled === false) return false;
         }
-        // Hide empty custom Google Sheet trees for non-admins
-        if (!isAdmin && b.targetType === 'custom_tree' && b.treeMode !== 'active_recall' && b.rootNodeId) {
+        // Hide custom hub buttons pointing to exams that were deleted or not created
+        if (b.targetType === 'custom_tree' && b.treeMode !== 'active_recall' && b.rootNodeId) {
+          if (allowedExamKeys) {
+            const norm = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
+            const matchesCreated =
+              allowedExamKeys.has(norm(b.rootNodeId)) || allowedExamKeys.has(norm(b.title));
+            if (!matchesCreated) return false;
+          }
           const hasAnyPlayable = nodes.some((n) => {
             if (n.nodeType !== 'test' || n.isPublished === false) return false;
             const realMains = Array.isArray(n.mainsPrompts)
@@ -338,6 +364,7 @@ export function UpscExplorerFlow({
       .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title));
   }, [
     hubButtons,
+    allowedExamKeys,
     isSignedIn,
     isAdmin,
     nodes,
@@ -412,28 +439,20 @@ export function UpscExplorerFlow({
     return map;
   }, [activeDrafts]);
 
-  const topResumableEntry = useMemo(() => {
-    for (const draft of activeDrafts) {
-      const node = nodesById.get(draft.testId);
-      if (node && node.nodeType === 'test' && node.isPublished !== false) {
-        return { draft, node };
-      }
-    }
-    return null;
-  }, [activeDrafts, nodesById]);
-
   const sortNodes = (list: UpscTreeNode[]) =>
     [...list].sort(
       (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title)
     );
 
-  // Top-level Exam cards displayed on Page 3 (strictly scoped to activeRootBoardId)
+  // Top-level Exam cards displayed on Page 3 — strictly ONLY exams created via Admin Exams button
   const rawTopExamNodes = useMemo(() => {
-    return activeRootBoardId === UPSC_BOARD_ID
+    const norm = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const base = activeRootBoardId === UPSC_BOARD_ID
       ? sortNodes(
           nodes.filter(
             (n) =>
               (n.nodeType === 'exam' || n.nodeType === 'sub_exam') &&
+              Boolean(n.title?.trim()) &&
               (n.parentId === UPSC_BOARD_ID ||
                 !n.parentId ||
                 (!n.parentId.startsWith('custom_root_') && !nodesById.has(n.parentId)))
@@ -441,10 +460,20 @@ export function UpscExplorerFlow({
         )
       : sortNodes(
           nodes.filter(
-            (n) => (n.nodeType === 'exam' || n.nodeType === 'sub_exam') && n.parentId === activeRootBoardId
+            (n) =>
+              (n.nodeType === 'exam' || n.nodeType === 'sub_exam') &&
+              Boolean(n.title?.trim()) &&
+              n.parentId === activeRootBoardId
           )
         );
-  }, [nodes, nodesById, activeRootBoardId]);
+    if (!allowedExamKeys) return base;
+    return base.filter(
+      (n) =>
+        allowedExamKeys.has(norm(n.id)) ||
+        allowedExamKeys.has(norm(n.title)) ||
+        (n.shortCode ? allowedExamKeys.has(norm(n.shortCode)) : false)
+    );
+  }, [nodes, nodesById, activeRootBoardId, allowedExamKeys]);
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string, UpscTreeNode[]>();
@@ -459,8 +488,10 @@ export function UpscExplorerFlow({
 
   const isPlayableTestNode = (node: UpscTreeNode): boolean => {
     if (node.nodeType !== 'test') return false;
-    if (isAdmin) return true;
+    if (!node.title?.trim()) return false;
     if (node.isPublished === false) return false;
+    const meta = extractTestExtendedMeta(node);
+    if (meta.catalogStatus === 'hidden') return false;
     const realMains = Array.isArray(node.mainsPrompts)
       ? node.mainsPrompts.filter((p) => !isTestMetaMarker(p))
       : [];
@@ -492,15 +523,270 @@ export function UpscExplorerFlow({
     (childrenByParent.get(nodeId) || []).filter(
       (c) =>
         (c.nodeType === 'sub_exam' || c.nodeType === 'exam' || c.nodeType === 'category') &&
-        (isAdmin || countDescendantTests(c.id) > 0)
+        Boolean(c.title?.trim()) &&
+        countDescendantTests(c.id) > 0
     ).length;
 
-  // Hide empty exams for non-admins so learners never click into a dead end
+  // Strictly show only exams whose exam name has been created AND which have real test details
   const topExamNodes = useMemo(
     () =>
-      isAdmin ? rawTopExamNodes : rawTopExamNodes.filter((exam) => countDescendantTests(exam.id) > 0),
-    [rawTopExamNodes, isAdmin, childrenByParent]
+      rawTopExamNodes.filter(
+        (exam) => Boolean(exam.title?.trim()) && countDescendantTests(exam.id) > 0
+      ),
+    [rawTopExamNodes, childrenByParent]
   );
+
+  // Non-destructive hierarchy: Category -> Exam -> Sub-Exam (e.g. SBI Clerk) -> Stage (Prelims | Mains, optional) -> n Divisions -> Tests
+  // Auto-parses legacy "SBI Clerk - Prelims" / "SBI Clerk - Mains" and skips Stage selector for stageless exams.
+  const examHierarchyCategories = useMemo(() => {
+    type StageGroup = {
+      key: string;
+      name: string;
+      tests: UpscTreeNode[];
+      minOrder: number;
+    };
+    type SubExamBucket = {
+      key: string;
+      name: string;
+      stages: StageGroup[]; // empty stage name '' means single-stage / no Stage selector
+      hasNamedStages: boolean;
+      tests: UpscTreeNode[];
+      minOrder: number;
+    };
+    type ExamBucket = {
+      key: string;
+      examNode: UpscTreeNode;
+      name: string;
+      stages: SubExamBucket[];
+      totalTests: number;
+      minOrder: number;
+    };
+    type CategoryBucket = {
+      key: string;
+      name: string;
+      exams: ExamBucket[];
+      totalTests: number;
+      minOrder: number;
+    };
+
+    const stageSortRank = (name: string): number => {
+      const n = name.trim().toLowerCase();
+      if (!n) return 99;
+      if (/^(prelims?|pre)\b/.test(n)) return 1;
+      if (/^(tier|phase|paper|cbt|stage|part|session|slot|round|level|module|shift)\s*[-–]?\s*(1|i)\b/.test(n)) return 1;
+      if (/^(mains?|main)\b/.test(n)) return 2;
+      if (/^(tier|phase|paper|cbt|stage|part|session|slot|round|level|module|shift)\s*[-–]?\s*(2|ii)\b/.test(n)) return 2;
+      if (/^(tier|phase|paper|cbt|stage|part|session|slot|round|level|module|shift)\s*[-–]?\s*(3|iii)\b/.test(n)) return 3;
+      if (/^(tier|phase|paper|cbt|stage|part|session|slot|round|level|module|shift)\s*[-–]?\s*(4|iv)\b/.test(n)) return 4;
+      if (/^(descriptive|essay)\b/.test(n)) return 5;
+      if (/^(skill\s*test|typing)\b/.test(n)) return 6;
+      if (/^interview\b/.test(n)) return 7;
+      return 10;
+    };
+
+    const catMap = new Map<
+      string,
+      {
+        name: string;
+        exams: Map<
+          string,
+          {
+            examNode: UpscTreeNode;
+            name: string;
+            subExams: Map<
+              string,
+              {
+                name: string;
+                tests: UpscTreeNode[];
+                stageBuckets: Map<string, { name: string; tests: UpscTreeNode[]; minOrder: number }>;
+                minOrder: number;
+              }
+            >;
+            minOrder: number;
+          }
+        >;
+        minOrder: number;
+      }
+    >();
+
+    const collectDescendantTestsWithStage = (
+      rootExam: UpscTreeNode
+    ): Array<{ test: UpscTreeNode; subExamName: string; stageName: string }> => {
+      const out: Array<{ test: UpscTreeNode; subExamName: string; stageName: string }> = [];
+      const seen = new Set<string>();
+      const queue: Array<{ id: string; stageLabel: string }> = [
+        { id: rootExam.id, stageLabel: '' },
+      ];
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        if (seen.has(cur.id)) continue;
+        seen.add(cur.id);
+        const kids = sortNodes(childrenByParent.get(cur.id) || []);
+        for (const kid of kids) {
+          if (kid.nodeType === 'test') {
+            if (isPlayableTestNode(kid)) {
+              const meta = extractTestExtendedMeta(kid);
+              const rawSub =
+                meta.catalogSubExam?.trim() ||
+                cur.stageLabel ||
+                kid.sectionTag?.trim() ||
+                'Tests';
+              const parsed = splitSubExamAndStage(rawSub, meta.catalogStage);
+              out.push({
+                test: kid,
+                subExamName: parsed.subExam,
+                stageName: parsed.stage,
+              });
+            }
+          } else {
+            const nextStage = cur.stageLabel || kid.title?.trim() || '';
+            queue.push({ id: kid.id, stageLabel: nextStage });
+          }
+        }
+      }
+      return out;
+    };
+
+    for (const exam of topExamNodes) {
+      const rawItems = collectDescendantTestsWithStage(exam);
+      const items = groupSubExamsBySharedPrefix(
+        rawItems,
+        (x) => x.subExamName,
+        (x) => x.stageName
+      ).map((g) => ({
+        test: g.item.test,
+        subExamName: g.subExam,
+        stageName: g.stage,
+      }));
+      for (const { test, subExamName, stageName } of items) {
+        const meta = extractTestExtendedMeta(test);
+        const catName = meta.catalogCategory?.trim() || 'General';
+        const examDisplayName = meta.catalogExam?.trim() || exam.title.trim();
+        const catKey = catName.toLowerCase();
+        const examKey = `${catKey}::${examDisplayName.toLowerCase()}`;
+        const subKey = subExamName.toLowerCase();
+        const childStageKey = stageName.toLowerCase();
+        const orderNum =
+          typeof meta.catalogDisplayOrder === 'number'
+            ? meta.catalogDisplayOrder
+            : test.sortOrder ?? 9999;
+
+        let cat = catMap.get(catKey);
+        if (!cat) {
+          cat = { name: catName, exams: new Map(), minOrder: orderNum };
+          catMap.set(catKey, cat);
+        } else if (orderNum < cat.minOrder) {
+          cat.minOrder = orderNum;
+        }
+
+        let ex = cat.exams.get(examKey);
+        if (!ex) {
+          ex = {
+            examNode: exam,
+            name: examDisplayName,
+            subExams: new Map(),
+            minOrder: orderNum,
+          };
+          cat.exams.set(examKey, ex);
+        } else if (orderNum < ex.minOrder) {
+          ex.minOrder = orderNum;
+        }
+
+        let sub = ex.subExams.get(subKey);
+        if (!sub) {
+          sub = { name: subExamName, tests: [], stageBuckets: new Map(), minOrder: orderNum };
+          ex.subExams.set(subKey, sub);
+        } else if (orderNum < sub.minOrder) {
+          sub.minOrder = orderNum;
+        }
+        sub.tests.push(test);
+
+        let sg = sub.stageBuckets.get(childStageKey);
+        if (!sg) {
+          sg = { name: stageName, tests: [], minOrder: orderNum };
+          sub.stageBuckets.set(childStageKey, sg);
+        } else if (orderNum < sg.minOrder) {
+          sg.minOrder = orderNum;
+        }
+        sg.tests.push(test);
+      }
+    }
+
+    const orderTestList = (list: UpscTreeNode[]) =>
+      [...list].sort((a, b) => {
+        const ma = extractTestExtendedMeta(a);
+        const mb = extractTestExtendedMeta(b);
+        const oa =
+          typeof ma.catalogDisplayOrder === 'number'
+            ? ma.catalogDisplayOrder
+            : a.sortOrder ?? 9999;
+        const ob =
+          typeof mb.catalogDisplayOrder === 'number'
+            ? mb.catalogDisplayOrder
+            : b.sortOrder ?? 9999;
+        return oa - ob || a.title.localeCompare(b.title);
+      });
+
+    const categories: CategoryBucket[] = Array.from(catMap.entries()).map(
+      ([catKey, cat]) => {
+        const exams: ExamBucket[] = Array.from(cat.exams.entries())
+          .map(([examKey, ex]) => {
+            const stages: SubExamBucket[] = Array.from(ex.subExams.entries())
+              .map(([subKey, sub]) => {
+                const subFullKey = `${examKey}::${subKey}`;
+                const stageGroups: StageGroup[] = Array.from(sub.stageBuckets.entries())
+                  .map(([sgKey, sg]) => ({
+                    key: `${subFullKey}::${sgKey || 'default'}`,
+                    name: sg.name,
+                    tests: orderTestList(sg.tests),
+                    minOrder: sg.minOrder,
+                  }))
+                  .sort(
+                    (a, b) =>
+                      stageSortRank(a.name) - stageSortRank(b.name) ||
+                      a.minOrder - b.minOrder ||
+                      a.name.localeCompare(b.name)
+                  );
+                const hasNamedStages = stageGroups.some((sg) => Boolean(sg.name));
+                return {
+                  key: subFullKey,
+                  name: sub.name,
+                  stages: stageGroups,
+                  hasNamedStages,
+                  tests: orderTestList(sub.tests),
+                  minOrder: sub.minOrder,
+                };
+              })
+              .sort((a, b) => a.minOrder - b.minOrder || a.name.localeCompare(b.name));
+            return {
+              key: examKey,
+              examNode: ex.examNode,
+              name: ex.name,
+              stages,
+              totalTests: stages.reduce((s, st) => s + st.tests.length, 0),
+              minOrder: ex.minOrder,
+            };
+          })
+          .sort(
+            (a, b) =>
+              a.minOrder - b.minOrder || a.name.localeCompare(b.name)
+          );
+        return {
+          key: catKey,
+          name: cat.name,
+          exams,
+          totalTests: exams.reduce((s, ex) => s + ex.totalTests, 0),
+          minOrder: cat.minOrder,
+        };
+      }
+    );
+
+    return categories.sort((a, b) => {
+      if (a.key === 'general' && b.key !== 'general') return 1;
+      if (b.key === 'general' && a.key !== 'general') return -1;
+      return a.minOrder - b.minOrder || a.name.localeCompare(b.name);
+    });
+  }, [topExamNodes, childrenByParent]);
 
   const pathNodes = useMemo(
     () =>
@@ -522,11 +808,12 @@ export function UpscExplorerFlow({
             (childrenByParent.get(currentNode.id) || []).filter(
               (c) =>
                 (c.nodeType === 'sub_exam' || c.nodeType === 'exam') &&
-                (isAdmin || countDescendantTests(c.id) > 0)
+                Boolean(c.title?.trim()) &&
+                countDescendantTests(c.id) > 0
             )
           )
         : [],
-    [currentNode, childrenByParent, isAdmin]
+    [currentNode, childrenByParent]
   );
 
   const directCategories = useMemo(
@@ -534,11 +821,14 @@ export function UpscExplorerFlow({
       currentNode
         ? sortNodes(
             (childrenByParent.get(currentNode.id) || []).filter(
-              (c) => c.nodeType === 'category' && (isAdmin || countDescendantTests(c.id) > 0)
+              (c) =>
+                c.nodeType === 'category' &&
+                Boolean(c.title?.trim()) &&
+                countDescendantTests(c.id) > 0
             )
           )
         : [],
-    [currentNode, childrenByParent, isAdmin]
+    [currentNode, childrenByParent]
   );
 
   const directTests = useMemo(
@@ -551,16 +841,6 @@ export function UpscExplorerFlow({
     [currentNode, childrenByParent, isAdmin]
   );
 
-  const nearestExamWithMarking = useMemo(() => {
-    for (let i = pathNodes.length - 1; i >= 0; i -= 1) {
-      const n = pathNodes[i];
-      if ((n.nodeType === 'exam' || n.nodeType === 'sub_exam') && n.defaultMarking) {
-        return n;
-      }
-    }
-    return null;
-  }, [pathNodes]);
-
   const bestAttemptByTestId = useMemo(() => {
     const map = new Map<string, TestAttempt>();
     userAttempts.forEach((a) => {
@@ -571,24 +851,18 @@ export function UpscExplorerFlow({
   }, [userAttempts]);
 
   // Navigation Handlers
-  const goToPortal = () => {
-    updateHubButton(null);
-    updateRecallPath([]);
-    updateNavigation('portal', []);
-    setActiveCategoryId(null);
-    setActiveSubjectTag('all');
-  };
-
   const goToHub = () => {
     updateHubButton(null);
     updateRecallPath([]);
     updateNavigation('hub', []);
+    setCatalogTrail({});
     setActiveCategoryId(null);
     setActiveSubjectTag('all');
   };
 
   const goToExams = () => {
     updateNavigation('exams', []);
+    setCatalogTrail({});
     setActiveCategoryId(null);
     setActiveSubjectTag('all');
   };
@@ -728,19 +1002,11 @@ export function UpscExplorerFlow({
   const renderTestRows = (tests: UpscTreeNode[], emptyLabel: string) => {
     const visibleTests = tests.filter((t) => isPlayableTestNode(t));
     if (visibleTests.length === 0) {
-      return (
-        <div className="sv-card p-8 sm:p-10 text-center space-y-2">
-          <FileText className="w-7 h-7 text-[var(--sv-ink-muted)] opacity-55 mx-auto" />
-          <p className="text-sm font-bold text-[var(--sv-ink)]">{emptyLabel}</p>
-          <p className="text-xs text-[var(--sv-ink-muted)]">
-            New questions added in Google Sheets appear here after sync.
-          </p>
-        </div>
-      );
+      return <ComingSoonState label={emptyLabel} />;
     }
 
     return (
-      <div className="space-y-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
         {visibleTests.map((testNode, idx) => {
           const realMainsPrompts = Array.isArray(testNode.mainsPrompts)
             ? testNode.mainsPrompts.filter((p) => !isTestMetaMarker(p))
@@ -760,17 +1026,30 @@ export function UpscExplorerFlow({
             unlockDate: extendedMeta.unlockDate,
           });
           const isHiddenDraft = displayStatus.state === 'hidden';
-          const isComingSoon = displayStatus.state === 'coming_soon';
+          const isComingSoon =
+            displayStatus.state === 'coming_soon' ||
+            extendedMeta.catalogStatus === 'coming_soon';
           const nowMs = Date.now();
           const lwStart = testNode.liveWindow?.startsAt ? Date.parse(testNode.liveWindow.startsAt) : NaN;
           const lwEnd = testNode.liveWindow?.endsAt ? Date.parse(testNode.liveWindow.endsAt) : NaN;
           const hasLiveWindow = Number.isFinite(lwStart) && Number.isFinite(lwEnd);
           const isLiveNow = !isComingSoon && hasLiveWindow && nowMs >= lwStart && nowMs <= lwEnd;
           const isLiveUpcoming = hasLiveWindow && nowMs < lwStart;
-          const hasExplicitLockInList = visibleTests.some((t) => t.isFree === false);
-          const isFree =
-            isLiveNow ||
-            (hasExplicitLockInList ? testNode.isFree !== false : idx === 0);
+          const hasExplicitLockInList = visibleTests.some(
+            (t) => t.isFree === false || extractTestExtendedMeta(t).catalogAccess === 'Locked'
+          );
+          const unifiedAccess: 'Open' | 'Locked' = isLiveNow
+            ? 'Open'
+            : extendedMeta.catalogAccess
+            ? extendedMeta.catalogAccess
+            : hasExplicitLockInList
+            ? testNode.isFree !== false
+              ? 'Open'
+              : 'Locked'
+            : idx === 0
+            ? 'Open'
+            : 'Locked';
+          const isFree = unifiedAccess === 'Open';
           const nodeDescriptor: TestAccessDescriptor = buildUpscTestAccessDescriptor(
             testNode,
             nodesById,
@@ -789,7 +1068,6 @@ export function UpscExplorerFlow({
               undefined,
               knownTreeNodeIds
             );
-          const unlockedByPass = !isAdmin && !isFree && !isLiveNow && unlocked;
           const best = bestAttemptByTestId.get(testNode.id);
           const activeDraft = draftByTestId.get(testNode.id);
           const isDeepLinkedHighlight = highlightedTestId === testNode.id;
@@ -801,133 +1079,89 @@ export function UpscExplorerFlow({
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.28, delay: Math.min(idx * 0.03, 0.24), ease: [0.22, 1, 0.36, 1] }}
-              className={`group relative overflow-hidden rounded-2xl border p-4 sm:p-5 transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+              className={`group relative overflow-hidden rounded-[20px] border p-4 sm:p-5 transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
                 isDeepLinkedHighlight
-                  ? 'border-[#0F766E] dark:border-[#FACC15] bg-[#DFF1ED]/85 dark:bg-amber-500/10 shadow-[0_14px_38px_-14px_rgba(15,118,110,0.35)] dark:shadow-[0_14px_38px_-14px_rgba(234,179,8,0.45)] ring-2 ring-[#0F766E]/40 dark:ring-[#FACC15]/50'
-                  : 'border-[var(--sv-border)] dark:border-[#38BDF8]/22 bg-[var(--sv-surface)] dark:bg-[#0F1A33] hover:border-[#0F766E] dark:hover:border-[#38BDF8]/65 shadow-[inset_0_1px_0_rgba(255,255,255,0.92),0_4px_14px_-4px_rgba(24,30,42,0.08)] dark:shadow-[inset_0_1px_0_rgba(186,230,253,0.08),0_12px_28px_-14px_rgba(0,0,0,0.72)] hover:shadow-[0_14px_30px_-14px_rgba(15,118,110,0.2)] dark:hover:shadow-[0_16px_38px_-16px_rgba(0,0,0,0.85),0_0_24px_-12px_rgba(56,189,248,0.3)]'
+                  ? 'border-[#0F766E] dark:border-[#FACC15] bg-[#E3F1EE]/90 dark:bg-amber-500/10 shadow-[0_14px_34px_-14px_rgba(15,118,110,0.3)] dark:shadow-[0_14px_36px_-14px_rgba(234,179,8,0.38)] ring-2 ring-[#0F766E]/35 dark:ring-[#FACC15]/45'
+                  : 'border-[var(--sv-border)] dark:border-slate-700/75 bg-[var(--sv-surface)] dark:bg-[#0F172A] hover:border-[#0F766E]/65 dark:hover:border-sky-400/55 shadow-[0_4px_14px_-6px_rgba(24,28,38,0.08)] dark:shadow-[0_10px_24px_-12px_rgba(0,0,0,0.68)] hover:-translate-y-0.5 hover:shadow-[0_12px_26px_-12px_rgba(15,118,110,0.16)] dark:hover:shadow-[0_16px_34px_-14px_rgba(0,0,0,0.82)]'
               }`}
             >
-              {/* Luminous top hover rim */}
+              {/* Soft top hover rim */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-[#FACC15]/0 group-hover:via-[#FACC15]/75 to-transparent transition-all duration-300"
+                className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-[#0F766E]/0 dark:via-[#FACC15]/0 group-hover:via-[#0F766E]/45 dark:group-hover:via-[#FACC15]/55 to-transparent transition-all duration-300"
               />
               <UnlockSheenOverlay active={unlocked && justUnlockedAt > 0} />
 
               <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#0F172A] to-slate-800 dark:from-[#FACC15] dark:to-amber-400 text-[#FACC15] dark:text-[#0F172A] flex items-center justify-center shrink-0 shadow-xs transition-transform duration-200 group-hover:scale-105">
+                <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#0F766E] to-[#115E59] dark:from-[#FACC15] dark:to-[#EAB308] text-white dark:text-[#070C18] flex items-center justify-center shrink-0 shadow-xs transition-transform duration-200 group-hover:scale-105">
                   {isMainsTest ? <BookOpen className="w-4.5 h-4.5" /> : <FileText className="w-4.5 h-4.5" />}
                 </div>
 
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-base sm:text-[17px] font-extrabold text-[#0F172A] dark:text-white group-hover:text-amber-700 dark:group-hover:text-[#FACC15] transition-colors truncate">
-                      {testNode.title}
-                    </h3>
-                    {isHiddenDraft && isAdmin && (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-bold">
-                        Hidden (Draft)
-                      </span>
-                    )}
-                    {isComingSoon && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[10px] font-extrabold">
-                        <Timer className="w-3 h-3" />
-                        Coming Soon
-                      </span>
-                    )}
-                    {extendedMeta.badgeText && (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-[10px] font-extrabold">
-                        {extendedMeta.badgeText}
-                      </span>
-                    )}
-                    {extendedMeta.difficulty && (
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-bold ${getDifficultyBadgeClasses(
-                          extendedMeta.difficulty
-                        )}`}
-                      >
-                        {extendedMeta.difficulty}
-                      </span>
-                    )}
-                    {isLiveNow && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-red-600 dark:text-red-400">
-                        <Radio className="w-3 h-3" />
-                        Live
-                      </span>
-                    )}
-                    {!isLiveNow && !isComingSoon && isFree && (
-                      <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                        Free
-                      </span>
-                    )}
-                    {unlockedByPass && !isComingSoon && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                        <CheckCircle2 className="w-3 h-3" />
-                        Unlocked
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400 font-medium tabular-nums">
-                    {qCount > 0 && (
-                      <span>{qCount} {isMainsTest ? 'Prompts' : 'Qs'}</span>
-                    )}
-                    {typeof testNode.durationMinutes === 'number' && testNode.durationMinutes > 0 && (
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        {testNode.durationMinutes} min
-                      </span>
-                    )}
-                    {!isMainsTest &&
-                      (() => {
-                        const perCorrect =
-                          testNode.marksPerCorrect ?? testNode.defaultMarking?.positive;
-                        const computedMarks =
-                          typeof testNode.totalMarks === 'number' && testNode.totalMarks > 0
-                            ? testNode.totalMarks
-                            : qCount > 0 && typeof perCorrect === 'number' && perCorrect > 0
-                            ? Number((qCount * perCorrect).toFixed(1))
-                            : null;
-                        return computedMarks !== null ? <span>{computedMarks} Marks</span> : null;
-                      })()}
-                    {testNode.sectionTag && (
-                      <span className="text-slate-400 dark:text-slate-500">
-                        · {testNode.sectionTag}
-                      </span>
-                    )}
-                    {best && (
-                      <span className="text-emerald-700 dark:text-emerald-400 font-bold">
-                        · Best {Number(best.score.toFixed(1))}
-                      </span>
-                    )}
-                    {!best && activeDraft && (
-                      <span className="text-amber-700 dark:text-[#FACC15] font-bold">
-                        · In Progress
-                      </span>
-                    )}
-                  </div>
+                <div className="min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <h3 className="text-base sm:text-[17px] font-bold tracking-tight text-[var(--sv-ink)] dark:text-slate-100 group-hover:text-[#0F766E] dark:group-hover:text-[#FACC15] transition-colors truncate">
+                    {formatShortTestTitle(testNode.title, idx)}
+                  </h3>
+                  {isHiddenDraft && isAdmin && (
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      · Draft
+                    </span>
+                  )}
+                  {isComingSoon && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                      <Timer className="w-3 h-3" />
+                      Scheduled
+                    </span>
+                  )}
+                  {isLiveNow && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-red-600 dark:text-red-400">
+                      <Radio className="w-3 h-3" />
+                      Live
+                    </span>
+                  )}
+                  {!isComingSoon && isFree && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                      <CheckCircle2 className="w-3 h-3 shrink-0" />
+                      Free
+                    </span>
+                  )}
+                  {!isComingSoon && !unlocked && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                      <AnimatedPadlock state="locked" size={12} className="shrink-0" />
+                      Locked
+                    </span>
+                  )}
+                  {extendedMeta.difficulty && (
+                    <span
+                      className={`text-[11px] font-semibold ${getDifficultyBadgeClasses(
+                        extendedMeta.difficulty
+                      )} !bg-transparent !border-0 !p-0`}
+                    >
+                      · {extendedMeta.difficulty}
+                    </span>
+                  )}
                 </div>
               </div>
 
-              <div className="shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-2">
+              <div className="shrink-0 flex items-center gap-2">
                 {isComingSoon ? (
                   <button
                     type="button"
                     disabled
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-xs whitespace-nowrap cursor-not-allowed opacity-90"
+                    className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-xs whitespace-nowrap cursor-not-allowed opacity-90"
                   >
                     <Timer className="w-3.5 h-3.5 text-indigo-500" />
-                    <span>Unlocks on {displayStatus.unlockDateFormatted}</span>
+                    <span>Scheduled</span>
                   </button>
                 ) : isLiveUpcoming && !isAdmin ? (
-                  <span className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold text-xs whitespace-nowrap">
+                  <span className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold text-xs whitespace-nowrap">
                     <Timer className="w-3.5 h-3.5" />
                     Upcoming
                   </span>
                 ) : unlocked ? (
                   qCount === 0 ? (
                     <span className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl bg-[var(--sv-surface-soft)] dark:bg-slate-800 border border-[var(--sv-border)] dark:border-slate-700 text-[var(--sv-ink-muted)] font-semibold text-xs whitespace-nowrap">
-                      No Questions Yet
+                      <Timer className="w-3.5 h-3.5" />
+                      <span>Soon</span>
                     </span>
                   ) : (
                     <button
@@ -944,13 +1178,11 @@ export function UpscExplorerFlow({
                       <Play className="w-4 h-4 fill-current" />
                       <span>
                         {isLiveNow
-                          ? 'Join Live'
+                          ? 'Join'
                           : activeDraft
                           ? 'Resume'
-                          : isMainsTest
-                          ? 'Open'
-                          : best
-                          ? 'Retake'
+                          : !isMainsTest && best
+                          ? 'Result / Retake'
                           : 'Start'}
                       </span>
                     </button>
@@ -969,14 +1201,14 @@ export function UpscExplorerFlow({
                         }
                       }, 260);
                     }}
-                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-[#FACC15] font-bold text-sm transition-all duration-150 hover:scale-[1.03] active:scale-[0.98] cursor-pointer whitespace-nowrap"
+                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 h-10 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-[#FACC15] font-bold text-sm transition-all duration-150 hover:scale-[1.03] active:scale-[0.98] cursor-pointer whitespace-nowrap"
                   >
                     <AnimatedPadlock
                       state={rattlingNodeId === testNode.id ? 'rattle' : 'locked'}
                       size={16}
                       className="text-[#FACC15]"
                     />
-                    <span>Unlock Exam</span>
+                    <span>Unlock</span>
                   </button>
                 )}
               </div>
@@ -995,9 +1227,23 @@ export function UpscExplorerFlow({
     >
       {/* Loading State (never block the Page 1 entry hero) */}
       {loading && view !== 'portal' ? (
-        <div className="max-w-xl mx-auto w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 sm:p-12 text-center space-y-3">
-          <Loader2 className="w-6 h-6 animate-spin text-[#EAB308] mx-auto" />
-          <p className="text-sm font-medium text-slate-600 dark:text-slate-300">Loading...</p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 py-6" aria-busy="true" aria-label="Loading">
+          {[0, 1, 2].map((idx) => (
+            <div key={idx} className="sv-card overflow-hidden">
+              <div className="aspect-[16/9] w-full sv-shimmer" />
+              <div className="p-5 flex items-center justify-between gap-3">
+                <div className="space-y-2 flex-1">
+                  <div className="h-4 w-2/3 rounded-md sv-shimmer" />
+                  <div className="h-3 w-1/3 rounded-md sv-shimmer" />
+                </div>
+                <div className="w-8 h-8 rounded-full sv-shimmer shrink-0" />
+              </div>
+            </div>
+          ))}
+          <span className="sr-only">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            Loading...
+          </span>
         </div>
       ) : (
         <>
@@ -1066,15 +1312,7 @@ export function UpscExplorerFlow({
               )}
 
               {visibleHubButtons.length === 0 ? (
-                <div className="sv-card max-w-lg mx-auto w-full p-8 sm:p-10 text-center space-y-2.5">
-                  <Compass className="w-8 h-8 text-[var(--sv-ink-muted)] opacity-55 mx-auto" />
-                  <h2 className="font-display text-lg font-extrabold text-[var(--sv-ink)]">
-                    No Tracks Available Yet
-                  </h2>
-                  <p className="text-xs sm:text-sm text-[var(--sv-ink-muted)]">
-                    Sync questions from your Google Sheet to publish exam tracks here.
-                  </p>
-                </div>
+                <ComingSoonState label="Exam Tracks" className="max-w-lg mx-auto w-full" />
               ) : (
                 <div
                   className={`grid grid-cols-1 gap-4 sm:gap-5 max-w-4xl mx-auto w-full ${
@@ -1087,65 +1325,7 @@ export function UpscExplorerFlow({
                 >
                 {visibleHubButtons.map((btn, idx) => {
                   const Icon = HUB_ICON_MAP[btn.iconKey] || Target;
-                  const isRecallBtn =
-                    btn.targetType === 'active_recall' ||
-                    (btn.targetType === 'custom_tree' && btn.treeMode === 'active_recall');
-                  const targetRoot =
-                    btn.targetType === 'custom_tree' && btn.rootNodeId
-                      ? btn.rootNodeId
-                      : isRecallBtn
-                      ? ACTIVE_RECALL_ROOT_ID
-                      : UPSC_BOARD_ID;
-
-                  let statLine = '';
-                  if (btn.targetType !== 'route') {
-                    if (isRecallBtn) {
-                      const examCount = activeRecallNodes.filter(
-                        (n) => n.parentId === targetRoot && n.isPublished !== false
-                      ).length;
-                      const gameCount =
-                        btn.targetType === 'active_recall'
-                          ? activeRecallGames.filter((g) => isAdmin || g.isPublished).length
-                          : activeRecallGames.filter((g) => {
-                              if (!isAdmin && !g.isPublished) return false;
-                              return activeRecallNodes.some(
-                                (n) => n.id === g.nodeId && n.parentId === targetRoot
-                              );
-                            }).length;
-                      const parts: string[] = [];
-                      if (examCount > 0) parts.push(`${examCount} ${examCount === 1 ? 'Exam' : 'Exams'}`);
-                      if (gameCount > 0) parts.push(`${gameCount} ${gameCount === 1 ? 'Drill' : 'Drills'}`);
-                      statLine = parts.join(' · ');
-                    } else {
-                      const topCount = nodes.filter(
-                        (n) =>
-                          (n.nodeType === 'exam' || n.nodeType === 'sub_exam') &&
-                          (targetRoot === UPSC_BOARD_ID
-                            ? n.parentId === UPSC_BOARD_ID ||
-                              !n.parentId ||
-                              (!n.parentId.startsWith('custom_root_') && !nodesById.has(n.parentId))
-                            : n.parentId === targetRoot)
-                      ).length;
-                      const testCount =
-                        targetRoot === UPSC_BOARD_ID
-                          ? nodes.filter((n) => {
-                              if (n.nodeType !== 'test') return false;
-                              let cur = nodesById.get(n.parentId);
-                              const seen = new Set<string>();
-                              while (cur && !seen.has(cur.id)) {
-                                seen.add(cur.id);
-                                if (cur.parentId?.startsWith('custom_root_')) return false;
-                                cur = cur.parentId ? nodesById.get(cur.parentId) : undefined;
-                              }
-                              return true;
-                            }).length
-                          : countDescendantTests(targetRoot);
-                      const parts: string[] = [];
-                      if (topCount > 0) parts.push(`${topCount} ${topCount === 1 ? 'Exam' : 'Exams'}`);
-                      if (testCount > 0) parts.push(`${testCount} ${testCount === 1 ? 'Test' : 'Tests'}`);
-                      statLine = parts.join(' · ');
-                    }
-                  }
+                  const cardImg = getHubCardImage(btn.title);
 
                   return (
                     <motion.button
@@ -1155,25 +1335,58 @@ export function UpscExplorerFlow({
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.34, delay: idx * 0.06, ease: [0.22, 1, 0.36, 1] }}
                       onClick={() => handleOpenHubButton(btn)}
-                      className={LOCKED_HUB_BUTTON_CLASS}
+                      className={
+                        cardImg
+                          ? 'group relative overflow-hidden rounded-[20px] border border-[var(--sv-border)] dark:border-slate-700/75 bg-[var(--sv-surface)] dark:bg-[#0F172A] shadow-[0_8px_24px_-12px_rgba(24,28,38,0.12)] dark:shadow-[0_14px_34px_-14px_rgba(0,0,0,0.7)] hover:border-[#0F766E]/60 dark:hover:border-sky-400/55 hover:-translate-y-0.5 hover:shadow-[0_18px_36px_-16px_rgba(15,118,110,0.2)] dark:hover:shadow-[0_20px_42px_-16px_rgba(0,0,0,0.86)] transition-all duration-200 flex flex-col text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] dark:focus-visible:ring-[#FACC15]'
+                          : LOCKED_HUB_BUTTON_CLASS
+                      }
                     >
-                      <div className="relative flex items-center gap-4 min-w-0 flex-1">
-                        <div className={LOCKED_HUB_ICON_BOX_CLASS}>
-                          <Icon className="w-5 h-5" />
-                        </div>
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <h3 className={LOCKED_HUB_TITLE_CLASS}>
-                            {btn.title}
-                          </h3>
-                          <p className={LOCKED_HUB_SUBTITLE_CLASS}>
-                            {btn.subtitle || statLine || 'Explore synced tests & practice'}
-                          </p>
-                        </div>
-                      </div>
+                      {cardImg ? (
+                        <>
+                          <div className="relative aspect-[16/9] w-full overflow-hidden bg-gradient-to-br from-[#E6E2DA] via-[#EEF1EF] to-[#D6DDD9] dark:from-[#101B33] dark:via-[#162340] dark:to-[#0C1427]">
+                            <img
+                              src={cardImg}
+                              alt={btn.title}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-[1.035]"
+                            />
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#181C26]/20 via-transparent to-transparent dark:from-[#070C18]/48 dark:via-transparent dark:to-transparent"
+                            />
+                          </div>
+                          <div className="w-full px-5 py-4.5 flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-9 h-9 rounded-xl bg-[#0F766E]/10 dark:bg-sky-400/12 text-[#0F766E] dark:text-[#FACC15] flex items-center justify-center shrink-0">
+                                <Icon className="w-4.5 h-4.5" />
+                              </div>
+                              <h3 className={LOCKED_HUB_TITLE_CLASS}>
+                                {btn.title}
+                              </h3>
+                            </div>
+                            <span className={LOCKED_HUB_ARROW_CLASS}>
+                              <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="relative flex items-center gap-4 min-w-0 flex-1">
+                            <div className={LOCKED_HUB_ICON_BOX_CLASS}>
+                              <Icon className="w-5 h-5" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <h3 className={LOCKED_HUB_TITLE_CLASS}>
+                                {btn.title}
+                              </h3>
+                            </div>
+                          </div>
 
-                      <span className={LOCKED_HUB_ARROW_CLASS}>
-                        <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
-                      </span>
+                          <span className={LOCKED_HUB_ARROW_CLASS}>
+                            <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
+                          </span>
+                        </>
+                      )}
                     </motion.button>
                   );
                 })}
@@ -1233,101 +1446,305 @@ export function UpscExplorerFlow({
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   This study mode is currently turned off by the site administrator.
                 </p>
-                <button
-                  type="button"
-                  onClick={goToHub}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-bold cursor-pointer"
-                >
-                  Back to Tracks
-                </button>
               </div>
             )
           )}
 
           {/* ============================================================== */}
-          {/* PAGE 3 — EXAMS GRID (HEADING-ONLY SCULPTED LUMINOUS CARDS)     */}
+          {/* PAGE 3+ — STRICT STEP-BY-STEP FOLDER DRILL-DOWN                */}
+          {/* Category -> Exam -> Sub-Exam -> [Stage] -> Section -> Tests    */}
           {/* ============================================================== */}
-          {(view === 'exams' || (view === 'branch' && !currentNode)) && (
-            <div key={`screen-exams-${activeRootBoardId}`} className="space-y-6 sm:space-y-8">
-              <div className="space-y-2">
-                <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  <button
-                    type="button"
-                    onClick={goToHub}
-                    className="hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer"
-                  >
-                    Explore Exams
-                  </button>
-                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-                  <span className="text-[#0F172A] dark:text-white font-bold">
-                    {activeHubButton?.title || 'Test Series'}
-                  </span>
-                </nav>
-                <motion.h2
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.3 }}
-                  className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-white"
-                >
-                  {activeHubButton?.title || 'Exams'}
-                </motion.h2>
-              </div>
+          {(view === 'exams' || (view === 'branch' && !currentNode)) && (() => {
+            const nonEmptyCategories = examHierarchyCategories.filter((c) => c.totalTests > 0);
+            const activeCat = catalogTrail.categoryKey
+              ? nonEmptyCategories.find((c) => c.key === catalogTrail.categoryKey) || null
+              : null;
+            const activeExam =
+              activeCat && catalogTrail.examKey
+                ? activeCat.exams.find((e) => e.key === catalogTrail.examKey) || null
+                : null;
+            const activeSubExam =
+              activeExam && catalogTrail.subExamKey
+                ? activeExam.stages.find((s) => s.key === catalogTrail.subExamKey) || null
+                : null;
+            const namedStages = activeSubExam
+              ? activeSubExam.stages.filter((sg) => Boolean(sg.name))
+              : [];
+            const subExamHasStages = Boolean(
+              activeSubExam && activeSubExam.hasNamedStages && namedStages.length > 0
+            );
+            const activeStage =
+              subExamHasStages && catalogTrail.stageKey
+                ? activeSubExam!.stages.find((sg) => sg.key === catalogTrail.stageKey) || null
+                : null;
 
-              {loading && topExamNodes.length === 0 ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5" aria-busy="true" aria-label="Loading exams">
-                  {[0, 1, 2, 3, 4, 5].map((idx) => (
-                    <div key={idx} className="sv-card p-5 space-y-3">
-                      <div className="flex items-center gap-3.5">
-                        <div className="w-11 h-11 rounded-xl sv-shimmer shrink-0" />
-                        <div className="flex-1 space-y-2">
-                          <div className="h-4 w-3/4 rounded-md sv-shimmer" />
-                          <div className="h-3 w-1/2 rounded-md sv-shimmer" />
+            const resolveDynamicDiv = (t: UpscTreeNode): string => {
+              const m = extractTestExtendedMeta(t);
+              const explicit = m.catalogDivision?.trim();
+              if (explicit) return explicit;
+              const sec = t.sectionTag?.trim();
+              return sec || 'General';
+            };
+
+            const buildDivisions = (list: UpscTreeNode[]) => {
+              const divMap = new Map<string, { tests: UpscTreeNode[]; minOrder: number }>();
+              for (const t of list) {
+                const dv = resolveDynamicDiv(t);
+                const m = extractTestExtendedMeta(t);
+                const ord =
+                  typeof m.catalogDisplayOrder === 'number'
+                    ? m.catalogDisplayOrder
+                    : t.sortOrder ?? 9999;
+                const existing = divMap.get(dv);
+                if (existing) {
+                  existing.tests.push(t);
+                  if (ord < existing.minOrder) existing.minOrder = ord;
+                } else {
+                  divMap.set(dv, { tests: [t], minOrder: ord });
+                }
+              }
+              const entries = Array.from(divMap.entries())
+                .filter(([, bucket]) => bucket.tests.length > 0)
+                .sort(
+                  ([aName, aBucket], [bName, bBucket]) =>
+                    aBucket.minOrder - bBucket.minOrder || aName.localeCompare(bName)
+                )
+                .map(([name, bucket]) => [name, bucket.tests] as const);
+              return { divMap, entries };
+            };
+
+            const atSectionOrLeaf = Boolean(
+              activeSubExam && (!subExamHasStages || activeStage)
+            );
+            const leafScopeTests = atSectionOrLeaf
+              ? activeStage
+                ? activeStage.tests
+                : activeSubExam!.tests
+              : [];
+            const { divMap: activeDivMap, entries: activeDivisions } = atSectionOrLeaf
+              ? buildDivisions(leafScopeTests)
+              : { divMap: new Map<string, { tests: UpscTreeNode[]; minOrder: number }>(), entries: [] };
+            const activeDivision = atSectionOrLeaf
+              ? catalogTrail.divisionName && activeDivMap.has(catalogTrail.divisionName)
+                ? catalogTrail.divisionName
+                : activeDivisions[0]?.[0] || null
+              : null;
+            const activeDivisionTests = activeDivision
+              ? activeDivMap.get(activeDivision)?.tests || []
+              : [];
+
+            const divisionIconForName = (name: string) => {
+              const lower = name.toLowerCase();
+              if (lower.includes('full')) return Target;
+              if (lower.includes('pyq') || lower.includes('previous') || lower.includes('paper')) {
+                return FileText;
+              }
+              return Layers;
+            };
+
+            const rootTitle = activeHubButton?.title || 'Test Series';
+            const currentHeading = activeStage
+              ? activeStage.name || 'Other'
+              : activeSubExam
+              ? activeSubExam.name
+              : activeExam
+              ? activeExam.name
+              : activeCat
+              ? activeCat.name
+              : rootTitle;
+
+            const crumbs: Array<{ label: string; onClick?: () => void }> = [
+              { label: 'Explore Exams', onClick: goToHub },
+              {
+                label: rootTitle,
+                onClick: activeCat ? () => setCatalogTrail({}) : undefined,
+              },
+            ];
+            if (activeCat) {
+              crumbs.push({
+                label: activeCat.name,
+                onClick: activeExam
+                  ? () => setCatalogTrail({ categoryKey: activeCat.key })
+                  : undefined,
+              });
+            }
+            if (activeCat && activeExam) {
+              crumbs.push({
+                label: activeExam.name,
+                onClick: activeSubExam
+                  ? () =>
+                      setCatalogTrail({
+                        categoryKey: activeCat.key,
+                        examKey: activeExam.key,
+                      })
+                  : undefined,
+              });
+            }
+            if (activeCat && activeExam && activeSubExam) {
+              crumbs.push({
+                label: activeSubExam.name,
+                onClick: activeStage
+                  ? () =>
+                      setCatalogTrail({
+                        categoryKey: activeCat.key,
+                        examKey: activeExam.key,
+                        subExamKey: activeSubExam.key,
+                      })
+                  : undefined,
+              });
+            }
+            if (activeCat && activeExam && activeSubExam && activeStage) {
+              crumbs.push({
+                label: activeStage.name || 'Other',
+              });
+            }
+
+            const screenKey = [
+              activeRootBoardId,
+              activeCat?.key || 'root',
+              activeExam?.key || '',
+              activeSubExam?.key || '',
+              activeStage?.key || '',
+            ].join('::');
+
+            return (
+              <div key={`screen-exams-${screenKey}`} className="space-y-6 sm:space-y-8">
+                <div className="space-y-2">
+                  <nav
+                    aria-label="Breadcrumb"
+                    className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    {crumbs.map((crumb, idx) => {
+                      const isLast = idx === crumbs.length - 1;
+                      return (
+                        <span key={`${crumb.label}-${idx}`} className="inline-flex items-center gap-1.5">
+                          {idx > 0 && <ChevronRight className="w-3.5 h-3.5 text-slate-400" />}
+                          {isLast || !crumb.onClick ? (
+                            <span className="text-[#0F172A] dark:text-white font-bold">
+                              {crumb.label}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={crumb.onClick}
+                              className="hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer"
+                            >
+                              {crumb.label}
+                            </button>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </nav>
+                  <motion.h2
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.3 }}
+                    className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-[#0F172A] dark:text-white"
+                  >
+                    {currentHeading}
+                  </motion.h2>
+                </div>
+
+                {loading && topExamNodes.length === 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5" aria-busy="true" aria-label="Loading exams">
+                    {[0, 1, 2, 3, 4, 5].map((idx) => (
+                      <div key={idx} className="sv-card p-5 space-y-3">
+                        <div className="flex items-center gap-3.5">
+                          <div className="w-11 h-11 rounded-xl sv-shimmer shrink-0" />
+                          <div className="flex-1 space-y-2">
+                            <div className="h-4 w-3/4 rounded-md sv-shimmer" />
+                            <div className="h-3 w-1/2 rounded-md sv-shimmer" />
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              ) : topExamNodes.length === 0 ? (
-                <div className="sv-card p-8 sm:p-10 text-center space-y-3">
-                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#0F766E] to-[#0D9488] dark:from-[#FACC15] dark:to-amber-400 text-white dark:text-[#0F172A] flex items-center justify-center mx-auto shadow-xs">
-                    <Landmark className="w-6 h-6" />
+                    ))}
                   </div>
-                  <div className="space-y-1">
-                    <h3 className="font-display text-lg font-extrabold text-[var(--sv-ink)]">
-                      No exams ready in {activeHubButton?.title || 'Test Series'} yet
-                    </h3>
-                    <p className="text-xs sm:text-sm text-[var(--sv-ink-muted)] max-w-md mx-auto">
-                      Exams and mock tests will appear here automatically once questions are synced from Google Sheets.
-                    </p>
+                ) : nonEmptyCategories.length === 0 ? (
+                  <ComingSoonState label={rootTitle} />
+                ) : !activeCat ? (
+                  /* STEP 1: Categories only (Editorial image cards) */
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+                    {nonEmptyCategories.map((cat, idx) => {
+                      const catImg = getCategoryCardImage(cat.name);
+                      return (
+                        <motion.button
+                          key={cat.key}
+                          type="button"
+                          initial={{ opacity: 0, y: 14 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.28, delay: Math.min(idx * 0.045, 0.25), ease: [0.22, 1, 0.36, 1] }}
+                          onClick={() => setCatalogTrail({ categoryKey: cat.key })}
+                          className={
+                            catImg
+                              ? 'group relative overflow-hidden rounded-[20px] border border-[var(--sv-border)] dark:border-slate-700/75 bg-[var(--sv-surface)] dark:bg-[#0F172A] shadow-[0_8px_22px_-12px_rgba(24,28,38,0.12)] dark:shadow-[0_14px_32px_-14px_rgba(0,0,0,0.7)] hover:border-[#0F766E]/60 dark:hover:border-sky-400/55 hover:-translate-y-0.5 transition-all duration-200 flex flex-col text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] dark:focus-visible:ring-[#FACC15]'
+                              : LOCKED_BRANCH_BUTTON_CLASS
+                          }
+                        >
+                          {catImg ? (
+                            <>
+                              <div className="relative aspect-[16/10] w-full overflow-hidden bg-gradient-to-br from-[#E4DFD5] via-[#EBE8E1] to-[#D4DDD8] dark:from-[#101B33] dark:via-[#162340] dark:to-[#0C1427]">
+                                <img
+                                  src={catImg}
+                                  alt={cat.name}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-[1.035]"
+                                />
+                                <div
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#181C26]/22 via-transparent to-transparent dark:from-[#070C18]/48 dark:via-transparent dark:to-transparent"
+                                />
+                              </div>
+                              <div className="w-full px-5 py-4 flex items-center justify-between gap-3">
+                                <div className="min-w-0 space-y-0.5">
+                                  <h3 className={LOCKED_HUB_TITLE_CLASS}>{cat.name}</h3>
+                                  <p className="text-xs text-[var(--sv-ink-muted)] tabular-nums">
+                                    {cat.exams.length} {cat.exams.length === 1 ? 'Exam' : 'Exams'}
+                                  </p>
+                                </div>
+                                <span className={LOCKED_HUB_ARROW_CLASS}>
+                                  <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
+                                </span>
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="w-full flex items-center justify-between gap-3">
+                                <div className={LOCKED_HUB_ICON_BOX_CLASS}>
+                                  <FolderOpen className="w-5 h-5" />
+                                </div>
+                                <span className={LOCKED_HUB_ARROW_CLASS}>
+                                  <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
+                                </span>
+                              </div>
+                              <div className="min-w-0 w-full space-y-0.5">
+                                <h3 className={LOCKED_HUB_TITLE_CLASS}>{cat.name}</h3>
+                                <p className="text-xs text-[var(--sv-ink-muted)] tabular-nums">
+                                  {cat.exams.length} {cat.exams.length === 1 ? 'Exam' : 'Exams'}
+                                </p>
+                              </div>
+                            </>
+                          )}
+                        </motion.button>
+                      );
+                    })}
                   </div>
-                  {isAdmin && activeRootBoardId === UPSC_BOARD_ID && (
-                    <button
-                      type="button"
-                      disabled={seeding}
-                      onClick={onSeedUpscTree}
-                      className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-gradient-to-r from-[#0F766E] to-[#0D9488] dark:from-[#FACC15] dark:to-[#F59E0B] text-white dark:text-[#0F172A] font-bold text-xs transition-all cursor-pointer disabled:opacity-60"
-                    >
-                      {seeding ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Sparkles className="w-4 h-4" />
-                      )}
-                      <span>{seeding ? 'Setting up...' : 'Publish Default Exams'}</span>
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-                  {topExamNodes.map((exam, idx) => {
-                    const branchUnlocked = hasPassOrItemForBranch(exam);
-                    return (
+                ) : !activeExam ? (
+                  /* STEP 2: Exams only */
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+                    {activeCat.exams.map((ex, idx) => (
                       <motion.button
-                        key={exam.id}
+                        key={ex.key}
                         type="button"
                         initial={{ opacity: 0, y: 14 }}
                         animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.32, delay: Math.min(idx * 0.045, 0.3), ease: [0.22, 1, 0.36, 1] }}
-                        onClick={() => enterNode(exam.id)}
+                        transition={{ duration: 0.28, delay: Math.min(idx * 0.045, 0.25), ease: [0.22, 1, 0.36, 1] }}
+                        onClick={() =>
+                          setCatalogTrail({
+                            categoryKey: activeCat.key,
+                            examKey: ex.key,
+                          })
+                        }
                         className={LOCKED_BRANCH_BUTTON_CLASS}
                       >
                         <div className="w-full flex items-center justify-between gap-3">
@@ -1339,34 +1756,169 @@ export function UpscExplorerFlow({
                           </span>
                         </div>
                         <div className="min-w-0 w-full space-y-0.5">
-                          <h3 className={LOCKED_HUB_TITLE_CLASS}>
-                            {exam.title}
-                          </h3>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums flex items-center gap-1.5 flex-wrap">
-                            {countDirectTracks(exam.id) > 0 && (
-                              <span>{countDirectTracks(exam.id)} {countDirectTracks(exam.id) === 1 ? 'Branch' : 'Branches'}</span>
-                            )}
-                            {countDirectTracks(exam.id) > 0 && countDescendantTests(exam.id) > 0 && (
-                              <span aria-hidden="true">·</span>
-                            )}
-                            {countDescendantTests(exam.id) > 0 && (
-                              <span>{countDescendantTests(exam.id)} {countDescendantTests(exam.id) === 1 ? 'Test' : 'Tests'}</span>
-                            )}
-                            {branchUnlocked && (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                                <CheckCircle2 className="w-3 h-3" />
-                                Unlocked
-                              </span>
-                            )}
+                          <h3 className={LOCKED_HUB_TITLE_CLASS}>{ex.name}</h3>
+                          <p className="text-xs text-[var(--sv-ink-muted)] tabular-nums">
+                            {ex.stages.length} {ex.stages.length === 1 ? 'Sub-Exam' : 'Sub-Exams'}
                           </p>
                         </div>
                       </motion.button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
+                    ))}
+                  </div>
+                ) : !activeSubExam ? (
+                  /* STEP 3: Sub-Exams only */
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+                    {activeExam.stages.map((st, idx) => {
+                      const stageCount = st.stages.filter((sg) => Boolean(sg.name)).length;
+                      const sectionCount = st.hasNamedStages
+                        ? stageCount
+                        : buildDivisions(st.tests).entries.length;
+                      return (
+                        <motion.button
+                          key={st.key}
+                          type="button"
+                          initial={{ opacity: 0, y: 14 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.28, delay: Math.min(idx * 0.045, 0.25), ease: [0.22, 1, 0.36, 1] }}
+                          onClick={() =>
+                            setCatalogTrail({
+                              categoryKey: activeCat.key,
+                              examKey: activeExam.key,
+                              subExamKey: st.key,
+                            })
+                          }
+                          className={LOCKED_BRANCH_BUTTON_CLASS}
+                        >
+                          <div className="w-full flex items-center justify-between gap-3">
+                            <div className={LOCKED_HUB_ICON_BOX_CLASS}>
+                              <GitBranch className="w-5 h-5" />
+                            </div>
+                            <span className={LOCKED_HUB_ARROW_CLASS}>
+                              <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
+                            </span>
+                          </div>
+                          <div className="min-w-0 w-full space-y-0.5">
+                            <h3 className={LOCKED_HUB_TITLE_CLASS}>{st.name}</h3>
+                            <p className="text-xs text-[var(--sv-ink-muted)] tabular-nums">
+                              {sectionCount}{' '}
+                              {st.hasNamedStages
+                                ? sectionCount === 1
+                                  ? 'Stage'
+                                  : 'Stages'
+                                : sectionCount === 1
+                                ? 'Section'
+                                : 'Sections'}
+                            </p>
+                          </div>
+                        </motion.button>
+                      );
+                    })}
+                  </div>
+                ) : subExamHasStages && !activeStage ? (
+                  /* STEP 4a: Stages (Prelims / Mains) only */
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+                    {activeSubExam.stages.map((sg, idx) => {
+                      const stageLabel = sg.name || 'Other';
+                      const divCount = buildDivisions(sg.tests).entries.length;
+                      return (
+                        <motion.button
+                          key={sg.key}
+                          type="button"
+                          initial={{ opacity: 0, y: 14 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.28, delay: Math.min(idx * 0.045, 0.25), ease: [0.22, 1, 0.36, 1] }}
+                          onClick={() =>
+                            setCatalogTrail({
+                              categoryKey: activeCat.key,
+                              examKey: activeExam.key,
+                              subExamKey: activeSubExam.key,
+                              stageKey: sg.key,
+                            })
+                          }
+                          className={LOCKED_BRANCH_BUTTON_CLASS}
+                        >
+                          <div className="w-full flex items-center justify-between gap-3">
+                            <div className={LOCKED_HUB_ICON_BOX_CLASS}>
+                              <Layers className="w-5 h-5" />
+                            </div>
+                            <span className={LOCKED_HUB_ARROW_CLASS}>
+                              <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
+                            </span>
+                          </div>
+                          <div className="min-w-0 w-full space-y-0.5">
+                            <h3 className={LOCKED_HUB_TITLE_CLASS}>{stageLabel}</h3>
+                            <p className="text-xs text-[var(--sv-ink-muted)] tabular-nums">
+                              {divCount} {divCount === 1 ? 'Section' : 'Sections'}
+                            </p>
+                          </div>
+                        </motion.button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  /* FINAL STEP: Top Division Tabs (PYQ, Full Length, Sectional, ...) + All Tests inside active tab */
+                  <div className="space-y-4 sm:space-y-5">
+                    {activeDivisions.length > 0 && (
+                      <div className="border-b border-slate-200 dark:border-slate-800 -mx-1 px-1 overflow-x-auto scrollbar-thin">
+                        <div
+                          role="tablist"
+                          aria-label={`${activeStage?.name || activeSubExam.name} divisions`}
+                          className="flex items-center gap-1 sm:gap-2 min-w-max"
+                        >
+                          {activeDivisions.map(([divName, list]) => {
+                            const DivIcon = divisionIconForName(divName);
+                            const isActive = divName === activeDivision;
+                            return (
+                              <button
+                                key={divName}
+                                type="button"
+                                role="tab"
+                                aria-selected={isActive}
+                                onClick={() =>
+                                  setCatalogTrail({
+                                    categoryKey: activeCat.key,
+                                    examKey: activeExam.key,
+                                    subExamKey: activeSubExam.key,
+                                    ...(activeStage ? { stageKey: activeStage.key } : {}),
+                                    divisionName: divName,
+                                  })
+                                }
+                                className={`${LOCKED_SECTION_TAB_BASE_CLASS} ${
+                                  isActive
+                                    ? LOCKED_SECTION_TAB_ACTIVE_CLASS
+                                    : LOCKED_SECTION_TAB_INACTIVE_CLASS
+                                }`}
+                              >
+                                <DivIcon className="w-4 h-4 shrink-0" />
+                                <span>{divName}</span>
+                                <span
+                                  className={`font-mono text-xs tabular-nums ${
+                                    isActive
+                                      ? 'text-amber-700 dark:text-[#FACC15]'
+                                      : 'text-slate-400 dark:text-slate-500'
+                                  }`}
+                                >
+                                  {list.length}
+                                </span>
+                                {isActive && (
+                                  <span className={LOCKED_SECTION_TAB_INDICATOR_CLASS} />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    <div key={activeDivision || 'all'}>
+                      {renderTestRows(
+                        activeDivisionTests,
+                        activeDivision || activeStage?.name || activeSubExam.name
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* ============================================================== */}
           {/* PAGE 4+ — DYNAMIC RECURSIVE BRANCH VIEW (Sub-Exams & Tests)    */}
@@ -1476,7 +2028,7 @@ export function UpscExplorerFlow({
               )}
 
               {/* 2. Horizontal Section Tabs (PYQ / Full Length / Sectional) + Clean Test List */}
-              {directCategories.length > 0 && (() => {
+              {directSubExams.length === 0 && directCategories.length > 0 && (() => {
                 const freeInSection = displayedSectionTests.filter((t) => t.isFree !== false).length;
                 return (
                   <div className="space-y-4 sm:space-y-5">
@@ -1622,8 +2174,8 @@ export function UpscExplorerFlow({
                 );
               })()}
 
-              {/* 3. Direct Tests attached to current level (whether Category or intermediate Branch) */}
-              {(currentNode.nodeType === 'category' || directTests.length > 0) && (
+              {/* 3. Direct Tests attached to current level (only at leaf level with no subfolders) */}
+              {directSubExams.length === 0 && (currentNode.nodeType === 'category' || (directCategories.length === 0 && directTests.length > 0)) && (
                 <div className="space-y-3">
                   {directCategories.length > 0 && directTests.length > 0 && (
                     <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 pt-1">
@@ -1638,15 +2190,7 @@ export function UpscExplorerFlow({
                 directSubExams.length === 0 &&
                 directCategories.length === 0 &&
                 directTests.length === 0 && (
-                  <div className="sv-card p-8 sm:p-10 text-center space-y-2">
-                    <FileText className="w-7 h-7 text-[var(--sv-ink-muted)] opacity-55 mx-auto" />
-                    <p className="text-sm font-bold text-[var(--sv-ink)]">
-                      No tests found under {currentNode.title} yet
-                    </p>
-                    <p className="text-xs text-[var(--sv-ink-muted)]">
-                      Check back after questions are synced from Google Sheets.
-                    </p>
-                  </div>
+                  <ComingSoonState label={currentNode.title} />
                 )}
             </div>
           )}

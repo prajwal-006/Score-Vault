@@ -297,8 +297,8 @@ function MapLoadStatusOverlay() {
         </p>
         <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md">
           {status === APILoadingStatus.AUTH_FAILURE
-            ? 'Check that Maps JavaScript API and billing/referrer permissions are enabled for VITE_GOOGLE_MAPS_API_KEY.'
-            : 'Please check your network connection or Maps API quota and refresh the map.'}
+            ? 'Check map key permissions.'
+            : 'Map unavailable right now.'}
         </p>
       </div>
     );
@@ -857,10 +857,10 @@ export function AdminLocationsTab({
           </div>
           <div className="min-w-0">
             <h2 className="text-base sm:text-lg font-bold text-[#0F172A] dark:text-white tracking-tight truncate">
-              Live User Locations — Global Map
+              User Locations
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              Worldwide live map showing actual broad user locations across all countries · select a user for profile details
+              Exact GPS pins (requires browser location permission)
             </p>
           </div>
         </div>
@@ -1278,14 +1278,10 @@ export function AdminLocationsTab({
             {/* Global Live Google Map Canvas */}
             <div className="w-full h-[430px] sm:h-[480px] bg-slate-100 dark:bg-slate-950 relative">
               {!MAPS_API_KEY ? (
-                <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center space-y-2">
+                <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center space-y-1.5">
                   <Compass className="w-8 h-8 text-slate-400" />
                   <p className="text-sm font-bold text-[#0F172A] dark:text-white">
-                    Google Maps API key not detected
-                  </p>
-                  <p className="text-xs text-slate-500 max-w-md">
-                    Configure <code className="font-mono">VITE_GOOGLE_MAPS_API_KEY</code> to render
-                    interactive Google Maps.
+                    Map Unavailable
                   </p>
                 </div>
               ) : (
