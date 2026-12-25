@@ -89,6 +89,16 @@
         "faqDrawerEnabled": { "type": "boolean" },
         "queryWidgetEnabled": { "type": "boolean" },
         "notificationsEnabled": { "type": "boolean" },
+        "showPublicContactInfo": { "type": "boolean" },
+        "publicWebsiteUrl": { "type": "string", "maxLength": 260 },
+        "socialInstagramUrl": { "type": "string", "maxLength": 260 },
+        "socialTelegramUrl": { "type": "string", "maxLength": 260 },
+        "socialFacebookUrl": { "type": "string", "maxLength": 260 },
+        "socialYouTubeUrl": { "type": "string", "maxLength": 260 },
+        "socialWhatsappUrl": { "type": "string", "maxLength": 260 },
+        "socialTwitterUrl": { "type": "string", "maxLength": 260 },
+        "socialLinkedInUrl": { "type": "string", "maxLength": 260 },
+        "maxAttemptsPerTest": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [

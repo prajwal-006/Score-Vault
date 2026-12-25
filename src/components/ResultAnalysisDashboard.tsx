@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Activity,
+  ArrowLeft,
   ArrowRight,
   BookMarked,
   Clock,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
+  ExamMode,
   GradedResult,
   LegalSectionId,
   MockTest,
@@ -50,6 +52,7 @@ interface ResultAnalysisDashboardProps {
   test: MockTest;
   examName: string;
   result: GradedResult;
+  mode?: ExamMode;
   isGuest: boolean;
   canUseAi?: boolean;
   onRetake: () => void;
@@ -84,16 +87,19 @@ export function ResultAnalysisDashboard({
   test,
   examName,
   result,
+  mode,
   isGuest,
   canUseAi,
   onRetake,
   onReattemptWrong,
   onStartNextTest,
+  onBackToExam,
   onOpenRevision,
   onSignInToSave,
   onUpgradePass,
   onOpenLegal,
 }: ResultAnalysisDashboardProps) {
+  const isPracticeMode = mode === 'practice';
   const [activeTab, setActiveTab] = useState<AutopsyTab>('overview');
   const [showFeedback, setShowFeedback] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -179,12 +185,21 @@ export function ResultAnalysisDashboard({
             </h1>
             <p className="text-[11px] text-slate-400 tabular-nums">
               {displayName ? `${displayName} · ` : ''}
-              {formatDuration(result.durationSeconds)} · {result.correctCount} right ·{' '}
-              {result.incorrectCount} wrong · {result.skippedCount} skipped
+              {!isPracticeMode ? `${formatDuration(result.durationSeconds)} · ` : 'Practice · '}
+              {result.correctCount} right · {result.incorrectCount} wrong · {result.skippedCount}{' '}
+              skipped
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onBackToExam}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-bold cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Tests
+            </button>
             {wrongOrSkippedCount > 0 && (
               <button
                 type="button"
@@ -268,20 +283,28 @@ export function ResultAnalysisDashboard({
         )}
       </section>
 
-      {/* Crisp 4-Section Navigation */}
+      {/* Crisp Section Navigation (no Time & Traps tab in Practice mode) */}
       <nav
         aria-label="Analysis Sections"
-        className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+        className={`grid grid-cols-2 ${
+          isPracticeMode ? 'sm:grid-cols-3' : 'sm:grid-cols-4'
+        } gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800`}
       >
         {(
-          [
-            { id: 'overview' as const, label: 'Overview', icon: Activity },
-            { id: 'sections' as const, label: 'Sections', icon: Layers },
-            { id: 'time' as const, label: 'Time & Traps', icon: Clock, badge: timeSinkCount },
-            { id: 'solutions' as const, label: 'Solutions', icon: BookMarked, badge: result.solutions.length },
-          ]
+          isPracticeMode
+            ? [
+                { id: 'overview' as const, label: 'Overview', icon: Activity },
+                { id: 'sections' as const, label: 'Sections', icon: Layers },
+                { id: 'solutions' as const, label: 'Solutions', icon: BookMarked, badge: result.solutions.length },
+              ]
+            : [
+                { id: 'overview' as const, label: 'Overview', icon: Activity },
+                { id: 'sections' as const, label: 'Sections', icon: Layers },
+                { id: 'time' as const, label: 'Time & Traps', icon: Clock, badge: timeSinkCount },
+                { id: 'solutions' as const, label: 'Solutions', icon: BookMarked, badge: result.solutions.length },
+              ]
         ).map((tab) => {
-          const isActive = activeTab === tab.id;
+          const isActive = (isPracticeMode && activeTab === 'time' ? 'overview' : activeTab) === tab.id;
           const Icon = tab.icon;
           return (
             <motion.button
@@ -325,11 +348,11 @@ export function ResultAnalysisDashboard({
 
       {/* Active Section View (Short, Crisp, Detailed) */}
       <Suspense fallback={<BreathingVaultLoader compact label="Loading..." />}>
-        {activeTab === 'overview' && (
+        {(activeTab === 'overview' || (isPracticeMode && activeTab === 'time')) && (
           <AutopsyScoreTab test={test} result={result} domain={domain} />
         )}
         {activeTab === 'sections' && <AutopsySectionsTab result={result} />}
-        {activeTab === 'time' && <AutopsyTimeTrapsTab test={test} result={result} />}
+        {!isPracticeMode && activeTab === 'time' && <AutopsyTimeTrapsTab test={test} result={result} />}
         {activeTab === 'solutions' && (
           <AutopsySolutionsTwinsTab
             test={test}

@@ -1,6 +1,6 @@
 {
   "name": "Score Vault",
   "description": "Score Vault — Competitive exam mock tests, previous year papers (PYQs), Active Recall practice, analytics, and exam passes.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["geolocation", "microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

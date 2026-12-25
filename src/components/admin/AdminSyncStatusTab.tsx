@@ -26,6 +26,7 @@ import {
   SHEET_CONDITIONAL_FORMATTING_RULES_TEXT,
   toggleArchiveTest,
   triggerSheetAutoSync,
+  type ExamSheetSource,
   type HeaderLockError,
   type SheetHealthWarning,
   type SyncDiffSummary,
@@ -54,6 +55,9 @@ interface AdminSyncStatusTabProps {
   adminAccess?: AdminAccessContext;
   tests: MockTest[];
   upscNodes: UpscTreeNode[];
+  examSources?: ExamSheetSource[];
+  sheetUrlOrId?: string;
+  onSyncSuccess?: () => void;
   onNotify: (message: string, tone?: 'success' | 'error') => void;
 }
 
@@ -68,6 +72,9 @@ export function AdminSyncStatusTab({
   adminAccess,
   tests,
   upscNodes,
+  examSources,
+  sheetUrlOrId,
+  onSyncSuccess,
   onNotify,
 }: AdminSyncStatusTabProps) {
   const driveAccessLevel = adminAccess
@@ -137,7 +144,10 @@ export function AdminSyncStatusTab({
   const handleDryRunPreview = async () => {
     setPreviewing(true);
     try {
-      const res = await previewSheetSyncDiff();
+      const res = await previewSheetSyncDiff({
+        sheetUrlOrId: sheetUrlOrId?.trim() || undefined,
+        examSources: examSources && examSources.length > 0 ? examSources : undefined,
+      });
       setPendingDiff(res.diff || null);
       setPendingWarnings(res.healthWarnings || []);
       setPendingHeaderLockErrors(res.headerLockErrors || []);
@@ -182,7 +192,11 @@ export function AdminSyncStatusTab({
       percent: 32,
     });
     try {
-      const res = await triggerSheetAutoSync({ force: true });
+      const res = await triggerSheetAutoSync({
+        force: true,
+        ...(sheetUrlOrId?.trim() ? { sheetUrlOrId: sheetUrlOrId.trim() } : {}),
+        ...(examSources && examSources.length > 0 ? { examSources } : {}),
+      });
       // Refresh IndexedDB test bundles & Service Worker API cache so renamed tabs, Stage hierarchy & 100-Q tests appear immediately
       await clearStaleCachesForFreshSync();
       const totalTabs = Math.max(res.tabSummaries?.length || 0, 1);
@@ -254,23 +268,30 @@ export function AdminSyncStatusTab({
           onNotify(warnMsg, 'error');
         } else {
           completeSyncJob('sheet_autosync', 'Sync Complete', totalTabs, totalTabs);
-          const rowsSummary = (res.diagnostics || [])
-            .flatMap((diag) => diag.rowsPerTab.filter((r) => r.ok).map((r) => `${r.tabName}: ${r.rows} Q`))
-            .slice(0, 4)
-            .join(', ');
+          const warnList = res.healthWarnings || [];
+          const errLen = warnList.filter((w) => w.severity === 'error').length;
+          const noteLen = warnList.filter((w) => w.severity === 'warning').length;
+          const suffix =
+            errLen > 0
+              ? ` · ${errLen} error(s) — check Health`
+              : noteLen > 0
+              ? ` · ${noteLen} tab note(s) auto-fixed`
+              : '';
           onNotify(
-            rowsSummary
-              ? `Synced fresh & cleared cache (${rowsSummary}).`
-              : d
-              ? `Synced safely: +${d.added} added, ~${d.edited} edited, ${d.removed} soft-archived.`
-              : `Synced ${res.savedTests} test(s) safely.`,
-            'success'
+            d
+              ? `Synced ${res.savedTests} test(s): +${d.added} added, ~${d.edited} edited, -${d.removed} archived${suffix}.`
+              : `Synced ${res.savedTests} test(s)${suffix}.`,
+            errLen > 0 ? 'error' : 'success'
           );
         }
       }
+      onSyncSuccess?.();
       await loadOverview();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sheet sync failed.';
+      const rawMsg = err instanceof Error ? err.message : 'Sheet sync failed.';
+      const msg = /connect at least one exam google sheet/i.test(rawMsg)
+        ? 'No exam Sheet connected yet — click Setup to link it.'
+        : rawMsg;
       setSyncIndicatorState(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'synced');
       captureMonitorEvent({
         severity: /401|403|permission/i.test(msg) ? 'CRITICAL' : 'WARNING',
@@ -446,6 +467,15 @@ export function AdminSyncStatusTab({
                 <XCircle className="w-3 h-3" />
                 {activeHeaderLocks.length} Lock Error
               </span>
+            ) : errorCount > 0 ? (
+              <button
+                type="button"
+                onClick={() => setDrawerTab('health')}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-100 text-rose-900 dark:bg-rose-950/70 dark:text-rose-200 text-[11px] font-bold cursor-pointer"
+              >
+                <XCircle className="w-3 h-3" />
+                {errorCount} {errorCount === 1 ? 'Error' : 'Errors'}
+              </button>
             ) : pausedRemainingLabel ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 text-[11px] font-bold font-mono tabular-nums">
                 <PauseCircle className="w-3 h-3" />
@@ -456,6 +486,15 @@ export function AdminSyncStatusTab({
                 <AlertTriangle className="w-3 h-3" />
                 Not Published
               </span>
+            ) : warningCount > 0 ? (
+              <button
+                type="button"
+                onClick={() => setDrawerTab('health')}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 text-[11px] font-bold cursor-pointer"
+              >
+                <AlertTriangle className="w-3 h-3" />
+                Synced · {warningCount} {warningCount === 1 ? 'Note' : 'Notes'}
+              </button>
             ) : (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300 text-[11px] font-bold">
                 <CheckCircle2 className="w-3 h-3" />
@@ -612,9 +651,14 @@ export function AdminSyncStatusTab({
             <button
               type="button"
               onClick={() => setDrawerTab('health')}
-              className="text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+              className={`hover:underline cursor-pointer ${
+                errorCount > 0
+                  ? 'text-rose-700 dark:text-rose-300'
+                  : 'text-amber-700 dark:text-amber-300'
+              }`}
             >
-              {errorCount} Error · {warningCount} Warning
+              {errorCount > 0 ? `${errorCount} ${errorCount === 1 ? 'Error' : 'Errors'} · ` : ''}
+              {warningCount} {warningCount === 1 ? 'Note' : 'Notes'}
             </button>
           )}
         </div>
@@ -852,7 +896,7 @@ export function AdminSyncStatusTab({
                 <>
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-slate-900 dark:text-white">
-                      {errorCount} Error · {warningCount} Warning
+                      {errorCount} {errorCount === 1 ? 'Error' : 'Errors'} · {warningCount} {warningCount === 1 ? 'Warning' : 'Warnings'}
                     </span>
                     <button
                       type="button"

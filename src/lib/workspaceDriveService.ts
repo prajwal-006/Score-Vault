@@ -1090,9 +1090,9 @@ async function findDriveFileByName(params: {
 /**
  * Creates (or strictly reuses existing) standalone Drive folder & single Google Sheet per exam under "Score Vault - Exams":
  *   Score Vault - <Exam>/
- *     ├── <Exam> - Questions   (1 Sheet with Questions [all sections & Free/Sample/Paid], Rules & Flow, How To Use)
- *     └── <Exam> - Images/     (Drive subfolder for charts/diagrams)
- * Everything for an exam stays inside this ONE fixed Sheet and ONE fixed Drive folder.
+ *     └── <Exam> - Questions   (1 Sheet with test tabs, Exam Catalog, Rules & Flow, How To Use)
+ * Everything for an exam stays inside this ONE fixed Sheet and ONE fixed Drive folder
+ * (exact SBI Clerk layout: no extra Rules Doc or Images subfolder).
  */
 export async function createExamSheetAndDriveBundle(params: {
   examKey: string;
@@ -1101,6 +1101,7 @@ export async function createExamSheetAndDriveBundle(params: {
   parentFolderId?: string;
   existingFolderUrlOrId?: string;
   existingSheetUrlOrId?: string;
+  existingDocUrlOrId?: string;
   blueprint?: ExamBlueprintDocInput;
 }): Promise<CreatedExamWorkspaceBundle> {
   const cleanKey = params.examKey
@@ -1114,7 +1115,6 @@ export async function createExamSheetAndDriveBundle(params: {
   const cleanLabel = params.label.trim() || cleanKey.replace(/_/g, ' ');
   const folderName = `Score Vault - ${cleanLabel}`;
   const sheetTitle = `${cleanLabel} - Questions`;
-  const imagesFolderName = `${cleanLabel} - Images`;
   const tabName = 'Mock Test 1';
 
   const duration = params.blueprint?.durationMinutes ?? 60;
@@ -1140,7 +1140,7 @@ export async function createExamSheetAndDriveBundle(params: {
     examFolder = {
       id: fixedFolderId,
       name: folderName,
-      webViewLink: `https://drive.google.com/drive/folders/${fixedFolderId}`,
+      webViewLink: `https://drive.google.com/drive/folders/${encodeURIComponent(fixedFolderId)}`,
     };
   } else {
     const reusedFolder = await findOrCreateDriveFolder({
@@ -1150,25 +1150,11 @@ export async function createExamSheetAndDriveBundle(params: {
     examFolder = {
       id: reusedFolder.id,
       name: reusedFolder.name,
-      webViewLink: reusedFolder.webViewLink,
+      webViewLink: `https://drive.google.com/drive/folders/${encodeURIComponent(reusedFolder.id)}`,
     };
   }
 
-  // 3. Reuse or create Images subfolder inside the fixed exam folder (never duplicate)
-  let imagesFolderId: string | undefined;
-  let imagesFolderUrl: string | undefined;
-  try {
-    const imgFolder = await findOrCreateDriveFolder({
-      name: imagesFolderName,
-      parentFolderId: examFolder.id,
-    });
-    imagesFolderId = imgFolder.id;
-    imagesFolderUrl = imgFolder.webViewLink || `https://drive.google.com/drive/folders/${imgFolder.id}`;
-  } catch {
-    // Non-fatal
-  }
-
-  // 4. Strictly reuse saved fixed Sheet ID if provided, else reuse matching Sheet in folder, else create once
+  // 3. Strictly reuse saved fixed Sheet ID if provided, else reuse matching Sheet in folder, else create once
   const fixedSheetId = extractDriveOrSheetId(params.existingSheetUrlOrId || '');
   let existingSheetId = fixedSheetId;
   if (!existingSheetId) {
@@ -1182,7 +1168,7 @@ export async function createExamSheetAndDriveBundle(params: {
 
   if (existingSheetId) {
     let resolvedTabName = tabName;
-    let resolvedSheetUrl = buildSpreadsheetTabUrl(existingSheetId);
+    const resolvedSheetUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(existingSheetId)}/edit`;
     try {
       const meta = await googleApiFetch<{
         spreadsheetId: string;
@@ -1193,7 +1179,6 @@ export async function createExamSheetAndDriveBundle(params: {
       );
       const qTab = meta.sheets?.find((s) => s.properties?.title === tabName) || meta.sheets?.[0];
       if (qTab?.properties?.title) resolvedTabName = qTab.properties.title;
-      resolvedSheetUrl = buildSpreadsheetTabUrl(existingSheetId, qTab?.properties?.sheetId);
     } catch {
       // Keep fixed URL/ID even if metadata lookup is temporarily unavailable
     }
@@ -1202,7 +1187,7 @@ export async function createExamSheetAndDriveBundle(params: {
       ...(rootFolderId ? [ensureCoOwnerEditorAccess(rootFolderId)] : []),
       ensureCoOwnerEditorAccess(examFolder.id),
       ensureCoOwnerEditorAccess(existingSheetId),
-      ...(imagesFolderId ? [ensureCoOwnerEditorAccess(imagesFolderId)] : []),
+      ...(params.makePublicReadable ? [grantAnyoneReadPermission(examFolder.id), grantAnyoneReadPermission(existingSheetId)] : []),
     ]);
 
     return {
@@ -1214,11 +1199,13 @@ export async function createExamSheetAndDriveBundle(params: {
       tabName: resolvedTabName,
       folderId: examFolder.id,
       folderName: examFolder.name || folderName,
-      folderUrl: examFolder.webViewLink || `https://drive.google.com/drive/folders/${examFolder.id}`,
-      ...(imagesFolderId ? { imagesFolderId, imagesFolderUrl } : {}),
+      folderUrl: `https://drive.google.com/drive/folders/${encodeURIComponent(examFolder.id)}`,
       sharedPublicRead: params.makePublicReadable,
     };
   }
+
+  const testTabColor = { rgbColor: { red: 0.102, green: 0.451, blue: 0.91 } }; // #1A73E8 Blue (matches SBI Clerk)
+  const metaTabColor = { rgbColor: { red: 0.373, green: 0.388, blue: 0.408 } }; // #5F6368 Slate Gray (matches SBI Clerk)
 
   const createdSheet = await googleApiFetch<{
     spreadsheetId: string;
@@ -1235,17 +1222,8 @@ export async function createExamSheetAndDriveBundle(params: {
       sheets: [
         {
           properties: {
-            title: 'Exam Catalog',
-            gridProperties: {
-              frozenRowCount: 1,
-              columnCount: EXAM_CATALOG_HEADERS.length,
-              rowCount: 100,
-            },
-          },
-        },
-        {
-          properties: {
             title: tabName,
+            tabColorStyle: testTabColor,
             gridProperties: {
               frozenRowCount: 1,
               columnCount: SIMPLE_EXAM_SHEET_HEADERS.length,
@@ -1255,7 +1233,19 @@ export async function createExamSheetAndDriveBundle(params: {
         },
         {
           properties: {
+            title: 'Exam Catalog',
+            tabColorStyle: metaTabColor,
+            gridProperties: {
+              frozenRowCount: 1,
+              columnCount: EXAM_CATALOG_HEADERS.length,
+              rowCount: 100,
+            },
+          },
+        },
+        {
+          properties: {
             title: 'Rules & Flow',
+            tabColorStyle: metaTabColor,
             gridProperties: {
               frozenRowCount: 1,
               columnCount: 4,
@@ -1266,6 +1256,7 @@ export async function createExamSheetAndDriveBundle(params: {
         {
           properties: {
             title: 'How To Use',
+            tabColorStyle: metaTabColor,
             gridProperties: {
               frozenRowCount: 1,
               columnCount: 2,
@@ -1278,7 +1269,10 @@ export async function createExamSheetAndDriveBundle(params: {
   });
 
   const sheetId = createdSheet.spreadsheetId;
-  const firstSheetId = createdSheet.sheets?.[0]?.properties?.sheetId ?? 0;
+  const testSheetId = createdSheet.sheets?.[0]?.properties?.sheetId ?? 0;
+  const catalogSheetId = createdSheet.sheets?.[1]?.properties?.sheetId;
+  const rulesSheetId = createdSheet.sheets?.[2]?.properties?.sheetId;
+  const howToUseSheetId = createdSheet.sheets?.[3]?.properties?.sheetId;
 
   // Move the newly created Sheet directly inside the exam's Drive folder
   try {
@@ -1290,33 +1284,48 @@ export async function createExamSheetAndDriveBundle(params: {
     // Keep going even if root move is ignored
   }
 
-  // 5. Populate Exam Catalog (11-col A1:K1), first test tab (22-col A1:V1), Rules & Flow, and How To Use
+  // 4. Populate first test tab (22-col A1:V1), Exam Catalog (11-col A1:K1), Rules & Flow, and How To Use
+  // Tab order & defaults mirror live SBI Clerk - Questions exactly.
   const baseSlug = cleanLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'exam';
   const starterTestId = `${baseSlug}_test_01`;
-  const starterRows: string[][] = (params.blueprint?.questions || []).map((q, idx) => [
-    starterTestId,
-    q.testName || tabName,
-    q.section || 'General',
-    String(idx + 1),
-    '',
-    'Open',
-    'Yes',
-    '',
-    'No',
-    'Medium',
-    'NEW',
-    q.topic || cleanLabel,
-    q.question,
-    '',
-    '',
-    q.optionA,
-    q.optionB,
-    q.optionC,
-    q.optionD,
-    q.answer,
-    q.solution,
-    q.tip,
-  ]);
+  const todayIstDate = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const starterRows: string[][] = (params.blueprint?.questions || []).map((q, idx) => {
+    const rawTip = (q.tip || '').trim();
+    const formattedTip = rawTip
+      ? /^what you could have done:/i.test(rawTip)
+        ? rawTip
+        : `What you could have done: ${rawTip}`
+      : '';
+    return [
+      starterTestId,
+      q.testName || tabName,
+      q.section || 'General',
+      String(idx + 1),
+      '',
+      'Open',
+      'Yes',
+      todayIstDate,
+      'Yes',
+      'Moderate',
+      'Free',
+      q.topic || cleanLabel,
+      q.question,
+      '',
+      '',
+      q.optionA,
+      q.optionB,
+      q.optionC,
+      q.optionD,
+      q.answer,
+      q.solution,
+      formattedTip,
+    ];
+  });
 
   const catalogRows: string[][] = [
     [...EXAM_CATALOG_HEADERS],
@@ -1327,7 +1336,7 @@ export async function createExamSheetAndDriveBundle(params: {
       '',
       'Full Length',
       starterTestId,
-      `${cleanLabel} ${tabName}`,
+      'Full Test 1',
       tabName,
       'Open',
       '1',
@@ -1356,9 +1365,13 @@ export async function createExamSheetAndDriveBundle(params: {
     ['', '', '', ''],
     ['Rules', 'Description', '', ''],
     ...(params.blueprint?.rules || []).map((r, i) => [`Rule ${i + 1}`, r, '', '']),
+    ['', '', '', ''],
+    ['Official Exam-Standard Question Quality Policy', 'Standard', '', ''],
+    ['Schema Integrity', 'Keep Row 1 A1:V1 locked on all test tabs and A1:K1 locked on Exam Catalog.', '', ''],
+    ['Answer & Solution Standard', 'Every question must include a verified Answer (A/B/C/D), concise Solution, and Tip.', '', ''],
+    ['Tab Color & Lock Policy', 'Prelims: Blue | Mains: Green | Config: Slate Gray (#5F6368)', '', ''],
   ];
 
-  const secondSheetId = createdSheet.sheets?.[1]?.properties?.sheetId;
   try {
     await googleApiFetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values:batchUpdate`,
@@ -1368,12 +1381,12 @@ export async function createExamSheetAndDriveBundle(params: {
           valueInputOption: 'RAW',
           data: [
             {
-              range: `'Exam Catalog'!A1`,
-              values: catalogRows,
-            },
-            {
               range: `'${tabName}'!A1`,
               values: [[...SIMPLE_EXAM_SHEET_HEADERS], ...starterRows],
+            },
+            {
+              range: `'Exam Catalog'!A1`,
+              values: catalogRows,
             },
             {
               range: `'Rules & Flow'!A1`,
@@ -1388,7 +1401,7 @@ export async function createExamSheetAndDriveBundle(params: {
                 ['3', 'Keep Row 1 headings locked: Exam Catalog (A1:K1) and every test tab (A1:V1).'],
                 ['4', 'Keep Test ID fixed forever — rename Test Name anytime safely.'],
                 ['5', 'Access column (F): use Open or Locked (legacy Free → Open, Paid → Locked). Visible: Yes / No · Section Lock: Yes / No · Unlock Date: YYYY-MM-DD (IST).'],
-                ['6', `Images → upload inside "${imagesFolderName}" in this same Drive folder → paste link in Image column.`],
+                ['6', 'Images → upload inside this same Drive folder → paste link in Image column.'],
                 ['7', 'Rules, marks, and sectional timers live in the "Rules & Flow" tab of this same Sheet.'],
                 ['8', 'In Score Vault Admin → Files & Sync → Sync Status → click Sync All Now to publish live and refresh caches.'],
               ],
@@ -1397,47 +1410,29 @@ export async function createExamSheetAndDriveBundle(params: {
         }),
       }
     );
-    const headerFormatRequests = [
-      {
-        repeatCell: {
-          range: {
-            sheetId: firstSheetId,
-            startRowIndex: 0,
-            endRowIndex: 1,
-            startColumnIndex: 0,
-            endColumnIndex: EXAM_CATALOG_HEADERS.length,
-          },
-          cell: {
-            userEnteredFormat: {
-              backgroundColor: { red: 0.118, green: 0.227, blue: 0.541 },
-              textFormat: { bold: true, foregroundColor: { red: 1, green: 1, blue: 1 } },
-            },
-          },
-          fields: 'userEnteredFormat(backgroundColor,textFormat)',
+    const makeHeaderFormat = (targetSheetId: number, colCount: number) => ({
+      repeatCell: {
+        range: {
+          sheetId: targetSheetId,
+          startRowIndex: 0,
+          endRowIndex: 1,
+          startColumnIndex: 0,
+          endColumnIndex: colCount,
         },
+        cell: {
+          userEnteredFormat: {
+            backgroundColor: { red: 0.118, green: 0.227, blue: 0.541 },
+            textFormat: { bold: true, foregroundColor: { red: 1, green: 1, blue: 1 } },
+          },
+        },
+        fields: 'userEnteredFormat(backgroundColor,textFormat)',
       },
-      ...(typeof secondSheetId === 'number'
-        ? [
-            {
-              repeatCell: {
-                range: {
-                  sheetId: secondSheetId,
-                  startRowIndex: 0,
-                  endRowIndex: 1,
-                  startColumnIndex: 0,
-                  endColumnIndex: SIMPLE_EXAM_SHEET_HEADERS.length,
-                },
-                cell: {
-                  userEnteredFormat: {
-                    backgroundColor: { red: 0.118, green: 0.227, blue: 0.541 },
-                    textFormat: { bold: true, foregroundColor: { red: 1, green: 1, blue: 1 } },
-                  },
-                },
-                fields: 'userEnteredFormat(backgroundColor,textFormat)',
-              },
-            },
-          ]
-        : []),
+    });
+    const headerFormatRequests = [
+      makeHeaderFormat(testSheetId, SIMPLE_EXAM_SHEET_HEADERS.length),
+      ...(typeof catalogSheetId === 'number' ? [makeHeaderFormat(catalogSheetId, EXAM_CATALOG_HEADERS.length)] : []),
+      ...(typeof rulesSheetId === 'number' ? [makeHeaderFormat(rulesSheetId, 4)] : []),
+      ...(typeof howToUseSheetId === 'number' ? [makeHeaderFormat(howToUseSheetId, 2)] : []),
     ];
     await googleApiFetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}:batchUpdate`,
@@ -1450,24 +1445,23 @@ export async function createExamSheetAndDriveBundle(params: {
     // Non-fatal cosmetic styling
   }
 
-  // 6. Always grant prajwal.gkvk@gmail.com Editor access across folder, Sheet, and Images subfolder
+  const resolvedNewSheetUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/edit`;
+
+  // 5. Always grant prajwal.gkvk@gmail.com Editor access across the folder and single Questions Sheet
   await Promise.allSettled([
     ...(rootFolderId ? [ensureCoOwnerEditorAccess(rootFolderId)] : []),
     ensureCoOwnerEditorAccess(examFolder.id),
     ensureCoOwnerEditorAccess(sheetId),
-    ...(imagesFolderId ? [ensureCoOwnerEditorAccess(imagesFolderId)] : []),
   ]);
 
-  // 7. Set link-viewable so auto-sync & images load smoothly inside this ONE folder & Sheet
+  // 6. Set link-viewable so auto-sync & images load smoothly inside this ONE folder & Sheet
   let sharedPublicRead = false;
   if (params.makePublicReadable) {
     try {
-      const shareTasks: Promise<void>[] = [
+      await Promise.all([
         grantAnyoneReadPermission(examFolder.id),
         grantAnyoneReadPermission(sheetId),
-      ];
-      if (imagesFolderId) shareTasks.push(grantAnyoneReadPermission(imagesFolderId));
-      await Promise.all(shareTasks);
+      ]);
       sharedPublicRead = true;
     } catch {
       sharedPublicRead = false;
@@ -1479,12 +1473,11 @@ export async function createExamSheetAndDriveBundle(params: {
     label: cleanLabel,
     sheetId,
     sheetTitle,
-    sheetUrl: buildSpreadsheetTabUrl(sheetId, firstSheetId),
+    sheetUrl: resolvedNewSheetUrl,
     tabName,
     folderId: examFolder.id,
     folderName: examFolder.name || folderName,
-    folderUrl: examFolder.webViewLink || `https://drive.google.com/drive/folders/${examFolder.id}`,
-    ...(imagesFolderId ? { imagesFolderId, imagesFolderUrl } : {}),
+    folderUrl: `https://drive.google.com/drive/folders/${encodeURIComponent(examFolder.id)}`,
     sharedPublicRead,
   };
 }
@@ -2587,6 +2580,7 @@ export async function readExamFlowAndQuestionsFromSheet(
 
 /**
  * Moves a single Google Drive file or folder (and everything inside a folder) to Trash.
+ * Used strictly during explicit exam deletion so linked files stay intact otherwise.
  * Treats already-deleted items (404) as clean success so repeat deletes never stall.
  */
 export async function trashDriveItem(
@@ -2618,24 +2612,26 @@ export async function trashDriveItem(
 
 /**
  * Moves an exam's ENTIRE Google Drive folder (including its Sheet, Images subfolder & any Doc)
- * to Trash. Also searches inside "Score Vault - Exams" if no saved folder ID is present.
+ * to Trash. Called ONLY when the admin explicitly deletes that exam.
  */
 export async function trashExamWorkspaceBundle(params: {
   examTitle: string;
   folderUrlOrId?: string;
   sheetUrlOrId?: string;
   docUrlOrId?: string;
+  imagesFolderUrlOrId?: string;
 }): Promise<{ trashedCount: number; errors: string[] }> {
   const targets = new Set<string>();
   const folderId = extractDriveOrSheetId(params.folderUrlOrId || '');
   const sheetId = extractDriveOrSheetId(params.sheetUrlOrId || '');
   const docId = extractDriveOrSheetId(params.docUrlOrId || '');
+  const imagesFolderId = extractDriveOrSheetId(params.imagesFolderUrlOrId || '');
 
   if (folderId) targets.add(folderId);
   if (sheetId) targets.add(sheetId);
   if (docId) targets.add(docId);
+  if (imagesFolderId) targets.add(imagesFolderId);
 
-  // Also scan "Score Vault - Exams" for matching exam folder/files so nothing orphaned stays in Drive
   const cleanLabel = params.examTitle.trim();
   if (cleanLabel) {
     try {

@@ -11,6 +11,7 @@ export interface ExamSheetSource {
   sheetUrlOrId: string;
   driveFolderUrlOrId: string;
   docUrlOrId?: string;
+  imagesFolderUrlOrId?: string;
   tabNames?: string[];
   storageMode?: 'master_tab' | 'dedicated_sheet';
   examNodeId?: string;
@@ -58,7 +59,9 @@ export interface SheetHealthWarning {
     | 'broken_passage_id'
     | 'broken_table_data'
     | 'missing_column'
-    | 'question_cap';
+    | 'question_cap'
+    | 'auto_aligned_columns'
+    | 'answer_matched_option';
   tabName: string;
   rowNumber: number;
   testId?: string;
@@ -295,15 +298,19 @@ export async function fetchMasterSheetConfig(): Promise<MasterSheetConfig> {
 }
 
 export async function saveMasterSheetConfig(
-  patch: Partial<MasterSheetConfig>
+  patch: Partial<MasterSheetConfig>,
+  options?: { allowRemoveExamSources?: boolean }
 ): Promise<MasterSheetConfig> {
   const headers = await getBearerHeaders(true);
+  const bodyPayload = options?.allowRemoveExamSources
+    ? { ...patch, allowRemoveExamSources: true }
+    : patch;
   const resp = await fetchWithRetry(
     '/api/admin/sheets/config',
     {
       method: 'POST',
       headers,
-      body: JSON.stringify(patch),
+      body: JSON.stringify(bodyPayload),
     },
     { timeoutMs: 12000, retries: 1, baseDelayMs: 1000 }
   );
@@ -348,8 +355,18 @@ export async function triggerSheetAutoSync(options?: {
   return json;
 }
 
-export async function previewSheetSyncDiff(): Promise<SheetAutoSyncResult> {
-  return triggerSheetAutoSync({ dryRun: true, force: true });
+export async function previewSheetSyncDiff(options?: {
+  sheetUrlOrId?: string;
+  examSources?: ExamSheetSource[];
+}): Promise<SheetAutoSyncResult> {
+  return triggerSheetAutoSync({
+    dryRun: true,
+    force: true,
+    ...(options?.sheetUrlOrId ? { sheetUrlOrId: options.sheetUrlOrId } : {}),
+    ...(options?.examSources && options.examSources.length > 0
+      ? { examSources: options.examSources }
+      : {}),
+  });
 }
 
 export async function fetchSyncStatusOverview(): Promise<SyncStatusOverviewResponse> {

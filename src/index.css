@@ -1119,6 +1119,7 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
   .sv-pcb-trace-active,
   .sv-pcb-trace-emerald,
@@ -1288,18 +1289,6 @@ a,
 .sv-card,
 [role="dialog"] {
   overflow-wrap: break-word;
-}
-
-/* Respect OS reduced-motion preference for smoother low-power & accessible experience */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
 }
 
 /* Smooth rotation freeze: eliminates jitter/stretching during phone/tablet orientation change */

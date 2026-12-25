@@ -1,4 +1,4 @@
-const CACHE_NAME = 'scorevault-shell-v85';
+const CACHE_NAME = 'scorevault-shell-v86';
 const DRIVE_IMAGE_CACHE = 'scorevault-drive-images-v1';
 const API_SWR_CACHE = 'scorevault-api-swr-v1';
 const NAV_TIMEOUT_MS = 6000;
@@ -169,7 +169,12 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => caches.match('/').then((r) => r || caches.match(request)))
+        .catch(() =>
+          caches
+            .match('/')
+            .then((r) => r || caches.match(request))
+            .then((r) => r || Response.error())
+        )
     );
     return;
   }

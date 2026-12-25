@@ -265,13 +265,115 @@ async function requestServerNetworkGeolocation(): Promise<CapturedPosition | nul
   }
 }
 
+export type LocationErrorKind =
+  | 'denied'
+  | 'gps_off'
+  | 'timeout'
+  | 'policy_blocked'
+  | 'unsupported'
+  | 'unknown';
+
+export interface LocationErrorInfo {
+  kind: LocationErrorKind;
+  title: string;
+  message: string;
+  steps: string[];
+}
+
+export function classifyLocationError(err: unknown): LocationErrorInfo {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? Number((err as { code?: number }).code)
+      : 0;
+  const rawMsg =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err
+      ? String((err as { message?: unknown }).message || '')
+      : '';
+  const lower = rawMsg.toLowerCase();
+
+  if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+    return {
+      kind: 'unsupported',
+      title: 'Location not supported',
+      message: 'This browser does not support GPS or Location access.',
+      steps: ['Open Score Vault in Chrome, Safari, Edge, or Firefox to enable Location.'],
+    };
+  }
+
+  if (lower.includes('permissions policy') || lower.includes('disallowed')) {
+    return {
+      kind: 'policy_blocked',
+      title: 'Location blocked by browser frame',
+      message: 'This window restricts Location access inside the embedded preview.',
+      steps: [
+        'Open Score Vault directly in a new browser tab.',
+        'Tap Allow & Enable GPS again.',
+      ],
+    };
+  }
+
+  if (code === 1) {
+    return {
+      kind: 'denied',
+      title: 'Location permission blocked',
+      message: 'Your browser blocked Location access for Score Vault.',
+      steps: [
+        'Tap the lock or site-settings icon in the address bar.',
+        'Set Location to Allow.',
+        'Tap Retry GPS below.',
+      ],
+    };
+  }
+
+  if (code === 2) {
+    return {
+      kind: 'gps_off',
+      title: 'Device GPS / Location is turned off',
+      message: 'We could not read a GPS signal because device Location Services appear to be off or unavailable.',
+      steps: [
+        'Turn ON Location / GPS in your phone or computer settings.',
+        'On Android/iPhone, select High Accuracy / Precise Location.',
+        'Tap Retry GPS below.',
+      ],
+    };
+  }
+
+  if (code === 3) {
+    return {
+      kind: 'timeout',
+      title: 'GPS signal timed out',
+      message: 'Your device took too long to lock onto your GPS location.',
+      steps: [
+        'Ensure GPS / Location Services are turned ON.',
+        'Wait a few seconds near Wi-Fi or open sky.',
+        'Tap Retry GPS below.',
+      ],
+    };
+  }
+
+  return {
+    kind: 'unknown',
+    title: 'Could not enable GPS location',
+    message: rawMsg || 'Unable to get your location right now. Check GPS and browser permissions, then retry.',
+    steps: [
+      'Confirm Location / GPS is turned ON on your device.',
+      'Confirm Location is set to Allow in browser settings.',
+    ],
+  };
+}
+
 /**
- * 3-tier resilient location capture (invoked strictly AFTER the user clicks Allow):
- * 1) High-accuracy browser GPS
- * 2) Standard-accuracy browser Wi-Fi/cell geolocation
- * 3) Authenticated server-side proxy (Google Maps Geolocation API + IP geolocation fallback)
+ * Resilient browser-first location capture (invoked strictly AFTER the user clicks Allow):
+ * 1) Fresh high-accuracy browser GPS (triggers native browser Location/GPS prompt inside user gesture)
+ * 2) Standard-accuracy browser Wi-Fi/cell geolocation (only if GPS unavailable/timed out — never on denial)
+ * 3) Optional authenticated server-side network fallback ONLY when allowNetworkFallback === true
  */
-export async function requestBrowserHighAccuracyPosition(): Promise<CapturedPosition> {
+export async function requestBrowserHighAccuracyPosition(options?: {
+  allowNetworkFallback?: boolean;
+}): Promise<CapturedPosition> {
+  const allowNetworkFallback = options?.allowNetworkFallback === true;
   let lastBrowserErr: unknown = null;
 
   if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
@@ -279,7 +381,7 @@ export async function requestBrowserHighAccuracyPosition(): Promise<CapturedPosi
     try {
       const gps = await getCurrentPositionOnce({
         enableHighAccuracy: true,
-        timeout: 12000,
+        timeout: 15000,
         maximumAge: 0,
       });
       return { ...gps, source: 'gps' };
@@ -295,13 +397,13 @@ export async function requestBrowserHighAccuracyPosition(): Promise<CapturedPosi
         throw err;
       }
 
-      // Tier 2: Standard Wi-Fi / cell positioning via browser geolocation
+      // Tier 2: Standard Wi-Fi / cell positioning via browser geolocation (still real browser location!)
       if (code === 2 || code === 3) {
         try {
           const wifi = await getCurrentPositionOnce({
             enableHighAccuracy: false,
-            timeout: 10000,
-            maximumAge: 30000,
+            timeout: 12000,
+            maximumAge: 0,
           });
           return { ...wifi, source: 'wifi' };
         } catch (err2) {
@@ -316,15 +418,19 @@ export async function requestBrowserHighAccuracyPosition(): Promise<CapturedPosi
         }
       }
     }
+  } else {
+    lastBrowserErr = new Error('Location is not supported in this browser.');
   }
 
-  // Tier 3: Only fall back to server-side geolocation if browser truly has no valid public fix
-  const serverGeo = await requestServerNetworkGeolocation();
-  if (serverGeo) {
-    return serverGeo;
+  // Tier 3: Never silently return a misleading IP city unless caller explicitly opts in
+  if (allowNetworkFallback) {
+    const serverGeo = await requestServerNetworkGeolocation();
+    if (serverGeo) {
+      return serverGeo;
+    }
   }
 
-  throw lastBrowserErr || new Error('Unable to detect your exact location. Please allow browser location access.');
+  throw lastBrowserErr || new Error('Unable to detect your GPS location. Please turn on Location Services and allow browser access.');
 }
 
 /**

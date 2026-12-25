@@ -1,3 +1,4 @@
+import type { MutableRefObject } from 'react';
 import type { User } from 'firebase/auth';
 import type { TestAccessDescriptor } from '../lib/accessControl';
 import type { ResolvedResumeTarget } from '../lib/sessionRestore';
@@ -58,6 +59,7 @@ interface HomePageProps {
   exploreMode?: 'test_series' | 'active_recall';
   recallExamId?: string;
   recallGameId?: string | null;
+  explorerStepBackRef?: MutableRefObject<(() => boolean) | null>;
   onExplorerChange?: (view: ExplorerScreenView, pathIds: string[]) => void;
   onExplorerCategorySelect?: (categoryId: string | null) => void;
   onHubButtonSelect?: (btn: HubButtonConfig | null) => void;
@@ -116,6 +118,7 @@ export function HomePage({
   exploreMode,
   recallExamId,
   recallGameId,
+  explorerStepBackRef,
   onExplorerChange,
   onExplorerCategorySelect,
   onHubButtonSelect,
@@ -173,6 +176,7 @@ export function HomePage({
         controlledExploreMode={exploreMode}
         controlledRecallExamId={recallExamId}
         controlledRecallGameId={recallGameId}
+        stepBackRef={explorerStepBackRef}
         onNavigationChange={onExplorerChange}
         onCategorySelect={onExplorerCategorySelect}
         onHubButtonSelect={onHubButtonSelect}

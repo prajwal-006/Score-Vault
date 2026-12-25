@@ -1,17 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ComingSoonState } from '../ComingSoonState';
+import { ExamBrandMark } from '../ExamBrandMark';
 import {
   ArrowRight,
   BookOpen,
-  Brain,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
   ChevronUp,
   Clock,
   Download,
-  FolderTree,
-  GitBranch,
   Grid3X3,
   Layers,
   Lock,
@@ -166,7 +163,7 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
   controlledGameId,
   onGameChange,
   embedded = false,
-  onBack,
+  onBack: _onBack,
   onSignIn,
   onUnlockPass,
   onNotify,
@@ -506,15 +503,6 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     setPathIds([...pathIds, nodeId]);
   };
 
-  const jumpToPathIndex = (index: number) => {
-    setSelectedGameId(null);
-    if (index < 0) {
-      setPathIds([]);
-    } else {
-      setPathIds(pathIds.slice(0, index + 1));
-    }
-  };
-
   // ============================================================================
   // SCREEN: GAME PLAYER (Active Recall Sheet Notes + Interactive Game)
   // ============================================================================
@@ -739,12 +727,6 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
     ? currentNode.title
     : currentNode.title;
 
-  const nodeIcon = (nodeType: ActiveRecallTreeNode['nodeType']) => {
-    if (nodeType === 'exam') return Brain;
-    if (nodeType === 'sub_exam') return GitBranch;
-    return FolderTree;
-  };
-
   const renderFormatFilterBar = (items: ActiveRecallGame[]) => {
     const distinctTypes = (Object.keys(GAME_TYPE_META) as ActiveRecallGameType[]).filter((t) =>
       items.some((g) => g.gameType === t)
@@ -867,57 +849,6 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
 
   return (
     <div className={`${embedded ? '' : 'max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8'} space-y-6`}>
-      {/* Clickable Breadcrumb Trail */}
-      {(currentNode || onBack) && (
-        <nav
-          aria-label="Breadcrumb"
-          className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400"
-        >
-          {onBack && (
-            <>
-              <button
-                type="button"
-                onClick={onBack}
-                className="hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer whitespace-nowrap"
-              >
-                Explore Exams
-              </button>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => jumpToPathIndex(-1)}
-            className={`transition-colors cursor-pointer whitespace-nowrap ${
-              !currentNode
-                ? 'text-[#0F172A] dark:text-white font-bold'
-                : 'hover:text-[#0F172A] dark:hover:text-[#FACC15]'
-            }`}
-          >
-            {hubTitle}
-          </button>
-          {pathNodes.map((node, idx) => {
-            const isLast = idx === pathNodes.length - 1;
-            return (
-              <React.Fragment key={node.id}>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <button
-                  type="button"
-                  onClick={() => jumpToPathIndex(idx)}
-                  className={`transition-colors cursor-pointer whitespace-nowrap ${
-                    isLast
-                      ? 'text-[#0F172A] dark:text-white font-bold'
-                      : 'hover:text-[#0F172A] dark:hover:text-[#FACC15]'
-                  }`}
-                >
-                  {node.title}
-                </button>
-              </React.Fragment>
-            );
-          })}
-        </nav>
-      )}
-
       {/* Header + Quick Drill Action */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1">
@@ -1002,7 +933,6 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
           {subExamChildNodes.map((node, idx) => {
             const kids = childrenByParent.get(node.id) || [];
             const nestedGames = collectDescendantGames(node.id);
-            const Icon = nodeIcon(node.nodeType);
             const rootExamHint = pathNodes[0]?.title || node.title;
             const hasLockedPaid = nestedGames.some(
               (g) => !getExamAccess(`${node.id} ${rootExamHint}`, g).unlocked
@@ -1026,9 +956,12 @@ export const ActiveRecallHub: React.FC<ActiveRecallHubProps> = ({
               >
                 <div className="space-y-3.5">
                   <div className="flex items-center justify-between gap-3">
-                    <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-[#0F766E] to-[#0D9488] dark:from-[#FACC15] dark:to-amber-400 text-white dark:text-[#0F172A] flex items-center justify-center shrink-0 shadow-xs transition-transform duration-150 group-hover:scale-105">
-                      <Icon className="w-5 h-5" />
-                    </div>
+                    <ExamBrandMark
+                      label={node.title}
+                      kind={node.nodeType === 'exam' ? 'exam' : 'sub_exam'}
+                      size="md"
+                      className="transition-transform duration-150 group-hover:scale-105"
+                    />
                     <span className="text-xs font-mono tabular-nums font-semibold text-[var(--sv-ink-muted)]">
                       {node.shortCode ? `${node.shortCode} · ${indexLabel}` : indexLabel}
                     </span>

@@ -19,6 +19,7 @@ import { getPatronAvatarRingClass, PatronTierBadge } from './PatronBadge';
 import { TAB_SPRING, TACTILE_HOVER, TACTILE_TAP } from './MotionPrimitives';
 import { NotificationBellMenu } from './NotificationBellMenu';
 import { getEffectiveUsername } from '../lib/officialIdentity';
+import type { CachedAuthHint } from '../lib/localCloudCache';
 import { formatPoints, inrToPoints } from '../lib/referralPoints';
 import {
   getOfficialTierTheme,
@@ -54,6 +55,7 @@ interface NavbarProps {
   isAdmin: boolean;
   adminAccess?: AdminAccessContext;
   authLoading: boolean;
+  cachedAuthHint?: CachedAuthHint | null;
   walletBalanceInr: number;
   mobileMenuOpen?: boolean;
   showMenuButton?: boolean;
@@ -82,6 +84,7 @@ export function Navbar({
   isAdmin,
   adminAccess,
   authLoading,
+  cachedAuthHint = null,
   walletBalanceInr,
   mobileMenuOpen = false,
   showMenuButton = true,
@@ -98,7 +101,6 @@ export function Navbar({
   const [menuOpen, setMenuOpen] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-  void authLoading;
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -219,7 +221,7 @@ export function Navbar({
               <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-[#FACC15] text-[#0F172A] font-display font-extrabold text-xs sm:text-sm inline-flex items-center justify-center shadow-xs shrink-0">
                 SV
               </span>
-              <span className="truncate max-w-[100px] sm:max-w-none">{siteSettings.siteTitle || 'Score Vault'}</span>
+              <span className="truncate max-w-[84px] sm:max-w-none">{siteSettings.siteTitle || 'Score Vault'}</span>
             </button>
           </div>
 
@@ -290,7 +292,7 @@ export function Navbar({
                 onClick={onToggleTheme}
                 aria-label={effectiveTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
                 title={effectiveTheme === 'dark' ? 'Light Mode' : 'Dark Mode'}
-                className="hidden md:inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[#0F766E] dark:text-[#FACC15] hover:border-[#EA580C] dark:hover:border-[#38BDF8] shadow-xs transition-colors shrink-0 cursor-pointer"
+                className="inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-[var(--sv-border)] bg-[var(--sv-surface)] text-[#0F766E] dark:text-[#FACC15] hover:border-[#EA580C] dark:hover:border-[#38BDF8] shadow-xs transition-colors shrink-0 cursor-pointer"
               >
                 {effectiveTheme === 'dark' ? (
                   <Sun className="w-4 h-4" />
@@ -311,7 +313,30 @@ export function Navbar({
                 <span className="hidden lg:inline">Install App</span>
               </button>
             )}
-            {!user ? (
+            {!user && authLoading && cachedAuthHint ? (
+              <div
+                aria-label="Restoring your account"
+                className="h-9 sm:h-10 inline-flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 text-xs sm:text-sm font-semibold rounded-xl text-slate-900 dark:text-slate-100 bg-[#FFFBEB] dark:bg-slate-900 border border-amber-200 dark:border-slate-700 shrink-0"
+              >
+                {cachedAuthHint.photoURL ? (
+                  <img
+                    src={cachedAuthHint.photoURL}
+                    alt={cachedAuthHint.displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-5 h-5 rounded-full object-cover shrink-0"
+                  />
+                ) : (
+                  <span className="w-5 h-5 rounded-full bg-[#0F172A] dark:bg-[#FACC15] text-[#FACC15] dark:text-[#0F172A] text-[11px] font-bold flex items-center justify-center shrink-0">
+                    {(cachedAuthHint.displayName || 'A').charAt(0).toUpperCase()}
+                  </span>
+                )}
+                <span className="inline max-w-[78px] sm:max-w-[140px] truncate font-mono font-bold">
+                  {cachedAuthHint.handle
+                    ? `@${cachedAuthHint.handle}`
+                    : (cachedAuthHint.displayName || 'Account').split(' ')[0].slice(0, 14)}
+                </span>
+              </div>
+            ) : !user ? (
               <button
                 type="button"
                 onClick={onSignIn}

@@ -460,13 +460,22 @@ function isSafeWebPushEndpoint(rawUrl: string): boolean {
   }
 }
 
+const DAILY_FIRESTORE_QUOTA_MSG =
+  'Firestore free daily quota is reached for today (resets at 1:30 PM IST / 00:00 PT). Your Google Sheet data is safe — sync again after reset.';
+
+function isDailyFirestoreQuotaError(errText: string): boolean {
+  return /per day|free daily|daily read units|daily write units|cannot exceed free quota/i.test(
+    errText
+  );
+}
+
 async function commitFirestoreWritesAsCaller(
   writes: Array<Record<string, unknown>>,
   idToken: string
 ): Promise<{ ok: boolean; error?: string }> {
   if (writes.length === 0) return { ok: true };
   const url = `${getFirestoreDocumentsBaseUrl()}:commit`;
-  const delays = [0, 600, 1400, 2600];
+  const delays = [0, 1200, 2800, 5500, 9000];
   let lastError = 'Firestore commit failed.';
   for (let attempt = 0; attempt < delays.length; attempt += 1) {
     if (delays[attempt] > 0) {
@@ -483,7 +492,19 @@ async function commitFirestoreWritesAsCaller(
       });
       if (resp.ok) return { ok: true };
       const errText = await resp.text().catch(() => '');
-      lastError = `Firestore commit failed (${resp.status}): ${errText.slice(0, 260)}`;
+      if (resp.status === 429) {
+        if (isDailyFirestoreQuotaError(errText)) {
+          return { ok: false, error: DAILY_FIRESTORE_QUOTA_MSG };
+        }
+        const retryAfterRaw = Number(resp.headers.get('retry-after') || '');
+        if (Number.isFinite(retryAfterRaw) && retryAfterRaw > 0 && attempt < delays.length - 1) {
+          await new Promise((r) => setTimeout(r, Math.min(15_000, Math.round(retryAfterRaw * 1000))));
+        }
+        lastError =
+          'Firestore quota temporarily busy (429). Please wait 30–60 seconds and click Retry.';
+      } else {
+        lastError = `Firestore commit failed (${resp.status}): ${errText.slice(0, 200)}`;
+      }
       if (resp.status !== 429 && resp.status < 500) {
         return { ok: false, error: lastError };
       }
@@ -492,6 +513,57 @@ async function commitFirestoreWritesAsCaller(
     }
   }
   return { ok: false, error: lastError };
+}
+
+async function batchGetRawFirestoreDocFieldsAsCaller(
+  collectionName: string,
+  docIds: string[],
+  idToken: string
+): Promise<{ fieldsMap: Map<string, Record<string, FirestoreRestValue>>; dailyQuotaError?: string }> {
+  const fieldsMap = new Map<string, Record<string, FirestoreRestValue>>();
+  const safeCollection = collectionName.replace(/[^a-zA-Z0-9_]/g, '');
+  const uniqueIds = Array.from(new Set(docIds.filter((id) => /^[a-zA-Z0-9_-]{1,128}$/.test(id))));
+  if (!safeCollection || uniqueIds.length === 0) return { fieldsMap };
+  const url = `${getFirestoreDocumentsBaseUrl()}:batchGet`;
+  for (let i = 0; i < uniqueIds.length; i += 90) {
+    const slice = uniqueIds.slice(i, i + 90);
+    const documents = slice.map((id) => getFirestoreDocResourceName(`${safeCollection}/${id}`));
+    try {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ documents }),
+      });
+      if (!resp.ok) {
+        if (resp.status === 429) {
+          const errText = await resp.text().catch(() => '');
+          if (isDailyFirestoreQuotaError(errText)) {
+            return { fieldsMap, dailyQuotaError: DAILY_FIRESTORE_QUOTA_MSG };
+          }
+        }
+        continue;
+      }
+      const items = (await resp.json()) as Array<{
+        found?: { name?: string; fields?: Record<string, FirestoreRestValue> };
+      }>;
+      if (Array.isArray(items)) {
+        for (const item of items) {
+          const fullName = item.found?.name || '';
+          const lastSlash = fullName.lastIndexOf('/');
+          const id = lastSlash >= 0 ? fullName.slice(lastSlash + 1) : '';
+          if (id && item.found?.fields) {
+            fieldsMap.set(id, item.found.fields);
+          }
+        }
+      }
+    } catch {
+      // Leave missing entries absent so callers treat them safely as new docs
+    }
+  }
+  return { fieldsMap };
 }
 
 async function verifyOptionalBearer(
@@ -901,7 +973,7 @@ async function startServer() {
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), geolocation=(self)');
+    res.setHeader('Permissions-Policy', 'camera=(), geolocation=(self), microphone=(self)');
     res.removeHeader('X-Powered-By');
     const reqPath = (req.path || '').toLowerCase();
     const isProd = process.env.NODE_ENV === 'production';
@@ -7143,11 +7215,40 @@ CRITICAL LOCALIZATION RULES:
       }
 
       const tabsToFetch = cleanTabs.length > 0 ? cleanTabs : DEFAULT_MASTER_SHEET_TABS;
+      const previewTabGids = new Map<string, string>();
+      try {
+        const htmlResp = await fetch(
+          `https://docs.google.com/spreadsheets/d/${encodeURIComponent(target.sheetId)}/htmlview`,
+          { redirect: 'follow', signal: AbortSignal.timeout(8_000), headers: { Accept: 'text/html' } }
+        );
+        if (htmlResp.ok && !(htmlResp.url && htmlResp.url.includes('accounts.google.com'))) {
+          const html = await htmlResp.text();
+          const tabRe = /items\.push\(\{name:\s*"((?:\\.|[^"\\])*)"[^}]*?gid:\s*"(\d+)"/g;
+          let m: RegExpExecArray | null;
+          while ((m = tabRe.exec(html)) !== null) {
+            const decodedName = m[1]
+              .replace(/\\x([0-9a-fA-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
+              .replace(/\\u([0-9a-fA-F]{4})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
+              .replace(/\\"/g, '"')
+              .replace(/\\'/g, "'")
+              .replace(/\\\\/g, '\\')
+              .trim();
+            if (decodedName) previewTabGids.set(decodedName.toLowerCase(), m[2]);
+          }
+        }
+      } catch {
+        // Fallback to gviz CSV when htmlview lookup is unavailable
+      }
       const results = await Promise.all(
         tabsToFetch.map(async (tabName) => {
-          const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
-            target.sheetId
-          )}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
+          const gid = previewTabGids.get(tabName.toLowerCase());
+          const url = gid
+            ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+                target.sheetId
+              )}/export?format=csv&gid=${encodeURIComponent(gid)}`
+            : `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+                target.sheetId
+              )}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
           try {
             const resp = await fetch(url, {
               method: 'GET',
@@ -7658,6 +7759,7 @@ CRITICAL LOCALIZATION RULES:
     sheetUrlOrId: string;
     driveFolderUrlOrId: string;
     docUrlOrId?: string;
+    imagesFolderUrlOrId?: string;
     tabNames?: string[];
     storageMode?: 'master_tab' | 'dedicated_sheet';
     examNodeId?: string;
@@ -7782,7 +7884,15 @@ CRITICAL LOCALIZATION RULES:
     }>;
     lastHealthWarnings: Array<{
       severity: 'error' | 'warning';
-      kind: 'missing_correct_index' | 'invalid_unlock_date' | 'broken_passage_id' | 'broken_table_data' | 'missing_column' | 'question_cap';
+      kind:
+        | 'missing_correct_index'
+        | 'invalid_unlock_date'
+        | 'broken_passage_id'
+        | 'broken_table_data'
+        | 'missing_column'
+        | 'question_cap'
+        | 'auto_aligned_columns'
+        | 'answer_matched_option';
       tabName: string;
       rowNumber: number;
       testId?: string;
@@ -8322,7 +8432,8 @@ CRITICAL LOCALIZATION RULES:
   async function fetchSheetTabCsvWithHash(
     sheetId: string,
     tabName: string,
-    prevEtag?: string
+    prevEtag?: string,
+    gid?: string
   ): Promise<{
     tabName: string;
     ok: boolean;
@@ -8332,11 +8443,18 @@ CRITICAL LOCALIZATION RULES:
     etag: string;
     error?: string;
   }> {
-    const dedupeKey = `${sheetId}::${tabName}::${prevEtag || ''}`;
+    const dedupeKey = `${sheetId}::${tabName}::${gid || ''}::${prevEtag || ''}`;
     const existing = inFlightSheetFetches.get(dedupeKey);
     if (existing) return existing;
 
-    const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+    // Prefer lossless export?format=csv&gid=... because gviz/tq guesses column types and wipes out
+    // text MCQ options (e.g. "x > y", "x ≤ y") inside numeric-majority columns.
+    const exportUrl = gid
+      ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+          sheetId
+        )}/export?format=csv&gid=${encodeURIComponent(gid)}`
+      : '';
+    const gvizUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
       sheetId
     )}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
     const task = (async () => {
@@ -8346,12 +8464,20 @@ CRITICAL LOCALIZATION RULES:
         'Accept-Encoding': 'gzip, br',
       };
       if (prevEtag) headers['If-None-Match'] = prevEtag;
-      const resp = await fetch(url, {
+      let resp = await fetch(exportUrl || gvizUrl, {
         method: 'GET',
         redirect: 'follow',
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(12_000),
         headers,
       });
+      if (exportUrl && (resp.status === 400 || resp.status === 404)) {
+        resp = await fetch(gvizUrl, {
+          method: 'GET',
+          redirect: 'follow',
+          signal: AbortSignal.timeout(12_000),
+          headers,
+        });
+      }
       if (resp.status === 304) {
         return { tabName, ok: true, notModified: true, csv: '', hash: '', etag: prevEtag || '' };
       }
@@ -8481,66 +8607,116 @@ CRITICAL LOCALIZATION RULES:
   }
 
   let sheetConfigHydratedFromFirestore = false;
+  let sheetConfigHydratePromise: Promise<void> | null = null;
   async function hydrateSheetConfigFromFirestore(idToken: string): Promise<void> {
-    if (sheetConfigHydratedFromFirestore) return;
-    sheetConfigHydratedFromFirestore = true;
-    try {
-      let doc: Record<string, unknown> | null = null;
-      const adminDb = getSafeAdminFirestore();
-      if (adminDb) {
-        try {
-          const snap = await adminDb.collection('upscTree').doc(SHEET_CONFIG_DOC_ID).get();
-          if (snap.exists) doc = (snap.data() || null) as Record<string, unknown> | null;
-        } catch {
-          // fallback to caller token
-        }
-      }
-      if (!doc && idToken) {
-        doc = await fetchFirestoreDocAsCaller('upscTree', SHEET_CONFIG_DOC_ID, idToken);
-      }
-      const prompts = Array.isArray(doc?.mainsPrompts) ? doc.mainsPrompts : [];
-      const saved = prompts.find(
-        (p): p is Record<string, unknown> => Boolean(p && typeof p === 'object' && (p as Record<string, unknown>).kind === 'sheet_config_v1')
-      );
-      if (!saved) return;
+    const hasLocalSources =
+      Boolean(sheetState.config.sheetUrlOrId?.trim()) ||
+      (Array.isArray(sheetState.config.examSources) && sheetState.config.examSources.length > 0);
+    if (sheetConfigHydratedFromFirestore && hasLocalSources) return;
+    if (sheetConfigHydratedFromFirestore && !idToken) return;
+    if (sheetConfigHydratePromise) return sheetConfigHydratePromise;
 
-      let changed = false;
-      if (saved.googleModules && typeof saved.googleModules === 'object' && !Array.isArray(saved.googleModules)) {
-        const merged: Record<string, string> = { ...(sheetState.config.googleModules || {}) };
-        for (const [k, v] of Object.entries(saved.googleModules as Record<string, unknown>)) {
-          if (typeof v === 'string' && v.trim() && !merged[k]) {
-            merged[k] = v.trim().slice(0, 400);
-            changed = true;
+    const task = (async () => {
+      try {
+        let doc: Record<string, unknown> | null = null;
+        const adminDb = getSafeAdminFirestore();
+        if (adminDb) {
+          try {
+            const snap = await adminDb.collection('upscTree').doc(SHEET_CONFIG_DOC_ID).get();
+            if (snap.exists) doc = (snap.data() || null) as Record<string, unknown> | null;
+          } catch {
+            // fallback to caller token
           }
         }
-        sheetState.config.googleModules = merged;
+        if (!doc && idToken) {
+          doc = await fetchFirestoreDocAsCaller('upscTree', SHEET_CONFIG_DOC_ID, idToken);
+        }
+        if (!doc) {
+          // Do not lock hydration when Firestore could not be read (e.g. empty background token).
+          return;
+        }
+        const prompts = Array.isArray(doc?.mainsPrompts) ? doc.mainsPrompts : [];
+        const saved = prompts.find(
+          (p): p is Record<string, unknown> =>
+            Boolean(p && typeof p === 'object' && (p as Record<string, unknown>).kind === 'sheet_config_v1')
+        );
+        if (!saved) {
+          sheetConfigHydratedFromFirestore = true;
+          return;
+        }
+
+        let changed = false;
+        if (saved.googleModules && typeof saved.googleModules === 'object' && !Array.isArray(saved.googleModules)) {
+          const merged: Record<string, string> = { ...(sheetState.config.googleModules || {}) };
+          for (const [k, v] of Object.entries(saved.googleModules as Record<string, unknown>)) {
+            if (typeof v === 'string' && v.trim() && !merged[k]) {
+              merged[k] = v.trim().slice(0, 400);
+              changed = true;
+            }
+          }
+          sheetState.config.googleModules = merged;
+        }
+        if (Array.isArray(saved.examSources) && saved.examSources.length > 0) {
+          const existing = Array.isArray(sheetState.config.examSources) ? sheetState.config.examSources : [];
+          if (existing.length === 0) {
+            sheetState.config.examSources = saved.examSources.slice(0, 30) as ServerExamSheetSource[];
+            changed = true;
+          } else {
+            const mergedSources = [...existing];
+            for (const rawSrc of saved.examSources.slice(0, 30)) {
+              if (!rawSrc || typeof rawSrc !== 'object') continue;
+              const src = rawSrc as ServerExamSheetSource;
+              const alreadyPresent = mergedSources.some(
+                (e) =>
+                  (e.id && src.id && e.id === src.id) ||
+                  (e.examNodeId && src.examNodeId && e.examNodeId === src.examNodeId) ||
+                  (e.label && src.label && e.label.trim().toLowerCase() === src.label.trim().toLowerCase())
+              );
+              if (!alreadyPresent) {
+                mergedSources.push(src);
+                changed = true;
+              }
+            }
+            if (changed) {
+              sheetState.config.examSources = mergedSources.slice(0, 30);
+            }
+          }
+        }
+        if (typeof saved.sheetUrlOrId === 'string' && saved.sheetUrlOrId.trim() && !sheetState.config.sheetUrlOrId) {
+          sheetState.config.sheetUrlOrId = saved.sheetUrlOrId.trim().slice(0, 400);
+          changed = true;
+        }
+        if (typeof saved.masterDriveFolderUrlOrId === 'string' && saved.masterDriveFolderUrlOrId.trim() && !sheetState.config.masterDriveFolderUrlOrId) {
+          sheetState.config.masterDriveFolderUrlOrId = saved.masterDriveFolderUrlOrId.trim().slice(0, 400);
+          changed = true;
+        }
+        if (typeof saved.controlSheetUrlOrId === 'string' && saved.controlSheetUrlOrId.trim() && !sheetState.config.controlSheetUrlOrId) {
+          sheetState.config.controlSheetUrlOrId = saved.controlSheetUrlOrId.trim().slice(0, 400);
+          changed = true;
+        }
+        if (typeof saved.handbookDocUrlOrId === 'string' && saved.handbookDocUrlOrId.trim() && !sheetState.config.handbookDocUrlOrId) {
+          sheetState.config.handbookDocUrlOrId = saved.handbookDocUrlOrId.trim().slice(0, 400);
+          changed = true;
+        }
+        const hasValidSourcesAfterHydrate =
+          Boolean(sheetState.config.sheetUrlOrId?.trim()) ||
+          (Array.isArray(sheetState.config.examSources) &&
+            sheetState.config.examSources.some(
+              (s) => s && s.sheetUrlOrId && parseAllowedGoogleSheetTarget(s.sheetUrlOrId)?.mode === 'sheet_id'
+            ));
+        if (changed) {
+          savePersistedSheetState();
+        }
+        sheetConfigHydratedFromFirestore = hasValidSourcesAfterHydrate;
+      } catch {
+        sheetConfigHydratedFromFirestore = false;
+      } finally {
+        sheetConfigHydratePromise = null;
       }
-      if (Array.isArray(saved.examSources) && saved.examSources.length > 0 && (!sheetState.config.examSources || sheetState.config.examSources.length === 0)) {
-        sheetState.config.examSources = saved.examSources.slice(0, 30) as ServerExamSheetSource[];
-        changed = true;
-      }
-      if (typeof saved.sheetUrlOrId === 'string' && saved.sheetUrlOrId.trim() && !sheetState.config.sheetUrlOrId) {
-        sheetState.config.sheetUrlOrId = saved.sheetUrlOrId.trim().slice(0, 400);
-        changed = true;
-      }
-      if (typeof saved.masterDriveFolderUrlOrId === 'string' && saved.masterDriveFolderUrlOrId.trim() && !sheetState.config.masterDriveFolderUrlOrId) {
-        sheetState.config.masterDriveFolderUrlOrId = saved.masterDriveFolderUrlOrId.trim().slice(0, 400);
-        changed = true;
-      }
-      if (typeof saved.controlSheetUrlOrId === 'string' && saved.controlSheetUrlOrId.trim() && !sheetState.config.controlSheetUrlOrId) {
-        sheetState.config.controlSheetUrlOrId = saved.controlSheetUrlOrId.trim().slice(0, 400);
-        changed = true;
-      }
-      if (typeof saved.handbookDocUrlOrId === 'string' && saved.handbookDocUrlOrId.trim() && !sheetState.config.handbookDocUrlOrId) {
-        sheetState.config.handbookDocUrlOrId = saved.handbookDocUrlOrId.trim().slice(0, 400);
-        changed = true;
-      }
-      if (changed) {
-        savePersistedSheetState();
-      }
-    } catch {
-      sheetConfigHydratedFromFirestore = false;
-    }
+    })();
+
+    sheetConfigHydratePromise = task;
+    return task;
   }
 
   interface ServerExamCatalogRow {
@@ -8712,14 +8888,24 @@ CRITICAL LOCALIZATION RULES:
     return rows.map((r) => r.map(esc).join(',')).join('\n');
   }
 
+  function unescapeHtmlViewSheetNameServer(raw: string): string {
+    return raw
+      .replace(/\\x([0-9a-fA-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/\\u([0-9a-fA-F]{4})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/\\"/g, '"')
+      .replace(/\\'/g, "'")
+      .replace(/\\\\/g, '\\')
+      .trim();
+  }
+
   async function fetchWorkbookMetaServer(
     sheetId: string,
     workspaceToken?: string
-  ): Promise<{ title: string; tabs: string[]; error?: string }> {
+  ): Promise<{ title: string; tabs: string[]; tabGids: Record<string, string>; error?: string }> {
     if (workspaceToken) {
       try {
         const resp = await fetch(
-          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}?fields=properties.title,sheets.properties.title`,
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}?fields=properties.title,sheets.properties(sheetId,title)`,
           {
             headers: { Authorization: `Bearer ${workspaceToken}` },
             signal: AbortSignal.timeout(10_000),
@@ -8728,17 +8914,30 @@ CRITICAL LOCALIZATION RULES:
         if (resp.ok) {
           const json = (await resp.json()) as {
             properties?: { title?: string };
-            sheets?: Array<{ properties?: { title?: string } }>;
+            sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>;
           };
+          const tabs: string[] = [];
+          const tabGids: Record<string, string> = {};
+          for (const s of json.sheets || []) {
+            const title = String(s.properties?.title || '').trim();
+            if (!title) continue;
+            tabs.push(title);
+            if (typeof s.properties?.sheetId === 'number' && Number.isFinite(s.properties.sheetId)) {
+              tabGids[title.toLowerCase()] = String(s.properties.sheetId);
+            }
+          }
           return {
             title: String(json.properties?.title || '').trim(),
-            tabs: (json.sheets || []).map((s) => String(s.properties?.title || '').trim()).filter(Boolean),
+            tabs,
+            tabGids,
           };
         }
-        if (resp.status === 403 || resp.status === 401) {
+        // Only abort immediately on 403; on 401 (expired token) fall through to public htmlview check
+        if (resp.status === 403) {
           return {
             title: '',
             tabs: [],
+            tabGids: {},
             error: `Google Sheets API HTTP ${resp.status}: permission denied for spreadsheet ${sheetId}.`,
           };
         }
@@ -8747,15 +8946,16 @@ CRITICAL LOCALIZATION RULES:
       }
     }
     try {
-      const resp = await fetch(`https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/edit`, {
+      const resp = await fetch(`https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/htmlview`, {
         redirect: 'follow',
-        signal: AbortSignal.timeout(8_000),
+        signal: AbortSignal.timeout(10_000),
         headers: { Accept: 'text/html' },
       });
       if (resp.status === 403 || resp.status === 401) {
         return {
           title: '',
           tabs: [],
+          tabGids: {},
           error: `Google Sheets returned HTTP ${resp.status} for ${sheetId} — share as "Anyone with the link → Viewer" or reconnect Google Workspace.`,
         };
       }
@@ -8763,6 +8963,7 @@ CRITICAL LOCALIZATION RULES:
         return {
           title: '',
           tabs: [],
+          tabGids: {},
           error: `Spreadsheet ${sheetId} is private (login redirect). Share as "Anyone with the link → Viewer" or reconnect Google Workspace.`,
         };
       }
@@ -8770,11 +8971,22 @@ CRITICAL LOCALIZATION RULES:
       const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
       const rawTitle = titleMatch ? decodeHtmlEntitiesServer(titleMatch[1]) : '';
       const cleanTitle = rawTitle.replace(/\s*[-–—]\s*Google\s+[^-–—]+$/i, '').trim();
-      return { title: cleanTitle, tabs: [] };
+      const tabs: string[] = [];
+      const tabGids: Record<string, string> = {};
+      const tabRe = /items\.push\(\{name:\s*"((?:\\.|[^"\\])*)"[^}]*?gid:\s*"(\d+)"/g;
+      let m: RegExpExecArray | null;
+      while ((m = tabRe.exec(html)) !== null) {
+        const name = unescapeHtmlViewSheetNameServer(m[1]);
+        if (!name) continue;
+        tabs.push(name);
+        tabGids[name.toLowerCase()] = m[2];
+      }
+      return { title: cleanTitle, tabs, tabGids };
     } catch (err) {
       return {
         title: '',
         tabs: [],
+        tabGids: {},
         error: err instanceof Error ? err.message : `Could not read workbook ${sheetId} metadata.`,
       };
     }
@@ -8784,7 +8996,8 @@ CRITICAL LOCALIZATION RULES:
     sheetId: string,
     tabName: string,
     prevEtag: string | undefined,
-    workspaceToken?: string
+    workspaceToken?: string,
+    gid?: string
   ): Promise<{
     tabName: string;
     ok: boolean;
@@ -8810,7 +9023,7 @@ CRITICAL LOCALIZATION RULES:
           const hash = crypto.createHash('sha256').update(csv).digest('hex');
           return { tabName, ok: true, notModified: false, csv, hash, etag: '' };
         }
-        if (resp.status === 403 || resp.status === 401) {
+        if (resp.status === 403) {
           return {
             tabName,
             ok: false,
@@ -8832,11 +9045,12 @@ CRITICAL LOCALIZATION RULES:
             error: `Tab "${tabName}" not found in spreadsheet ${sheetId}.`,
           };
         }
+        // On 401 (expired Workspace token) fall through to lossless public export CSV
       } catch {
-        // Fallback to public gviz CSV read
+        // Fallback to lossless public export CSV read
       }
     }
-    return fetchSheetTabCsvWithHash(sheetId, tabName, prevEtag);
+    return fetchSheetTabCsvWithHash(sheetId, tabName, prevEtag, gid);
   }
 
   async function runServerAutoSync(options: {
@@ -8851,11 +9065,35 @@ CRITICAL LOCALIZATION RULES:
     studentAccessTab?: string;
     accessPassesTab?: string;
   }) {
-    const rawUrl = (options.sheetUrlOrId ?? sheetState.config.sheetUrlOrId).trim();
-    const masterTarget = rawUrl ? parseAllowedGoogleSheetTarget(rawUrl) : null;
-    const examSources = (options.examSources ?? sheetState.config.examSources ?? []).filter(
+    let rawUrl = (options.sheetUrlOrId ?? sheetState.config.sheetUrlOrId).trim();
+    let masterTarget = rawUrl ? parseAllowedGoogleSheetTarget(rawUrl) : null;
+    const validIncomingSources = Array.isArray(options.examSources)
+      ? options.examSources.filter(
+          (s) => s && s.sheetUrlOrId && parseAllowedGoogleSheetTarget(s.sheetUrlOrId)?.mode === 'sheet_id'
+        )
+      : [];
+    let examSources = (validIncomingSources.length > 0 ? validIncomingSources : sheetState.config.examSources ?? []).filter(
       (s) => s && s.sheetUrlOrId && parseAllowedGoogleSheetTarget(s.sheetUrlOrId)?.mode === 'sheet_id'
     );
+
+    if ((!masterTarget || masterTarget.mode !== 'sheet_id') && examSources.length === 0 && options.adminToken) {
+      await hydrateSheetConfigFromFirestore(options.adminToken).catch(() => {});
+      rawUrl = (options.sheetUrlOrId ?? sheetState.config.sheetUrlOrId).trim();
+      masterTarget = rawUrl ? parseAllowedGoogleSheetTarget(rawUrl) : null;
+      examSources = (sheetState.config.examSources ?? []).filter(
+        (s) => s && s.sheetUrlOrId && parseAllowedGoogleSheetTarget(s.sheetUrlOrId)?.mode === 'sheet_id'
+      );
+    }
+
+    // If the admin client forwarded valid examSources and local server state was empty, persist them
+    // so subsequent syncs and snapshots stay in sync across container restarts.
+    if (
+      validIncomingSources.length > 0 &&
+      (!Array.isArray(sheetState.config.examSources) || sheetState.config.examSources.length === 0)
+    ) {
+      sheetState.config.examSources = validIncomingSources.slice(0, 30);
+      savePersistedSheetState();
+    }
 
     if ((!masterTarget || masterTarget.mode !== 'sheet_id') && examSources.length === 0) {
       throw new Error('Connect at least one exam Google Sheet URL/ID (or Master Sheet URL/ID) first.');
@@ -8912,6 +9150,7 @@ CRITICAL LOCALIZATION RULES:
       displayName: string;
       sheetId: string;
       tabName: string;
+      gid?: string;
       role: 'content' | 'student_access' | 'access_passes';
       examSourceId?: string;
       examNodeId?: string;
@@ -9010,7 +9249,8 @@ CRITICAL LOCALIZATION RULES:
           t.sheetId,
           catalogTabName,
           undefined,
-          options.workspaceToken
+          options.workspaceToken,
+          meta.tabGids[catalogTabName.toLowerCase()]
         );
         if (!catRes.ok) {
           if (/401|403|permission|private|login/i.test(catRes.error || '')) {
@@ -9061,6 +9301,7 @@ CRITICAL LOCALIZATION RULES:
               displayName: `${srcLabel} (${matchedActual})`,
               sheetId: t.sheetId,
               tabName: matchedActual,
+              gid: meta.tabGids[matchedActual.toLowerCase()],
               role: 'content',
               examSourceId: src.id,
               examNodeId: src.examNodeId,
@@ -9073,6 +9314,7 @@ CRITICAL LOCALIZATION RULES:
               displayName: `${srcLabel} (${targetTab})`,
               sheetId: t.sheetId,
               tabName: targetTab,
+              gid: meta.tabGids[targetTab.toLowerCase()],
               role: 'content',
               examSourceId: src.id,
               examNodeId: src.examNodeId,
@@ -9092,6 +9334,7 @@ CRITICAL LOCALIZATION RULES:
             displayName: `${srcLabel} (${tn})`,
             sheetId: t.sheetId,
             tabName: tn,
+            gid: meta.tabGids[tn.toLowerCase()],
             role: 'content',
             examSourceId: src.id,
             examNodeId: src.examNodeId,
@@ -9148,7 +9391,8 @@ CRITICAL LOCALIZATION RULES:
             job.sheetId,
             job.tabName,
             force ? undefined : sheetState.config.lastTabEtags[job.cacheKey],
-            options.workspaceToken
+            options.workspaceToken,
+            job.gid
           ));
         fetched[idx] = { job, res };
       }
@@ -9547,7 +9791,17 @@ CRITICAL LOCALIZATION RULES:
           if (sum) sum.warnings = tabWarnings;
         }
         let tabSkipped = 0;
+        let tabShifted1 = 0;
+        let tabShifted1FirstRow = 0;
+        let tabShifted2 = 0;
+        let tabShifted2FirstRow = 0;
+        const tabOptMatched: Array<{ row: number; ans: string; letter: string }> = [];
         const passageRowStats = new Map<string, { count: number; hasRef: boolean; firstRow: number; testId: string }>();
+        const isHttpUrl = (v: unknown) => /^https?:\/\//i.test(String(v ?? '').trim());
+        const canCheckShift1 =
+          iImg >= 0 && iA >= 0 && iImg === iA - 1 && iB === iA + 1 && iC === iA + 2 && iD === iA + 3 && iCorrect === iA + 4;
+        const canCheckShift2 =
+          canCheckShift1 && iTable >= 0 && iTable === iA - 2;
 
         for (let rIdx = 1; rIdx < matrix.length; rIdx++) {
           const r = matrix[rIdx];
@@ -9623,7 +9877,7 @@ CRITICAL LOCALIZATION RULES:
           const isFreeRaw = iFree >= 0 ? String(r[iFree] ?? '').trim() : '';
           const isFree = isFreeRaw ? parseBoolYesNo(isFreeRaw, true) : true;
           const isVisRaw = iVis >= 0 ? String(r[iVis] ?? '').trim() : '';
-          if (!isVisRaw) defaultsAppliedCount++;
+          if (iVis >= 0 && !isVisRaw) defaultsAppliedCount++;
           const isVisible = isVisRaw ? parseBoolYesNo(isVisRaw, true) : true;
           const unlockCellRaw = iUnlock >= 0 ? String(r[iUnlock] ?? '').trim() : '';
           const unlockParsed = unlockCellRaw ? parseDateToEndOfDayMs(unlockCellRaw) : { iso: '', ms: 0 };
@@ -9640,31 +9894,125 @@ CRITICAL LOCALIZATION RULES:
           }
           const topic = (iTopic >= 0 ? sanitizeServerShortText(r[iTopic], 80) : '') || section;
           const promptAltLang = iPromptAlt >= 0 ? sanitizeServerShortText(r[iPromptAlt], 1950) : '';
-          const tableData = iTable >= 0 ? String(r[iTable] || '').trim().slice(0, 8000) : '';
-          if (tableData) {
-            let validTable = false;
-            if (tableData.startsWith('{')) {
+          let tableData = iTable >= 0 ? String(r[iTable] || '').trim().slice(0, 8000) : '';
+          if (tableData && !/[a-zA-Z0-9]/.test(tableData)) {
+            tableData = '';
+          }
+          const isValidTableData = (raw: string): boolean => {
+            if (!raw) return true;
+            if (raw.startsWith('{')) {
               try {
-                const parsedTbl = JSON.parse(tableData) as { headers?: unknown; rows?: unknown };
-                validTable = Array.isArray(parsedTbl.headers) && Array.isArray(parsedTbl.rows);
+                const parsedTbl = JSON.parse(raw) as { headers?: unknown; rows?: unknown };
+                return Array.isArray(parsedTbl.headers) && Array.isArray(parsedTbl.rows);
               } catch {
-                validTable = false;
+                return false;
               }
-            } else if (tableData.includes('|')) {
-              validTable = tableData.split(/\r?\n/).some((line) => line.includes('|'));
             }
-            if (!validTable) {
-              healthWarnings.push({
-                severity: 'error',
-                kind: 'broken_table_data',
-                tabName: job.displayName,
-                rowNumber: rIdx + 1,
-                testId: rawTestId || undefined,
-                message: 'Broken tableData — use JSON {"headers":[...],"rows":[...]} or pipe-delimited rows.',
-              });
+            if (raw.includes('|')) {
+              return raw.split(/\r?\n/).some((line) => line.includes('|'));
+            }
+            return false;
+          };
+          let imageUrl = iImg >= 0 ? normalizeDriveImageUrlServer(r[iImg]) : '';
+          let optA = iA >= 0 ? sanitizeServerShortText(r[iA], 480) : '';
+          let optB = iB >= 0 ? sanitizeServerShortText(r[iB], 480) : '';
+          let optC = iC >= 0 ? sanitizeServerShortText(r[iC], 480) : '';
+          let optD = iD >= 0 ? sanitizeServerShortText(r[iD], 480) : '';
+          const optAAlt = iAAlt >= 0 ? sanitizeServerShortText(r[iAAlt], 480) : '';
+          const optBAlt = iBAlt >= 0 ? sanitizeServerShortText(r[iBAlt], 480) : '';
+          const optCAlt = iCAlt >= 0 ? sanitizeServerShortText(r[iCAlt], 480) : '';
+          const optDAlt = iDAlt >= 0 ? sanitizeServerShortText(r[iDAlt], 480) : '';
+          let ansRaw = iCorrect >= 0 ? String(r[iCorrect] || '').trim().toUpperCase() : '';
+          const ansMap: Record<string, number> = { A: 0, B: 1, C: 2, D: 3, '0': 0, '1': 1, '2': 2, '3': 3 };
+          let correctIndex = ansRaw in ansMap ? ansMap[ansRaw] : -1;
+          let explanation = iExp >= 0 ? sanitizeServerShortText(r[iExp], 1950) : '';
+          let shortcutTip = iTip >= 0 ? sanitizeServerShortText(r[iTip], 500) : '';
+
+          // Recover strictly verified shifted rows where blank Table/Image cells were dropped in Sheets
+          // (Also catch rare shift-left-2 rows where shifted Tip/Solution happens to equal "A"/"B" while Option D is prose)
+          if (!isRecall) {
+            const dAnsCand = iD >= 0 ? String(r[iD] || '').trim().toUpperCase() : '';
+            const cAnsCand = iC >= 0 ? String(r[iC] || '').trim().toUpperCase() : '';
+            const imgRawStr = iImg >= 0 ? String(r[iImg] || '').trim() : '';
+            const looksLikeShift2EvenWithLetterAns =
+              correctIndex >= 0 &&
+              canCheckShift2 &&
+              Boolean(tableData) &&
+              !isValidTableData(tableData) &&
+              Boolean(imgRawStr) &&
+              !isHttpUrl(imgRawStr) &&
+              Boolean(optA) &&
+              Boolean(optB) &&
+              cAnsCand in ansMap &&
+              optD.length > 25;
+            if (
+              correctIndex < 0 &&
+              canCheckShift1 &&
+              !isHttpUrl(imgRawStr) &&
+              Boolean(imgRawStr) &&
+              optA &&
+              optB &&
+              optC &&
+              dAnsCand in ansMap
+            ) {
+              optA = sanitizeServerShortText(r[iImg], 480);
+              optB = sanitizeServerShortText(r[iA], 480);
+              optC = sanitizeServerShortText(r[iB], 480);
+              optD = sanitizeServerShortText(r[iC], 480);
+              ansRaw = dAnsCand;
+              correctIndex = ansMap[dAnsCand];
+              explanation = sanitizeServerShortText(r[iCorrect], 1950);
+              shortcutTip = iExp >= 0 ? sanitizeServerShortText(r[iExp], 500) : '';
+              imageUrl = '';
+              tabShifted1++;
+              if (!tabShifted1FirstRow) tabShifted1FirstRow = rIdx + 1;
+            } else if (
+              (correctIndex < 0 || looksLikeShift2EvenWithLetterAns) &&
+              canCheckShift2 &&
+              tableData &&
+              !isValidTableData(tableData) &&
+              !isHttpUrl(imgRawStr) &&
+              Boolean(imgRawStr) &&
+              optA &&
+              optB &&
+              cAnsCand in ansMap
+            ) {
+              optA = sanitizeServerShortText(r[iTable], 480);
+              optB = sanitizeServerShortText(r[iImg], 480);
+              optC = sanitizeServerShortText(r[iA], 480);
+              optD = sanitizeServerShortText(r[iB], 480);
+              ansRaw = cAnsCand;
+              correctIndex = ansMap[cAnsCand];
+              explanation = sanitizeServerShortText(r[iD], 1950);
+              shortcutTip = sanitizeServerShortText(r[iCorrect], 500);
+              tableData = '';
+              imageUrl = '';
+              tabShifted2++;
+              if (!tabShifted2FirstRow) tabShifted2FirstRow = rIdx + 1;
+            } else if (correctIndex < 0 && ansRaw && ansRaw.length <= 20 && optA && optB && optC && optD) {
+              // e.g. Answer cell holds option value "E" while Option D is literally "E"
+              const optsUpper = [optA, optB, optC, optD].map((o) => o.trim().toUpperCase());
+              const matched = optsUpper
+                .map((o, idx) => (o === ansRaw ? idx : -1))
+                .filter((idx) => idx >= 0);
+              if (matched.length === 1) {
+                correctIndex = matched[0];
+                const letter = ['A', 'B', 'C', 'D'][correctIndex];
+                tabOptMatched.push({ row: rIdx + 1, ans: ansRaw, letter });
+              }
             }
           }
-          const imageUrl = iImg >= 0 ? normalizeDriveImageUrlServer(r[iImg]) : '';
+
+          if (tableData && !isValidTableData(tableData)) {
+            healthWarnings.push({
+              severity: 'error',
+              kind: 'broken_table_data',
+              tabName: job.displayName,
+              rowNumber: rIdx + 1,
+              testId: rawTestId || undefined,
+              message: 'Broken tableData — use JSON {"headers":[...],"rows":[...]} or pipe-delimited rows.',
+            });
+          }
           if (passageId) {
             const pKey = `${rawTestId || testTitle}::${passageId}`;
             const prevP = passageRowStats.get(pKey);
@@ -9676,19 +10024,6 @@ CRITICAL LOCALIZATION RULES:
               if (hasRef) prevP.hasRef = true;
             }
           }
-          const optA = iA >= 0 ? sanitizeServerShortText(r[iA], 480) : '';
-          const optB = iB >= 0 ? sanitizeServerShortText(r[iB], 480) : '';
-          const optC = iC >= 0 ? sanitizeServerShortText(r[iC], 480) : '';
-          const optD = iD >= 0 ? sanitizeServerShortText(r[iD], 480) : '';
-          const optAAlt = iAAlt >= 0 ? sanitizeServerShortText(r[iAAlt], 480) : '';
-          const optBAlt = iBAlt >= 0 ? sanitizeServerShortText(r[iBAlt], 480) : '';
-          const optCAlt = iCAlt >= 0 ? sanitizeServerShortText(r[iCAlt], 480) : '';
-          const optDAlt = iDAlt >= 0 ? sanitizeServerShortText(r[iDAlt], 480) : '';
-          const ansRaw = iCorrect >= 0 ? String(r[iCorrect] || '').trim().toUpperCase() : '';
-          const ansMap: Record<string, number> = { A: 0, B: 1, C: 2, D: 3, '0': 0, '1': 1, '2': 2, '3': 3 };
-          const correctIndex = ansRaw in ansMap ? ansMap[ansRaw] : -1;
-          const explanation = iExp >= 0 ? sanitizeServerShortText(r[iExp], 1950) : '';
-          const shortcutTip = iTip >= 0 ? sanitizeServerShortText(r[iTip], 500) : '';
 
           if (isRecall) {
             const rootExamId = ensureRecallNode(btnRootId, 'exam', domain);
@@ -9799,9 +10134,9 @@ CRITICAL LOCALIZATION RULES:
               const durRaw = iDur >= 0 ? String(r[iDur] ?? '').trim() : '';
               const posRaw = iPos >= 0 ? String(r[iPos] ?? '').trim() : '';
               const negRaw = iNeg >= 0 ? String(r[iNeg] ?? '').trim() : '';
-              if (!durRaw) defaultsAppliedCount++;
-              if (!posRaw) defaultsAppliedCount++;
-              if (!negRaw) defaultsAppliedCount++;
+              if (iDur >= 0 && !durRaw) defaultsAppliedCount++;
+              if (iPos >= 0 && !posRaw) defaultsAppliedCount++;
+              if (iNeg >= 0 && !negRaw) defaultsAppliedCount++;
               const durationMinutes = Math.max(1, Math.min(360, Math.round(Number(durRaw || 60) || 60)));
               const marksPerCorrect = Math.max(0.25, Math.min(20, Number(posRaw || 1) || 1));
               const negativeMarks = Math.max(
@@ -9908,6 +10243,33 @@ CRITICAL LOCALIZATION RULES:
               message: `passageId "${pKey.split('::')[1] || ''}" appears only once with no tableData or imageUrl.`,
             });
           }
+        }
+        if (tabShifted1 > 0) {
+          healthWarnings.push({
+            severity: 'warning',
+            kind: 'auto_aligned_columns',
+            tabName: job.displayName,
+            rowNumber: tabShifted1FirstRow || 1,
+            message: `Auto-fixed ${tabShifted1} row(s) shifted left 1 column (blank Image cell missing). Fix in Sheet when convenient.`,
+          });
+        }
+        if (tabShifted2 > 0) {
+          healthWarnings.push({
+            severity: 'warning',
+            kind: 'auto_aligned_columns',
+            tabName: job.displayName,
+            rowNumber: tabShifted2FirstRow || 1,
+            message: `Auto-fixed ${tabShifted2} row(s) shifted left 2 columns (blank Table & Image cells missing). Fix in Sheet when convenient.`,
+          });
+        }
+        for (const m of tabOptMatched.slice(0, 5)) {
+          healthWarnings.push({
+            severity: 'warning',
+            kind: 'answer_matched_option',
+            tabName: job.displayName,
+            rowNumber: m.row,
+            message: `Auto-matched Answer "${m.ans}" to Option ${m.letter}. Update Answer cell to ${m.letter} in Sheet.`,
+          });
         }
         if (tabSkipped > 0) {
           const sum = tabSummaries.find((s) => s.tabName === job.displayName);
@@ -10357,11 +10719,33 @@ CRITICAL LOCALIZATION RULES:
             referencedExams.set(eid, clampNodeTitle(job.examLabel || eid, 'Exam'));
           }
         }
+        const sanitizedUpserts = upsertDocs.filter((d) =>
+          /^[a-zA-Z0-9_-]{1,128}$/.test(d.docId)
+        );
+        const invalidIdCount = upsertDocs.length - sanitizedUpserts.length;
+        if (invalidIdCount > 0) {
+          schemaWarnings.push(`Skipped ${invalidIdCount} item(s) with invalid Firestore IDs.`);
+        }
+
+        // Single :batchGet call for all exam roots + docs (replaces 60+ individual GET requests)
+        const { fieldsMap: existingFieldsMap, dailyQuotaError } =
+          await batchGetRawFirestoreDocFieldsAsCaller(
+            'upscTree',
+            [
+              ...Array.from(referencedExams.keys()),
+              ...sanitizedUpserts.map((d) => d.docId),
+            ],
+            options.adminToken
+          );
+        if (dailyQuotaError) {
+          firestoreCommitError = dailyQuotaError;
+        }
+
+        if (!firestoreCommitError) {
         for (const [eid, eTitle] of referencedExams.entries()) {
-          if (upsertDocs.some((d) => d.docId === eid)) continue;
-          const existingExam = await fetchRawFirestoreDocFieldsAsCaller('upscTree', eid, options.adminToken);
-          if (!existingExam) {
-            upsertDocs.unshift({
+          if (sanitizedUpserts.some((d) => d.docId === eid)) continue;
+          if (!existingFieldsMap.has(eid)) {
+            sanitizedUpserts.unshift({
               docId: eid,
               data: {
                 id: eid,
@@ -10377,45 +10761,47 @@ CRITICAL LOCALIZATION RULES:
             });
           }
         }
-        const sanitizedUpserts = upsertDocs.filter((d) =>
-          /^[a-zA-Z0-9_-]{1,128}$/.test(d.docId)
-        );
-        const invalidIdCount = upsertDocs.length - sanitizedUpserts.length;
-        if (invalidIdCount > 0) {
-          schemaWarnings.push(`Skipped ${invalidIdCount} item(s) with invalid Firestore IDs.`);
-        }
-        // Group into small batches so 100-question tests never exceed Firestore REST commit payload limits
-        const batches: Array<typeof sanitizedUpserts> = [];
-        let currentBatch: typeof sanitizedUpserts = [];
-        let currentWeight = 0;
-        for (const item of sanitizedUpserts) {
-          const qCount = Array.isArray(item.data.questions) ? item.data.questions.length : 0;
-          const isLargeDoc = qCount >= 25;
-          if (isLargeDoc) {
-            if (currentBatch.length > 0) {
-              batches.push(currentBatch);
-              currentBatch = [];
-              currentWeight = 0;
-            }
-            batches.push([item]);
-            continue;
-          }
-          if (currentBatch.length >= 8 || currentWeight + Math.max(1, qCount) >= 25) {
+
+        // Skip re-writing tests that already exist in Firestore with the exact same content fingerprint
+        const docsToWrite = sanitizedUpserts.filter((d) => {
+          if (d.data.nodeType !== 'test') return true;
+          const alreadyInDb = existingFieldsMap.has(d.docId);
+          const sameFp =
+            prevFingerprints[d.docId] &&
+            prevFingerprints[d.docId] === nextFingerprints[d.docId];
+          return !(alreadyInDb && sameFp);
+        });
+
+        // Pack writes by real JSON byte budget (<= 2.2 MiB & <= 20 docs per commit)
+        // Reduces 60 single-doc commits down to ~2–3 smooth sequential commits.
+        const MAX_BATCH_OPS = 20;
+        const MAX_BATCH_BYTES = 2_200_000;
+        const batches: Array<typeof docsToWrite> = [];
+        let currentBatch: typeof docsToWrite = [];
+        let currentBytes = 0;
+        for (const item of docsToWrite) {
+          const itemBytes = Buffer.byteLength(JSON.stringify(item.data), 'utf8') + 512;
+          if (
+            currentBatch.length > 0 &&
+            (currentBatch.length >= MAX_BATCH_OPS || currentBytes + itemBytes > MAX_BATCH_BYTES)
+          ) {
             batches.push(currentBatch);
             currentBatch = [];
-            currentWeight = 0;
+            currentBytes = 0;
           }
           currentBatch.push(item);
-          currentWeight += Math.max(1, qCount);
+          currentBytes += itemBytes;
         }
         if (currentBatch.length > 0) batches.push(currentBatch);
 
-        for (const chunk of batches) {
-          const existingList = await Promise.all(
-            chunk.map((d) => fetchRawFirestoreDocFieldsAsCaller('upscTree', d.docId, options.adminToken!))
-          );
-          const restWrites = chunk.map((d, idx) => {
-            const existingFields = existingList[idx];
+        // Commit sequentially with gentle pacing so Firestore burst/quota limits (429) are never tripped
+        for (let bIdx = 0; bIdx < batches.length; bIdx += 1) {
+          if (bIdx > 0) {
+            await new Promise((r) => setTimeout(r, 400));
+          }
+          const chunk = batches[bIdx];
+          const restWrites = chunk.map((d) => {
+            const existingFields = existingFieldsMap.get(d.docId) || null;
             const payloadObj: Record<string, unknown> = { ...d.data };
             delete payloadObj.allowSectionSwitching;
             delete payloadObj.sectionLockOneWay;
@@ -10479,6 +10865,7 @@ CRITICAL LOCALIZATION RULES:
           if (!patchRes.ok) {
             firestoreCommitError = patchRes.error || 'Firestore rejected archiving stale tests.';
           }
+        }
         }
       }
 
@@ -10633,7 +11020,9 @@ CRITICAL LOCALIZATION RULES:
       accessPassesCount: sheetState.accessPassRows.length,
       skippedMalformedRows,
       defaultsAppliedCount,
-      healthWarnings: healthWarnings.length > 0 ? healthWarnings.slice(0, 80) : sheetState.lastHealthWarnings,
+      healthWarnings: contentChanged
+        ? healthWarnings.slice(0, 80)
+        : sheetState.lastHealthWarnings || [],
       headerLockErrors,
       abortedTabs,
       schemaWarnings: schemaWarnings.slice(0, 20),
@@ -10692,6 +11081,7 @@ CRITICAL LOCALIZATION RULES:
       res.status(403).json({ error: 'Admin sign-in required.' });
       return;
     }
+    await hydrateSheetConfigFromFirestore(admin.rawToken).catch(() => {});
     const body = (req.body || {}) as Record<string, unknown>;
     const touchesProtectedLinks =
       typeof body.sheetUrlOrId === 'string' ||
@@ -10837,7 +11227,12 @@ CRITICAL LOCALIZATION RULES:
         if (!rawSrc || typeof rawSrc !== 'object') continue;
         const s = rawSrc as Record<string, unknown>;
         const sheetRaw = String(s.sheetUrlOrId || '').trim();
-        if (!sheetRaw || !parseAllowedGoogleSheetTarget(sheetRaw)) continue;
+        const parsedSheetTarget = sheetRaw ? parseAllowedGoogleSheetTarget(sheetRaw) : null;
+        if (!sheetRaw || !parsedSheetTarget) continue;
+        const canonicalSheetUrl =
+          parsedSheetTarget.mode === 'sheet_id' && parsedSheetTarget.sheetId
+            ? `https://docs.google.com/spreadsheets/d/${parsedSheetTarget.sheetId}/edit`
+            : sheetRaw.slice(0, 400);
         const driveRaw = String(s.driveFolderUrlOrId || '').trim();
         const driveId = driveRaw ? parseAllowedDriveFolderIdServer(driveRaw) : null;
         if (driveRaw && !driveId) continue;
@@ -10855,20 +11250,70 @@ CRITICAL LOCALIZATION RULES:
         const docRaw = String(s.docUrlOrId || '').trim();
         const docMatch = docRaw.match(/\/document\/d\/([a-zA-Z0-9_-]+)/);
         const docId = docMatch?.[1] || (/^[a-zA-Z0-9_-]{16,120}$/.test(docRaw) ? docRaw : '');
+        const imagesRaw = String(s.imagesFolderUrlOrId || '').trim();
+        const imagesFolderId = imagesRaw ? parseAllowedDriveFolderIdServer(imagesRaw) : null;
         sanitizedSources.push({
           id: sanitizeServerShortText(String(s.id || `exam_${makeServerSlug(examKey, 28)}`), 56),
           examKey,
           label,
-          sheetUrlOrId: sheetRaw.slice(0, 400),
+          sheetUrlOrId: canonicalSheetUrl,
           driveFolderUrlOrId: driveId ? `https://drive.google.com/drive/folders/${driveId}` : '',
           ...(docId ? { docUrlOrId: `https://docs.google.com/document/d/${docId}/edit` } : {}),
+          ...(imagesFolderId
+            ? { imagesFolderUrlOrId: `https://drive.google.com/drive/folders/${imagesFolderId}` }
+            : {}),
           tabNames,
           ...(storageMode ? { storageMode } : {}),
           ...(examNodeId ? { examNodeId } : {}),
           lastSyncedAt: typeof s.lastSyncedAt === 'string' ? s.lastSyncedAt : undefined,
         });
       }
-      sheetState.config.examSources = sanitizedSources;
+      const allowRemoveExamSources = body.allowRemoveExamSources === true;
+      const existingSources = Array.isArray(sheetState.config.examSources)
+        ? sheetState.config.examSources
+        : [];
+      const findMatchingExisting = (incoming: ServerExamSheetSource) =>
+        existingSources.find(
+          (prev) =>
+            (incoming.examNodeId && prev.examNodeId && prev.examNodeId === incoming.examNodeId) ||
+            prev.examKey.toLowerCase() === incoming.examKey.toLowerCase() ||
+            prev.id === incoming.id
+        );
+      // Merge incoming entries with existing permanent links so no link is ever wiped unless explicitly deleted
+      const mergedIncoming = sanitizedSources.map((incoming) => {
+        const prev = findMatchingExisting(incoming);
+        if (!prev) return incoming;
+        return {
+          ...prev,
+          ...incoming,
+          sheetUrlOrId: prev.sheetUrlOrId?.trim() || incoming.sheetUrlOrId,
+          driveFolderUrlOrId: prev.driveFolderUrlOrId?.trim() || incoming.driveFolderUrlOrId,
+          ...(prev.docUrlOrId || incoming.docUrlOrId
+            ? { docUrlOrId: prev.docUrlOrId?.trim() || incoming.docUrlOrId }
+            : {}),
+          ...(prev.imagesFolderUrlOrId || incoming.imagesFolderUrlOrId
+            ? { imagesFolderUrlOrId: prev.imagesFolderUrlOrId?.trim() || incoming.imagesFolderUrlOrId }
+            : {}),
+          tabNames:
+            incoming.tabNames && incoming.tabNames.length > 0 ? incoming.tabNames : prev.tabNames,
+          examNodeId: incoming.examNodeId || prev.examNodeId,
+        };
+      });
+      if (allowRemoveExamSources) {
+        sheetState.config.examSources = mergedIncoming;
+      } else {
+        // Keep every previously linked exam permanently attached even if a stale save omits it
+        const keptExisting = existingSources.filter(
+          (prev) =>
+            !mergedIncoming.some(
+              (inc) =>
+                (inc.examNodeId && prev.examNodeId && inc.examNodeId === prev.examNodeId) ||
+                inc.examKey.toLowerCase() === prev.examKey.toLowerCase() ||
+                inc.id === prev.id
+            )
+        );
+        sheetState.config.examSources = [...keptExisting, ...mergedIncoming];
+      }
       sheetState.config.lastTabHashes = {};
       sheetState.config.lastTabEtags = {};
     }
@@ -11422,6 +11867,7 @@ CRITICAL LOCALIZATION RULES:
     const wsHeader = req.headers['x-workspace-token'];
     const workspaceToken = typeof wsHeader === 'string' && wsHeader.trim() ? wsHeader.trim() : undefined;
     try {
+      await hydrateSheetConfigFromFirestore(admin.rawToken).catch(() => {});
       const result = await runServerAutoSync({
         force: Boolean(body.force),
         dryRun: Boolean(body.dryRun),
@@ -11467,6 +11913,7 @@ CRITICAL LOCALIZATION RULES:
       res.status(403).json({ error: 'Admin sign-in required.' });
       return;
     }
+    await hydrateSheetConfigFromFirestore(admin.rawToken).catch(() => {});
     const pausedUntil = sheetState.config.autoSyncPausedUntil;
     const activePause = pausedUntil && Date.parse(pausedUntil) > Date.now() ? pausedUntil : '';
     res.json({
@@ -11486,6 +11933,8 @@ CRITICAL LOCALIZATION RULES:
         label: s.label,
         sheetUrlOrId: s.sheetUrlOrId,
         driveFolderUrlOrId: s.driveFolderUrlOrId,
+        ...(s.docUrlOrId ? { docUrlOrId: s.docUrlOrId } : {}),
+        ...(s.imagesFolderUrlOrId ? { imagesFolderUrlOrId: s.imagesFolderUrlOrId } : {}),
         lastSyncedAt: s.lastSyncedAt,
       })),
       syncSnapshots: (sheetState.syncSnapshots || []).slice(0, 3).map((s) => ({

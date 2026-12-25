@@ -30,6 +30,7 @@ import {
   type WorkspaceDriveFile,
 } from '../../lib/workspaceDriveService';
 import type { ExamSheetSource } from '../../lib/sheetAccessService';
+import { buildExactFolderUrl, buildExactSheetUrl } from '../../lib/googleProductLinks';
 import {
   DRIVE_ACCESS_META,
   type DriveAccessLevel,
@@ -244,9 +245,9 @@ export function WorkspaceDriveLinkerCard({
       await onRegisterExamSource({
         examKey: derivedKey,
         label: linkExamLabel.trim() || derivedKey.replace(/_/g, ' '),
-        sheetUrlOrId: sheet.webViewLink || `https://docs.google.com/spreadsheets/d/${sheet.id}/edit`,
+        sheetUrlOrId: `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheet.id)}/edit`,
         driveFolderUrlOrId: folder
-          ? folder.webViewLink || `https://drive.google.com/drive/folders/${folder.id}`
+          ? `https://drive.google.com/drive/folders/${encodeURIComponent(folder.id)}`
           : '',
       });
       onNotify(`Linked "${sheet.name}"${folder ? ` + "${folder.name}"` : ''} to ${derivedKey}.`, 'success');
@@ -817,10 +818,7 @@ export function WorkspaceDriveLinkerCard({
               <div className="flex flex-wrap items-center justify-end gap-2">
                 {selectedSheetId && (
                   <a
-                    href={
-                      spreadsheets.find((f) => f.id === selectedSheetId)?.webViewLink ||
-                      `https://docs.google.com/spreadsheets/d/${selectedSheetId}/view`
-                    }
+                    href={buildExactSheetUrl(selectedSheetId)}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] border border-[#E5EAF2] dark:border-slate-700 bg-[#F7F9FC] dark:bg-slate-800 text-xs font-semibold text-[#3B5BDB] dark:text-[#93C5FD]"
@@ -830,10 +828,7 @@ export function WorkspaceDriveLinkerCard({
                 )}
                 {selectedFolderId && (
                   <a
-                    href={
-                      folders.find((f) => f.id === selectedFolderId)?.webViewLink ||
-                      `https://drive.google.com/drive/folders/${selectedFolderId}`
-                    }
+                    href={buildExactFolderUrl(selectedFolderId)}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] border border-[#E5EAF2] dark:border-slate-700 bg-[#F7F9FC] dark:bg-slate-800 text-xs font-semibold text-[#3B5BDB] dark:text-[#93C5FD]"

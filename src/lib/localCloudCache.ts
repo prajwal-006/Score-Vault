@@ -17,7 +17,16 @@ export const LOCAL_CLOUD_KEYS = {
   SITE_SETTINGS: 'site_settings',
   HUB_BUTTONS_PUB: 'hub_buttons_pub',
   UPSC_TREE_META_PUB: 'upsc_tree_meta_pub',
+  AUTH_HINT: 'auth_display_hint',
+  ACTIVE_EXAMS_PUB: 'active_exams_pub',
 } as const;
+
+export interface CachedAuthHint {
+  uid: string;
+  displayName: string;
+  handle?: string;
+  photoURL?: string;
+}
 
 export const LOCAL_CLOUD_IDB_KEYS = {
   UPSC_TREE_FULL_PUB: '__catalog_upsc_tree_pub__',

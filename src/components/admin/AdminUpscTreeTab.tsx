@@ -16,6 +16,11 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import {
+  buildExactDocUrl,
+  buildExactFolderUrl,
+  buildExactSheetUrl,
+} from '../../lib/googleProductLinks';
 import { DEFAULT_HUB_BUTTONS } from '../../lib/hubButtonsService';
 import {
   fetchMasterSheetConfig,
@@ -61,7 +66,6 @@ interface AdminUpscTreeTabProps {
   onNotify: (message: string, tone?: 'success' | 'error') => void;
 }
 
-const OWNER_AUTH_QUERY = `authuser=${encodeURIComponent(REQUIRED_WORKSPACE_OWNER_EMAIL)}`;
 const GEMINI_WEB_URL = 'https://gemini.google.com/app';
 
 function toExamKey(raw: string): string {
@@ -77,16 +81,9 @@ function toExamKey(raw: string): string {
 function normalizeHref(raw: string, kind: 'sheet' | 'drive' | 'doc'): string {
   const t = raw.trim();
   if (!t) return '';
-  if (t.startsWith('https://')) {
-    return t.includes('authuser=') ? t : `${t}${t.includes('?') ? '&' : '?'}${OWNER_AUTH_QUERY}`;
-  }
-  if (kind === 'sheet') {
-    return `https://docs.google.com/spreadsheets/d/${encodeURIComponent(t)}/edit?${OWNER_AUTH_QUERY}`;
-  }
-  if (kind === 'doc') {
-    return `https://docs.google.com/document/d/${encodeURIComponent(t)}/edit?${OWNER_AUTH_QUERY}`;
-  }
-  return `https://drive.google.com/drive/folders/${encodeURIComponent(t)}?${OWNER_AUTH_QUERY}`;
+  if (kind === 'sheet') return buildExactSheetUrl(t) || t;
+  if (kind === 'doc') return buildExactDocUrl(t) || t;
+  return buildExactFolderUrl(t) || t;
 }
 
 export function AdminUpscTreeTab({
@@ -116,8 +113,6 @@ export function AdminUpscTreeTab({
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [lastCreated, setLastCreated] = useState<{
     label: string;
-    sheetUrl: string;
-    docUrl?: string;
     folderUrl: string;
     geminiPrompt: string;
     starterCount: number;
@@ -186,7 +181,7 @@ export function AdminUpscTreeTab({
           questionCount: 8,
         });
 
-        setQuickStatus('Creating Drive folder, Sheet & Rules Doc...');
+        setQuickStatus('Creating Drive folder & Sheet...');
         await saveUpscBoardNode();
         const nodeId = await saveUpscExamNode({
           parentId: UPSC_BOARD_ID,
@@ -214,7 +209,6 @@ export function AdminUpscTreeTab({
           label: bundle.label,
           sheetUrlOrId: bundle.sheetUrl,
           driveFolderUrlOrId: bundle.folderUrl,
-          ...(bundle.docUrl ? { docUrlOrId: bundle.docUrl } : {}),
           tabNames: [],
           storageMode: 'dedicated_sheet',
           examNodeId: nodeId,
@@ -232,14 +226,12 @@ export function AdminUpscTreeTab({
         setQuickNote('');
         setLastCreated({
           label: cleanName,
-          sheetUrl: normalizeHref(bundle.sheetUrl, 'sheet'),
-          docUrl: bundle.docUrl ? normalizeHref(bundle.docUrl, 'doc') : undefined,
           folderUrl: normalizeHref(bundle.folderUrl, 'drive'),
           geminiPrompt: blueprint.geminiPrompt,
           starterCount: blueprint.questions.length,
           generatedBy: blueprint.generatedBy,
         });
-        onNotify(`${cleanName} is ready in Google Drive, Sheets & Docs!`, 'success');
+        onNotify(`${cleanName} is ready in Google Drive!`, 'success');
       } catch (err) {
         onNotify(
           err instanceof Error ? err.message : 'Could not create exam in Google.',
@@ -284,7 +276,6 @@ export function AdminUpscTreeTab({
               label: bundle.label,
               sheetUrlOrId: bundle.sheetUrl,
               driveFolderUrlOrId: bundle.folderUrl,
-              ...(bundle.docUrl ? { docUrlOrId: bundle.docUrl } : {}),
               tabNames: [],
               storageMode: 'dedicated_sheet',
               examNodeId: exam.id,
@@ -294,14 +285,12 @@ export function AdminUpscTreeTab({
         setConfig(savedCfg);
         setLastCreated({
           label: exam.title,
-          sheetUrl: normalizeHref(bundle.sheetUrl, 'sheet'),
-          docUrl: bundle.docUrl ? normalizeHref(bundle.docUrl, 'doc') : undefined,
           folderUrl: normalizeHref(bundle.folderUrl, 'drive'),
           geminiPrompt: blueprint.geminiPrompt,
           starterCount: blueprint.questions.length,
           generatedBy: blueprint.generatedBy,
         });
-        onNotify(`Created Sheet, Rules Doc & Drive folder for ${exam.title}.`, 'success');
+        onNotify(`Drive folder & Sheet ready for ${exam.title}.`, 'success');
       } catch (err) {
         onNotify(
           err instanceof Error ? err.message : `Could not set up ${exam.title}.`,
@@ -594,20 +583,18 @@ export function AdminUpscTreeTab({
               </span>
             </p>
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-              <a
-                href={lastCreated.folderUrl || lastCreated.sheetUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white"
-              >
-                {lastCreated.folderUrl ? (
+              {lastCreated.folderUrl && (
+                <a
+                  href={lastCreated.folderUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white"
+                >
                   <FolderOpen className="w-3.5 h-3.5" />
-                ) : (
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
-                )}
-                {lastCreated.folderUrl ? `Open ${lastCreated.label} Folder` : `${lastCreated.label} - Questions`}
-                <ExternalLink className="w-3 h-3 opacity-80" />
-              </a>
+                  Open Drive Folder
+                  <ExternalLink className="w-3 h-3 opacity-80" />
+                </a>
+              )}
               <button
                 type="button"
                 onClick={() => void handleCopyPrompt(lastCreated.geminiPrompt)}
@@ -657,7 +644,7 @@ export function AdminUpscTreeTab({
           {filteredExams.length === 0 ? (
             <div className="px-5 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
               {orderedExams.length === 0
-                ? 'Type an exam name above (like SQL) to auto-create its Google Sheet, Rules Doc & Drive folder.'
+                ? 'Type an exam name above (like SQL) to auto-create its Drive folder & Questions Sheet.'
                 : `No exam matches "${searchQuery}".`}
             </div>
           ) : (
@@ -729,10 +716,26 @@ export function AdminUpscTreeTab({
                     )}
                   </div>
 
-                  {/* Minimal Quiet Right-Side Actions */}
-                  <div className="flex items-center gap-2.5 text-xs font-semibold shrink-0">
+                  {/* Direct Google Product Links + Quick Actions */}
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold shrink-0">
                     {src ? (
                       <>
+                        {singleHref && (
+                          <a
+                            href={singleHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={
+                              singleKind === 'folder'
+                                ? `Open ${exam.title} Google Drive folder`
+                                : `Open ${exam.title}`
+                            }
+                            className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 whitespace-nowrap"
+                          >
+                            <FolderOpen className="w-3 h-3" />
+                            Drive
+                          </a>
+                        )}
                         <button
                           type="button"
                           disabled={isGenerating}
@@ -829,7 +832,7 @@ export function AdminUpscTreeTab({
               { label: 'Free Test', colorClass: 'bg-emerald-600' },
               { label: 'Pro Test', colorClass: 'bg-amber-500' },
             ]}
-            legendHint="Every exam lives in its own separate Google Drive folder, Sheet & Doc."
+            legendHint="Every exam lives in its own Google Drive folder with one Questions Sheet."
           />
         )}
       </div>

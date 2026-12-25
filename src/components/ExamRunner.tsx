@@ -6,10 +6,11 @@ import {
   Bookmark,
   Calculator,
   CheckCircle2,
-  ChevronDown,
   Clock,
   Eraser,
   Expand,
+  Eye,
+  EyeOff,
   FileText,
   Flag,
   Globe,
@@ -170,11 +171,8 @@ export function ExamRunner({
   const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(new Set());
   const [eliminated, setEliminated] = useState<Record<string, number[]>>({});
   const [questionTimes, setQuestionTimes] = useState<Record<string, number>>({});
-  const [explanationOpen, setExplanationOpen] = useState(false);
-
-  useEffect(() => {
-    setExplanationOpen(false);
-  }, [currentIndex]);
+  const [revealedPracticeIds, setRevealedPracticeIds] = useState<Record<string, boolean>>({});
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
 
   // Clean CBT mode for all standard MCQ tests (Mains QCAB still uses its dedicated runner)
   const resolvedInitialHall: ExamHallStyle =
@@ -1062,7 +1060,12 @@ export function ExamRunner({
         return { ...prev, [qId]: list.filter((i) => i !== optIndex) };
       });
       setAnswers((prev) => ({ ...prev, [qId]: optIndex }));
-      if (mode === 'practice' && practiceAnswerKey && typeof practiceAnswerKey[qId] === 'number') {
+      if (
+        mode === 'practice' &&
+        revealedPracticeIds[qId] &&
+        practiceAnswerKey &&
+        typeof practiceAnswerKey[qId] === 'number'
+      ) {
         if (optIndex === practiceAnswerKey[qId]) {
           playCorrectFeedback(audioMuted);
         } else {
@@ -1078,6 +1081,7 @@ export function ExamRunner({
       userPrefs?.omrDisciplineWarning,
       mode,
       practiceAnswerKey,
+      revealedPracticeIds,
       audioMuted,
     ]
   );
@@ -1436,6 +1440,39 @@ export function ExamRunner({
     activeTranslatedBundle?.explanation ?? practiceExplanations?.[currentQuestion.id]?.explanation;
   const displayShortcutTip =
     activeTranslatedBundle?.shortcutTip ?? practiceExplanations?.[currentQuestion.id]?.shortcutTip;
+  const currentCorrectIndex =
+    practiceExplanations?.[currentQuestion.id]?.correctIndex ??
+    practiceAnswerKey?.[currentQuestion.id];
+  const isCurrentAnswerRevealed = Boolean(
+    mode === 'practice' && revealedPracticeIds[currentQuestion.id]
+  );
+  const handleTogglePracticeAnswer = useCallback(() => {
+    if (mode !== 'practice' || !currentQuestion) return;
+    const qId = currentQuestion.id;
+    const nextOpen = !revealedPracticeIds[qId];
+    setRevealedPracticeIds((prev) => ({ ...prev, [qId]: nextOpen }));
+    if (
+      nextOpen &&
+      typeof answers[qId] === 'number' &&
+      typeof currentCorrectIndex === 'number'
+    ) {
+      if (answers[qId] === currentCorrectIndex) {
+        playCorrectFeedback(audioMuted);
+      } else {
+        playIncorrectFeedback(audioMuted);
+      }
+    }
+  }, [mode, currentQuestion, revealedPracticeIds, answers, currentCorrectIndex, audioMuted]);
+  const handleSafeExitClick = useCallback(() => {
+    persistCurrentDraft();
+    const hasAnswers = Object.keys(answers).length > 0;
+    if (mode === 'timed' && hasAnswers) {
+      setExitConfirmOpen(true);
+      return;
+    }
+    releaseFullscreenAndKeyboard();
+    onExit();
+  }, [persistCurrentDraft, answers, mode, releaseFullscreenAndKeyboard, onExit]);
   const hasPassagePane = Boolean(
     displayPassage.trim() || resolvedPassageTable || (currentPassageId && displayImageUrl)
   );
@@ -1673,9 +1710,19 @@ export function ExamRunner({
       <header className="sticky top-0 z-30 border-b sv-glass-header pt-[env(safe-area-inset-top,0px)]">
         <div className="sv-container h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={handleSafeExitClick}
+              title="Exit and return to test list"
+              aria-label="Exit test and return to test list"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${toolBtnCls}`}
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Exit</span>
+            </button>
             <div className="min-w-0">
               <p className={`text-xs truncate ${mutedText}`}>
-                {examName} · {mode === 'timed' ? 'Timed Mode' : 'Untimed Mode'}
+                {examName} · {mode === 'timed' ? 'Timed Mode' : 'Practice Mode'}
               </p>
               <h1 className={`text-sm sm:text-base font-bold truncate ${headingText}`}>
                 {test.title}
@@ -1728,51 +1775,49 @@ export function ExamRunner({
               </div>
             )}
 
-            {/* Realistic CBT Countdown Clock (Red + gentle pulse at <= 5:00 remaining) */}
-            <div
-              role="timer"
-              aria-live={isTimerUrgent ? 'polite' : 'off'}
-              title={
-                mode === 'timed'
-                  ? isTimerUrgent
+            {/* Countdown Clock (Timed Mode ONLY — zero timing UI in Practice Mode) */}
+            {mode === 'timed' ? (
+              <div
+                role="timer"
+                aria-live={isTimerUrgent ? 'polite' : 'off'}
+                title={
+                  isTimerUrgent
                     ? 'Less than 5 minutes remaining'
                     : 'Time remaining'
-                  : 'Elapsed practice time (Untimed Mode)'
-              }
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-mono text-sm font-semibold tabular-nums transition-colors ${
-                isTimerUrgent
-                  ? 'bg-red-50 dark:bg-red-950/75 border-red-400 dark:border-red-500 text-red-700 dark:text-red-300 font-bold sv-timer-urgent'
-                  : dark
-                  ? 'bg-slate-800 border-slate-700 text-slate-100'
-                  : 'bg-slate-50 border-slate-200 text-slate-900'
-              }`}
-            >
-              <Clock
-                className={`w-4 h-4 shrink-0 ${
-                  isTimerUrgent ? 'text-red-600 dark:text-red-400' : ''
-                }`}
-              />
-              <span>{mode === 'timed' ? formatClock(secondsLeft) : formatClock(elapsedSeconds)}</span>
-              <span
-                className={`text-[11px] font-sans font-medium hidden xl:inline ${
-                  isTimerUrgent ? 'text-red-700 dark:text-red-300' : mutedText
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-mono text-sm font-semibold tabular-nums transition-colors ${
+                  isTimerUrgent
+                    ? 'bg-red-50 dark:bg-red-950/75 border-red-400 dark:border-red-500 text-red-700 dark:text-red-300 font-bold sv-timer-urgent'
+                    : dark
+                    ? 'bg-slate-800 border-slate-700 text-slate-100'
+                    : 'bg-slate-50 border-slate-200 text-slate-900'
                 }`}
               >
-                {mode === 'timed' ? (isTimerUrgent ? 'left!' : 'left') : paused ? 'paused' : 'elapsed'}
-              </span>
-            </div>
-
-            {/* Pause/Resume in Untimed Mode */}
-            {mode === 'practice' && (
-              <button
-                type="button"
-                onClick={() => setPaused((p) => !p)}
-                title={paused ? 'Resume Practice Timer' : 'Pause Practice Timer'}
-                aria-label={paused ? 'Resume practice timer' : 'Pause practice timer'}
-                className={`p-2 rounded-lg border transition-colors cursor-pointer ${toolBtnCls}`}
+                <Clock
+                  className={`w-4 h-4 shrink-0 ${
+                    isTimerUrgent ? 'text-red-600 dark:text-red-400' : ''
+                  }`}
+                />
+                <span>{formatClock(secondsLeft)}</span>
+                <span
+                  className={`text-[11px] font-sans font-medium hidden xl:inline ${
+                    isTimerUrgent ? 'text-red-700 dark:text-red-300' : mutedText
+                  }`}
+                >
+                  {isTimerUrgent ? 'left!' : 'left'}
+                </span>
+              </div>
+            ) : (
+              <div
+                className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold ${
+                  dark
+                    ? 'bg-emerald-950/50 border-emerald-800/70 text-emerald-300'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                }`}
               >
-                {paused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-              </button>
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>Practice</span>
+              </div>
             )}
 
             {/* Single Clean Tools Menu (Calculator, Rough Sheet, View, Mute, Instructions) */}
@@ -1848,6 +1893,109 @@ export function ExamRunner({
             }}
           />
         </div>
+
+        {/* Fixed Sectional Division Strip — stays pinned below header when scrolling or switching questions */}
+        {sectionGroups.length > 1 &&
+          (strictSectionLock ||
+            (mode === 'timed' && test.sectionalTimers && test.sectionalTimers.length > 1)) && (
+          <div className={`border-t ${dark ? 'bg-slate-900/95 border-slate-800' : 'bg-white/95 border-slate-200'}`}>
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center gap-2.5 overflow-x-auto text-xs">
+              <span className={`font-semibold shrink-0 ${mutedText}`}>Sections:</span>
+              {mode === 'timed' && sectionGroups.length > 1 && test.allowSectionSwitching !== false && (
+                <button
+                  type="button"
+                  onClick={() => setManualStrictSectionLock((prev) => !prev)}
+                  title="Simulate strict IBPS/SBI sectional timer lock (cannot switch sections until current section finishes)"
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-bold shrink-0 cursor-pointer transition-colors ${
+                    manualStrictSectionLock
+                      ? 'bg-amber-600 text-white border-amber-600'
+                      : dark
+                      ? 'bg-slate-800 border-slate-700 text-slate-300 hover:border-amber-500'
+                      : 'bg-slate-50 border-slate-300 text-slate-700 hover:border-amber-500'
+                  }`}
+                >
+                  {manualStrictSectionLock ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                  <span>{manualStrictSectionLock ? 'Sectional Lock ON' : 'Sectional Lock'}</span>
+                </button>
+              )}
+              {sectionGroups.map((sec, secIdx) => {
+                const isCurrentSection = strictSectionLock
+                  ? secIdx === lockedSectionIndex
+                  : (currentQuestion.sectionName || currentQuestion.topic || 'General') === sec.name;
+                const isSectionLocked = strictSectionLock && secIdx !== lockedSectionIndex;
+                const isSectionFinished = strictSectionLock && secIdx < lockedSectionIndex;
+                const matchedTimer = (test.sectionalTimers || []).find(
+                  (st) =>
+                    sec.name.toLowerCase().includes(st.section.toLowerCase()) ||
+                    st.section.toLowerCase().includes(sec.name.toLowerCase())
+                );
+                const timerKey = matchedTimer?.section || sec.name;
+                const secRem =
+                  sectionSecondsLeft[timerKey] !== undefined
+                    ? sectionSecondsLeft[timerKey]
+                    : matchedTimer
+                    ? matchedTimer.durationMinutes * 60
+                    : null;
+                return (
+                  <button
+                    key={sec.name}
+                    type="button"
+                    disabled={isSectionLocked}
+                    onClick={() => {
+                      if (isSectionLocked) return;
+                      setCurrentIndex(sec.firstIndex);
+                    }}
+                    title={
+                      isSectionFinished
+                        ? 'Section completed and locked'
+                        : isSectionLocked
+                        ? 'Unlocks automatically after current section timer ends'
+                        : `Switch to ${sec.name}`
+                    }
+                    className={`inline-flex items-center gap-2 px-3 py-1 rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                      isCurrentSection
+                        ? 'border-[#0F172A] bg-[#FACC15] text-[#0F172A] font-bold cursor-pointer'
+                        : isSectionLocked
+                        ? dark
+                          ? 'border-slate-800 bg-slate-950 text-slate-500 cursor-not-allowed opacity-70'
+                          : 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                        : dark
+                        ? 'border-slate-700 bg-slate-800 text-slate-300 hover:border-slate-600 cursor-pointer'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 cursor-pointer'
+                    }`}
+                  >
+                    {isSectionLocked && <Lock className="w-3 h-3 shrink-0" />}
+                    <span>{sec.name}</span>
+                    <span className="font-mono text-[11px] tabular-nums opacity-80">
+                      {sec.answered}/{sec.total}
+                    </span>
+                    {mode === 'timed' && secRem !== null && (
+                      <span
+                        className={`font-mono text-[11px] tabular-nums ${
+                          secRem > 0 && secRem < 120 && isCurrentSection
+                            ? 'text-[#DC2626] dark:text-red-400 font-bold animate-pulse'
+                            : ''
+                        }`}
+                      >
+                        · {formatClock(secRem)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+              {strictSectionLock && lockedSectionIndex + 1 < sectionGroups.length && (
+                <button
+                  type="button"
+                  onClick={() => setPendingSectionAdvanceOpen(true)}
+                  className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 bg-slate-900 text-white hover:bg-slate-800 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Submit Section &amp; Next
+                  <ArrowRight className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </header>
 
       {/* Non-Blocking Confirmation & Timer Toast */}
@@ -1931,109 +2079,6 @@ export function ExamRunner({
         </div>
       )}
 
-      {/* Live Section Switcher & Strict Sectional Lock Strip (hidden automatically for single-section exams) */}
-      {sectionGroups.length > 1 &&
-        (strictSectionLock ||
-          (mode === 'timed' && test.sectionalTimers && test.sectionalTimers.length > 1)) && (
-        <div className={`border-b ${dark ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200'}`}>
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center gap-2.5 overflow-x-auto text-xs">
-            <span className={`font-semibold shrink-0 ${mutedText}`}>Sections:</span>
-            {mode === 'timed' && sectionGroups.length > 1 && test.allowSectionSwitching !== false && (
-              <button
-                type="button"
-                onClick={() => setManualStrictSectionLock((prev) => !prev)}
-                title="Simulate strict IBPS/SBI sectional timer lock (cannot switch sections until current section finishes)"
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-bold shrink-0 cursor-pointer transition-colors ${
-                  manualStrictSectionLock
-                    ? 'bg-amber-600 text-white border-amber-600'
-                    : dark
-                    ? 'bg-slate-800 border-slate-700 text-slate-300 hover:border-amber-500'
-                    : 'bg-slate-50 border-slate-300 text-slate-700 hover:border-amber-500'
-                }`}
-              >
-                {manualStrictSectionLock ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
-                <span>{manualStrictSectionLock ? 'Sectional Lock ON' : 'Sectional Lock'}</span>
-              </button>
-            )}
-            {sectionGroups.map((sec, secIdx) => {
-              const isCurrentSection = strictSectionLock
-                ? secIdx === lockedSectionIndex
-                : (currentQuestion.sectionName || currentQuestion.topic || 'General') === sec.name;
-              const isSectionLocked = strictSectionLock && secIdx !== lockedSectionIndex;
-              const isSectionFinished = strictSectionLock && secIdx < lockedSectionIndex;
-              const matchedTimer = (test.sectionalTimers || []).find(
-                (st) =>
-                  sec.name.toLowerCase().includes(st.section.toLowerCase()) ||
-                  st.section.toLowerCase().includes(sec.name.toLowerCase())
-              );
-              const timerKey = matchedTimer?.section || sec.name;
-              const secRem =
-                sectionSecondsLeft[timerKey] !== undefined
-                  ? sectionSecondsLeft[timerKey]
-                  : matchedTimer
-                  ? matchedTimer.durationMinutes * 60
-                  : null;
-              return (
-                <button
-                  key={sec.name}
-                  type="button"
-                  disabled={isSectionLocked}
-                  onClick={() => {
-                    if (isSectionLocked) return;
-                    setCurrentIndex(sec.firstIndex);
-                  }}
-                  title={
-                    isSectionFinished
-                      ? 'Section completed and locked'
-                      : isSectionLocked
-                      ? 'Unlocks automatically after current section timer ends'
-                      : `Switch to ${sec.name}`
-                  }
-                  className={`inline-flex items-center gap-2 px-3 py-1 rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                    isCurrentSection
-                      ? 'border-[#0F172A] bg-[#FACC15] text-[#0F172A] font-bold cursor-pointer'
-                      : isSectionLocked
-                      ? dark
-                        ? 'border-slate-800 bg-slate-950 text-slate-500 cursor-not-allowed opacity-70'
-                        : 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
-                      : dark
-                      ? 'border-slate-700 bg-slate-800 text-slate-300 hover:border-slate-600 cursor-pointer'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 cursor-pointer'
-                  }`}
-                >
-                  {isSectionLocked && <Lock className="w-3 h-3 shrink-0" />}
-                  <span>{sec.name}</span>
-                  <span className="font-mono text-[11px] tabular-nums opacity-80">
-                    {sec.answered}/{sec.total}
-                  </span>
-                  {mode === 'timed' && secRem !== null && (
-                    <span
-                      className={`font-mono text-[11px] tabular-nums ${
-                        secRem > 0 && secRem < 120 && isCurrentSection
-                          ? 'text-[#DC2626] dark:text-red-400 font-bold animate-pulse'
-                          : ''
-                      }`}
-                    >
-                      · {formatClock(secRem)}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-            {strictSectionLock && lockedSectionIndex + 1 < sectionGroups.length && (
-              <button
-                type="button"
-                onClick={() => setPendingSectionAdvanceOpen(true)}
-                className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 bg-slate-900 text-white hover:bg-slate-800 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Submit Section &amp; Next
-                <ArrowRight className="w-3 h-3" />
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* Main Split CBT Workspace */}
       <div className="flex-1 sv-container py-6 sm:py-8 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-8">
         <div className="grid grid-cols-1 gap-6 items-start lg:grid-cols-12">
@@ -2043,14 +2088,14 @@ export function ExamRunner({
               data-protected-question="true"
               className={`relative border rounded-[12px] p-4 sm:p-6 lg:p-8 space-y-6 sv-protected-question ${surfaceBg}`}
             >
-              {/* Paused Veil in Practice Mode */}
-              {paused && (
+              {/* Paused Veil (Timed Mode only) */}
+              {mode === 'timed' && paused && (
                 <div className="absolute inset-0 z-20 rounded-xl bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center text-white space-y-4">
                   <Pause className="w-8 h-8 text-blue-400" />
                   <div>
-                    <h2 className="text-xl font-bold">Practice Timer Paused</h2>
+                    <h2 className="text-xl font-bold">Test Paused</h2>
                     <p className="text-sm text-slate-300 mt-1">
-                      Take a breather—your answers and elapsed clock are safely paused.
+                      Take a breather—your answers are safely saved.
                     </p>
                   </div>
                   <button
@@ -2138,14 +2183,18 @@ export function ExamRunner({
                     +{test.positiveMarks} /{' '}
                     {test.negativeMarks > 0 ? `-${test.negativeMarks}` : '0'}
                   </span>
-                  <span aria-hidden="true">·</span>
-                  <span
-                    className={`inline-flex items-center gap-1 font-mono tabular-nums ${mutedText}`}
-                    title="Time spent on this question"
-                  >
-                    <Timer className="w-3.5 h-3.5" />
-                    {formatClock(currentQSeconds)}
-                  </span>
+                  {mode === 'timed' && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={`inline-flex items-center gap-1 font-mono tabular-nums ${mutedText}`}
+                        title="Time spent on this question"
+                      >
+                        <Timer className="w-3.5 h-3.5" />
+                        {formatClock(currentQSeconds)}
+                      </span>
+                    </>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -2377,8 +2426,25 @@ export function ExamRunner({
                       {displayOptions.map((opt, idx) => {
                         const isSelected = selectedForCurrent === idx;
                         const isEliminated = eliminatedForCurrent.includes(idx);
+                        const isRevealedCorrect =
+                          isCurrentAnswerRevealed &&
+                          typeof currentCorrectIndex === 'number' &&
+                          idx === currentCorrectIndex;
+                        const isRevealedWrong =
+                          isCurrentAnswerRevealed &&
+                          typeof currentCorrectIndex === 'number' &&
+                          isSelected &&
+                          idx !== currentCorrectIndex;
 
-                        const cardStyle = isSelected
+                        const cardStyle = isRevealedCorrect
+                          ? dark
+                            ? 'border-emerald-500 bg-emerald-950/45 ring-1 ring-emerald-500 text-emerald-50'
+                            : 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600 text-emerald-950'
+                          : isRevealedWrong
+                          ? dark
+                            ? 'border-red-500 bg-red-950/40 ring-1 ring-red-500 text-red-50'
+                            : 'border-red-500 bg-red-50 ring-1 ring-red-500 text-red-950'
+                          : isSelected
                           ? dark
                             ? 'border-[#FACC15] bg-amber-950/40 ring-1 ring-[#FACC15] text-white'
                             : 'border-[#0F172A] bg-[#FEF9C3]/75 ring-1 ring-[#0F172A] text-[#0F172A]'
@@ -2410,23 +2476,31 @@ export function ExamRunner({
                               className="flex-1 text-left p-4 flex items-start gap-3.5 cursor-pointer"
                             >
                               <motion.span
-                                key={`radio_${currentQuestion.id}_${idx}_${isSelected}`}
+                                key={`radio_${currentQuestion.id}_${idx}_${isSelected}_${isCurrentAnswerRevealed}`}
                                 initial={false}
                                 animate={
-                                  isSelected
+                                  isSelected || isRevealedCorrect
                                     ? { scale: [0.75, 1.18, 1] }
                                     : { scale: 1 }
                                 }
                                 transition={{ type: 'spring', stiffness: 520, damping: 18 }}
                                 className={`font-mono text-xs font-bold w-6 h-6 rounded-full flex items-center justify-center shrink-0 mt-0.5 border will-change-transform ${
-                                  isSelected
+                                  isRevealedCorrect
+                                    ? 'bg-emerald-600 border-emerald-700 text-white shadow-xs'
+                                    : isRevealedWrong
+                                    ? 'bg-red-600 border-red-700 text-white shadow-xs'
+                                    : isSelected
                                     ? 'bg-[#FACC15] border-[#0F172A] text-[#0F172A] shadow-xs'
                                     : dark
                                     ? 'bg-slate-800 border-slate-700 text-slate-300'
                                     : 'bg-slate-50 border-slate-300 text-slate-700'
                                 }`}
                               >
-                                {OPTION_LETTERS[idx]}
+                                {isRevealedCorrect ? (
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                ) : (
+                                  OPTION_LETTERS[idx]
+                                )}
                               </motion.span>
                               <span
                                 className={`${optionTextSize} leading-relaxed flex-1 transition-opacity ${
@@ -2461,60 +2535,105 @@ export function ExamRunner({
                       })}
                     </div>
 
-                    {/* Smooth Practice-Mode Explanation Drawer (GPU transform/opacity reveal) */}
+                    {/* Practice Mode: Per-Question Show Answer Button (reveals only on click) */}
                     {mode === 'practice' &&
-                      selectedForCurrent !== undefined &&
-                      practiceExplanations?.[currentQuestion.id] && (
-                        <div
-                          className={`rounded-xl border overflow-hidden ${
-                            dark
-                              ? 'border-emerald-800/70 bg-emerald-950/30'
-                              : 'border-[#6E9C87]/45 bg-[#F3F8F5]'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setExplanationOpen((o) => !o)}
-                            className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-bold cursor-pointer"
-                          >
-                            <span className="inline-flex items-center gap-2 text-emerald-700 dark:text-emerald-300">
-                              <Sparkles className="w-3.5 h-3.5" />
-                              {selectedForCurrent ===
-                              practiceExplanations[currentQuestion.id].correctIndex
-                                ? 'Correct! View Explanation'
-                                : `Correct Answer: Option ${
-                                    OPTION_LETTERS[
-                                      practiceExplanations[currentQuestion.id].correctIndex
-                                    ]
-                                  } · View Explanation`}
-                            </span>
-                            <motion.span
-                              animate={{ rotate: explanationOpen ? 180 : 0 }}
-                              transition={{ duration: 0.2 }}
-                              className="inline-flex text-slate-500"
+                      (typeof currentCorrectIndex === 'number' ||
+                        Boolean(displayExplanation?.trim())) && (
+                        <div className="space-y-2.5 pt-1">
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <button
+                              type="button"
+                              onClick={handleTogglePracticeAnswer}
+                              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold border transition-colors cursor-pointer ${
+                                isCurrentAnswerRevealed
+                                  ? dark
+                                    ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
+                                    : 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200'
+                                  : dark
+                                  ? 'bg-[#FACC15] border-[#FACC15] text-[#0F172A] hover:bg-[#EAB308]'
+                                  : 'bg-[#0F172A] border-[#0F172A] text-[#FACC15] hover:bg-slate-800'
+                              }`}
                             >
-                              <ChevronDown className="w-4 h-4" />
-                            </motion.span>
-                          </button>
+                              {isCurrentAnswerRevealed ? (
+                                <>
+                                  <EyeOff className="w-3.5 h-3.5" />
+                                  <span>Hide Answer</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>Show Answer</span>
+                                </>
+                              )}
+                            </button>
+
+                            {isCurrentAnswerRevealed &&
+                              typeof currentCorrectIndex === 'number' && (
+                                <span
+                                  className={`inline-flex items-center gap-1.5 text-xs font-extrabold ${
+                                    selectedForCurrent === currentCorrectIndex
+                                      ? 'text-emerald-700 dark:text-emerald-300'
+                                      : selectedForCurrent !== undefined
+                                      ? 'text-red-700 dark:text-red-300'
+                                      : 'text-emerald-700 dark:text-emerald-300'
+                                  }`}
+                                >
+                                  {selectedForCurrent === currentCorrectIndex ? (
+                                    <>
+                                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                      <span>Correct! Option {OPTION_LETTERS[currentCorrectIndex]}</span>
+                                    </>
+                                  ) : selectedForCurrent !== undefined ? (
+                                    <>
+                                      <AlertCircle className="w-4 h-4 shrink-0" />
+                                      <span>
+                                        Incorrect · Answer: Option {OPTION_LETTERS[currentCorrectIndex]}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Sparkles className="w-4 h-4 shrink-0" />
+                                      <span>
+                                        Correct Answer: Option {OPTION_LETTERS[currentCorrectIndex]}
+                                      </span>
+                                    </>
+                                  )}
+                                </span>
+                              )}
+                          </div>
+
                           <AnimatePresence initial={false}>
-                            {explanationOpen && (
+                            {isCurrentAnswerRevealed && (
                               <motion.div
-                                key="explanation-body"
+                                key={`practice-answer-${currentQuestion.id}`}
                                 initial={{ opacity: 0, y: -6, scaleY: 0.96 }}
                                 animate={{ opacity: 1, y: 0, scaleY: 1 }}
                                 exit={{ opacity: 0, y: -4, scaleY: 0.96 }}
                                 style={{ transformOrigin: 'top center' }}
                                 transition={{ duration: 0.22, ease: SOFT_EASE }}
-                                className={`px-4 pb-3.5 pt-1 text-xs leading-relaxed border-t ${
+                                className={`rounded-xl border px-4 py-3.5 text-xs leading-relaxed space-y-2 ${
                                   dark
-                                    ? 'border-emerald-900/50 text-slate-200'
-                                    : 'border-[#6E9C87]/25 text-slate-700'
+                                    ? 'border-emerald-800/70 bg-emerald-950/35 text-slate-100'
+                                    : 'border-emerald-200 bg-emerald-50/80 text-slate-800'
                                 }`}
                               >
-                                <p>{formatExamText(displayExplanation)}</p>
-                                {displayShortcutTip && (
-                                  <p className="mt-2 font-semibold text-emerald-800 dark:text-emerald-300">
-                                    Shortcut: {formatExamText(displayShortcutTip)}
+                                {typeof currentCorrectIndex === 'number' &&
+                                  displayOptions[currentCorrectIndex] && (
+                                    <p className="font-bold text-emerald-800 dark:text-emerald-300">
+                                      Option {OPTION_LETTERS[currentCorrectIndex]}:{' '}
+                                      {formatExamText(displayOptions[currentCorrectIndex])}
+                                    </p>
+                                  )}
+                                {displayExplanation?.trim() ? (
+                                  <p>{formatExamText(displayExplanation)}</p>
+                                ) : (
+                                  <p className={mutedText}>
+                                    No detailed explanation added for this question yet.
+                                  </p>
+                                )}
+                                {displayShortcutTip?.trim() && (
+                                  <p className="font-semibold text-amber-800 dark:text-[#FACC15]">
+                                    Tip: {formatExamText(displayShortcutTip)}
                                   </p>
                                 )}
                               </motion.div>
@@ -3156,7 +3275,8 @@ export function ExamRunner({
               <div className={`p-3.5 rounded-lg border space-y-1 ${dark ? 'bg-slate-950 border-slate-800' : 'bg-[#FFFDF7] border-amber-200'}`}>
                 <p className={`font-bold ${headingText}`}>{test.title}</p>
                 <p className="font-mono tabular-nums">
-                  Questions: {effectiveTotalQuestions} · Duration: {test.durationMinutes} min · Correct: +{test.positiveMarks} · Wrong:{' '}
+                  Questions: {effectiveTotalQuestions}
+                  {mode === 'timed' ? ` · Duration: ${test.durationMinutes} min` : ' · Practice Mode'} · Correct: +{test.positiveMarks} · Wrong:{' '}
                   {test.negativeMarks > 0 ? `-${test.negativeMarks}` : '0'}
                 </p>
                 {strictSectionLock && (
@@ -3230,6 +3350,47 @@ export function ExamRunner({
                   </kbd>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Safe Exit Confirmation Modal (Timed Mode with saved answers) */}
+      {exitConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className={`max-w-md w-full border rounded-2xl shadow-xl p-6 space-y-4 ${surfaceBg}`}>
+            <div className="space-y-1">
+              <h2 className={`text-lg font-extrabold ${headingText}`}>Pause &amp; Exit Test?</h2>
+              <p className={`text-xs sm:text-sm ${mutedText}`}>
+                Your {Object.keys(answers).length} saved{' '}
+                {Object.keys(answers).length === 1 ? 'answer is' : 'answers are'} kept safely. You
+                will return straight to this test list and can resume anytime.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setExitConfirmOpen(false)}
+                className={`px-4 py-2 rounded-lg border text-xs font-bold cursor-pointer ${toolBtnCls}`}
+              >
+                Continue Test
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  persistCurrentDraft();
+                  setExitConfirmOpen(false);
+                  releaseFullscreenAndKeyboard();
+                  onExit();
+                }}
+                className="px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-[#FACC15] dark:text-[#0F172A] text-xs font-extrabold cursor-pointer"
+              >
+                Save &amp; Exit
+              </button>
             </div>
           </div>
         </div>
@@ -3347,7 +3508,9 @@ export function ExamRunner({
                 Exam Cannot Be Minimized
               </h2>
               <p className="text-xs text-slate-300 leading-relaxed">
-                Your answers are continuously auto-saved and the exam timer ({mode === 'timed' ? formatClock(secondsLeft) : formatClock(elapsedSeconds)}) continues running. Return to full-screen mode to resume or submit your test.
+                {mode === 'timed'
+                  ? `Your answers are continuously auto-saved and the exam timer (${formatClock(secondsLeft)}) continues running. Return to full-screen mode to resume or submit your test.`
+                  : 'Your answers are continuously auto-saved. Return to full-screen mode to continue or submit your practice session.'}
               </p>
             </div>
             <div className="space-y-2.5 pt-1">

@@ -25,24 +25,24 @@ export interface PermissionPolicyDescriptor {
 export const PERMISSION_POLICIES: PermissionPolicyDescriptor[] = [
   {
     key: 'location',
-    title: 'Location',
-    purpose: 'Verify your regional exam session and keep account security accurate.',
-    whenRequested: 'Only when you tap Allow in the permission prompt or here.',
-    privacyNote: 'Your exact coordinates are never shown publicly to other learners.',
+    title: 'Location & GPS',
+    purpose: 'Verify your regional exam session using your device GPS & browser location.',
+    whenRequested: 'Opens your browser Location/GPS prompt when you tap Allow & Enable GPS.',
+    privacyNote: 'Your exact GPS coordinates are never shown publicly to other learners.',
   },
   {
     key: 'notifications',
     title: 'Notifications',
     purpose: 'Receive study reminders, mock test schedules, and important exam updates.',
-    whenRequested: 'Only when you choose Allow here or in the alert prompt.',
-    privacyNote: 'Zero spam. Toggle off anytime.',
+    whenRequested: 'Opens your browser Notification prompt when you tap Allow Notifications.',
+    privacyNote: 'Zero spam. Turn off anytime.',
   },
   {
     key: 'microphone',
-    title: 'Microphone (Voice-to-Text)',
+    title: 'Microphone (Voice Input)',
     purpose: 'Speak your questions instead of typing in Support.',
-    whenRequested: 'Only when you tap Allow here or tap the Microphone button.',
-    privacyNote: 'Your choice is remembered and the mic is released immediately after use.',
+    whenRequested: 'Opens your browser Microphone prompt when you tap Allow Microphone.',
+    privacyNote: 'Your microphone turns off immediately after permission check or voice input.',
   },
   {
     key: 'fullscreen',
@@ -175,6 +175,16 @@ export async function queryLocationState(): Promise<PermissionRuntimeState> {
     return 'unsupported';
   }
   try {
+    const docPolicy = document as unknown as {
+      permissionsPolicy?: { allowsFeature?: (feature: string) => boolean };
+      featurePolicy?: { allowsFeature?: (feature: string) => boolean };
+    };
+    const allowsFeature =
+      docPolicy.permissionsPolicy?.allowsFeature?.bind(docPolicy.permissionsPolicy) ||
+      docPolicy.featurePolicy?.allowsFeature?.bind(docPolicy.featurePolicy);
+    if (typeof allowsFeature === 'function' && !allowsFeature('geolocation')) {
+      return 'unsupported';
+    }
     if (navigator.permissions?.query) {
       const status = await navigator.permissions.query({
         name: 'geolocation' as PermissionName,
@@ -249,26 +259,120 @@ export async function queryAllPermissionStates(): Promise<
   };
 }
 
-export async function requestMicrophonePermission(
+export type MicrophoneRequestReason =
+  | 'granted'
+  | 'denied'
+  | 'dismissed'
+  | 'not_found'
+  | 'in_use'
+  | 'policy_blocked'
+  | 'unsupported'
+  | 'unknown';
+
+export interface MicrophoneRequestResult {
+  state: PermissionRuntimeState;
+  reason: MicrophoneRequestReason;
+  title: string;
+  message: string;
+  steps: string[];
+}
+
+export async function requestMicrophonePermissionDetailed(
   uid?: string | null
-): Promise<PermissionRuntimeState> {
+): Promise<MicrophoneRequestResult> {
   if (typeof window === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-    return 'unsupported';
+    return {
+      state: 'unsupported',
+      reason: 'unsupported',
+      title: 'Microphone not supported',
+      message: 'This browser does not support Microphone access.',
+      steps: ['Open Score Vault in Chrome, Safari, Edge, or Firefox over HTTPS.'],
+    };
   }
   try {
+    // Invoke getUserMedia synchronously inside the user's click gesture so the native prompt opens immediately
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     // Release stream immediately after permission verification
     stream.getTracks().forEach((t) => t.stop());
     savePermissionChoice('microphone', 'allowed', uid);
-    return 'granted';
+    return {
+      state: 'granted',
+      reason: 'granted',
+      title: 'Microphone enabled',
+      message: 'Microphone permission is active and ready for voice input.',
+      steps: [],
+    };
   } catch (err) {
     const name = err instanceof Error ? err.name : '';
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+
+    if (msg.includes('permissions policy') || msg.includes('disallowed')) {
+      return {
+        state: 'unsupported',
+        reason: 'policy_blocked',
+        title: 'Microphone blocked by browser frame',
+        message: 'This embedded window blocks Microphone access.',
+        steps: ['Open Score Vault directly in a new browser tab.', 'Tap Allow Microphone again.'],
+      };
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return {
+        state: 'prompt',
+        reason: 'not_found',
+        title: 'No microphone detected',
+        message: 'No microphone was found on this device.',
+        steps: ['Connect a headset or microphone.', 'Confirm your device mic is enabled, then tap Retry.'],
+      };
+    }
+    if (name === 'NotReadableError' || name === 'TrackStartError') {
+      return {
+        state: 'prompt',
+        reason: 'in_use',
+        title: 'Microphone is busy',
+        message: 'Another app or tab is currently using your microphone.',
+        steps: ['Close other call/recorder apps using the mic.', 'Tap Retry below.'],
+      };
+    }
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
       savePermissionChoice('microphone', 'declined', uid);
-      return 'denied';
+      // Distinguish dismissed prompt vs permanently blocked in browser when possible
+      const runtimeNow = await queryMicrophoneState();
+      if (runtimeNow === 'denied') {
+        return {
+          state: 'denied',
+          reason: 'denied',
+          title: 'Microphone permission blocked',
+          message: 'Your browser blocked Microphone access for Score Vault.',
+          steps: [
+            'Tap the lock or site-settings icon in the address bar.',
+            'Set Microphone to Allow.',
+            'Tap Retry below.',
+          ],
+        };
+      }
+      return {
+        state: 'prompt',
+        reason: 'dismissed',
+        title: 'Microphone prompt closed',
+        message: 'You closed the browser microphone prompt before choosing Allow.',
+        steps: ['Tap Allow Microphone below and click Allow in your browser popup.'],
+      };
     }
-    return 'prompt';
+    return {
+      state: 'prompt',
+      reason: 'unknown',
+      title: 'Could not open microphone',
+      message: 'We could not open your microphone right now. Please check browser settings and retry.',
+      steps: ['Check that your browser has Microphone permission in system settings.'],
+    };
   }
+}
+
+export async function requestMicrophonePermission(
+  uid?: string | null
+): Promise<PermissionRuntimeState> {
+  const result = await requestMicrophonePermissionDetailed(uid);
+  return result.state;
 }
 
 export async function requestNotificationPermission(

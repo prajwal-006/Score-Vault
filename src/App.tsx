@@ -45,6 +45,9 @@ import {
   LOCAL_CLOUD_IDB_KEYS,
   LOCAL_CLOUD_KEYS,
   loadLocalSnapshot,
+  removeLocalSnapshot,
+  saveLocalSnapshot,
+  type CachedAuthHint,
 } from './lib/localCloudCache';
 import { getCachedTestBundle } from './lib/offlineCbtStore';
 import {
@@ -563,7 +566,11 @@ export default function App() {
     buildEmptyAdminContext(null)
   );
   const isAdmin = adminAccess.isAdmin;
+  const [adminAccessSettled, setAdminAccessSettled] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
+  const [cachedAuthHint, setCachedAuthHint] = useState<CachedAuthHint | null>(() =>
+    loadLocalSnapshot<CachedAuthHint>(LOCAL_CLOUD_KEYS.AUTH_HINT)
+  );
 
   // Live Database Content (hydrated synchronously from local device cache for 0ms first paint)
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(() => {
@@ -638,7 +645,10 @@ export default function App() {
   const [hierarchyMembers, setHierarchyMembers] = useState<AdminHierarchyMember[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [seeding, setSeeding] = useState(false);
-  const [allowedExamKeys, setAllowedExamKeys] = useState<Set<string> | null>(null);
+  const [allowedExamKeys, setAllowedExamKeys] = useState<Set<string> | null>(() => {
+    const cached = loadLocalSnapshot<string[]>(LOCAL_CLOUD_KEYS.ACTIVE_EXAMS_PUB);
+    return Array.isArray(cached) && cached.length > 0 ? new Set(cached) : null;
+  });
   const refreshActiveExams = useCallback(async () => {
     try {
       const resp = await fetch('/api/catalog/active-exams', { cache: 'no-store' });
@@ -656,12 +666,23 @@ export default function App() {
         if (e.label) set.add(norm(e.label));
       }
       setAllowedExamKeys(set);
+      saveLocalSnapshot(LOCAL_CLOUD_KEYS.ACTIVE_EXAMS_PUB, Array.from(set));
     } catch {
       // keep existing state if offline
     }
   }, []);
   useEffect(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+    const cached = loadLocalSnapshot<string[]>(LOCAL_CLOUD_KEYS.ACTIVE_EXAMS_PUB);
+    if (Array.isArray(cached) && cached.length > 0 && typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(() => void refreshActiveExams(), { timeout: 2500 });
+      return () => win.cancelIdleCallback?.(id);
+    }
     void refreshActiveExams();
+    return undefined;
   }, [refreshActiveExams]);
 
   // Sidebar, Explorer Page State & Modals
@@ -682,6 +703,7 @@ export default function App() {
       ? window.location.pathname
       : null
   );
+  const explorerStepBackRef = useRef<(() => boolean) | null>(null);
   const [activeHubButtonId, setActiveHubButtonId] = useState<string | null>(null);
   const [recallPathIds, setRecallPathIds] = useState<string[]>([]);
   const [explorerMode, setExplorerMode] = useState<'test_series' | 'active_recall'>(
@@ -724,9 +746,11 @@ export default function App() {
   const [blitzQuestions, setBlitzQuestions] = useState<TestQuestion[]>([]);
   const [blitzLoading, setBlitzLoading] = useState(false);
   const [resumeDismissed, setResumeDismissed] = useState(false);
+  const testReturnSnapRef = useRef<AppNavSnapshot | null>(null);
   const [latestResult, setLatestResult] = useState<{
     test: MockTest;
     result: GradedResult;
+    mode?: ExamMode;
   } | null>(null);
 
   const [pricingPlans, setPricingPlans] = useState<PricingPlan[]>([]);
@@ -1060,6 +1084,8 @@ export default function App() {
         setHighlightedTestId(null);
         if (explorerPathIds.length > 1) {
           setExplorerPathIds((prev) => prev.slice(0, -1));
+        } else if (explorerPathIds.length === 0 && explorerStepBackRef.current?.()) {
+          // Stepped back one catalog drill-down level
         } else {
           setExplorerPathIds([]);
           setExplorerView('exams');
@@ -1068,11 +1094,13 @@ export default function App() {
           setRecallGameId(null);
         }
       } else if (explorerView === 'exams') {
-        setActiveHubButtonId(null);
-        setExplorerPathIds([]);
-        setExplorerCategoryId(null);
-        setHighlightedTestId(null);
-        setExplorerView('hub');
+        if (!explorerStepBackRef.current?.()) {
+          setActiveHubButtonId(null);
+          setExplorerPathIds([]);
+          setExplorerCategoryId(null);
+          setHighlightedTestId(null);
+          setExplorerView('hub');
+        }
       } else {
         setExplorerView(getHomeRootExplorerView());
         setActiveHubButtonId(null);
@@ -1169,6 +1197,36 @@ export default function App() {
     upscNodes,
     scrollMainToTop,
   ]);
+
+  const returnToOriginTestList = useCallback(
+    (fallbackExamId?: string) => {
+      const origin = testReturnSnapRef.current;
+      if (origin && origin.route.view !== 'runner' && origin.route.view !== 'blitz') {
+        applyAppNavSnapshot(origin);
+        const nodesMap = new Map(upscNodes.map((n) => [n.id, n]));
+        const path =
+          origin.route.view === 'home'
+            ? buildExplorerSeoPath(
+                origin.explorerView,
+                origin.explorerPathIds,
+                origin.explorerCategoryId,
+                nodesMap,
+                origin.highlightedTestId
+              )
+            : routeToPath(origin.route);
+        if (path && typeof window !== 'undefined' && window.location.pathname !== path) {
+          window.history.replaceState({ svApp: origin }, '', path);
+        }
+        return;
+      }
+      if (fallbackExamId && exams.some((e) => e.id === fallbackExamId)) {
+        navigate({ view: 'exam', examId: fallbackExamId });
+        return;
+      }
+      navigate({ view: 'home' }, { preserveExplorer: true });
+    },
+    [applyAppNavSnapshot, upscNodes, exams, navigate]
+  );
 
   // Persist lightweight returning-user session snapshot on navigation
   useEffect(() => {
@@ -1373,15 +1431,18 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [showTopQuickSearch]);
 
-  // Auth listener (Google Sign-In and Email & Password only)
+  // Auth listener — opens returning user's account immediately with zero blocking wait
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       if (!nextUser) {
         clearFreshlyRegisteredUid();
+        removeLocalSnapshot(LOCAL_CLOUD_KEYS.AUTH_HINT);
+        setCachedAuthHint(null);
         setUser(null);
         setProfile(null);
         const empty = buildEmptyAdminContext(null);
         setAdminAccess(empty);
+        setAdminAccessSettled(true);
         setActiveAdminAuditContext(null);
         setMonitorActorContext({ role: 'Guest' });
         setAuthLoading(false);
@@ -1407,51 +1468,56 @@ export default function App() {
       if (!isPhoneOnly && !nextUser.emailVerified) {
         await nextUser.reload().catch(() => {});
         if (!nextUser.emailVerified) {
+          removeLocalSnapshot(LOCAL_CLOUD_KEYS.AUTH_HINT);
+          setCachedAuthHint(null);
           setUser(null);
           setProfile(null);
           setAdminAccess(buildEmptyAdminContext(null));
+          setAdminAccessSettled(true);
           setActiveAdminAuditContext(null);
           setAuthLoading(false);
           return;
         }
       }
 
-      await nextUser.getIdToken(false).catch(() => {});
       wasSignedInRef.current = true;
+      setAdminAccessSettled(false);
+      // Immediately expose the verified Firebase user so account, sidebar & data load with zero lag
+      setUser(nextUser);
+      setAuthLoading(false);
 
-      let timeoutId: number | undefined;
-      let resolvedInWindow = false;
-      const profilePromise = ensureUserProfile(nextUser);
-      profilePromise
+      // Persist lightweight non-secret display hint for 0ms flicker-free restore on next visit
+      const prevHint = loadLocalSnapshot<CachedAuthHint>(LOCAL_CLOUD_KEYS.AUTH_HINT);
+      const immediateHint: CachedAuthHint = {
+        uid: nextUser.uid,
+        displayName:
+          nextUser.displayName?.trim() ||
+          (prevHint?.uid === nextUser.uid ? prevHint.displayName : '') ||
+          nextUser.email?.split('@')[0] ||
+          'Account',
+        handle: prevHint?.uid === nextUser.uid ? prevHint.handle : undefined,
+        photoURL: nextUser.photoURL || (prevHint?.uid === nextUser.uid ? prevHint.photoURL : undefined),
+      };
+      setCachedAuthHint(immediateHint);
+      saveLocalSnapshot(LOCAL_CLOUD_KEYS.AUTH_HINT, immediateHint);
+
+      // Sync profile doc in the background without ever blocking the UI
+      void ensureUserProfile(nextUser)
         .then((ensured) => {
-          if (auth.currentUser?.uid === nextUser.uid) {
-            setProfile(ensured);
-          }
+          if (auth.currentUser?.uid !== nextUser.uid) return;
+          setProfile(ensured);
+          const refreshedHint: CachedAuthHint = {
+            uid: nextUser.uid,
+            displayName: ensured.displayName || immediateHint.displayName,
+            handle: ensured.usernameLower || ensured.username || immediateHint.handle,
+            photoURL: ensured.photoUrl || immediateHint.photoURL,
+          };
+          setCachedAuthHint(refreshedHint);
+          saveLocalSnapshot(LOCAL_CLOUD_KEYS.AUTH_HINT, refreshedHint);
         })
         .catch(() => {
           // Transient profile sync errors are retried silently on next auth refresh
-        })
-        .finally(() => {
-          if (timeoutId !== undefined) window.clearTimeout(timeoutId);
         });
-
-      const ensured = await Promise.race([
-        profilePromise
-          .then((res) => {
-            resolvedInWindow = true;
-            return res;
-          })
-          .catch(() => null),
-        new Promise<null>((resolve) => {
-          timeoutId = window.setTimeout(() => resolve(null), 5000);
-        }),
-      ]);
-      if (auth.currentUser?.uid !== nextUser.uid) return;
-      if (resolvedInWindow && ensured) {
-        setProfile(ensured);
-      }
-      setUser(nextUser);
-      setAuthLoading(false);
     });
     return () => unsub();
   }, []);
@@ -1460,11 +1526,14 @@ export default function App() {
   useEffect(() => {
     if (!user) {
       setAdminAccess(buildEmptyAdminContext(null));
+      setAdminAccessSettled(true);
       setActiveAdminAuditContext(null);
       return;
     }
+    setAdminAccessSettled(false);
     const unsub = subscribeToMyAdminAccess(user, (ctx) => {
       setAdminAccess(ctx);
+      setAdminAccessSettled(true);
       setActiveAdminAuditContext(ctx.isAdmin ? ctx : null);
       if (ctx.isRootOwner) {
         void ensureRootHierarchyDoc(ctx.email, ctx.displayName);
@@ -1969,13 +2038,13 @@ export default function App() {
 
   // Silently redirect non-admin customers away from /admin so admin UI is never exposed to them
   useEffect(() => {
-    if (!authLoading && route.view === 'admin' && !isAdmin) {
+    if (!authLoading && adminAccessSettled && route.view === 'admin' && !isAdmin) {
       setRoute({ view: 'home' });
       if (typeof window !== 'undefined' && window.location.pathname !== '/') {
         window.history.replaceState(null, '', '/');
       }
     }
-  }, [authLoading, route.view, isAdmin]);
+  }, [authLoading, adminAccessSettled, route.view, isAdmin]);
 
   useEffect(() => {
     if (!inAdminView || !canReadAdminHierarchy || !adminAccess.email) {
@@ -2071,6 +2140,8 @@ export default function App() {
     try {
       await signOut(auth);
       disconnectGoogleWorkspace(false);
+      removeLocalSnapshot(LOCAL_CLOUD_KEYS.AUTH_HINT);
+      setCachedAuthHint(null);
       wasSignedInRef.current = false;
       pendingCheckoutPlanIdRef.current = null;
       setReturnExplorerSnapshot(null);
@@ -2673,6 +2744,9 @@ export default function App() {
         // Ignore browser-specific fullscreen/keyboard lock rejections
       }
 
+      if (route.view !== 'runner' && route.view !== 'blitz' && route.view !== 'analysis') {
+        testReturnSnapRef.current = captureAppNavSnapshot();
+      }
       const sessionKey = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
       const resolvedHallStyle: ExamHallStyle =
         test.testStage === 'mains_qcab' ? 'paper_mains' : 'cbt';
@@ -2746,7 +2820,7 @@ export default function App() {
             err instanceof Error ? err.message : 'Unable to start UPSC exam session.',
             'error'
           );
-          navigate({ view: 'home' });
+          returnToOriginTestList(bundle.mockTest.examId);
         } finally {
           setRunnerLoading(false);
         }
@@ -2823,7 +2897,7 @@ export default function App() {
               : 'This mock test has no published questions yet.',
             'error'
           );
-          navigate({ view: 'home' });
+          returnToOriginTestList(test.examId);
           return;
         }
 
@@ -2839,7 +2913,7 @@ export default function App() {
           err instanceof Error ? err.message : 'Unable to start exam session.',
           'error'
         );
-        navigate({ view: 'home' });
+        returnToOriginTestList(test.examId);
       } finally {
         setRunnerLoading(false);
       }
@@ -2861,7 +2935,9 @@ export default function App() {
       openAuthModal,
       openUnlockModalForTest,
       openCheckoutForPlan,
-      navigate,
+      route.view,
+      captureAppNavSnapshot,
+      returnToOriginTestList,
       showNotice,
     ]
   );
@@ -2983,6 +3059,42 @@ export default function App() {
   const examsById = useMemo(() => new Map(exams.map((e) => [e.id, e])), [exams]);
   const testsById = useMemo(() => new Map(tests.map((t) => [t.id, t])), [tests]);
 
+  const practiceAnswerKey = useMemo<Record<string, number> | undefined>(() => {
+    if (route.view !== 'runner' || route.mode !== 'practice' || runnerFallbackRaw.length === 0) {
+      return undefined;
+    }
+    const map: Record<string, number> = {};
+    for (const q of runnerFallbackRaw) {
+      if (typeof q.correctIndex === 'number' && Number.isFinite(q.correctIndex)) {
+        map[q.id] = q.correctIndex;
+      }
+    }
+    return Object.keys(map).length > 0 ? map : undefined;
+  }, [route, runnerFallbackRaw]);
+
+  const practiceExplanations = useMemo<
+    | Record<string, { correctIndex: number; explanation: string; shortcutTip?: string }>
+    | undefined
+  >(() => {
+    if (route.view !== 'runner' || route.mode !== 'practice' || runnerFallbackRaw.length === 0) {
+      return undefined;
+    }
+    const map: Record<
+      string,
+      { correctIndex: number; explanation: string; shortcutTip?: string }
+    > = {};
+    for (const q of runnerFallbackRaw) {
+      if (typeof q.correctIndex === 'number' && Number.isFinite(q.correctIndex)) {
+        map[q.id] = {
+          correctIndex: q.correctIndex,
+          explanation: q.explanation || '',
+          shortcutTip: q.shortcutTip,
+        };
+      }
+    }
+    return Object.keys(map).length > 0 ? map : undefined;
+  }, [route, runnerFallbackRaw]);
+
   const handleSubmitExam = useCallback(
     async (test: MockTest, mode: ExamMode, payload: ExamSubmissionPayload) => {
       setRunnerSubmitting(true);
@@ -3101,8 +3213,12 @@ export default function App() {
         const finalSnapshot = {
           test,
           result: { ...result, attemptId: resolvedAttemptKey },
+          mode,
         };
-        cacheSubmittedResultSnapshot(resolvedAttemptKey, finalSnapshot);
+        cacheSubmittedResultSnapshot(resolvedAttemptKey, {
+          test: finalSnapshot.test,
+          result: finalSnapshot.result,
+        });
         setActiveSessionId('');
         setRunnerQuestions([]);
         setRunnerFallbackRaw([]);
@@ -3434,6 +3550,7 @@ export default function App() {
             isAdmin={isAdmin}
             adminAccess={isAdmin ? adminAccess : undefined}
             authLoading={authLoading}
+            cachedAuthHint={cachedAuthHint}
             walletBalanceInr={walletBalanceInr}
             mobileMenuOpen={mobileSidebarOpen}
             showMenuButton={!(route.view === 'admin' && isAdmin) && !isMaintenanceBlocked}
@@ -3609,6 +3726,7 @@ export default function App() {
                   exploreMode={explorerMode}
                   recallExamId={recallExamId}
                   recallGameId={recallGameId}
+                  explorerStepBackRef={explorerStepBackRef}
                   onExplorerChange={(nextView, nextPathIds) => {
                     pendingDeepLinkPathRef.current = null;
                     setExplorerView(nextView);
@@ -3805,11 +3923,13 @@ export default function App() {
                   initialExamLanguage={route.examLanguage || 'en'}
                   userPrefs={userPrefs}
                   questions={runnerQuestions}
+                  practiceAnswerKey={practiceAnswerKey}
+                  practiceExplanations={practiceExplanations}
                   totalTestQuestions={runnerTest.questionCount}
                   isPreviewLocked={runnerPreviewLocked}
                   loading={runnerLoading}
                   submitting={runnerSubmitting}
-                  onExit={() => navigate({ view: 'home' }, { preserveExplorer: true })}
+                  onExit={() => returnToOriginTestList(runnerTest.examId)}
                   onUnlockPass={() =>
                     openCheckoutForPlan(undefined, runnerTest.title, 'upsc_psc')
                   }
@@ -3887,6 +4007,10 @@ export default function App() {
                         'UPSC Exam'
                   }
                   result={latestResult.result}
+                  mode={
+                    latestResult.mode ??
+                    userAttempts.find((a) => a.id === latestResult.result.attemptId)?.mode
+                  }
                   isGuest={!user}
                   canUseAi={hasEffectivePass}
                   onUpgradePass={() => navigate({ view: 'passes' })}
@@ -3904,7 +4028,7 @@ export default function App() {
                     });
                   }}
                   onStartNextTest={(nextTest) => handleRequestStartTest(nextTest)}
-                  onBackToExam={() => navigate({ view: 'home' }, { preserveExplorer: true })}
+                  onBackToExam={() => returnToOriginTestList(latestResult.test.examId)}
                   onOpenRevision={() => navigate({ view: 'revision' })}
                   onSignInToSave={() => void handleSignIn()}
                   onOpenLegal={(section) => navigate({ view: 'legal', section })}

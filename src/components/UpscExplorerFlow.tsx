@@ -1,31 +1,21 @@
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState, type MutableRefObject } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowRight,
-  Award,
   BookOpen,
-  Brain,
-  Calendar,
   CheckCircle2,
-  ChevronRight,
-  Compass,
   FileText,
   Flame,
-  FolderOpen,
-  GitBranch,
-  Landmark,
   Layers,
   Loader2,
   Play,
   Radio,
-  Sparkles,
   Target,
   Timer,
-  Trophy,
-  Zap,
 } from 'lucide-react';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
 import { ComingSoonState } from './ComingSoonState';
+import { ExamBrandMark } from './ExamBrandMark';
 import { AnimatedPadlock, UnlockSheenOverlay } from './MotionPrimitives';
 import { VaultHeroStage } from './VaultHeroStage';
 import {
@@ -40,7 +30,6 @@ import {
   LOCKED_BRANCH_BUTTON_CLASS,
   LOCKED_HUB_ARROW_CLASS,
   LOCKED_HUB_BUTTON_CLASS,
-  LOCKED_HUB_ICON_BOX_CLASS,
   LOCKED_HUB_TITLE_CLASS,
   LOCKED_SECTION_TAB_ACTIVE_CLASS,
   LOCKED_SECTION_TAB_BASE_CLASS,
@@ -68,7 +57,6 @@ import {
   type Exam,
   type ExamCategory,
   type HubButtonConfig,
-  type HubButtonIconKey,
   type MockTest,
   type PassPurchase,
   type ScheduledTestEvent,
@@ -123,6 +111,7 @@ interface UpscExplorerFlowProps {
   controlledExploreMode?: 'test_series' | 'active_recall';
   controlledRecallExamId?: string;
   controlledRecallGameId?: string | null;
+  stepBackRef?: MutableRefObject<(() => boolean) | null>;
   onNavigationChange?: (view: ExplorerScreenView, pathIds: string[]) => void;
   onCategorySelect?: (categoryId: string | null) => void;
   onHubButtonSelect?: (button: HubButtonConfig | null) => void;
@@ -143,19 +132,6 @@ interface UpscExplorerFlowProps {
   onStartFreeSample?: () => void;
   onNotify?: (message: string, tone?: 'success' | 'error') => void;
 }
-
-const HUB_ICON_MAP: Record<HubButtonIconKey, typeof Brain> = {
-  brain: Brain,
-  target: Target,
-  book: BookOpen,
-  sparkles: Sparkles,
-  trophy: Trophy,
-  layers: Layers,
-  calendar: Calendar,
-  award: Award,
-  compass: Compass,
-  zap: Zap,
-};
 
 export function UpscExplorerFlow({
   siteSettings,
@@ -189,6 +165,7 @@ export function UpscExplorerFlow({
   controlledRecallPathIds,
   controlledRecallExamId,
   controlledRecallGameId,
+  stepBackRef,
   onNavigationChange,
   onCategorySelect,
   onHubButtonSelect,
@@ -332,6 +309,13 @@ export function UpscExplorerFlow({
           if (b.targetRoute === 'revision' && siteSettings?.mistakeVaultEnabled === false) return false;
           if (b.targetRoute === 'refer' && siteSettings?.referralEnabled === false) return false;
           if (b.targetRoute === 'faq' && siteSettings?.faqDrawerEnabled === false) return false;
+          if (
+            b.targetRoute === 'progress' &&
+            siteSettings?.leaderboardEnabled === false &&
+            siteSettings?.gamificationEnabled === false
+          ) {
+            return false;
+          }
         }
         // Hide custom hub buttons pointing to exams that were deleted or not created
         if (b.targetType === 'custom_tree' && b.treeMode !== 'active_recall' && b.rootNodeId) {
@@ -373,6 +357,8 @@ export function UpscExplorerFlow({
     siteSettings?.mistakeVaultEnabled,
     siteSettings?.referralEnabled,
     siteSettings?.faqDrawerEnabled,
+    siteSettings?.leaderboardEnabled,
+    siteSettings?.gamificationEnabled,
   ]);
 
   const activeHubButton = useMemo<HubButtonConfig | null>(
@@ -860,12 +846,43 @@ export function UpscExplorerFlow({
     setActiveSubjectTag('all');
   };
 
-  const goToExams = () => {
-    updateNavigation('exams', []);
-    setCatalogTrail({});
-    setActiveCategoryId(null);
-    setActiveSubjectTag('all');
-  };
+  // Register exact step-by-step backward handler for catalog drill-down
+  // (stage -> sub-exam -> exam -> category -> let parent return to Explore Exams hub)
+  useEffect(() => {
+    if (!stepBackRef) return;
+    stepBackRef.current = () => {
+      if (view !== 'exams' && !(view === 'branch' && !currentNode)) return false;
+      if (catalogTrail.stageKey) {
+        setCatalogTrail((prev) => ({
+          categoryKey: prev.categoryKey,
+          examKey: prev.examKey,
+          subExamKey: prev.subExamKey,
+        }));
+        return true;
+      }
+      if (catalogTrail.subExamKey) {
+        setCatalogTrail((prev) => ({
+          categoryKey: prev.categoryKey,
+          examKey: prev.examKey,
+        }));
+        return true;
+      }
+      if (catalogTrail.examKey) {
+        setCatalogTrail((prev) => ({
+          categoryKey: prev.categoryKey,
+        }));
+        return true;
+      }
+      if (catalogTrail.categoryKey) {
+        setCatalogTrail({});
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      stepBackRef.current = null;
+    };
+  }, [stepBackRef, view, currentNode, catalogTrail]);
 
   const handleOpenHubButton = (btn: HubButtonConfig) => {
     setActiveCategoryId(null);
@@ -888,12 +905,6 @@ export function UpscExplorerFlow({
 
   const enterNode = (nodeId: string) => {
     updateNavigation('branch', [...pathIds, nodeId]);
-    setActiveCategoryId(null);
-    setActiveSubjectTag('all');
-  };
-
-  const jumpToPathIndex = (index: number) => {
-    updateNavigation('branch', pathIds.slice(0, index + 1));
     setActiveCategoryId(null);
     setActiveSubjectTag('all');
   };
@@ -1324,7 +1335,6 @@ export function UpscExplorerFlow({
                   }`}
                 >
                 {visibleHubButtons.map((btn, idx) => {
-                  const Icon = HUB_ICON_MAP[btn.iconKey] || Target;
                   const cardImg = getHubCardImage(btn.title);
 
                   return (
@@ -1357,9 +1367,7 @@ export function UpscExplorerFlow({
                           </div>
                           <div className="w-full px-5 py-4.5 flex items-center justify-between gap-3">
                             <div className="flex items-center gap-3 min-w-0">
-                              <div className="w-9 h-9 rounded-xl bg-[#0F766E]/10 dark:bg-sky-400/12 text-[#0F766E] dark:text-[#FACC15] flex items-center justify-center shrink-0">
-                                <Icon className="w-4.5 h-4.5" />
-                              </div>
+                              <ExamBrandMark label={btn.title} kind="hub" size="sm" />
                               <h3 className={LOCKED_HUB_TITLE_CLASS}>
                                 {btn.title}
                               </h3>
@@ -1372,9 +1380,7 @@ export function UpscExplorerFlow({
                       ) : (
                         <>
                           <div className="relative flex items-center gap-4 min-w-0 flex-1">
-                            <div className={LOCKED_HUB_ICON_BOX_CLASS}>
-                              <Icon className="w-5 h-5" />
-                            </div>
+                            <ExamBrandMark label={btn.title} kind="hub" size="md" />
                             <div className="min-w-0 flex-1">
                               <h3 className={LOCKED_HUB_TITLE_CLASS}>
                                 {btn.title}
@@ -1553,52 +1559,6 @@ export function UpscExplorerFlow({
               ? activeCat.name
               : rootTitle;
 
-            const crumbs: Array<{ label: string; onClick?: () => void }> = [
-              { label: 'Explore Exams', onClick: goToHub },
-              {
-                label: rootTitle,
-                onClick: activeCat ? () => setCatalogTrail({}) : undefined,
-              },
-            ];
-            if (activeCat) {
-              crumbs.push({
-                label: activeCat.name,
-                onClick: activeExam
-                  ? () => setCatalogTrail({ categoryKey: activeCat.key })
-                  : undefined,
-              });
-            }
-            if (activeCat && activeExam) {
-              crumbs.push({
-                label: activeExam.name,
-                onClick: activeSubExam
-                  ? () =>
-                      setCatalogTrail({
-                        categoryKey: activeCat.key,
-                        examKey: activeExam.key,
-                      })
-                  : undefined,
-              });
-            }
-            if (activeCat && activeExam && activeSubExam) {
-              crumbs.push({
-                label: activeSubExam.name,
-                onClick: activeStage
-                  ? () =>
-                      setCatalogTrail({
-                        categoryKey: activeCat.key,
-                        examKey: activeExam.key,
-                        subExamKey: activeSubExam.key,
-                      })
-                  : undefined,
-              });
-            }
-            if (activeCat && activeExam && activeSubExam && activeStage) {
-              crumbs.push({
-                label: activeStage.name || 'Other',
-              });
-            }
-
             const screenKey = [
               activeRootBoardId,
               activeCat?.key || 'root',
@@ -1609,33 +1569,14 @@ export function UpscExplorerFlow({
 
             return (
               <div key={`screen-exams-${screenKey}`} className="space-y-6 sm:space-y-8">
-                <div className="space-y-2">
-                  <nav
-                    aria-label="Breadcrumb"
-                    className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400"
-                  >
-                    {crumbs.map((crumb, idx) => {
-                      const isLast = idx === crumbs.length - 1;
-                      return (
-                        <span key={`${crumb.label}-${idx}`} className="inline-flex items-center gap-1.5">
-                          {idx > 0 && <ChevronRight className="w-3.5 h-3.5 text-slate-400" />}
-                          {isLast || !crumb.onClick ? (
-                            <span className="text-[#0F172A] dark:text-white font-bold">
-                              {crumb.label}
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={crumb.onClick}
-                              className="hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer"
-                            >
-                              {crumb.label}
-                            </button>
-                          )}
-                        </span>
-                      );
-                    })}
-                  </nav>
+                <div className="flex items-center gap-3">
+                  {(activeCat || activeExam || activeSubExam || activeStage) && (
+                    <ExamBrandMark
+                      label={currentHeading}
+                      kind={activeStage ? 'stage' : activeSubExam ? 'sub_exam' : activeExam ? 'exam' : 'category'}
+                      size="md"
+                    />
+                  )}
                   <motion.h2
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -1696,11 +1637,14 @@ export function UpscExplorerFlow({
                                 />
                               </div>
                               <div className="w-full px-5 py-4 flex items-center justify-between gap-3">
-                                <div className="min-w-0 space-y-0.5">
-                                  <h3 className={LOCKED_HUB_TITLE_CLASS}>{cat.name}</h3>
-                                  <p className="text-xs text-[var(--sv-ink-muted)] tabular-nums">
-                                    {cat.exams.length} {cat.exams.length === 1 ? 'Exam' : 'Exams'}
-                                  </p>
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <ExamBrandMark label={cat.name} kind="category" size="sm" />
+                                  <div className="min-w-0 space-y-0.5">
+                                    <h3 className={LOCKED_HUB_TITLE_CLASS}>{cat.name}</h3>
+                                    <p className="text-xs text-[var(--sv-ink-muted)] tabular-nums">
+                                      {cat.exams.length} {cat.exams.length === 1 ? 'Exam' : 'Exams'}
+                                    </p>
+                                  </div>
                                 </div>
                                 <span className={LOCKED_HUB_ARROW_CLASS}>
                                   <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
@@ -1710,9 +1654,7 @@ export function UpscExplorerFlow({
                           ) : (
                             <>
                               <div className="w-full flex items-center justify-between gap-3">
-                                <div className={LOCKED_HUB_ICON_BOX_CLASS}>
-                                  <FolderOpen className="w-5 h-5" />
-                                </div>
+                                <ExamBrandMark label={cat.name} kind="category" size="md" />
                                 <span className={LOCKED_HUB_ARROW_CLASS}>
                                   <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
                                 </span>
@@ -1748,9 +1690,7 @@ export function UpscExplorerFlow({
                         className={LOCKED_BRANCH_BUTTON_CLASS}
                       >
                         <div className="w-full flex items-center justify-between gap-3">
-                          <div className={LOCKED_HUB_ICON_BOX_CLASS}>
-                            <Landmark className="w-5 h-5" />
-                          </div>
+                          <ExamBrandMark label={ex.name} kind="exam" size="md" />
                           <span className={LOCKED_HUB_ARROW_CLASS}>
                             <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
                           </span>
@@ -1789,9 +1729,7 @@ export function UpscExplorerFlow({
                           className={LOCKED_BRANCH_BUTTON_CLASS}
                         >
                           <div className="w-full flex items-center justify-between gap-3">
-                            <div className={LOCKED_HUB_ICON_BOX_CLASS}>
-                              <GitBranch className="w-5 h-5" />
-                            </div>
+                            <ExamBrandMark label={st.name} kind="sub_exam" size="md" />
                             <span className={LOCKED_HUB_ARROW_CLASS}>
                               <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
                             </span>
@@ -1837,9 +1775,7 @@ export function UpscExplorerFlow({
                           className={LOCKED_BRANCH_BUTTON_CLASS}
                         >
                           <div className="w-full flex items-center justify-between gap-3">
-                            <div className={LOCKED_HUB_ICON_BOX_CLASS}>
-                              <Layers className="w-5 h-5" />
-                            </div>
+                            <ExamBrandMark label={stageLabel} kind="stage" size="md" />
                             <span className={LOCKED_HUB_ARROW_CLASS}>
                               <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
                             </span>
@@ -1858,7 +1794,7 @@ export function UpscExplorerFlow({
                   /* FINAL STEP: Top Division Tabs (PYQ, Full Length, Sectional, ...) + All Tests inside active tab */
                   <div className="space-y-4 sm:space-y-5">
                     {activeDivisions.length > 0 && (
-                      <div className="border-b border-slate-200 dark:border-slate-800 -mx-1 px-1 overflow-x-auto scrollbar-thin">
+                      <div className="sticky top-0 z-20 -mx-3 sm:-mx-6 lg:-mx-8 px-3 sm:px-6 lg:px-8 pt-2 bg-[var(--sv-canvas)]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 overflow-x-auto scrollbar-thin">
                         <div
                           role="tablist"
                           aria-label={`${activeStage?.name || activeSubExam.name} divisions`}
@@ -1925,45 +1861,8 @@ export function UpscExplorerFlow({
           {/* ============================================================== */}
           {view === 'branch' && currentNode && (
             <div key={`screen-branch-${currentNode.id}`} className="space-y-6 sm:space-y-8">
-              <div className="space-y-2">
-                <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  <button
-                    type="button"
-                    onClick={goToHub}
-                    className="hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer"
-                  >
-                    Explore Exams
-                  </button>
-                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-                  <button
-                    type="button"
-                    onClick={goToExams}
-                    className="hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer"
-                  >
-                    {activeHubButton?.title || 'Test Series'}
-                  </button>
-                  {pathNodes.map((pn, idx) => {
-                    const isLast = idx === pathNodes.length - 1;
-                    return (
-                      <span key={pn.id} className="inline-flex items-center gap-1.5">
-                        <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-                        {isLast ? (
-                          <span className="text-[#0F172A] dark:text-white font-bold">
-                            {pn.title}
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => jumpToPathIndex(idx)}
-                            className="hover:text-[#0F172A] dark:hover:text-[#FACC15] transition-colors cursor-pointer"
-                          >
-                            {pn.title}
-                          </button>
-                        )}
-                      </span>
-                    );
-                  })}
-                </nav>
+              <div className="flex items-center gap-3">
+                <ExamBrandMark label={currentNode.title} kind="exam" size="md" />
                 <motion.h2
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -1992,9 +1891,7 @@ export function UpscExplorerFlow({
                         className={LOCKED_BRANCH_BUTTON_CLASS}
                       >
                         <div className="w-full flex items-center justify-between gap-3">
-                          <div className={LOCKED_HUB_ICON_BOX_CLASS}>
-                            <GitBranch className="w-5 h-5" />
-                          </div>
+                          <ExamBrandMark label={sub.title} kind="sub_exam" size="md" />
                           <span className={LOCKED_HUB_ARROW_CLASS}>
                             <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
                           </span>
@@ -2032,7 +1929,7 @@ export function UpscExplorerFlow({
                 const freeInSection = displayedSectionTests.filter((t) => t.isFree !== false).length;
                 return (
                   <div className="space-y-4 sm:space-y-5">
-                    <div className="border-b border-slate-200 dark:border-slate-800 -mx-1 px-1 overflow-x-auto scrollbar-thin">
+                    <div className="sticky top-0 z-20 -mx-3 sm:-mx-6 lg:-mx-8 px-3 sm:px-6 lg:px-8 pt-2 bg-[var(--sv-canvas)]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 overflow-x-auto scrollbar-thin">
                       <div
                         role="tablist"
                         aria-label="Exam sections"

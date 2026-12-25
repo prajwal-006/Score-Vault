@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  classifyLocationError,
   markLocationAskedThisSession,
   recordUserExactLocation,
   recordUserLocationStatusOnly,
@@ -25,7 +26,7 @@ import {
   getAllSavedPermissionChoices,
   queryAllPermissionStates,
   requestFullscreenActivation,
-  requestMicrophonePermission,
+  requestMicrophonePermissionDetailed,
   requestNotificationPermission,
   savePermissionChoice,
   verifyClipboardPermission,
@@ -108,9 +109,12 @@ export function PermissionsPreferencesModal({
     Record<DevicePermissionKey, SavedPermissionChoice>
   >(() => getAllSavedPermissionChoices(userId));
   const [busyKey, setBusyKey] = useState<DevicePermissionKey | null>(null);
-  const [helperMsg, setHelperMsg] = useState<{ text: string; tone: 'success' | 'warn' } | null>(
-    null
-  );
+  const [helperMsg, setHelperMsg] = useState<{
+    title?: string;
+    text: string;
+    steps?: string[];
+    tone: 'success' | 'warn';
+  } | null>(null);
 
   const refreshStates = useCallback(async () => {
     const next = await queryAllPermissionStates();
@@ -122,6 +126,26 @@ export function PermissionsPreferencesModal({
     if (!open) return;
     setHelperMsg(null);
     void refreshStates();
+
+    // Auto-update statuses when the user changes Location/Microphone in browser address-bar settings
+    const cleanups: Array<() => void> = [];
+    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+      for (const name of ['geolocation', 'microphone'] as const) {
+        void navigator.permissions
+          .query({ name: name as PermissionName })
+          .then((status) => {
+            const onChange = () => {
+              void refreshStates();
+            };
+            status.addEventListener('change', onChange);
+            cleanups.push(() => status.removeEventListener('change', onChange));
+          })
+          .catch(() => undefined);
+      }
+    }
+    return () => {
+      cleanups.forEach((fn) => fn());
+    };
   }, [open, refreshStates]);
 
   if (!open) return null;
@@ -132,7 +156,7 @@ export function PermissionsPreferencesModal({
     try {
       if (key === 'location') {
         try {
-          const pos = await requestBrowserHighAccuracyPosition();
+          const pos = await requestBrowserHighAccuracyPosition({ allowNetworkFallback: false });
           savePermissionChoice('location', 'allowed', userId);
           setStates((prev) => ({ ...prev, location: 'granted' }));
           setSavedChoices(getAllSavedPermissionChoices(userId));
@@ -152,30 +176,26 @@ export function PermissionsPreferencesModal({
               });
             })();
           }
+          const sourceLabel = pos.source === 'gps' ? 'GPS Location' : 'Browser Location';
           setHelperMsg({
-            text: 'Location activated and verified.',
+            title: `${sourceLabel} enabled`,
+            text: `Verified live accuracy: ±${pos.accuracyMeters}m.`,
             tone: 'success',
           });
         } catch (err) {
-          const code =
-            typeof err === 'object' && err !== null && 'code' in err
-              ? Number((err as { code?: number }).code)
-              : 0;
+          const info = classifyLocationError(err);
           const nextStates = await queryAllPermissionStates();
           setStates(nextStates);
-          if (code === 1 || nextStates.location === 'denied') {
+          if (info.kind === 'denied' || nextStates.location === 'denied') {
             savePermissionChoice('location', 'declined', userId);
             setSavedChoices(getAllSavedPermissionChoices(userId));
-            setHelperMsg({
-              text: 'Location is blocked by your browser. Click the lock icon in your address bar, switch Location to Allow, then click Retry.',
-              tone: 'warn',
-            });
-          } else {
-            setHelperMsg({
-              text: 'Could not detect location right now. Check device GPS/network and retry.',
-              tone: 'warn',
-            });
           }
+          setHelperMsg({
+            title: info.title,
+            text: info.message,
+            steps: info.steps,
+            tone: 'warn',
+          });
         }
       } else if (key === 'notifications') {
         // Trigger native browser permission prompt directly inside click gesture first
@@ -184,39 +204,44 @@ export function PermissionsPreferencesModal({
         setSavedChoices(getAllSavedPermissionChoices(userId));
         if (notifRes === 'granted') {
           setHelperMsg({
-            text: 'Notifications activated! You will now receive study & exam alerts.',
+            title: 'Notifications enabled',
+            text: 'You will now receive study reminders and mock exam alerts.',
             tone: 'success',
           });
-          // Sync background Web Push without blocking the UI
           void subscribeDeviceToWebPush({ userId, userEmail });
         } else if (notifRes === 'denied') {
           setHelperMsg({
-            text: 'Notifications are blocked in browser settings. Click the lock icon in your address bar, allow Notifications, then tap Retry.',
+            title: 'Notifications blocked',
+            text: 'Your browser blocked Notifications for Score Vault.',
+            steps: [
+              'Click the lock or site-settings icon in your address bar.',
+              'Set Notifications to Allow.',
+              'Click Retry.',
+            ],
             tone: 'warn',
           });
         } else {
           setHelperMsg({
-            text: 'Notification prompt was dismissed. Click Allow again when ready.',
+            title: 'Notification prompt closed',
+            text: 'You closed the prompt before choosing Allow. Click Allow Notifications to try again.',
             tone: 'warn',
           });
         }
       } else if (key === 'microphone') {
-        const res = await requestMicrophonePermission(userId);
-        setStates((prev) => ({ ...prev, microphone: res }));
+        const res = await requestMicrophonePermissionDetailed(userId);
+        setStates((prev) => ({ ...prev, microphone: res.state }));
         setSavedChoices(getAllSavedPermissionChoices(userId));
-        if (res === 'granted') {
+        if (res.state === 'granted') {
           setHelperMsg({
-            text: 'Microphone activated and ready for voice input.',
+            title: res.title,
+            text: res.message,
             tone: 'success',
-          });
-        } else if (res === 'denied') {
-          setHelperMsg({
-            text: 'Microphone is blocked by your browser. Click the lock icon in your address bar, switch Microphone to Allow, then click Retry.',
-            tone: 'warn',
           });
         } else {
           setHelperMsg({
-            text: 'Microphone prompt was closed before granting access. Click Allow to try again.',
+            title: res.title,
+            text: res.message,
+            steps: res.steps,
             tone: 'warn',
           });
         }
@@ -314,13 +339,21 @@ export function PermissionsPreferencesModal({
 
           {helperMsg && (
             <div
-              className={`rounded-xl border p-3.5 text-xs font-medium ${
+              className={`rounded-xl border p-3.5 text-xs space-y-1.5 ${
                 helperMsg.tone === 'success'
                   ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-200'
                   : 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-200'
               }`}
             >
-              {helperMsg.text}
+              {helperMsg.title && <p className="font-bold">{helperMsg.title}</p>}
+              <p className="font-medium leading-relaxed">{helperMsg.text}</p>
+              {helperMsg.steps && helperMsg.steps.length > 0 && (
+                <ol className="list-decimal list-inside space-y-0.5 text-[11px] opacity-90 pt-0.5">
+                  {helperMsg.steps.map((step, idx) => (
+                    <li key={idx}>{step}</li>
+                  ))}
+                </ol>
+              )}
             </div>
           )}
 
@@ -396,11 +429,23 @@ export function PermissionsPreferencesModal({
                           >
                             {isYesActive && <Check className="w-3 h-3 stroke-[3]" />}
                             {busyKey === policy.key
-                              ? 'Activating...'
+                              ? policy.key === 'location'
+                                ? 'Checking GPS…'
+                                : 'Opening prompt…'
                               : runtime === 'denied'
-                              ? 'Retry'
+                              ? policy.key === 'location'
+                                ? 'Retry GPS'
+                                : policy.key === 'microphone'
+                                ? 'Retry Mic'
+                                : 'Retry'
                               : isYesActive
                               ? 'Active'
+                              : policy.key === 'location'
+                              ? 'Enable GPS'
+                              : policy.key === 'microphone'
+                              ? 'Allow Mic'
+                              : policy.key === 'notifications'
+                              ? 'Allow Alerts'
                               : 'Allow'}
                           </button>
                           <button

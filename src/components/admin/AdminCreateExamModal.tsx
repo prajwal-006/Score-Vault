@@ -3,13 +3,12 @@ import {
   AlertCircle,
   CheckCircle2,
   ExternalLink,
-  FileSpreadsheet,
-  FileText,
   FolderOpen,
   Loader2,
   Sparkles,
   X,
 } from 'lucide-react';
+import { buildExactFolderUrl } from '../../lib/googleProductLinks';
 import {
   generateExamBlueprint,
   saveMasterSheetConfig,
@@ -69,8 +68,6 @@ export function AdminCreateExamModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [done, setDone] = useState<{
     label: string;
-    sheetUrl: string;
-    docUrl?: string;
     folderUrl: string;
   } | null>(null);
 
@@ -126,7 +123,7 @@ export function AdminCreateExamModal({
         });
       }
 
-      setStatusText('Creating Drive, Sheet & Doc...');
+      setStatusText('Creating Drive folder & Sheet...');
       const examKey = toExamKey(cleanTitle);
       const bundle = await createExamSheetAndDriveBundle({
         examKey,
@@ -142,7 +139,6 @@ export function AdminCreateExamModal({
         label: bundle.label,
         sheetUrlOrId: bundle.sheetUrl,
         driveFolderUrlOrId: bundle.folderUrl,
-        ...(bundle.docUrl ? { docUrlOrId: bundle.docUrl } : {}),
         tabNames: [],
         storageMode: 'dedicated_sheet',
         ...(nodeId ? { examNodeId: nodeId } : {}),
@@ -161,12 +157,10 @@ export function AdminCreateExamModal({
 
       setDone({
         label: cleanTitle,
-        sheetUrl: bundle.sheetUrl,
-        docUrl: bundle.docUrl,
         folderUrl: bundle.folderUrl,
       });
       onCompleted(savedCfg);
-      onNotify(`${cleanTitle} is ready in Google Drive, Sheets & Docs!`, 'success');
+      onNotify(`${cleanTitle} is ready in Google Drive!`, 'success');
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Could not create exam files in Google.'
@@ -203,34 +197,14 @@ export function AdminCreateExamModal({
             </p>
             <div className="flex flex-wrap gap-2 text-xs font-semibold">
               <a
-                href={done.sheetUrl}
+                href={buildExactFolderUrl(done.folderUrl)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white"
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white"
               >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                {done.label} - Questions
+                <FolderOpen className="w-3.5 h-3.5" />
+                Open Drive Folder
                 <ExternalLink className="w-3 h-3 opacity-80" />
-              </a>
-              {done.docUrl && (
-                <a
-                  href={done.docUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-400"
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  Rules Doc
-                </a>
-              )}
-              <a
-                href={done.folderUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100"
-              >
-                <FolderOpen className="w-3.5 h-3.5 text-amber-600" />
-                Folder
               </a>
             </div>
             <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
@@ -276,7 +250,7 @@ export function AdminCreateExamModal({
             </label>
 
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Automatically creates a neat Drive folder, Questions Sheet, Rules &amp; Guide Doc, and Images folder inside {REQUIRED_WORKSPACE_OWNER_EMAIL}.
+              Automatically creates a neat Drive folder with one Questions Sheet (including Exam Catalog, Rules &amp; Flow, and How To Use) inside {REQUIRED_WORKSPACE_OWNER_EMAIL}.
             </p>
 
             {errorMsg && (

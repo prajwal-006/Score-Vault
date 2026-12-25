@@ -46,9 +46,19 @@ if (typeof window !== 'undefined') {
   const origConsoleError = console.error;
   console.error = (...args: unknown[]) => {
     origConsoleError.apply(console, args);
-    const msg = args.map((a) => String(a)).join(' ');
-    if (msg.includes('OverQuotaMapError') || msg.includes('QuotaExceededError')) {
-      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+    try {
+      const msg = args
+        .map((a) => {
+          if (typeof a === 'string') return a;
+          if (a instanceof Error) return a.message;
+          return '';
+        })
+        .join(' ');
+      if (msg.includes('OverQuotaMapError') || msg.includes('QuotaExceededError')) {
+        window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+      }
+    } catch {
+      // Never throw inside console.error wrapper
     }
   };
 }

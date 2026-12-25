@@ -669,6 +669,10 @@ export function AdminControlPanel({
   // Short 2–3 line inputs per section (minimal typing!)
   const [examName, setExamName] = useState('');
   const [examNote, setExamNote] = useState('');
+  const [lastCreatedExam, setLastCreatedExam] = useState<{
+    label: string;
+    folderUrl: string;
+  } | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const { doubleConfirmRequest, requestDoubleConfirm, closeDoubleConfirm } = useDoubleConfirm();
   const [headerWarnings, setHeaderWarnings] = useState<Record<string, string[]>>({});
@@ -895,19 +899,21 @@ export function AdminControlPanel({
       ),
       referrals: JSON.stringify([
         siteSettings.referralEnabled !== false,
-        siteSettings.referralPointsPerInvite,
+        siteSettings.referralRewardPoints,
+        siteSettings.referralReferrerRewardInr,
+        siteSettings.referralFriendRewardInr,
         siteSettings.pointsPerCashUnit,
-        siteSettings.cashUnitInr,
+        siteSettings.rupeesPerCashUnit,
         siteSettings.pointsToCashEnabled,
       ]),
       notifications: JSON.stringify(
         banners.map((b) => [b.id, b.title, b.slot, b.isActive, b.message, b.ctaUrl || ''])
       ),
       hub_buttons: JSON.stringify(
-        hubButtons.map((b) => [b.id, b.title, b.isVisible, b.order, b.targetType, b.targetRoute || '', b.rootNodeId || ''])
+        hubButtons.map((b) => [b.id, b.title, b.isPublished, b.sortOrder, b.targetType, b.targetRoute || '', b.rootNodeId || ''])
       ),
       memory_games: JSON.stringify(
-        activeRecallGames.map((g) => [g.id, g.title, g.examId, g.isPublished, g.items?.length || 0])
+        activeRecallGames.map((g) => [g.id, g.title, g.examId, g.isPublished, g.payloadJson?.length || 0])
       ),
       team: JSON.stringify(
         hierarchyMembers.map((m) => [m.id, m.email, m.level, m.isActive, m.driveAccessLevel || ''])
@@ -944,13 +950,15 @@ export function AdminControlPanel({
       contact: JSON.stringify([
         siteSettings.supportEmail || '',
         siteSettings.supportPhone || '',
-        siteSettings.supportWhatsapp || '',
-        siteSettings.instagramUrl || '',
-        siteSettings.telegramUrl || '',
-        siteSettings.youtubeUrl || '',
+        siteSettings.socialWhatsappUrl || '',
+        siteSettings.socialInstagramUrl || '',
+        siteSettings.socialTelegramUrl || '',
+        siteSettings.socialYouTubeUrl || '',
+        siteSettings.socialTwitterUrl || '',
+        siteSettings.socialLinkedInUrl || '',
       ]),
       comments: JSON.stringify(
-        comments.map((c) => [c.id, c.status, c.rating, c.comment?.slice(0, 60) || ''])
+        comments.map((c) => [c.id, c.isPinned, c.rating ?? null, c.body?.slice(0, 60) || '', c.facultyReply?.slice(0, 60) || ''])
       ),
     }),
     [pricingPlans, coupons, banners, hubButtons, activeRecallGames, hierarchyMembers, siteSettings, comments]
@@ -1154,7 +1162,6 @@ export function AdminControlPanel({
           });
           const savedSheet = prevSrc?.sheetUrlOrId?.trim() || bundle.sheetUrl;
           const savedFolder = prevSrc?.driveFolderUrlOrId?.trim() || bundle.folderUrl;
-          const savedDoc = prevSrc?.docUrlOrId?.trim() || bundle.docUrl;
           nextExamSources = [
             ...nextExamSources.filter(
               (s) => s.examKey.toLowerCase() !== bundle.examKey.toLowerCase() && s.examNodeId !== exam.id
@@ -1165,7 +1172,8 @@ export function AdminControlPanel({
               label: prevSrc?.label || bundle.label,
               sheetUrlOrId: savedSheet,
               driveFolderUrlOrId: savedFolder,
-              ...(savedDoc ? { docUrlOrId: savedDoc } : {}),
+              ...(prevSrc?.docUrlOrId ? { docUrlOrId: prevSrc.docUrlOrId } : {}),
+              ...(prevSrc?.imagesFolderUrlOrId ? { imagesFolderUrlOrId: prevSrc.imagesFolderUrlOrId } : {}),
               tabNames: prevSrc?.tabNames?.length ? prevSrc.tabNames : [],
               storageMode: 'dedicated_sheet',
               examNodeId: exam.id,
@@ -1280,25 +1288,34 @@ export function AdminControlPanel({
       let syncedCount = 0;
       let savedTestsCount = 0;
 
-      // 1. Sync Workspace workbooks first (uses single values:batchGet per workbook)
+      // 1. Sync Workspace workbooks first (never block exam sheet sync if OAuth isn't connected yet)
       if (createdModulesCount > 0) {
-        await ensureWorkspaceReady();
-        setLiveConnStatus('live');
-        const summary = await syncAllGoogleModules({
-          modules: modulesMap,
-          ctx: dataCtx,
-          onProgress: (p) => {
-            updateSyncJob('sheets_sync', {
-              stage: p.stage,
-              completed: p.completed,
-              total: p.total,
-              percent: Math.min(82, Math.round(p.percent * 0.82)),
-              unit: 'items',
-            });
-          },
-        });
-        if (summary.warnings?.length) warnings.push(...summary.warnings);
-        syncedCount = summary.updatedModules + summary.exportedModules;
+        try {
+          await ensureWorkspaceReady();
+          setLiveConnStatus('live');
+          const summary = await syncAllGoogleModules({
+            modules: modulesMap,
+            ctx: dataCtx,
+            onProgress: (p) => {
+              updateSyncJob('sheets_sync', {
+                stage: p.stage,
+                completed: p.completed,
+                total: p.total,
+                percent: Math.min(82, Math.round(p.percent * 0.82)),
+                unit: 'items',
+              });
+            },
+          });
+          if (summary.warnings?.length) warnings.push(...summary.warnings);
+          syncedCount = summary.updatedModules + summary.exportedModules;
+        } catch (wsErr) {
+          if (wsErr instanceof WorkspaceAuthExpiredError) {
+            setLiveConnStatus('offline');
+          }
+          warnings.push(
+            wsErr instanceof Error ? `Workspace: ${wsErr.message}` : 'Workspace sync skipped.'
+          );
+        }
       }
 
       // 2. Sync Exam Catalog & Question Tabs sequentially (never compete on the same Google quota)
@@ -1307,7 +1324,13 @@ export function AdminControlPanel({
         percent: 88,
       });
       try {
-        const examRes = await triggerSheetAutoSync({ force: true });
+        const examSources = masterConfig?.examSources;
+        const sheetUrlOrId = masterConfig?.sheetUrlOrId?.trim();
+        const examRes = await triggerSheetAutoSync({
+          force: true,
+          ...(sheetUrlOrId ? { sheetUrlOrId } : {}),
+          ...(examSources && examSources.length > 0 ? { examSources } : {}),
+        });
         savedTestsCount = examRes.savedTests || 0;
         const examAborted = examRes.abortedTabs?.length || 0;
         if (examAborted > 0) {
@@ -1384,7 +1407,17 @@ export function AdminControlPanel({
     } finally {
       setSyncing(false);
     }
-  }, [syncing, createdModulesCount, ensureWorkspaceReady, modulesMap, dataCtx, refreshConfig, showNotice]);
+  }, [
+    syncing,
+    createdModulesCount,
+    ensureWorkspaceReady,
+    modulesMap,
+    dataCtx,
+    masterConfig?.examSources,
+    masterConfig?.sheetUrlOrId,
+    refreshConfig,
+    showNotice,
+  ]);
 
   const patchSiteSettingsAndPush = useCallback(
     async (moduleKey: string, patch: Partial<Omit<SiteSettings, 'updatedAt'>>, successMsg: string) => {
@@ -1414,7 +1447,7 @@ export function AdminControlPanel({
     [siteSettings, modulesMap, dataCtx, showNotice]
   );
 
-  // Automatic, zero-AI Exam creation: node + Drive Folder + Questions Sheet + Rules Doc + Images folder
+  // Automatic, zero-AI Exam creation: node + Drive Folder + single Questions Sheet (SBI Clerk layout)
   const handleCreateExam = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
@@ -1451,6 +1484,7 @@ export function AdminControlPanel({
           makePublicReadable: true,
           ...(prevSrc?.driveFolderUrlOrId ? { existingFolderUrlOrId: prevSrc.driveFolderUrlOrId } : {}),
           ...(prevSrc?.sheetUrlOrId ? { existingSheetUrlOrId: prevSrc.sheetUrlOrId } : {}),
+          ...(prevSrc?.docUrlOrId ? { existingDocUrlOrId: prevSrc.docUrlOrId } : {}),
           blueprint: {
             description: desc,
             durationMinutes: 60,
@@ -1471,7 +1505,6 @@ export function AdminControlPanel({
         });
         const savedSheet = prevSrc?.sheetUrlOrId?.trim() || bundle.sheetUrl;
         const savedFolder = prevSrc?.driveFolderUrlOrId?.trim() || bundle.folderUrl;
-        const savedDoc = prevSrc?.docUrlOrId?.trim() || bundle.docUrl;
         await saveMasterSheetConfig({
           examSources: [
             ...existingSources.filter(
@@ -1483,7 +1516,8 @@ export function AdminControlPanel({
               label: prevSrc?.label || bundle.label,
               sheetUrlOrId: savedSheet,
               driveFolderUrlOrId: savedFolder,
-              ...(savedDoc ? { docUrlOrId: savedDoc } : {}),
+              ...(prevSrc?.docUrlOrId ? { docUrlOrId: prevSrc.docUrlOrId } : {}),
+              ...(prevSrc?.imagesFolderUrlOrId ? { imagesFolderUrlOrId: prevSrc.imagesFolderUrlOrId } : {}),
               tabNames: prevSrc?.tabNames?.length ? prevSrc.tabNames : [],
               storageMode: 'dedicated_sheet',
               examNodeId: nodeId,
@@ -1495,7 +1529,11 @@ export function AdminControlPanel({
         onExamsChanged?.();
         setExamName('');
         setExamNote('');
-        showNotice(`Created "${name}" (1 Sheet & 1 Drive folder). Auto-synced with website.`);
+        setLastCreatedExam({
+          label: name,
+          folderUrl: savedFolder,
+        });
+        showNotice(`Created "${name}" Drive folder & Questions Sheet. Link ready below.`);
       } catch (err) {
         showNotice(err instanceof Error ? err.message : 'Could not create exam.', 'error');
       } finally {
@@ -1503,6 +1541,76 @@ export function AdminControlPanel({
       }
     },
     [examName, examNote, ensureWorkspaceReady, masterConfig?.examSources, refreshConfig, onExamsChanged, showNotice]
+  );
+
+  // One-click setup: creates the single Drive folder & Questions Sheet if an exam doesn't have one yet
+  const handleCreateExamFiles = useCallback(
+    async (exam: UpscTreeNode, prevSrc?: ExamSheetSource) => {
+      setBusyKey(`files_${exam.id}`);
+      setNotice(null);
+      try {
+        await ensureWorkspaceReady();
+        const examKey = exam.title.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'EXAM';
+        const desc = exam.description || `${exam.title} practice mock tests and question bank.`;
+        const bundle = await createExamSheetAndDriveBundle({
+          examKey,
+          label: exam.title,
+          makePublicReadable: true,
+          ...(prevSrc?.driveFolderUrlOrId ? { existingFolderUrlOrId: prevSrc.driveFolderUrlOrId } : {}),
+          ...(prevSrc?.sheetUrlOrId ? { existingSheetUrlOrId: prevSrc.sheetUrlOrId } : {}),
+          blueprint: {
+            description: desc,
+            durationMinutes: 60,
+            positiveMarks: exam.marksPerCorrect ?? 1,
+            negativeMarks: exam.negativeMarks ?? 0.25,
+            passPercentage: 50,
+            flow: [
+              `Open "${exam.title} - Questions" Sheet.`,
+              'Add rows under Row 1 (keep headings exact).',
+              'Click Sync in Score Vault to publish live.',
+            ],
+            rules: [
+              `+${exam.marksPerCorrect ?? 1} mark for each correct answer.`,
+              `-${exam.negativeMarks ?? 0.25} penalty for each wrong answer.`,
+              'Never mix two exams in one Sheet.',
+            ],
+          },
+        });
+        const existingSources = Array.isArray(masterConfig?.examSources) ? masterConfig.examSources : [];
+        const savedSheet = prevSrc?.sheetUrlOrId?.trim() || bundle.sheetUrl;
+        const savedFolder = prevSrc?.driveFolderUrlOrId?.trim() || bundle.folderUrl;
+        await saveMasterSheetConfig({
+          examSources: [
+            ...existingSources.filter(
+              (s) => s.examKey.toLowerCase() !== bundle.examKey.toLowerCase() && s.examNodeId !== exam.id
+            ),
+            {
+              id: prevSrc?.id || `exam_${examKey.toLowerCase()}`,
+              examKey: prevSrc?.examKey || bundle.examKey,
+              label: prevSrc?.label || bundle.label,
+              sheetUrlOrId: savedSheet,
+              driveFolderUrlOrId: savedFolder,
+              ...(prevSrc?.docUrlOrId ? { docUrlOrId: prevSrc.docUrlOrId } : {}),
+              ...(prevSrc?.imagesFolderUrlOrId ? { imagesFolderUrlOrId: prevSrc.imagesFolderUrlOrId } : {}),
+              tabNames: prevSrc?.tabNames?.length ? prevSrc.tabNames : [],
+              storageMode: 'dedicated_sheet',
+              examNodeId: exam.id,
+            },
+          ],
+        });
+        await refreshConfig();
+        setLastCreatedExam({
+          label: exam.title,
+          folderUrl: savedFolder,
+        });
+        showNotice(`Drive folder & Questions Sheet are ready for "${exam.title}".`);
+      } catch (err) {
+        showNotice(err instanceof Error ? err.message : `Could not create files for "${exam.title}".`, 'error');
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [ensureWorkspaceReady, masterConfig?.examSources, refreshConfig, showNotice]
   );
 
   // Pulls flow (sections) + tests + questions directly from that exact exam's Google Sheet
@@ -1885,7 +1993,7 @@ export function AdminControlPanel({
           (n) => n.nodeType === 'test' && idsToDelete.has(n.id)
         ).length;
 
-        // 3. Trash complete Google Drive folder (+ Sheet, Images, Doc inside) FIRST if linked
+        // 3. Trash complete Google Drive folder (+ Sheet, Images, Doc inside) FIRST when explicitly deleting the exam
         let driveTrashedCount = 0;
         const driveWarnings: string[] = [];
         const hasDriveLinks = matchingSources.some(
@@ -1903,6 +2011,7 @@ export function AdminControlPanel({
                   folderUrlOrId: src.driveFolderUrlOrId,
                   sheetUrlOrId: src.sheetUrlOrId,
                   docUrlOrId: src.docUrlOrId,
+                  imagesFolderUrlOrId: src.imagesFolderUrlOrId,
                 });
                 driveTrashedCount += res.trashedCount;
                 driveWarnings.push(...res.errors);
@@ -2010,10 +2119,13 @@ export function AdminControlPanel({
           }
         }
 
-        // 10. Remove matching examSources from master_sheet_config & clear header warnings
+        // 10. Explicitly remove matching examSources links & clear header warnings on delete
         const filteredSources = existingSources.filter((s) => !matchingSources.includes(s));
         if (filteredSources.length !== existingSources.length) {
-          await saveMasterSheetConfig({ examSources: filteredSources });
+          await saveMasterSheetConfig(
+            { examSources: filteredSources },
+            { allowRemoveExamSources: true }
+          );
           await refreshConfig();
         }
         setHeaderWarnings((prev) => {
@@ -2039,7 +2151,7 @@ export function AdminControlPanel({
         ];
         if (driveWarnings.length > 0) {
           showNotice(
-            `Deleted "${exam.title}" from website (${parts.join(', ')}), but Drive had an issue: ${driveWarnings[0]}`,
+            `Deleted "${exam.title}" and links (${parts.join(', ')}), but Drive had an issue: ${driveWarnings[0]}`,
             'error'
           );
         } else {
@@ -3053,6 +3165,37 @@ export function AdminControlPanel({
               </button>
             </form>
 
+            {lastCreatedExam && (
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>{lastCreatedExam.label} — Drive folder ready</span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setLastCreatedExam(null)}
+                    aria-label="Dismiss created links"
+                    className="text-emerald-700/70 hover:text-emerald-900 dark:text-emerald-300/70 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                  <a
+                    href={buildDirectFolderUrl(lastCreatedExam.folderUrl)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white whitespace-nowrap"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    Open Drive Folder
+                    <ExternalLink className="w-3 h-3 opacity-80" />
+                  </a>
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <SubTabBar
                 items={[
@@ -3137,41 +3280,37 @@ export function AdminControlPanel({
                             )}
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold shrink-0">
-                            {src?.sheetUrlOrId?.trim() && (
+                            {singleLink && (
                               <a
-                                href={buildDirectSheetUrl(src.sheetUrlOrId)}
+                                href={singleLink.href}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                title={`Open ${exam.title} Google Sheet`}
-                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 whitespace-nowrap"
-                              >
-                                <FileSpreadsheet className="w-3 h-3" />
-                                Sheet
-                              </a>
-                            )}
-                            {src?.docUrlOrId?.trim() && (
-                              <a
-                                href={buildDirectDocUrl(src.docUrlOrId)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title={`Open ${exam.title} Rules Doc`}
-                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 whitespace-nowrap"
-                              >
-                                <FileText className="w-3 h-3" />
-                                Doc
-                              </a>
-                            )}
-                            {src?.driveFolderUrlOrId?.trim() && (
-                              <a
-                                href={buildDirectFolderUrl(src.driveFolderUrlOrId)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title={`Open ${exam.title} Google Drive folder`}
+                                title={
+                                  singleLink.kind === 'folder'
+                                    ? `Open ${exam.title} Google Drive folder`
+                                    : singleLink.label
+                                }
                                 className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 whitespace-nowrap"
                               >
                                 <FolderOpen className="w-3 h-3" />
                                 Drive
                               </a>
+                            )}
+                            {!src?.driveFolderUrlOrId?.trim() && !src?.sheetUrlOrId?.trim() && (
+                              <button
+                                type="button"
+                                disabled={busyKey === `files_${exam.id}`}
+                                onClick={() => void handleCreateExamFiles(exam, src)}
+                                title="Create Google Drive folder & Questions Sheet"
+                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                              >
+                                {busyKey === `files_${exam.id}` ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Plus className="w-3 h-3" />
+                                )}
+                                {busyKey === `files_${exam.id}` ? 'Creating…' : 'Create Files'}
+                              </button>
                             )}
                             {hasSheet && (
                               <button
@@ -3199,7 +3338,7 @@ export function AdminControlPanel({
                               onClick={() =>
                                 requestDoubleConfirm({
                                   title: exam.title,
-                                  message: `This will permanently delete "${exam.title}", all ${childSections.length} section(s), ${childTests.length} test(s), all related buttons/links/features, Active Recall games, and move its Google Drive folder & Sheet to Trash.`,
+                                  message: `This will permanently delete "${exam.title}", all ${childSections.length} section(s), ${childTests.length} test(s), all linked Google Drive folder & Sheet files, and all links attached to this exam.`,
                                   confirmLabel: 'Yes, Delete Exam (2/2)',
                                   onConfirm: () => handleDeleteExam(exam),
                                 })
@@ -4168,6 +4307,11 @@ export function AdminControlPanel({
                 adminAccess={adminAccess}
                 tests={tests}
                 upscNodes={upscNodes}
+                examSources={masterConfig?.examSources}
+                sheetUrlOrId={masterConfig?.sheetUrlOrId}
+                onSyncSuccess={() => {
+                  void refreshConfig();
+                }}
                 onNotify={showNotice}
               />
             )}
@@ -4236,6 +4380,7 @@ export function AdminControlPanel({
                       </div>
                     );
                   })}
+                </div>
               </section>
               </div>
             )}

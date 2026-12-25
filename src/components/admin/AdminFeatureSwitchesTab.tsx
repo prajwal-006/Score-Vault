@@ -17,15 +17,19 @@ import {
   RotateCcw,
   ShoppingBag,
   Sparkles,
+  Trash2,
   Trophy,
   Users,
   Zap,
 } from 'lucide-react';
 import { saveSiteSettings } from '../../lib/platformService';
-import type { SiteSettings } from '../../types/platform';
+import { deleteCustomHubButtonWithBoard } from '../../lib/hubButtonsService';
+import type { HubButtonConfig, SiteSettings } from '../../types/platform';
+import { DoubleConfirmModal, useDoubleConfirm } from './DoubleConfirmModal';
 
 interface AdminFeatureSwitchesTabProps {
   siteSettings: SiteSettings;
+  hubButtons?: HubButtonConfig[];
   onNotify: (message: string, tone?: 'success' | 'error') => void;
 }
 
@@ -213,11 +217,33 @@ const FEATURE_GROUPS: FeatureGroup[] = [
   },
 ];
 
+function getLinkedHubButtons(key: FeatureKey, buttons: HubButtonConfig[]): HubButtonConfig[] {
+  if (key === 'activeRecallEnabled') {
+    return buttons.filter(
+      (b) =>
+        b.targetType === 'active_recall' ||
+        (b.targetType === 'custom_tree' && b.treeMode === 'active_recall')
+    );
+  }
+  const routeByFeature: Partial<Record<FeatureKey, HubButtonConfig['targetRoute']>> = {
+    passesEnabled: 'passes',
+    mistakeVaultEnabled: 'revision',
+    referralEnabled: 'refer',
+    faqDrawerEnabled: 'faq',
+    leaderboardEnabled: 'progress',
+  };
+  const route = routeByFeature[key];
+  if (!route) return [];
+  return buttons.filter((b) => b.targetType === 'route' && b.targetRoute === route);
+}
+
 export function AdminFeatureSwitchesTab({
   siteSettings,
+  hubButtons = [],
   onNotify,
 }: AdminFeatureSwitchesTabProps) {
   const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const { doubleConfirmRequest, requestDoubleConfirm, closeDoubleConfirm } = useDoubleConfirm();
   const [maxAttemptsInput, setMaxAttemptsInput] = useState<string>(() =>
     String(
       typeof siteSettings.maxAttemptsPerTest === 'number' &&
@@ -276,6 +302,69 @@ export function AdminFeatureSwitchesTab({
     } finally {
       setPendingKey(null);
     }
+  };
+
+  const handleRemoveFeatureWithLinks = (item: FeatureItem) => {
+    if (pendingKey) return;
+    const linked = getLinkedHubButtons(item.key, hubButtons);
+    const extras: string[] = [];
+    if (linked.length > 0) {
+      extras.push(`${linked.length} linked home button${linked.length === 1 ? '' : 's'} (${linked.map((b) => b.title).join(', ')})`);
+    }
+    if (item.key === 'freeSampleEnabled' && siteSettings.freeSampleTestId) {
+      extras.push('linked free sample test link');
+    }
+    if (item.key === 'showAnnouncement' && siteSettings.announcementText?.trim()) {
+      extras.push('saved top notice banner text');
+    }
+
+    const impactSummary =
+      extras.length > 0
+        ? `This will turn OFF "${item.label}" across the website and permanently remove: ${extras.join(', ')}. Changes sync automatically to Google Sheets when connected.`
+        : `This will turn OFF "${item.label}" and hide all its buttons, tabs, and links across the website immediately. Changes sync automatically to Google Sheets when connected.`;
+
+    requestDoubleConfirm({
+      title: item.label,
+      message: impactSummary,
+      confirmLabel: 'Remove Feature & Links (2/2)',
+      onConfirm: async () => {
+        setPendingKey(item.key);
+        try {
+          const patch: Partial<SiteSettings> = {
+            [item.key]: false,
+          };
+          if (item.key === 'freeSampleEnabled') {
+            patch.freeSampleTestId = '';
+            patch.freeSampleTitle = '';
+            patch.freeSampleSubtitle = '';
+          }
+          if (item.key === 'showAnnouncement') {
+            patch.announcementText = '';
+          }
+          await saveSiteSettings({
+            ...siteSettings,
+            ...patch,
+          });
+          let removedButtons = 0;
+          for (const btn of linked) {
+            await deleteCustomHubButtonWithBoard(btn);
+            removedButtons += 1;
+          }
+          onNotify(
+            removedButtons > 0
+              ? `Removed ${item.label} and ${removedButtons} linked button${removedButtons === 1 ? '' : 's'}.`
+              : `Removed ${item.label} and its linked website connections.`
+          );
+        } catch (err) {
+          onNotify(
+            err instanceof Error ? err.message : `Could not remove ${item.label}.`,
+            'error'
+          );
+        } finally {
+          setPendingKey(null);
+        }
+      },
+    });
   };
 
   const handleResetDefaults = async () => {
@@ -382,6 +471,8 @@ export function AdminFeatureSwitchesTab({
                 const Icon = item.icon;
                 const checked = isEnabled(item);
                 const busy = pendingKey === item.key;
+                const linkedCount = getLinkedHubButtons(item.key, hubButtons).length;
+                const canCascadeRemove = !item.invertHighlight && (checked || linkedCount > 0);
 
                 return (
                   <div
@@ -410,39 +501,54 @@ export function AdminFeatureSwitchesTab({
                         </p>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
                           {item.description}
+                          {linkedCount > 0 ? ` · ${linkedCount} linked button${linkedCount === 1 ? '' : 's'}` : ''}
                         </p>
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={checked}
-                      aria-label={item.label}
-                      disabled={pendingKey !== null}
-                      onClick={() => void toggleSwitch(item)}
-                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
-                        checked
-                          ? item.invertHighlight
-                            ? 'bg-[#D97706]'
-                            : 'bg-[#0F172A] dark:bg-[#FACC15]'
-                          : 'bg-slate-300 dark:bg-slate-700'
-                      }`}
-                    >
-                      {busy ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin mx-auto text-white dark:text-slate-950" />
-                      ) : (
-                        <span
-                          className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
-                            checked
-                              ? item.invertHighlight
-                                ? 'translate-x-6 bg-white'
-                                : 'translate-x-6 bg-[#FACC15] dark:bg-[#0F172A]'
-                              : 'translate-x-1 bg-white'
-                          }`}
-                        />
+                    <div className="flex items-center gap-2 shrink-0">
+                      {canCascadeRemove && (
+                        <button
+                          type="button"
+                          disabled={pendingKey !== null}
+                          onClick={() => handleRemoveFeatureWithLinks(item)}
+                          title={`Remove ${item.label} & linked buttons`}
+                          aria-label={`Remove ${item.label} and linked buttons`}
+                          className="w-7 h-7 rounded-lg flex items-center justify-center border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       )}
-                    </button>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={checked}
+                        aria-label={item.label}
+                        disabled={pendingKey !== null}
+                        onClick={() => void toggleSwitch(item)}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
+                          checked
+                            ? item.invertHighlight
+                              ? 'bg-[#D97706]'
+                              : 'bg-[#0F172A] dark:bg-[#FACC15]'
+                            : 'bg-slate-300 dark:bg-slate-700'
+                        }`}
+                      >
+                        {busy ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin mx-auto text-white dark:text-slate-950" />
+                        ) : (
+                          <span
+                            className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+                              checked
+                                ? item.invertHighlight
+                                  ? 'translate-x-6 bg-white'
+                                  : 'translate-x-6 bg-[#FACC15] dark:bg-[#0F172A]'
+                                : 'translate-x-1 bg-white'
+                            }`}
+                          />
+                        )}
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -450,6 +556,11 @@ export function AdminFeatureSwitchesTab({
           </section>
         ))}
       </div>
+
+      <DoubleConfirmModal
+        request={doubleConfirmRequest}
+        onClose={closeDoubleConfirm}
+      />
     </div>
   );
 }

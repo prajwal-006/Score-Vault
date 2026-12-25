@@ -705,11 +705,13 @@ export function installGlobalErrorMonitoring(): void {
           }
 
           const msg = ev.message || ev.error?.message || 'Unhandled runtime error';
+          const filename = String(ev.filename || '');
           if (
             msg === 'Script error.' ||
             msg.includes('ResizeObserver loop') ||
             msg.includes('WebSocket') ||
-            msg.includes('AbortError')
+            msg.includes('AbortError') ||
+            /^(chrome|moz|safari|safari-web)-extension:\/\//i.test(filename)
           ) {
             return;
           }
