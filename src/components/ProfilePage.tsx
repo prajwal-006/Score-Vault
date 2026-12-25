@@ -8,6 +8,7 @@ import {
   KeyRound,
   Loader2,
   LogOut,
+  Pencil,
   Repeat,
   Save,
   User as UserIcon,
@@ -136,6 +137,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [sendingReset, setSendingReset] = useState(false);
   const [confirmCancelSubId, setConfirmCancelSubId] = useState<string | null>(null);
   const [cancellingSub, setCancellingSub] = useState(false);
+  const [pausingSub, setPausingSub] = useState(false);
   const [redeemCodeInput, setRedeemCodeInput] = useState('');
   const [redeemingCode, setRedeemingCode] = useState(false);
 
@@ -144,11 +146,46 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     [sheetEntitlements]
   );
 
+  const primarySubscription = useMemo(
+    () => getPrimaryActiveSubscription(userSubscriptions),
+    [userSubscriptions]
+  );
+  const subEntitled = isSubscriptionEntitled(primarySubscription);
+
+  const effectiveHandle = getEffectiveUsername({
+    email: profile?.email || user?.email,
+    usernameLower: profile?.usernameLower,
+    username: profile?.username,
+  });
+
+  const myOfficialIdentity = useMemo(
+    () => (isAdmin ? resolveOfficialIdentityFromAdminAccess(adminAccess) : null),
+    [isAdmin, adminAccess]
+  );
+  const myOfficialTheme = useMemo(
+    () => (myOfficialIdentity ? getOfficialTierTheme(myOfficialIdentity) : null),
+    [myOfficialIdentity]
+  );
+
+  useEffect(() => {
+    setActiveSection(initialSection);
+  }, [initialSection]);
+
+  useEffect(() => {
+    if (!profile && !user) return;
+    setFullName(sanitizeNameInput(profile?.displayName || user?.displayName || ''));
+    setPhoneDigits(
+      sanitizePhoneInput((profile?.phone || user?.phoneNumber || '').replace(/^\+\d{1,3}/, ''), 10)
+    );
+    setStateName(profile?.state || 'Karnataka');
+    setCity(sanitizeCityInput(profile?.city || ''));
+  }, [profile, user]);
+
   const handleRedeemCode = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = redeemCodeInput.trim().toUpperCase();
     if (!clean) {
-      onNotify('Enter an access pass code first.', 'error');
+      onNotify('Enter a pass code first.', 'error');
       return;
     }
     setRedeemingCode(true);
@@ -158,23 +195,11 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       onNotify(res.message, 'success');
       onRefreshEntitlements?.();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not redeem access pass code.', 'error');
+      onNotify(err instanceof Error ? err.message : 'Could not use this pass code.', 'error');
     } finally {
       setRedeemingCode(false);
     }
   };
-
-  useEffect(() => {
-    setActiveSection(initialSection);
-  }, [initialSection]);
-
-  const primarySubscription = useMemo(
-    () => getPrimaryActiveSubscription(userSubscriptions),
-    [userSubscriptions]
-  );
-  const subEntitled = isSubscriptionEntitled(primarySubscription);
-
-  const [pausingSub, setPausingSub] = useState(false);
 
   const handleCancelAutoPay = async (subId: string) => {
     setCancellingSub(true);
@@ -183,7 +208,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       setConfirmCancelSubId(null);
       onNotify(res.message);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Unable to cancel AutoPay right now.', 'error');
+      onNotify(err instanceof Error ? err.message : 'Unable to stop AutoPay right now.', 'error');
     } finally {
       setCancellingSub(false);
     }
@@ -213,36 +238,21 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     }
   };
 
-  const effectiveHandle = getEffectiveUsername({
-    email: profile?.email || user?.email,
-    usernameLower: profile?.usernameLower,
-    username: profile?.username,
-  });
-
-  const myOfficialIdentity = useMemo(
-    () => (isAdmin ? resolveOfficialIdentityFromAdminAccess(adminAccess) : null),
-    [isAdmin, adminAccess]
-  );
-  const myOfficialTheme = useMemo(
-    () => (myOfficialIdentity ? getOfficialTierTheme(myOfficialIdentity) : null),
-    [myOfficialIdentity]
-  );
-
-  useEffect(() => {
-    if (!profile && !user) return;
-    setFullName(sanitizeNameInput(profile?.displayName || user?.displayName || ''));
-    setPhoneDigits(
-      sanitizePhoneInput((profile?.phone || user?.phoneNumber || '').replace(/^\+\d{1,3}/, ''), 10)
-    );
-    setStateName(profile?.state || 'Karnataka');
-    setCity(sanitizeCityInput(profile?.city || ''));
-  }, [profile, user]);
-
   const activePass = hasActivePass(profile);
   const daysLeft = getDaysRemaining(profile);
   const expiryShort = formatDateShort(profile?.validUntil);
   const isPasswordAccount = Boolean(
     user?.providerData?.some((p) => p.providerId === 'password') || profile?.authMethod === 'email'
+  );
+
+  const uniqueTestsTaken = useMemo(
+    () => new Set(userAttempts.map((a) => a.testId).filter(Boolean)).size,
+    [userAttempts]
+  );
+
+  const totalStudySeconds = Math.max(
+    profile?.totalStudySeconds || 0,
+    loadLocalStudySeconds(user?.uid)
   );
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -251,19 +261,19 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 
     const cleanName = sanitizeNameInput(fullName).trim();
     if (!isValidPersonName(cleanName)) {
-      onNotify('Full Name must contain letters only (at least 2 characters).', 'error');
+      onNotify('Please enter your name using letters only.', 'error');
       return;
     }
 
     const cleanCity = sanitizeCityInput(city).trim();
     if (cleanCity.length > 0 && !isValidCityName(cleanCity)) {
-      onNotify('City must contain letters only.', 'error');
+      onNotify('City name should use letters only.', 'error');
       return;
     }
 
     const cleanPhone = sanitizePhoneInput(phoneDigits, 10);
     if (cleanPhone.length > 0 && !isValidPhoneDigits(cleanPhone, false)) {
-      onNotify('Mobile number must be 10 digits, or leave blank.', 'error');
+      onNotify('Enter a 10-digit mobile number, or leave it blank.', 'error');
       return;
     }
 
@@ -283,11 +293,11 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       } catch {
         // Non-fatal auth displayName sync
       }
-      onNotify('Profile saved.', 'success');
+      onNotify('Saved.', 'success');
       setActiveSection('overview');
     } catch (err) {
       onNotify(
-        err instanceof Error ? err.message : 'Unable to save profile right now.',
+        err instanceof Error ? err.message : 'Could not save your details right now.',
         'error'
       );
     } finally {
@@ -311,15 +321,15 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 
   if (!user) {
     return (
-      <div className="max-w-lg mx-auto px-4 sm:px-6 py-14">
-        <div className="sv-card-indigo p-8 text-center space-y-5">
+      <div className="max-w-md mx-auto px-4 sm:px-6 py-14">
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-5">
           <div className="mx-auto w-14 h-14 rounded-2xl bg-[#0F172A] text-[#FACC15] flex items-center justify-center">
             <UserIcon className="w-7 h-7" />
           </div>
           <div className="space-y-1.5">
             <h1 className="text-xl font-bold text-slate-900 dark:text-white">Your Profile</h1>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Sign in to view your course progress, study streak, and pass status.
+              Sign in to see your progress, saved details, and plan.
             </p>
           </div>
           <button
@@ -327,7 +337,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             onClick={onSignIn}
             className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl transition-colors cursor-pointer"
           >
-            Sign In / Create Account
+            Sign In
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
@@ -345,27 +355,47 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       )
     : null;
 
+  const planShortLabel =
+    primarySubscription && subEntitled
+      ? primarySubscription.planName
+      : activePass
+      ? profile?.activePassName || 'Active Pass'
+      : 'Free Plan';
+
+  const tabs = myOfficialIdentity
+    ? [
+        { id: 'overview' as const, label: 'Overview' },
+        { id: 'edit' as const, label: 'Edit' },
+      ]
+    : [
+        { id: 'overview' as const, label: 'Overview' },
+        { id: 'edit' as const, label: 'Edit' },
+        { id: 'pass' as const, label: 'Plan' },
+      ];
+
+  const pointsValue = inrToPoints(walletBalanceInr, siteSettings);
+
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
-      {/* Compact Identity Header */}
+    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-5">
+      {/* Header Card */}
       <section
-        className={`rounded-2xl p-5 sm:p-6 ${
+        className={`rounded-2xl p-5 ${
           myOfficialTheme
-            ? `${myOfficialTheme.cardHeaderClass} ${myOfficialTheme.cardBorderClass} shadow-md`
+            ? `${myOfficialTheme.cardHeaderClass} ${myOfficialTheme.cardBorderClass} shadow-sm`
             : 'border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
         }`}
       >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
             <div
-              className={`w-14 h-14 rounded-xl flex items-center justify-center text-xl font-bold overflow-hidden shrink-0 ${
+              className={`w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center text-lg sm:text-xl font-bold overflow-hidden shrink-0 ${
                 myOfficialTheme
                   ? myOfficialTheme.avatarBoxClass
                   : `bg-[#0F172A] text-[#FACC15] ${getPatronAvatarRingClass(patronPerks?.tierId)}`
               }`}
             >
               {myOfficialIdentity ? (
-                <OfficialTierIcon identity={myOfficialIdentity} className="w-7 h-7" />
+                <OfficialTierIcon identity={myOfficialIdentity} className="w-6 h-6" />
               ) : user.photoURL ? (
                 <img
                   src={user.photoURL}
@@ -378,10 +408,10 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               )}
             </div>
 
-            <div className="min-w-0 space-y-1.5">
+            <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h1
-                  className={`text-lg sm:text-xl font-bold truncate ${
+                  className={`text-base sm:text-lg font-bold truncate ${
                     myOfficialTheme ? 'text-white' : 'text-slate-900 dark:text-white'
                   }`}
                 >
@@ -392,88 +422,44 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 )}
               </div>
 
-              {myOfficialIdentity && effectiveHandle && (
+              {myOfficialIdentity && effectiveHandle ? (
                 <OfficialHandlePill
                   handle={effectiveHandle}
                   identity={myOfficialIdentity}
                   size="sm"
                 />
+              ) : (
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {email}
+                  {tierMeta ? ` · ${tierMeta.shortBadge}` : ''}
+                </p>
               )}
-
-              <div
-                className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs ${
-                  myOfficialTheme ? 'text-white/75' : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                <span className="truncate">{email}</span>
-                {myOfficialTheme ? (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-semibold text-white/90">
-                      {myOfficialTheme.roleSubtitle}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    {tierMeta && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-semibold text-[#CA8A04] dark:text-[#FACC15]">
-                          {tierMeta.shortBadge}
-                        </span>
-                      </>
-                    )}
-                    <span aria-hidden="true">·</span>
-                    <span
-                      className={
-                        activePass
-                          ? 'font-medium text-emerald-700 dark:text-emerald-400'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }
-                    >
-                      {activePass ? profile?.activePassName || 'Active Pass' : 'Free Plan'}
-                    </span>
-                  </>
-                )}
-              </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
-            <button
-              type="button"
-              onClick={onSignOut}
-              className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap ${
-                myOfficialTheme
-                  ? 'text-white border border-white/25 hover:bg-white/10'
-                  : 'text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              Sign Out
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onSignOut}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl transition-colors cursor-pointer shrink-0 ${
+              myOfficialTheme
+                ? 'text-white border border-white/25 hover:bg-white/10'
+                : 'text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Sign Out</span>
+          </button>
         </div>
       </section>
 
-      {/* Focused Sub-Page Switcher */}
+      {/* Simple Tabs */}
       <div
         role="tablist"
         aria-label="Profile sections"
-        className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl w-full sm:w-fit"
+        className="grid grid-cols-3 sm:inline-flex gap-1 p-1 bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl w-full sm:w-auto"
+        style={myOfficialIdentity ? { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } : undefined}
       >
-        {(
-          myOfficialIdentity
-            ? [
-                { id: 'overview' as const, label: 'Official Overview' },
-                { id: 'edit' as const, label: 'Account Settings' },
-              ]
-            : [
-                { id: 'overview' as const, label: 'Overview' },
-                { id: 'edit' as const, label: 'Edit Details' },
-                { id: 'pass' as const, label: 'My Subscription' },
-              ]
-        ).map((tab) => {
+        {tabs.map((tab) => {
           const active = activeSection === tab.id;
           return (
             <button
@@ -482,9 +468,9 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               role="tab"
               aria-selected={active}
               onClick={() => setActiveSection(tab.id)}
-              className={`flex-1 sm:flex-initial px-4 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+              className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                 active
-                  ? 'bg-[#0F172A] text-[#FACC15] dark:bg-[#FACC15] dark:text-[#0F172A] shadow-xs'
+                  ? 'bg-[#0F172A] text-[#FACC15] dark:bg-[#FACC15] dark:text-[#0F172A]'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
@@ -496,26 +482,137 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 
       {/* OVERVIEW */}
       {activeSection === 'overview' && (
-        <div className="space-y-6">
+        <div className="space-y-4">
           {myOfficialIdentity && myOfficialTheme && (
-            <div
-              className={`sv-card p-5 space-y-2 ${myOfficialTheme.cardBorderClass}`}
+            <section
+              className={`rounded-2xl border bg-white dark:bg-slate-900 p-4 space-y-1 ${myOfficialTheme.cardBorderClass}`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className={`text-xs font-extrabold uppercase tracking-wider ${myOfficialTheme.accentTextClass}`}>
+                <span className={`text-xs font-bold uppercase tracking-wide ${myOfficialTheme.accentTextClass}`}>
                   {myOfficialTheme.badgeLabel}
                 </span>
-                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                <span className="text-xs text-slate-500 dark:text-slate-400">
                   {myOfficialTheme.roleSubtitle}
                 </span>
               </div>
-              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              <p className="text-xs text-slate-600 dark:text-slate-300">
                 {myOfficialTheme.authorityLine}
               </p>
-            </div>
+            </section>
           )}
 
-          {/* Visible to ALL users (Free and Purchased): course slash counts, streak seal, accountability pledges */}
+          {/* Quick Summary Strip */}
+          <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Tests Done
+              </p>
+              <p className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                {uniqueTestsTaken}
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Study Time
+              </p>
+              <p className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                {formatStudyDuration(totalStudySeconds)}
+              </p>
+            </div>
+
+            {!myOfficialIdentity ? (
+              <button
+                type="button"
+                onClick={() => setActiveSection('pass')}
+                className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 text-left hover:border-slate-300 dark:hover:border-slate-700 transition-colors cursor-pointer"
+              >
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Your Plan
+                </p>
+                <p
+                  className={`text-sm sm:text-base font-bold truncate mt-1 ${
+                    activePass || subEntitled
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-slate-900 dark:text-white'
+                  }`}
+                >
+                  {activePass || subEntitled ? 'Active' : 'Free'}
+                </p>
+              </button>
+            ) : (
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Points
+                </p>
+                <p className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                  {formatPoints(pointsValue)}
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Account Details Card */}
+          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">Your Details</h2>
+              <button
+                type="button"
+                onClick={() => setActiveSection('edit')}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Edit</span>
+              </button>
+            </div>
+
+            <dl className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+              <div className="px-5 py-3 flex items-center justify-between gap-4">
+                <dt className="text-slate-500 dark:text-slate-400">Name</dt>
+                <dd className="font-medium text-slate-900 dark:text-white text-right">
+                  {displayName}
+                </dd>
+              </div>
+              <div className="px-5 py-3 flex items-center justify-between gap-4">
+                <dt className="text-slate-500 dark:text-slate-400">Email</dt>
+                <dd className="text-slate-900 dark:text-white text-right truncate text-xs sm:text-sm">
+                  {email}
+                </dd>
+              </div>
+              {profile?.phone && (
+                <div className="px-5 py-3 flex items-center justify-between gap-4">
+                  <dt className="text-slate-500 dark:text-slate-400">Mobile</dt>
+                  <dd className="text-slate-900 dark:text-white tabular-nums">{profile.phone}</dd>
+                </div>
+              )}
+              {locationText && (
+                <div className="px-5 py-3 flex items-center justify-between gap-4">
+                  <dt className="text-slate-500 dark:text-slate-400">Location</dt>
+                  <dd className="text-slate-900 dark:text-white text-right">{locationText}</dd>
+                </div>
+              )}
+              {!myOfficialIdentity && (
+                <div className="px-5 py-3 flex items-center justify-between gap-4">
+                  <dt className="text-slate-500 dark:text-slate-400">Plan</dt>
+                  <dd>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('pass')}
+                      className="inline-flex items-center gap-1 font-semibold text-slate-900 dark:text-[#FACC15] hover:underline cursor-pointer"
+                    >
+                      <span>
+                        {planShortLabel}
+                        {activePass && !primarySubscription ? ` (${daysLeft}d left)` : ''}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </section>
+
+          {/* Progress, Streak & Simple Study Goals */}
           <ProfileProgressShowcase
             uid={user.uid}
             userAttempts={userAttempts}
@@ -526,70 +623,6 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             onExploreExams={onExploreExams || (() => onNavigate({ view: 'home' }))}
             onNotify={onNotify}
           />
-
-          <div className="sv-card divide-y divide-[var(--sv-border)]/70">
-            <div className="px-5 py-3.5 flex items-center justify-between gap-4 text-sm">
-              <span className="text-slate-500 dark:text-slate-400">Full Name</span>
-              <span className="font-semibold text-slate-900 dark:text-white text-right">
-                {displayName}
-              </span>
-            </div>
-            <div className="px-5 py-3.5 flex items-center justify-between gap-4 text-sm">
-              <span className="text-slate-500 dark:text-slate-400">Total Study Time</span>
-              <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 text-right tabular-nums">
-                {formatStudyDuration(
-                  Math.max(profile?.totalStudySeconds || 0, loadLocalStudySeconds(user?.uid))
-                )}
-              </span>
-            </div>
-            <div className="px-5 py-3.5 flex items-center justify-between gap-4 text-sm">
-              <span className="text-slate-500 dark:text-slate-400">Email</span>
-              <span className="font-mono text-xs sm:text-sm text-slate-900 dark:text-white text-right truncate">
-                {email}
-              </span>
-            </div>
-            {profile?.phone && (
-              <div className="px-5 py-3.5 flex items-center justify-between gap-4 text-sm">
-                <span className="text-slate-500 dark:text-slate-400">Mobile</span>
-                <span className="font-mono text-xs sm:text-sm text-slate-900 dark:text-white tabular-nums">
-                  {profile.phone}
-                </span>
-              </div>
-            )}
-            {locationText && (
-              <div className="px-5 py-3.5 flex items-center justify-between gap-4 text-sm">
-                <span className="text-slate-500 dark:text-slate-400">Location</span>
-                <span className="text-slate-900 dark:text-white text-right">{locationText}</span>
-              </div>
-            )}
-            {!myOfficialIdentity && (
-              <div className="px-5 py-3.5 flex items-center justify-between gap-4 text-sm">
-                <span className="text-slate-500 dark:text-slate-400">Pass Status</span>
-                <button
-                  type="button"
-                  onClick={() => setActiveSection('pass')}
-                  className="inline-flex items-center gap-1 font-semibold text-[#CA8A04] dark:text-[#FACC15] hover:underline cursor-pointer"
-                >
-                  <span>
-                    {activePass
-                      ? `${profile?.activePassName || 'Active Pass'} (${daysLeft}d left)`
-                      : 'Free Plan'}
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={() => setActiveSection('edit')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl transition-colors cursor-pointer"
-            >
-              Edit Profile Details
-            </button>
-          </div>
         </div>
       )}
 
@@ -597,19 +630,19 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       {activeSection === 'edit' && (
         <form
           onSubmit={(e) => void handleSaveProfile(e)}
-          className="sv-card p-6 space-y-5"
+          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5"
         >
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">Edit Details</h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Update your name, contact number, or location.
+              Update your name, phone number, or location.
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Full Name *
+                Full Name
               </label>
               <input
                 type="text"
@@ -626,10 +659,10 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 
             <div className="sm:col-span-2">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Mobile Number (Optional)
+                Mobile Number <span className="font-normal text-slate-400">(optional)</span>
               </label>
               <div className="flex gap-2">
-                <span className="inline-flex items-center px-3 py-2.5 text-xs font-mono font-semibold border border-slate-300 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300">
+                <span className="inline-flex items-center px-3 py-2.5 text-xs font-semibold border border-slate-300 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300">
                   +91
                 </span>
                 <input
@@ -641,15 +674,15 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                   value={phoneDigits}
                   onKeyDown={(e) => blockLettersKeyDown(e, false)}
                   onChange={(e) => setPhoneDigits(sanitizePhoneInput(e.target.value, 10))}
-                  placeholder="10-digit mobile number"
-                  className="flex-1 px-3.5 py-2.5 text-sm font-mono tabular-nums bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#EAB308]"
+                  placeholder="10-digit number"
+                  className="flex-1 px-3.5 py-2.5 text-sm tabular-nums bg-white dark:bg-slate-950 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 rounded-xl focus:outline-none focus:border-[#EAB308]"
                 />
               </div>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                State / UT
+                State
               </label>
               <select
                 value={stateName}
@@ -666,7 +699,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                City (Optional)
+                City <span className="font-normal text-slate-400">(optional)</span>
               </label>
               <input
                 type="text"
@@ -687,7 +720,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 type="button"
                 disabled={sendingReset}
                 onClick={() => void handleSendPasswordReset()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer disabled:opacity-60"
               >
                 <KeyRound className="w-3.5 h-3.5" />
                 {sendingReset ? 'Sending...' : 'Reset Password'}
@@ -695,49 +728,48 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             ) : (
               <span className="text-xs text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                Signed in with Google
+                Google Account
               </span>
             )}
 
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl transition-colors cursor-pointer disabled:opacity-60"
-            >
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-              {saving ? 'Saving...' : 'Save Changes'}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveSection('overview')}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] rounded-xl transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                {saving ? 'Saving...' : 'Save'}
+              </button>
+            </div>
           </div>
         </form>
       )}
 
-      {/* MY SUBSCRIPTION & BILLING */}
+      {/* PLAN & PAYMENTS */}
       {activeSection === 'pass' && (
-        <div className="space-y-5">
-          {/* Active Subscription Card */}
-          <div className="sv-card p-6 space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+        <div className="space-y-4">
+          {/* Current Plan Card */}
+          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
                   {primarySubscription?.billingType === 'autopay' ? (
-                    <Repeat className="w-3.5 h-3.5 text-[#4A7C59] dark:text-emerald-400" />
+                    <Repeat className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   ) : (
                     <CreditCard className="w-3.5 h-3.5 text-amber-600 dark:text-[#FACC15]" />
                   )}
-                  <span>
-                    {primarySubscription
-                      ? primarySubscription.billingType === 'autopay'
-                        ? 'Razorpay AutoPay Subscription'
-                        : 'One-Time / Manual Pass'
-                      : 'Plan & Billing'}
-                  </span>
+                  <span>Current Plan</span>
                 </div>
-                <h2 className="font-display text-lg font-bold text-slate-950 dark:text-white">
-                  {primarySubscription && subEntitled
-                    ? primarySubscription.planName
-                    : activePass
-                    ? profile?.activePassName || 'Active Exam Pass'
-                    : 'Free Plan'}
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                  {planShortLabel}
                 </h2>
               </div>
 
@@ -745,9 +777,9 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigate({ view: 'passes' })}
-                  className="h-9 px-4 rounded-xl bg-[#4A7C59] hover:bg-[#3d674a] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer self-start"
+                  className="h-9 px-4 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <span>Explore Plans</span>
+                  <span>View Plans</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               )}
@@ -757,8 +789,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               <div className="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                 <p>
-                  AutoPay renewal is retrying. Your 3-day grace access stays unlocked through{' '}
-                  <strong className="font-mono tabular-nums">
+                  Renewal is pending. Your access stays open until{' '}
+                  <strong className="tabular-nums">
                     {formatShortDate(primarySubscription.graceUntil)}
                   </strong>
                   .
@@ -766,11 +798,11 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               </div>
             )}
 
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
-              <div className="pb-3.5 flex items-center justify-between gap-4">
-                <span className="text-slate-500 dark:text-slate-400">Billing Status</span>
-                <span
-                  className={`font-bold ${
+            <dl className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+              <div className="pb-3 flex items-center justify-between gap-4">
+                <dt className="text-slate-500 dark:text-slate-400">Status</dt>
+                <dd
+                  className={`font-semibold ${
                     primarySubscription
                       ? primarySubscription.status === 'active' ||
                         primarySubscription.status === 'authenticated'
@@ -785,58 +817,58 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 >
                   {primarySubscription
                     ? `${formatSubscriptionStatusLabel(primarySubscription.status)}${
-                        primarySubscription.cancelAtCycleEnd ? ' · Ends at Cycle End' : ''
+                        primarySubscription.cancelAtCycleEnd ? ' (ends soon)' : ''
                       }`
                     : activePass
                     ? 'Active'
-                    : 'No Active Subscription'}
-                </span>
+                    : 'Free'}
+                </dd>
               </div>
 
               {primarySubscription && primarySubscription.currentPeriodEnd > 0 && (
-                <div className="py-3.5 flex items-center justify-between gap-4">
-                  <span className="text-slate-500 dark:text-slate-400">
+                <div className="py-3 flex items-center justify-between gap-4">
+                  <dt className="text-slate-500 dark:text-slate-400">
                     {primarySubscription.billingType === 'autopay' &&
                     primarySubscription.status === 'active' &&
                     !primarySubscription.cancelAtCycleEnd
-                      ? 'Next Billing Date'
-                      : 'Access Valid Through'}
-                  </span>
-                  <span className="font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
+                      ? 'Next Payment'
+                      : 'Valid Until'}
+                  </dt>
+                  <dd className="font-medium text-slate-900 dark:text-white tabular-nums">
                     {formatShortDate(primarySubscription.currentPeriodEnd)}
-                  </span>
+                  </dd>
                 </div>
               )}
 
               {!primarySubscription && activePass && (
-                <div className="py-3.5 flex items-center justify-between gap-4">
-                  <span className="text-slate-500 dark:text-slate-400">Valid Until</span>
-                  <span className="font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
+                <div className="py-3 flex items-center justify-between gap-4">
+                  <dt className="text-slate-500 dark:text-slate-400">Valid Until</dt>
+                  <dd className="font-medium text-slate-900 dark:text-white tabular-nums">
                     {expiryShort} ({daysLeft}d left)
-                  </span>
+                  </dd>
                 </div>
               )}
 
               {primarySubscription && primarySubscription.amountINR > 0 && (
-                <div className="py-3.5 flex items-center justify-between gap-4">
-                  <span className="text-slate-500 dark:text-slate-400">Recurring Amount</span>
-                  <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                <div className="py-3 flex items-center justify-between gap-4">
+                  <dt className="text-slate-500 dark:text-slate-400">Amount</dt>
+                  <dd className="font-semibold text-slate-900 dark:text-white tabular-nums">
                     ₹{primarySubscription.amountINR}
-                    {primarySubscription.interval === 'quarterly' ? ' / 3 mo' : ' / mo'}
-                  </span>
+                    {primarySubscription.interval === 'quarterly' ? ' / 3 months' : ' / month'}
+                  </dd>
                 </div>
               )}
 
-              <div className="pt-3.5 flex items-center justify-between gap-4">
-                <span className="text-slate-500 dark:text-slate-400">Referral Points</span>
-                <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                  {formatPoints(inrToPoints(walletBalanceInr, siteSettings))}
-                  {walletBalanceInr > 0 ? ` (= ₹${walletBalanceInr} off)` : ''}
-                </span>
+              <div className="pt-3 flex items-center justify-between gap-4">
+                <dt className="text-slate-500 dark:text-slate-400">Points</dt>
+                <dd className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  {formatPoints(pointsValue)}
+                  {walletBalanceInr > 0 ? ` (₹${walletBalanceInr} off)` : ''}
+                </dd>
               </div>
-            </div>
+            </dl>
 
-            {/* Self-Serve Pause / Resume / Cancel AutoPay */}
+            {/* AutoPay Pause / Resume / Cancel */}
             {primarySubscription &&
               primarySubscription.billingType === 'autopay' &&
               (primarySubscription.status === 'active' ||
@@ -844,22 +876,17 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 primarySubscription.status === 'pending' ||
                 primarySubscription.status === 'paused') &&
               !primarySubscription.cancelAtCycleEnd && (
-                <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {primarySubscription.status === 'paused' ? (
-                      'Your AutoPay mandate is paused. Resume anytime to keep your plan renewing.'
-                    ) : (
-                      <>
-                        Pause renewals anytime or cancel to keep full access until{' '}
-                        <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
-                          {formatShortDate(primarySubscription.currentPeriodEnd)}
-                        </span>
-                        .
-                      </>
-                    )}
+                    {primarySubscription.status === 'paused'
+                      ? 'AutoPay is paused. Resume anytime.'
+                      : `You can pause or cancel AutoPay anytime. Access stays open until ${formatShortDate(
+                          primarySubscription.currentPeriodEnd
+                        )}.`}
                   </p>
+
                   {confirmCancelSubId === primarySubscription.id ? (
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         disabled={cancellingSub}
@@ -867,7 +894,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                         className="h-9 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                       >
                         {cancellingSub && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                        <span>Confirm Cancel</span>
+                        <span>Yes, Cancel</span>
                       </button>
                       <button
                         type="button"
@@ -879,13 +906,13 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                       </button>
                     </div>
                   ) : (
-                    <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
+                    <div className="flex flex-wrap items-center gap-2">
                       {primarySubscription.status === 'paused' ? (
                         <button
                           type="button"
                           disabled={pausingSub}
                           onClick={() => void handleResumeAutoPay(primarySubscription.id)}
-                          className="h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                          className="h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                         >
                           {pausingSub && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                           <span>Resume AutoPay</span>
@@ -895,7 +922,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                           type="button"
                           disabled={pausingSub}
                           onClick={() => void handlePauseAutoPay(primarySubscription.id)}
-                          className="h-9 px-4 rounded-xl border border-amber-300 dark:border-amber-500/40 text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-500/10 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                          className="h-9 px-4 rounded-xl border border-amber-300 dark:border-amber-500/40 text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-500/10 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                         >
                           {pausingSub && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                           <span>Pause AutoPay</span>
@@ -904,7 +931,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                       <button
                         type="button"
                         onClick={() => setConfirmCancelSubId(primarySubscription.id)}
-                        className="h-9 px-4 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-xs font-bold transition-colors cursor-pointer"
+                        className="h-9 px-4 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-xs font-semibold cursor-pointer"
                       >
                         Cancel AutoPay
                       </button>
@@ -912,34 +939,28 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                   )}
                 </div>
               )}
+
             {primarySubscription?.billingType === 'autopay' && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                Note: If you pause UPI AutoPay inside your UPI app (PhonePe, GPay, Paytm, etc.),
-                only you can resume it there. Buttons here control mandates managed through
-                Razorpay API.
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                If you paused AutoPay inside PhonePe, GPay, or Paytm, resume it inside that app.
               </p>
             )}
-          </div>
+          </section>
 
-          {/* Active Courses — Auto-Sorted Soonest Expiring First */}
-          <div className="sv-card p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-slate-950 dark:text-white">
-                  Active Courses (Soonest Expiring First)
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Synced automatically from Score Vault access records and redeemed pass codes.
-                </p>
-              </div>
-              <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
-                {sortedSheetEntitlements.length} {sortedSheetEntitlements.length === 1 ? 'course' : 'courses'}
-              </span>
+          {/* My Courses + Pass Code */}
+          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">My Courses</h3>
+              {sortedSheetEntitlements.length > 0 && (
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                  {sortedSheetEntitlements.length}
+                </span>
+              )}
             </div>
 
             {sortedSheetEntitlements.length === 0 ? (
-              <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
-                No Google Sheet course grants or redeemed pass codes on your email yet.
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                No unlocked courses yet.
               </p>
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -947,142 +968,184 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                   const urgent = row.status === 'expires_today' || row.status === 'expiring_soon';
                   const inactive = row.status === 'expired' || row.status === 'revoked';
                   return (
-                    <div key={row.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div
+                      key={row.id}
+                      className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                    >
                       <div className="min-w-0">
-                        <p className="font-bold text-slate-900 dark:text-white truncate">{row.scope}</p>
-                        <p className="text-[11px] text-slate-500">
-                          {row.source === 'access_pass_code' ? 'Redeemed Pass Code' : 'Google Sheet Grant'}
-                          {row.purchasedOn ? ` · Purchased ${row.purchasedOn}` : ''}
+                        <p className="font-semibold text-slate-900 dark:text-white truncate">
+                          {row.scope}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {row.source === 'access_pass_code' ? 'Pass Code' : 'Added by Admin'}
+                          {row.expiresAt ? ` · Ends ${row.expiresAt}` : ''}
                         </p>
                       </div>
-                      <div className="text-right shrink-0">
-                        <p className="font-mono font-bold text-slate-900 dark:text-white">
-                          Expires {row.expiresAt || '—'}
-                        </p>
-                        <span
-                          className={`inline-block mt-0.5 px-2 py-0.5 rounded text-[10px] font-bold ${
-                            inactive
-                              ? 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                              : urgent
-                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                              : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                          }`}
-                        >
-                          {formatDaysRemainingLabel(row)}
-                        </span>
-                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 ${
+                          inactive
+                            ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                            : urgent
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        }`}
+                      >
+                        {formatDaysRemainingLabel(row)}
+                      </span>
                     </div>
                   );
                 })}
               </div>
             )}
 
-            {/* Self-Service QR / Batch Pass Code Redemption */}
             <form
               onSubmit={(e) => void handleRedeemCode(e)}
-              className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row gap-2"
+              className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2"
             >
-              <input
-                type="text"
-                value={redeemCodeInput}
-                onChange={(e) => setRedeemCodeInput(e.target.value.toUpperCase())}
-                placeholder="Enter Access Pass Code (e.g. SVBANK2026)"
-                className="flex-1 h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs font-bold text-slate-900 dark:text-white uppercase"
-              />
-              <button
-                type="submit"
-                disabled={redeemingCode || !redeemCodeInput.trim()}
-                className="h-10 px-5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-              >
-                {redeemingCode && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Redeem Pass Code
-              </button>
-            </form>
-          </div>
-
-          {/* Payment History Table */}
-          <div className="sv-card overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold text-slate-950 dark:text-white">
-                  Payment History
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Receipts for AutoPay renewals, exam packs, and unlocks.
-                </p>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Have a pass code?
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={redeemCodeInput}
+                  onChange={(e) => setRedeemCodeInput(e.target.value.toUpperCase())}
+                  placeholder="Enter code (e.g. SVBANK2026)"
+                  className="flex-1 h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold text-slate-900 dark:text-white uppercase"
+                />
+                <button
+                  type="submit"
+                  disabled={redeemingCode || !redeemCodeInput.trim()}
+                  className="h-10 px-5 rounded-xl bg-[#FACC15] hover:bg-[#EAB308] text-[#0F172A] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  {redeemingCode && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Redeem
+                </button>
               </div>
-              <span className="font-mono text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
-                {userPayments.length} {userPayments.length === 1 ? 'entry' : 'entries'}
-              </span>
+            </form>
+          </section>
+
+          {/* Past Payments */}
+          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Past Payments</h3>
+              {userPayments.length > 0 && (
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                  {userPayments.length}
+                </span>
+              )}
             </div>
 
             {userPayments.length === 0 ? (
-              <div className="px-6 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                No payment receipts recorded on your account yet.
-              </div>
+              <p className="px-5 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                No payments yet.
+              </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      <th className="px-5 py-3">Date</th>
-                      <th className="px-5 py-3">Plan / Item</th>
-                      <th className="px-5 py-3">Payment ID</th>
-                      <th className="px-5 py-3 text-right">Amount</th>
-                      <th className="px-5 py-3 text-right">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
-                    {userPayments.map((pay) => {
-                      const createdMs =
-                        typeof pay.createdAt === 'number'
-                          ? pay.createdAt
-                          : pay.createdAt?.toMillis?.() || 0;
-                      const isRefunded =
-                        pay.status === 'refunded' || pay.status === 'partially_refunded';
-                      return (
-                        <tr key={pay.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
-                          <td className="px-5 py-3.5 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap tabular-nums">
+              <>
+                {/* Mobile cards */}
+                <div className="sm:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                  {userPayments.map((pay) => {
+                    const createdMs =
+                      typeof pay.createdAt === 'number'
+                        ? pay.createdAt
+                        : pay.createdAt?.toMillis?.() || 0;
+                    const isRefunded =
+                      pay.status === 'refunded' || pay.status === 'partially_refunded';
+                    return (
+                      <div key={pay.id} className="px-5 py-3.5 flex items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                            {pay.title || pay.planTitle || 'Score Vault Plan'}
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                             {createdMs ? formatShortDate(createdMs) : 'Just now'}
-                          </td>
-                          <td className="px-5 py-3.5">
-                            <p className="font-semibold text-slate-900 dark:text-white">
-                              {pay.title || pay.planTitle || 'Score Vault Plan'}
-                            </p>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {pay.billingType === 'autopay' ? 'AutoPay' : 'One-Time'}
-                              {pay.refundId ? ` · Refund ${pay.refundId}` : ''}
-                            </p>
-                          </td>
-                          <td className="px-5 py-3.5 font-mono text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                            {pay.razorpayPaymentId || pay.paymentId}
-                          </td>
-                          <td className="px-5 py-3.5 text-right font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap tabular-nums">
+                            {pay.billingType === 'autopay' ? ' · AutoPay' : ''}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0 space-y-0.5">
+                          <p className="text-sm font-bold text-slate-900 dark:text-white tabular-nums">
                             ₹{pay.amountINR.toLocaleString('en-IN')}
-                          </td>
-                          <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                            <span
-                              className={`font-bold ${
-                                isRefunded
-                                  ? 'text-rose-600 dark:text-rose-400'
-                                  : 'text-emerald-700 dark:text-emerald-400'
-                              }`}
-                            >
-                              {pay.status === 'refunded'
-                                ? 'Refunded'
-                                : pay.status === 'partially_refunded'
-                                ? 'Partial Refund'
-                                : 'Paid'}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                          </p>
+                          <p
+                            className={`text-[11px] font-semibold ${
+                              isRefunded
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-emerald-700 dark:text-emerald-400'
+                            }`}
+                          >
+                            {pay.status === 'refunded'
+                              ? 'Refunded'
+                              : pay.status === 'partially_refunded'
+                              ? 'Partial Refund'
+                              : 'Paid'}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop table */}
+                <div className="hidden sm:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        <th className="px-5 py-3">Date</th>
+                        <th className="px-5 py-3">Plan</th>
+                        <th className="px-5 py-3 text-right">Amount</th>
+                        <th className="px-5 py-3 text-right">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                      {userPayments.map((pay) => {
+                        const createdMs =
+                          typeof pay.createdAt === 'number'
+                            ? pay.createdAt
+                            : pay.createdAt?.toMillis?.() || 0;
+                        const isRefunded =
+                          pay.status === 'refunded' || pay.status === 'partially_refunded';
+                        const refId = pay.razorpayPaymentId || pay.paymentId;
+                        return (
+                          <tr key={pay.id}>
+                            <td className="px-5 py-3.5 text-slate-600 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                              {createdMs ? formatShortDate(createdMs) : 'Just now'}
+                            </td>
+                            <td className="px-5 py-3.5">
+                              <p className="font-semibold text-slate-900 dark:text-white">
+                                {pay.title || pay.planTitle || 'Score Vault Plan'}
+                              </p>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {pay.billingType === 'autopay' ? 'AutoPay' : 'One-Time'}
+                                {refId ? ` · Ref: ${refId}` : ''}
+                              </p>
+                            </td>
+                            <td className="px-5 py-3.5 text-right font-semibold text-slate-900 dark:text-white whitespace-nowrap tabular-nums">
+                              ₹{pay.amountINR.toLocaleString('en-IN')}
+                            </td>
+                            <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                              <span
+                                className={`font-semibold ${
+                                  isRefunded
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : 'text-emerald-700 dark:text-emerald-400'
+                                }`}
+                              >
+                                {pay.status === 'refunded'
+                                  ? 'Refunded'
+                                  : pay.status === 'partially_refunded'
+                                  ? 'Partial Refund'
+                                  : 'Paid'}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
-          </div>
+          </section>
         </div>
       )}
     </div>

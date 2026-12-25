@@ -1141,6 +1141,7 @@ export function AdminControlPanel({
             label: exam.title,
             makePublicReadable: true,
             ...(prevSrc?.driveFolderUrlOrId ? { existingFolderUrlOrId: prevSrc.driveFolderUrlOrId } : {}),
+            ...(prevSrc?.imagesFolderUrlOrId ? { existingImagesFolderUrlOrId: prevSrc.imagesFolderUrlOrId } : {}),
             ...(prevSrc?.sheetUrlOrId ? { existingSheetUrlOrId: prevSrc.sheetUrlOrId } : {}),
             blueprint: {
               description: desc,
@@ -1162,6 +1163,7 @@ export function AdminControlPanel({
           });
           const savedSheet = prevSrc?.sheetUrlOrId?.trim() || bundle.sheetUrl;
           const savedFolder = prevSrc?.driveFolderUrlOrId?.trim() || bundle.folderUrl;
+          const savedImagesFolder = prevSrc?.imagesFolderUrlOrId?.trim() || bundle.imagesFolderUrl;
           nextExamSources = [
             ...nextExamSources.filter(
               (s) => s.examKey.toLowerCase() !== bundle.examKey.toLowerCase() && s.examNodeId !== exam.id
@@ -1173,7 +1175,7 @@ export function AdminControlPanel({
               sheetUrlOrId: savedSheet,
               driveFolderUrlOrId: savedFolder,
               ...(prevSrc?.docUrlOrId ? { docUrlOrId: prevSrc.docUrlOrId } : {}),
-              ...(prevSrc?.imagesFolderUrlOrId ? { imagesFolderUrlOrId: prevSrc.imagesFolderUrlOrId } : {}),
+              ...(savedImagesFolder ? { imagesFolderUrlOrId: savedImagesFolder } : {}),
               tabNames: prevSrc?.tabNames?.length ? prevSrc.tabNames : [],
               storageMode: 'dedicated_sheet',
               examNodeId: exam.id,
@@ -1483,8 +1485,8 @@ export function AdminControlPanel({
           label: name,
           makePublicReadable: true,
           ...(prevSrc?.driveFolderUrlOrId ? { existingFolderUrlOrId: prevSrc.driveFolderUrlOrId } : {}),
+          ...(prevSrc?.imagesFolderUrlOrId ? { existingImagesFolderUrlOrId: prevSrc.imagesFolderUrlOrId } : {}),
           ...(prevSrc?.sheetUrlOrId ? { existingSheetUrlOrId: prevSrc.sheetUrlOrId } : {}),
-          ...(prevSrc?.docUrlOrId ? { existingDocUrlOrId: prevSrc.docUrlOrId } : {}),
           blueprint: {
             description: desc,
             durationMinutes: 60,
@@ -1505,6 +1507,7 @@ export function AdminControlPanel({
         });
         const savedSheet = prevSrc?.sheetUrlOrId?.trim() || bundle.sheetUrl;
         const savedFolder = prevSrc?.driveFolderUrlOrId?.trim() || bundle.folderUrl;
+        const savedImagesFolder = prevSrc?.imagesFolderUrlOrId?.trim() || bundle.imagesFolderUrl;
         await saveMasterSheetConfig({
           examSources: [
             ...existingSources.filter(
@@ -1517,7 +1520,7 @@ export function AdminControlPanel({
               sheetUrlOrId: savedSheet,
               driveFolderUrlOrId: savedFolder,
               ...(prevSrc?.docUrlOrId ? { docUrlOrId: prevSrc.docUrlOrId } : {}),
-              ...(prevSrc?.imagesFolderUrlOrId ? { imagesFolderUrlOrId: prevSrc.imagesFolderUrlOrId } : {}),
+              ...(savedImagesFolder ? { imagesFolderUrlOrId: savedImagesFolder } : {}),
               tabNames: prevSrc?.tabNames?.length ? prevSrc.tabNames : [],
               storageMode: 'dedicated_sheet',
               examNodeId: nodeId,
@@ -1533,7 +1536,7 @@ export function AdminControlPanel({
           label: name,
           folderUrl: savedFolder,
         });
-        showNotice(`Created "${name}" Drive folder & Questions Sheet. Link ready below.`);
+        showNotice(`Created "${name}" Drive folder (1 subfolder + 1 Sheet). Link ready below.`);
       } catch (err) {
         showNotice(err instanceof Error ? err.message : 'Could not create exam.', 'error');
       } finally {
@@ -1557,6 +1560,7 @@ export function AdminControlPanel({
           label: exam.title,
           makePublicReadable: true,
           ...(prevSrc?.driveFolderUrlOrId ? { existingFolderUrlOrId: prevSrc.driveFolderUrlOrId } : {}),
+          ...(prevSrc?.imagesFolderUrlOrId ? { existingImagesFolderUrlOrId: prevSrc.imagesFolderUrlOrId } : {}),
           ...(prevSrc?.sheetUrlOrId ? { existingSheetUrlOrId: prevSrc.sheetUrlOrId } : {}),
           blueprint: {
             description: desc,
@@ -1579,6 +1583,7 @@ export function AdminControlPanel({
         const existingSources = Array.isArray(masterConfig?.examSources) ? masterConfig.examSources : [];
         const savedSheet = prevSrc?.sheetUrlOrId?.trim() || bundle.sheetUrl;
         const savedFolder = prevSrc?.driveFolderUrlOrId?.trim() || bundle.folderUrl;
+        const savedImagesFolder = prevSrc?.imagesFolderUrlOrId?.trim() || bundle.imagesFolderUrl;
         await saveMasterSheetConfig({
           examSources: [
             ...existingSources.filter(
@@ -1591,7 +1596,7 @@ export function AdminControlPanel({
               sheetUrlOrId: savedSheet,
               driveFolderUrlOrId: savedFolder,
               ...(prevSrc?.docUrlOrId ? { docUrlOrId: prevSrc.docUrlOrId } : {}),
-              ...(prevSrc?.imagesFolderUrlOrId ? { imagesFolderUrlOrId: prevSrc.imagesFolderUrlOrId } : {}),
+              ...(savedImagesFolder ? { imagesFolderUrlOrId: savedImagesFolder } : {}),
               tabNames: prevSrc?.tabNames?.length ? prevSrc.tabNames : [],
               storageMode: 'dedicated_sheet',
               examNodeId: exam.id,
@@ -1603,7 +1608,7 @@ export function AdminControlPanel({
           label: exam.title,
           folderUrl: savedFolder,
         });
-        showNotice(`Drive folder & Questions Sheet are ready for "${exam.title}".`);
+        showNotice(`Drive folder (1 subfolder + 1 Sheet) is ready for "${exam.title}".`);
       } catch (err) {
         showNotice(err instanceof Error ? err.message : `Could not create files for "${exam.title}".`, 'error');
       } finally {

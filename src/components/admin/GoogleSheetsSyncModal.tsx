@@ -236,6 +236,7 @@ export function GoogleSheetsSyncModal({
     label: string;
     sheetUrlOrId: string;
     driveFolderUrlOrId: string;
+    imagesFolderUrlOrId?: string;
     tabNames?: string[];
   }) => {
     const cleanKey = input.examKey.trim().replace(/\s+/g, '_');
@@ -245,6 +246,7 @@ export function GoogleSheetsSyncModal({
       label: input.label.trim() || cleanKey.replace(/_/g, ' '),
       sheetUrlOrId: input.sheetUrlOrId.trim(),
       driveFolderUrlOrId: input.driveFolderUrlOrId.trim(),
+      ...(input.imagesFolderUrlOrId ? { imagesFolderUrlOrId: input.imagesFolderUrlOrId.trim() } : {}),
       ...(input.tabNames && input.tabNames.length > 0 ? { tabNames: input.tabNames } : {}),
     };
     const nextSources = [

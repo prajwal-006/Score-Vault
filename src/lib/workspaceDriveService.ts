@@ -1088,11 +1088,11 @@ async function findDriveFileByName(params: {
 }
 
 /**
- * Creates (or strictly reuses existing) standalone Drive folder & single Google Sheet per exam under "Score Vault - Exams":
+ * Creates (or strictly reuses existing) standalone Drive folder per exam under "Score Vault - Exams":
  *   Score Vault - <Exam>/
- *     └── <Exam> - Questions   (1 Sheet with test tabs, Exam Catalog, Rules & Flow, How To Use)
- * Everything for an exam stays inside this ONE fixed Sheet and ONE fixed Drive folder
- * (exact SBI Clerk layout: no extra Rules Doc or Images subfolder).
+ *     ├── <Exam> - Images/        (1 subfolder inside the exam Drive folder)
+ *     └── <Exam> - Questions      (1 Google Sheet with test tabs, Exam Catalog, Rules & Flow, How To Use)
+ * No Google Doc file is created.
  */
 export async function createExamSheetAndDriveBundle(params: {
   examKey: string;
@@ -1100,6 +1100,7 @@ export async function createExamSheetAndDriveBundle(params: {
   makePublicReadable: boolean;
   parentFolderId?: string;
   existingFolderUrlOrId?: string;
+  existingImagesFolderUrlOrId?: string;
   existingSheetUrlOrId?: string;
   existingDocUrlOrId?: string;
   blueprint?: ExamBlueprintDocInput;
@@ -1154,6 +1155,28 @@ export async function createExamSheetAndDriveBundle(params: {
     };
   }
 
+  // 2b. Reuse saved fixed subfolder inside the exam Drive folder, else find by name, else create once
+  const imagesFolderName = `${cleanLabel} - Images`;
+  const fixedImagesFolderId = extractDriveOrSheetId(params.existingImagesFolderUrlOrId || '');
+  let imagesFolder: { id: string; name: string; webViewLink?: string };
+  if (fixedImagesFolderId) {
+    imagesFolder = {
+      id: fixedImagesFolderId,
+      name: imagesFolderName,
+      webViewLink: `https://drive.google.com/drive/folders/${encodeURIComponent(fixedImagesFolderId)}`,
+    };
+  } else {
+    const reusedSubfolder = await findOrCreateDriveFolder({
+      name: imagesFolderName,
+      parentFolderId: examFolder.id,
+    });
+    imagesFolder = {
+      id: reusedSubfolder.id,
+      name: reusedSubfolder.name,
+      webViewLink: `https://drive.google.com/drive/folders/${encodeURIComponent(reusedSubfolder.id)}`,
+    };
+  }
+
   // 3. Strictly reuse saved fixed Sheet ID if provided, else reuse matching Sheet in folder, else create once
   const fixedSheetId = extractDriveOrSheetId(params.existingSheetUrlOrId || '');
   let existingSheetId = fixedSheetId;
@@ -1186,8 +1209,15 @@ export async function createExamSheetAndDriveBundle(params: {
     await Promise.allSettled([
       ...(rootFolderId ? [ensureCoOwnerEditorAccess(rootFolderId)] : []),
       ensureCoOwnerEditorAccess(examFolder.id),
+      ensureCoOwnerEditorAccess(imagesFolder.id),
       ensureCoOwnerEditorAccess(existingSheetId),
-      ...(params.makePublicReadable ? [grantAnyoneReadPermission(examFolder.id), grantAnyoneReadPermission(existingSheetId)] : []),
+      ...(params.makePublicReadable
+        ? [
+            grantAnyoneReadPermission(examFolder.id),
+            grantAnyoneReadPermission(imagesFolder.id),
+            grantAnyoneReadPermission(existingSheetId),
+          ]
+        : []),
     ]);
 
     return {
@@ -1200,6 +1230,8 @@ export async function createExamSheetAndDriveBundle(params: {
       folderId: examFolder.id,
       folderName: examFolder.name || folderName,
       folderUrl: `https://drive.google.com/drive/folders/${encodeURIComponent(examFolder.id)}`,
+      imagesFolderId: imagesFolder.id,
+      imagesFolderUrl: `https://drive.google.com/drive/folders/${encodeURIComponent(imagesFolder.id)}`,
       sharedPublicRead: params.makePublicReadable,
     };
   }
@@ -1401,7 +1433,7 @@ export async function createExamSheetAndDriveBundle(params: {
                 ['3', 'Keep Row 1 headings locked: Exam Catalog (A1:K1) and every test tab (A1:V1).'],
                 ['4', 'Keep Test ID fixed forever — rename Test Name anytime safely.'],
                 ['5', 'Access column (F): use Open or Locked (legacy Free → Open, Paid → Locked). Visible: Yes / No · Section Lock: Yes / No · Unlock Date: YYYY-MM-DD (IST).'],
-                ['6', 'Images → upload inside this same Drive folder → paste link in Image column.'],
+                ['6', `Images → upload inside the "${imagesFolderName}" subfolder in this Drive folder → paste link in Image column.`],
                 ['7', 'Rules, marks, and sectional timers live in the "Rules & Flow" tab of this same Sheet.'],
                 ['8', 'In Score Vault Admin → Files & Sync → Sync Status → click Sync All Now to publish live and refresh caches.'],
               ],
@@ -1447,19 +1479,21 @@ export async function createExamSheetAndDriveBundle(params: {
 
   const resolvedNewSheetUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/edit`;
 
-  // 5. Always grant prajwal.gkvk@gmail.com Editor access across the folder and single Questions Sheet
+  // 5. Always grant co-owner Editor access across the folder, subfolder, and single Questions Sheet
   await Promise.allSettled([
     ...(rootFolderId ? [ensureCoOwnerEditorAccess(rootFolderId)] : []),
     ensureCoOwnerEditorAccess(examFolder.id),
+    ensureCoOwnerEditorAccess(imagesFolder.id),
     ensureCoOwnerEditorAccess(sheetId),
   ]);
 
-  // 6. Set link-viewable so auto-sync & images load smoothly inside this ONE folder & Sheet
+  // 6. Set link-viewable so auto-sync & images load smoothly inside this ONE folder, subfolder & Sheet
   let sharedPublicRead = false;
   if (params.makePublicReadable) {
     try {
       await Promise.all([
         grantAnyoneReadPermission(examFolder.id),
+        grantAnyoneReadPermission(imagesFolder.id),
         grantAnyoneReadPermission(sheetId),
       ]);
       sharedPublicRead = true;
@@ -1478,6 +1512,8 @@ export async function createExamSheetAndDriveBundle(params: {
     folderId: examFolder.id,
     folderName: examFolder.name || folderName,
     folderUrl: `https://drive.google.com/drive/folders/${encodeURIComponent(examFolder.id)}`,
+    imagesFolderId: imagesFolder.id,
+    imagesFolderUrl: `https://drive.google.com/drive/folders/${encodeURIComponent(imagesFolder.id)}`,
     sharedPublicRead,
   };
 }

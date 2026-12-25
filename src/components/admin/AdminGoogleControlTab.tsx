@@ -369,6 +369,7 @@ export function AdminGoogleControlTab({
                 label: bundle.label,
                 sheetUrlOrId: bundle.sheetUrl,
                 driveFolderUrlOrId: bundle.folderUrl,
+                ...(bundle.imagesFolderUrl ? { imagesFolderUrlOrId: bundle.imagesFolderUrl } : {}),
                 tabNames: [],
                 storageMode: 'dedicated_sheet',
                 examNodeId: nodeId,

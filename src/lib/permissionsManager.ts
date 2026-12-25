@@ -5,6 +5,15 @@ export type DevicePermissionKey =
   | 'fullscreen'
   | 'clipboard';
 
+export type PromptablePermissionKey = 'location' | 'notifications' | 'microphone';
+
+export const PERMISSION_PROMPT_EVENT = 'scorevault:request-permission';
+
+export function triggerPermissionPrompt(kind: PromptablePermissionKey): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(PERMISSION_PROMPT_EVENT, { detail: { kind } }));
+}
+
 export type PermissionRuntimeState =
   | 'granted'
   | 'prompt'

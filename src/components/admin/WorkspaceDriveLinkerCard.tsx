@@ -45,6 +45,7 @@ interface WorkspaceDriveLinkerCardProps {
     label: string;
     sheetUrlOrId: string;
     driveFolderUrlOrId: string;
+    imagesFolderUrlOrId?: string;
     tabNames?: string[];
   }) => Promise<void> | void;
   onNotify: (message: string, tone?: 'success' | 'error') => void;
@@ -202,6 +203,7 @@ export function WorkspaceDriveLinkerCard({
         label: bundle.label,
         sheetUrlOrId: bundle.sheetUrl,
         driveFolderUrlOrId: bundle.folderUrl,
+        ...(bundle.imagesFolderUrl ? { imagesFolderUrlOrId: bundle.imagesFolderUrl } : {}),
         tabNames: [],
       });
       setLastCreated(bundle);

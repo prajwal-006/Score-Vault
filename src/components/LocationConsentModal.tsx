@@ -10,15 +10,16 @@ import {
   reverseGeocodeCoordinates,
 } from '../lib/locationService';
 import {
+  PERMISSION_PROMPT_EVENT,
   getSavedPermissionChoice,
   hasAskedPermissionThisSession,
   markPermissionAskedThisSession,
   queryLocationState,
-  queryMicrophoneState,
   queryNotificationState,
   requestMicrophonePermissionDetailed,
   requestNotificationPermission,
   savePermissionChoice,
+  type PromptablePermissionKey,
 } from '../lib/permissionsManager';
 import { subscribeDeviceToWebPush } from '../lib/pushNotificationService';
 import type { UserProfile } from '../types/platform';
@@ -31,81 +32,91 @@ interface LocationConsentModalProps {
   voiceInputEnabled?: boolean;
 }
 
-type PromptKind = 'location' | 'notifications' | 'microphone';
+type PromptKind = PromptablePermissionKey;
 type PromptPhase = 'prompt' | 'capturing' | 'accepted' | 'blocked';
 
 const PROMPT_TEXT: Record<
   PromptKind,
   {
     ask: string;
+    reason: string;
     accepted: string;
     ariaLabel: string;
   }
 > = {
   location: {
-    ask: 'Allow Location & GPS?',
-    accepted: 'GPS enabled',
-    ariaLabel: 'Location permission notification',
+    ask: 'Allow Location?',
+    reason: 'Needed to verify your exam region.',
+    accepted: 'Location allowed',
+    ariaLabel: 'Location permission request',
   },
   notifications: {
     ask: 'Allow Notifications?',
-    accepted: 'Notifications enabled',
-    ariaLabel: 'Notifications permission notification',
+    reason: 'Get study reminders and exam updates.',
+    accepted: 'Notifications allowed',
+    ariaLabel: 'Notifications permission request',
   },
   microphone: {
     ask: 'Allow Microphone?',
-    accepted: 'Microphone enabled',
-    ariaLabel: 'Microphone permission notification',
+    reason: 'Needed for voice input.',
+    accepted: 'Microphone allowed',
+    ariaLabel: 'Microphone permission request',
   },
 };
 
 function shortLocationError(kind: string): string {
   switch (kind) {
     case 'denied':
-      return 'Location blocked — allow in settings';
+      return "Blocked in browser settings. Enable there or choose Don't allow.";
     case 'unavailable':
-      return 'GPS is off — turn on Location';
+      return 'GPS is off. Turn on Location and tap Allow again.';
     case 'timeout':
-      return 'GPS timed out — tap Retry';
+      return 'Location timed out. Tap Allow to try again.';
     case 'policy_blocked':
-      return 'Location blocked by browser';
+      return "Blocked by this browser window. Choose Don't allow to continue.";
     case 'unsupported':
-      return 'Location not supported';
+      return "Location is not supported here. Choose Don't allow to continue.";
     default:
-      return 'Could not get GPS — retry';
+      return 'Could not get location. Tap Allow to try again.';
   }
 }
 
 function shortMicError(reason: string): string {
   switch (reason) {
     case 'denied':
-      return 'Mic blocked — allow in settings';
+      return "Blocked in browser settings. Enable there or choose Don't allow.";
     case 'not_found':
-      return 'No microphone found';
+      return "No microphone found. Choose Don't allow to continue.";
     case 'in_use':
-      return 'Microphone is busy';
+      return 'Microphone is busy. Close other apps and tap Allow again.';
     case 'dismissed':
-      return 'Mic prompt closed — retry';
+      return 'Prompt closed. Tap Allow to try again.';
     case 'policy_blocked':
-      return 'Mic blocked by browser';
+      return "Blocked by this browser window. Choose Don't allow to continue.";
     case 'unsupported':
-      return 'Microphone not supported';
+      return "Microphone is not supported here. Choose Don't allow to continue.";
     default:
-      return 'Could not open mic — retry';
+      return 'Could not open microphone. Tap Allow to try again.';
   }
 }
 
-function PermissionIcon({ kind, accepted }: { kind: PromptKind; accepted: boolean }) {
-  const cls = `w-3.5 h-3.5 shrink-0 ${accepted ? 'text-emerald-400' : 'text-[#0F172A]'}`;
+function PermissionIcon({ kind, phase }: { kind: PromptKind; phase: PromptPhase }) {
+  const cls = `w-4 h-4 shrink-0 ${
+    phase === 'accepted'
+      ? 'text-emerald-600 dark:text-emerald-400'
+      : 'text-[#0F172A]'
+  }`;
   if (kind === 'notifications') return <Bell className={cls} />;
   if (kind === 'microphone') return <Mic className={cls} />;
   return <MapPin className={cls} />;
 }
 
 /**
- * Simple top notification bar for all browser permissions (Location/GPS, Notifications, Microphone).
- * Calls the real native browser permission API synchronously inside the Allow click handler
- * so the browser's own GPS, Microphone, or Notification prompt always opens cleanly.
+ * Mandatory top-left corner permission dialog for essential browser permissions.
+ * - Anchored in the top-left corner.
+ * - No close (X) icon and no Skip button — users must choose Allow or Don't allow.
+ * - Clicking outside or pressing Escape cannot dismiss or bypass it.
+ * - Only asks when genuinely necessary (and on demand between tasks).
  */
 export function LocationConsentModal({
   uid,
@@ -118,8 +129,14 @@ export function LocationConsentModal({
   const [activeKind, setActiveKind] = useState<PromptKind | null>(null);
   const [phase, setPhase] = useState<PromptPhase>('prompt');
   const [statusText, setStatusText] = useState('');
+  const [attentionPulse, setAttentionPulse] = useState(false);
+
   const advanceTimerRef = useRef<number | null>(null);
+  const pulseTimerRef = useRef<number | null>(null);
   const discoveredForUidRef = useRef<string>('');
+  const allowBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const isVisible = Boolean(activeKind && uid && !suppress);
 
   const clearAdvanceTimer = () => {
     if (advanceTimerRef.current !== null) {
@@ -128,6 +145,20 @@ export function LocationConsentModal({
     }
   };
 
+  const triggerAttentionPulse = () => {
+    setAttentionPulse(true);
+    if (pulseTimerRef.current !== null) {
+      window.clearTimeout(pulseTimerRef.current);
+    }
+    pulseTimerRef.current = window.setTimeout(() => {
+      setAttentionPulse(false);
+      pulseTimerRef.current = null;
+    }, 320);
+    allowBtnRef.current?.focus();
+  };
+
+  // Discover only genuinely necessary undecided permissions (location & notifications).
+  // Microphone is requested on demand when a voice task actually needs it.
   useEffect(() => {
     if (!uid) {
       clearAdvanceTimer();
@@ -196,17 +227,6 @@ export function LocationConsentModal({
           pending.push('notifications');
         }
 
-        if (voiceInputEnabled) {
-          const micState = await queryMicrophoneState();
-          if (
-            micState === 'prompt' &&
-            getSavedPermissionChoice('microphone', uid) === 'ask_when_needed' &&
-            !hasAskedPermissionThisSession('microphone', uid)
-          ) {
-            pending.push('microphone');
-          }
-        }
-
         if (cancelled) return;
         discoveredForUidRef.current = uid;
         if (pending.length === 0) return;
@@ -222,15 +242,63 @@ export function LocationConsentModal({
         setActiveKind(first);
         setQueue(rest);
       })();
-    }, 700);
+    }, 650);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [uid, email, profile, suppress, voiceInputEnabled, activeKind, phase]);
+  }, [uid, email, profile, suppress, activeKind, phase]);
 
-  const advanceToNext = (delayMs = 250) => {
+  // Listen for on-demand permission requests between/during tasks.
+  useEffect(() => {
+    if (!uid) return;
+    const onRequestPermission = (ev: Event) => {
+      const custom = ev as CustomEvent<{ kind?: PromptKind }>;
+      const kind = custom.detail?.kind;
+      if (!kind) return;
+      if (kind === 'microphone' && !voiceInputEnabled) return;
+
+      setActiveKind((current) => {
+        if (!current) {
+          setPhase('prompt');
+          setStatusText('');
+          return kind;
+        }
+        if (current !== kind) {
+          setQueue((prev) => (prev.includes(kind) ? prev : [...prev, kind]));
+        }
+        return current;
+      });
+    };
+
+    window.addEventListener(PERMISSION_PROMPT_EVENT, onRequestPermission);
+    return () => window.removeEventListener(PERMISSION_PROMPT_EVENT, onRequestPermission);
+  }, [uid, voiceInputEnabled]);
+
+  // Lock page scroll & block Escape key while the mandatory prompt is open.
+  useEffect(() => {
+    if (!isVisible) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        triggerAttentionPulse();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [isVisible]);
+
+  const advanceToNext = (delayMs = 220) => {
     clearAdvanceTimer();
     setActiveKind(null);
     setPhase('prompt');
@@ -248,22 +316,27 @@ export function LocationConsentModal({
   useEffect(() => {
     if (phase !== 'accepted') return;
     const dismissTimer = window.setTimeout(() => {
-      advanceToNext(250);
-    }, 1500);
+      advanceToNext(220);
+    }, 1100);
     return () => window.clearTimeout(dismissTimer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, queue]);
 
   useEffect(() => {
-    return () => clearAdvanceTimer();
+    return () => {
+      clearAdvanceTimer();
+      if (pulseTimerRef.current !== null) {
+        window.clearTimeout(pulseTimerRef.current);
+      }
+    };
   }, []);
 
-  if (!activeKind || !uid || suppress) return null;
+  if (!isVisible || !activeKind) return null;
 
   const copy = PROMPT_TEXT[activeKind];
 
   // CRITICAL: Invoke native browser permission APIs synchronously inside the click gesture
-  // with NO preceding await so browsers always show the real GPS/Mic/Notification dialog.
+  // with NO preceding await so browsers always open the real GPS/Mic/Notification dialog.
   const handleAllow = async () => {
     setPhase('capturing');
     setStatusText('');
@@ -274,7 +347,7 @@ export function LocationConsentModal({
         savePermissionChoice('location', 'allowed', uid);
         markLocationAskedThisSession(uid);
         setStatusText(
-          `${pos.source === 'gps' ? 'GPS' : 'Location'} enabled (±${pos.accuracyMeters}m)`
+          `${pos.source === 'gps' ? 'GPS' : 'Location'} allowed (±${pos.accuracyMeters}m)`
         );
         setPhase('accepted');
 
@@ -313,18 +386,18 @@ export function LocationConsentModal({
         const notifRes = await requestNotificationPermission(uid, true);
         if (notifRes === 'granted') {
           markPermissionAskedThisSession('notifications', uid);
-          setStatusText('Notifications enabled');
+          setStatusText('Notifications allowed');
           setPhase('accepted');
           void subscribeDeviceToWebPush({ userId: uid, userEmail: email });
         } else if (notifRes === 'denied') {
-          setStatusText('Blocked — allow in site settings');
+          setStatusText("Blocked in browser settings. Enable there or choose Don't allow.");
           setPhase('blocked');
         } else {
-          setStatusText('Prompt closed — tap Retry');
+          setStatusText('Prompt closed. Tap Allow to try again.');
           setPhase('blocked');
         }
       } catch {
-        setStatusText('Could not enable — tap Retry');
+        setStatusText('Could not enable. Tap Allow to try again.');
         setPhase('blocked');
       }
       return;
@@ -335,20 +408,20 @@ export function LocationConsentModal({
         const micRes = await requestMicrophonePermissionDetailed(uid);
         if (micRes.state === 'granted') {
           markPermissionAskedThisSession('microphone', uid);
-          setStatusText('Microphone enabled');
+          setStatusText('Microphone allowed');
           setPhase('accepted');
         } else {
           setStatusText(shortMicError(micRes.reason));
           setPhase('blocked');
         }
       } catch {
-        setStatusText('Could not open mic — retry');
+        setStatusText('Could not open microphone. Tap Allow to try again.');
         setPhase('blocked');
       }
     }
   };
 
-  const handleNo = () => {
+  const handleDontAllow = () => {
     if (activeKind === 'location') {
       savePermissionChoice('location', 'declined', uid);
       markLocationAskedThisSession(uid);
@@ -365,83 +438,92 @@ export function LocationConsentModal({
       savePermissionChoice('microphone', 'declined', uid);
       markPermissionAskedThisSession('microphone', uid);
     }
-    advanceToNext(250);
+    advanceToNext(220);
   };
 
-  const handleSkipBlocked = () => {
-    if (activeKind === 'location') {
-      markLocationAskedThisSession(uid);
-    } else {
-      markPermissionAskedThisSession(activeKind, uid);
-    }
-    advanceToNext(250);
-  };
-
-  const label =
+  const messageText =
     phase === 'accepted'
       ? statusText || copy.accepted
       : phase === 'capturing'
-      ? 'Allow in browser…'
+      ? 'Please respond in your browser prompt…'
       : phase === 'blocked'
-      ? statusText || 'Blocked — allow in settings'
-      : copy.ask;
+      ? statusText || "Blocked in browser settings. Enable there or choose Don't allow."
+      : copy.reason;
 
   return (
     <div
-      className="fixed top-14 sm:top-16 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1rem)] max-w-md pointer-events-none"
-      role="status"
-      aria-live="polite"
+      className="fixed inset-0 z-[100] bg-slate-950/45 backdrop-blur-[2px] touch-none"
+      onClick={(e) => {
+        e.stopPropagation();
+        triggerAttentionPulse();
+      }}
+      role="alertdialog"
+      aria-modal="true"
       aria-label={copy.ariaLabel}
     >
-      <div className="pointer-events-auto flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-[#0F172A]/95 backdrop-blur-md text-white border border-slate-700/80 shadow-xl">
-        <div className="flex items-center gap-2 min-w-0">
-          <span
-            className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`fixed top-3 left-3 sm:top-4 sm:left-4 z-[101] w-[calc(100%-1.5rem)] max-w-[340px] rounded-2xl bg-white dark:bg-slate-900 border shadow-2xl p-4 space-y-3.5 transition-all duration-150 ${
+          attentionPulse
+            ? 'scale-[1.02] border-[#FACC15] ring-2 ring-[#FACC15]/70'
+            : 'border-slate-200 dark:border-slate-700'
+        }`}
+      >
+        <div className="flex items-start gap-3">
+          <div
+            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
               phase === 'accepted'
-                ? 'bg-emerald-500/20 border border-emerald-400/50'
+                ? 'bg-emerald-100 dark:bg-emerald-500/20'
                 : phase === 'capturing'
-                ? 'bg-white/10'
+                ? 'bg-slate-100 dark:bg-slate-800'
                 : 'bg-[#FACC15]'
             }`}
           >
             {phase === 'accepted' ? (
-              <Check className="w-3.5 h-3.5 text-emerald-400 stroke-[3]" />
+              <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 stroke-[3]" />
             ) : phase === 'capturing' ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FACC15]" />
+              <Loader2 className="w-4 h-4 animate-spin text-slate-700 dark:text-[#FACC15]" />
             ) : (
-              <PermissionIcon kind={activeKind} accepted={false} />
+              <PermissionIcon kind={activeKind} phase={phase} />
             )}
-          </span>
-          <span
-            className={`text-xs font-semibold leading-snug ${
-              phase === 'accepted'
-                ? 'text-emerald-200'
-                : phase === 'blocked'
-                ? 'text-amber-200'
-                : 'text-white'
-            }`}
-          >
-            {label}
-          </span>
+          </div>
+
+          <div className="min-w-0 space-y-0.5 pt-0.5">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
+              {phase === 'accepted' ? statusText || copy.accepted : copy.ask}
+            </h2>
+            {phase !== 'accepted' && (
+              <p
+                className={`text-xs leading-relaxed ${
+                  phase === 'blocked'
+                    ? 'text-amber-700 dark:text-amber-300 font-medium'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {messageText}
+              </p>
+            )}
+          </div>
         </div>
 
         {phase !== 'accepted' && (
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="grid grid-cols-2 gap-2 pt-0.5">
             <button
               type="button"
               disabled={phase === 'capturing'}
-              onClick={phase === 'blocked' ? handleSkipBlocked : handleNo}
-              className="px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:text-white bg-white/10 hover:bg-white/15 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+              onClick={handleDontAllow}
+              className="h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
             >
-              {phase === 'blocked' ? 'Skip' : 'No'}
+              Don't allow
             </button>
             <button
+              ref={allowBtnRef}
               type="button"
               disabled={phase === 'capturing'}
               onClick={() => void handleAllow()}
-              className="px-3 py-1 text-[11px] font-bold text-[#0F172A] bg-[#FACC15] hover:bg-[#EAB308] disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+              className="h-9 px-3 rounded-xl bg-[#0F172A] hover:bg-slate-800 dark:bg-[#FACC15] dark:hover:bg-[#EAB308] text-[#FACC15] dark:text-[#0F172A] text-xs font-bold disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
             >
-              {phase === 'blocked' ? 'Retry' : 'Allow'}
+              Allow
             </button>
           </div>
         )}

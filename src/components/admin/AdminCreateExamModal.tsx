@@ -139,6 +139,7 @@ export function AdminCreateExamModal({
         label: bundle.label,
         sheetUrlOrId: bundle.sheetUrl,
         driveFolderUrlOrId: bundle.folderUrl,
+        ...(bundle.imagesFolderUrl ? { imagesFolderUrlOrId: bundle.imagesFolderUrl } : {}),
         tabNames: [],
         storageMode: 'dedicated_sheet',
         ...(nodeId ? { examNodeId: nodeId } : {}),
