@@ -298,29 +298,38 @@ export function LocationConsentModal({
     };
   }, [isVisible]);
 
-  const advanceToNext = (delayMs = 220) => {
+  const advanceToNext = () => {
     clearAdvanceTimer();
     setActiveKind(null);
     setPhase('prompt');
     setStatusText('');
-    if (queue.length === 0) return;
-    const [next, ...rest] = queue;
-    setQueue(rest);
-    advanceTimerRef.current = window.setTimeout(() => {
-      setPhase('prompt');
-      setStatusText('');
-      setActiveKind(next);
-    }, delayMs);
   };
 
   useEffect(() => {
     if (phase !== 'accepted') return;
     const dismissTimer = window.setTimeout(() => {
-      advanceToNext(220);
+      advanceToNext();
     }, 1100);
     return () => window.clearTimeout(dismissTimer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, queue]);
+  }, [phase]);
+
+  // Show the next queued permission cleanly once no prompt is active and no test is running.
+  useEffect(() => {
+    if (suppress || activeKind || phase !== 'prompt' || queue.length === 0) return;
+    clearAdvanceTimer();
+    advanceTimerRef.current = window.setTimeout(() => {
+      setQueue((prev) => {
+        if (prev.length === 0) return prev;
+        const [next, ...rest] = prev;
+        setPhase('prompt');
+        setStatusText('');
+        setActiveKind(next);
+        return rest;
+      });
+    }, 240);
+    return () => clearAdvanceTimer();
+  }, [suppress, activeKind, phase, queue.length]);
 
   useEffect(() => {
     return () => {
@@ -438,7 +447,7 @@ export function LocationConsentModal({
       savePermissionChoice('microphone', 'declined', uid);
       markPermissionAskedThisSession('microphone', uid);
     }
-    advanceToNext(220);
+    advanceToNext();
   };
 
   const messageText =
@@ -452,10 +461,14 @@ export function LocationConsentModal({
 
   return (
     <div
-      className="fixed inset-0 z-[100] bg-slate-950/45 backdrop-blur-[2px] touch-none"
+      className="fixed inset-0 z-[100] flex items-start justify-start p-3 sm:p-4 bg-slate-950/45 backdrop-blur-[2px] touch-none select-none"
       onClick={(e) => {
+        e.preventDefault();
         e.stopPropagation();
         triggerAttentionPulse();
+      }}
+      onPointerDown={(e) => {
+        e.stopPropagation();
       }}
       role="alertdialog"
       aria-modal="true"
@@ -463,7 +476,7 @@ export function LocationConsentModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`fixed top-3 left-3 sm:top-4 sm:left-4 z-[101] w-[calc(100%-1.5rem)] max-w-[340px] rounded-2xl bg-white dark:bg-slate-900 border shadow-2xl p-4 space-y-3.5 transition-all duration-150 ${
+        className={`w-full max-w-[330px] rounded-2xl bg-white dark:bg-slate-900 border shadow-2xl p-4 space-y-3.5 transition-all duration-150 ${
           attentionPulse
             ? 'scale-[1.02] border-[#FACC15] ring-2 ring-[#FACC15]/70'
             : 'border-slate-200 dark:border-slate-700'

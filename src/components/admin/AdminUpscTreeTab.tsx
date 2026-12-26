@@ -26,6 +26,7 @@ import {
   fetchMasterSheetConfig,
   generateExamBlueprint,
   generateExamQuestions,
+  readCachedMasterSheetConfig,
   saveMasterSheetConfig,
   triggerSheetAutoSync,
   type ExamSheetSource,
@@ -94,7 +95,10 @@ export function AdminUpscTreeTab({
   onDeleteExam,
   onNotify,
 }: AdminUpscTreeTabProps) {
-  const [config, setConfig] = useState<MasterSheetConfig | null>(null);
+  const [config, setConfig] = useState<MasterSheetConfig | null>(() =>
+    readCachedMasterSheetConfig()
+  );
+  const [configLoaded, setConfigLoaded] = useState(false);
   const [sheetsSyncOpen, setSheetsSyncOpen] = useState(false);
   const [syncingAll, setSyncingAll] = useState(false);
   const [syncingExamId, setSyncingExamId] = useState<string | null>(null);
@@ -129,14 +133,36 @@ export function AdminUpscTreeTab({
     try {
       const cfg = await fetchMasterSheetConfig();
       setConfig(cfg);
+      setConfigLoaded(true);
     } catch {
-      // ignore initial auth race
+      // Keep cached permanent exam links intact while retrying initial auth race
     }
   }, []);
 
   useEffect(() => {
-    void refreshConfig();
-  }, [refreshConfig]);
+    let cancelled = false;
+    let attempt = 0;
+    let retryTimer: number | null = null;
+    const load = async () => {
+      try {
+        const cfg = await fetchMasterSheetConfig();
+        if (cancelled) return;
+        setConfig(cfg);
+        setConfigLoaded(true);
+      } catch {
+        if (cancelled) return;
+        attempt += 1;
+        if (attempt <= 4) {
+          retryTimer = window.setTimeout(() => void load(), attempt * 1200);
+        }
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+    };
+  }, []);
 
   const findSourceForExam = useCallback(
     (exam: UpscTreeNode): ExamSheetSource | undefined => {
@@ -259,26 +285,38 @@ export function AdminUpscTreeTab({
           questionCount: 6,
         });
         const examKey = toExamKey(exam.title);
+        const existingSources = Array.isArray(config?.examSources) ? config.examSources : [];
+        const prevSrc = existingSources.find(
+          (s) =>
+            (s.examNodeId && s.examNodeId === exam.id) ||
+            s.examKey.toLowerCase() === examKey.toLowerCase() ||
+            s.label.trim().toLowerCase() === exam.title.trim().toLowerCase()
+        );
         const bundle = await createExamSheetAndDriveBundle({
           examKey,
           label: exam.title,
           makePublicReadable: true,
+          ...(prevSrc?.driveFolderUrlOrId ? { existingFolderUrlOrId: prevSrc.driveFolderUrlOrId } : {}),
+          ...(prevSrc?.imagesFolderUrlOrId ? { existingImagesFolderUrlOrId: prevSrc.imagesFolderUrlOrId } : {}),
+          ...(prevSrc?.sheetUrlOrId ? { existingSheetUrlOrId: prevSrc.sheetUrlOrId } : {}),
           blueprint,
         });
-        const existingSources = Array.isArray(config?.examSources) ? config.examSources : [];
+        const savedSheet = prevSrc?.sheetUrlOrId?.trim() || bundle.sheetUrl;
+        const savedFolder = prevSrc?.driveFolderUrlOrId?.trim() || bundle.folderUrl;
+        const savedImagesFolder = prevSrc?.imagesFolderUrlOrId?.trim() || bundle.imagesFolderUrl;
         const savedCfg = await saveMasterSheetConfig({
           examSources: [
             ...existingSources.filter(
               (s) => s.examKey.toLowerCase() !== bundle.examKey.toLowerCase() && s.examNodeId !== exam.id
             ),
             {
-              id: `exam_${examKey.toLowerCase()}`,
-              examKey: bundle.examKey,
-              label: bundle.label,
-              sheetUrlOrId: bundle.sheetUrl,
-              driveFolderUrlOrId: bundle.folderUrl,
-              ...(bundle.imagesFolderUrl ? { imagesFolderUrlOrId: bundle.imagesFolderUrl } : {}),
-              tabNames: [],
+              id: prevSrc?.id || `exam_${examKey.toLowerCase()}`,
+              examKey: prevSrc?.examKey || bundle.examKey,
+              label: prevSrc?.label || bundle.label,
+              sheetUrlOrId: savedSheet,
+              driveFolderUrlOrId: savedFolder,
+              ...(savedImagesFolder ? { imagesFolderUrlOrId: savedImagesFolder } : {}),
+              tabNames: prevSrc?.tabNames?.length ? prevSrc.tabNames : [],
               storageMode: 'dedicated_sheet',
               examNodeId: exam.id,
             },
@@ -287,12 +325,12 @@ export function AdminUpscTreeTab({
         setConfig(savedCfg);
         setLastCreated({
           label: exam.title,
-          folderUrl: normalizeHref(bundle.folderUrl, 'drive'),
+          folderUrl: normalizeHref(savedFolder, 'drive'),
           geminiPrompt: blueprint.geminiPrompt,
           starterCount: blueprint.questions.length,
           generatedBy: blueprint.generatedBy,
         });
-        onNotify(`Drive folder & Sheet ready for ${exam.title}.`, 'success');
+        onNotify(`Drive folder (1 subfolder + 1 Sheet) ready for ${exam.title}.`, 'success');
       } catch (err) {
         onNotify(
           err instanceof Error ? err.message : `Could not set up ${exam.title}.`,
@@ -761,7 +799,7 @@ export function AdminUpscTreeTab({
                           {isSyncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Sync'}
                         </button>
                       </>
-                    ) : (
+                    ) : configLoaded ? (
                       <button
                         type="button"
                         disabled={isSettingUp}
@@ -775,6 +813,11 @@ export function AdminUpscTreeTab({
                         )}
                         {isSettingUp ? 'Creating...' : 'Create Files'}
                       </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 h-7 px-2 text-[11px] font-medium text-slate-400">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        Loading…
+                      </span>
                     )}
                     {onDeleteExam && (
                       <button

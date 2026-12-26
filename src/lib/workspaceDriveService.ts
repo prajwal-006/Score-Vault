@@ -1677,6 +1677,9 @@ export interface ImportedExamSheetFlow {
   catalogEntries: ExamCatalogEntry[];
   catalogWarnings: string[];
   discoveredQuestionTabs: string[];
+  discoveredSheetCount?: number;
+  discoveredSheetNames?: string[];
+  autoHealedSheetUrl?: string;
   testsBySection: Array<{
     testId: string;
     section: string;
@@ -2143,11 +2146,6 @@ export async function readExamFlowAndQuestionsFromSheet(
       }
     }
   } else {
-    result.catalogWarnings.push(
-      catalogTab
-        ? 'Exam Catalog tab has no test rows — using fallback question tabs under "General".'
-        : 'Exam Catalog tab is missing — using fallback question tabs under "General".'
-    );
     for (const t of tabs) {
       const low = t.trim().toLowerCase();
       if (skipTabPattern.test(t.trim())) continue;
@@ -2612,6 +2610,371 @@ export async function readExamFlowAndQuestionsFromSheet(
   }
 
   return result;
+}
+
+export interface DiscoveredDriveSpreadsheet {
+  id: string;
+  name: string;
+  webViewLink: string;
+  modifiedTime?: string;
+  folderPath?: string;
+}
+
+/**
+ * Recursively scans an exam's Google Drive folder and any subfolders inside it
+ * (up to depth 3) to auto-discover every live Google Sheet — including newly added
+ * Sheets or replacement Sheets that replaced a deleted one.
+ */
+export async function discoverSheetsInDriveFolderClient(
+  folderUrlOrId: string,
+  options?: { maxDepth?: number; maxFolders?: number; maxSheets?: number }
+): Promise<DiscoveredDriveSpreadsheet[]> {
+  const rootFolderId = extractDriveOrSheetId(folderUrlOrId);
+  if (!rootFolderId) return [];
+  assertWorkspaceOwnerSession();
+
+  const maxDepth = options?.maxDepth ?? 3;
+  const maxFolders = options?.maxFolders ?? 30;
+  const maxSheets = options?.maxSheets ?? 40;
+
+  const visitedFolders = new Set<string>([rootFolderId]);
+  const seenSheets = new Set<string>();
+  const discovered: DiscoveredDriveSpreadsheet[] = [];
+  const queue: Array<{ id: string; depth: number; path: string }> = [
+    { id: rootFolderId, depth: 0, path: '' },
+  ];
+
+  while (queue.length > 0 && visitedFolders.size <= maxFolders && discovered.length < maxSheets) {
+    const current = queue.shift()!;
+    let pageToken: string | undefined;
+
+    do {
+      const q = `'${current.id.replace(/['\\]/g, '')}' in parents and trashed = false`;
+      const params = new URLSearchParams({
+        q,
+        fields: 'nextPageToken,files(id,name,mimeType,webViewLink,modifiedTime)',
+        pageSize: '100',
+        supportsAllDrives: 'true',
+        includeItemsFromAllDrives: 'true',
+      });
+      if (pageToken) params.set('pageToken', pageToken);
+
+      const res = await googleApiFetch<{
+        nextPageToken?: string;
+        files?: Array<{
+          id?: string;
+          name?: string;
+          mimeType?: string;
+          webViewLink?: string;
+          modifiedTime?: string;
+        }>;
+      }>(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
+        timeoutMs: 20000,
+      });
+
+      const files = Array.isArray(res.files) ? res.files : [];
+      for (const file of files) {
+        const id = (file.id || '').trim();
+        const name = (file.name || '').trim();
+        const mime = (file.mimeType || '').trim();
+        if (!id || !name) continue;
+
+        if (mime === 'application/vnd.google-apps.spreadsheet') {
+          if (!seenSheets.has(id) && discovered.length < maxSheets) {
+            seenSheets.add(id);
+            discovered.push({
+              id,
+              name,
+              webViewLink:
+                file.webViewLink || `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/edit`,
+              ...(file.modifiedTime ? { modifiedTime: file.modifiedTime } : {}),
+              ...(current.path ? { folderPath: current.path } : {}),
+            });
+          }
+        } else if (
+          mime === 'application/vnd.google-apps.folder' &&
+          current.depth < maxDepth &&
+          !visitedFolders.has(id) &&
+          visitedFolders.size < maxFolders
+        ) {
+          visitedFolders.add(id);
+          queue.push({
+            id,
+            depth: current.depth + 1,
+            path: current.path ? `${current.path} / ${name}` : name,
+          });
+        }
+      }
+
+      pageToken = res.nextPageToken || undefined;
+    } while (pageToken && discovered.length < maxSheets);
+  }
+
+  return discovered;
+}
+
+/**
+ * Auto-discovers ALL Google Sheets inside an exam's Drive folder & nested subfolders
+ * and merges their Exam Catalog, Rules & Flow, sections, tests, and questions into
+ * one unified ImportedExamSheetFlow. Automatically skips and heals a deleted/replaced
+ * Sheet link when a live replacement Sheet exists in the same folder.
+ */
+export async function readExamFlowFromFolderAndSheets(params: {
+  sheetUrlOrId?: string;
+  driveFolderUrlOrId?: string;
+  fallbackExamName: string;
+  onProgress?: (p: {
+    stage: string;
+    completed: number;
+    total: number;
+    unit: 'tabs' | 'questions' | 'items';
+    percent: number;
+  }) => void;
+}): Promise<ImportedExamSheetFlow> {
+  const { sheetUrlOrId = '', driveFolderUrlOrId = '', fallbackExamName, onProgress } = params;
+  const primarySheetId = extractDriveOrSheetId(sheetUrlOrId);
+  const folderId = extractDriveOrSheetId(driveFolderUrlOrId);
+
+  assertWorkspaceOwnerSession();
+
+  let discovered: DiscoveredDriveSpreadsheet[] = [];
+  if (folderId) {
+    onProgress?.({
+      stage: 'Scanning Drive Folder',
+      completed: 0,
+      total: 0,
+      unit: 'tabs',
+      percent: 3,
+    });
+    try {
+      discovered = await discoverSheetsInDriveFolderClient(folderId);
+    } catch (err) {
+      if (err instanceof WorkspaceAuthExpiredError) throw err;
+      const msg = err instanceof Error ? err.message : '';
+      if (/401|403|permission|unauthenticated|forbidden/i.test(msg)) throw err;
+      // Non-fatal: fall back to direct sheetUrlOrId if folder scan fails (e.g. deleted folder)
+      discovered = [];
+    }
+  }
+
+  const candidateMap = new Map<string, { id: string; name: string; url: string }>();
+  const primaryStillInFolder = primarySheetId
+    ? discovered.some((s) => s.id === primarySheetId)
+    : false;
+
+  // Keep primary sheet first if it's still in the folder (or if no folder scan found alternatives)
+  if (primarySheetId && (primaryStillInFolder || discovered.length === 0)) {
+    const match = discovered.find((s) => s.id === primarySheetId);
+    candidateMap.set(primarySheetId, {
+      id: primarySheetId,
+      name: match?.name || fallbackExamName,
+      url:
+        match?.webViewLink ||
+        `https://docs.google.com/spreadsheets/d/${encodeURIComponent(primarySheetId)}/edit`,
+    });
+  }
+
+  // Add every discovered Sheet inside the folder & nested subfolders
+  for (const s of discovered) {
+    if (!candidateMap.has(s.id)) {
+      candidateMap.set(s.id, { id: s.id, name: s.name, url: s.webViewLink });
+    }
+  }
+
+  const candidates = Array.from(candidateMap.values());
+  if (candidates.length === 0) {
+    throw new Error(
+      'No Google Sheet found in this exam Drive folder yet. Add or replace a Sheet inside the folder and click Sync again.'
+    );
+  }
+
+  // Fast path: single sheet
+  if (candidates.length === 1) {
+    const single = candidates[0];
+    const flow = await readExamFlowAndQuestionsFromSheet(single.url, fallbackExamName, onProgress);
+    const shouldHeal = Boolean(primarySheetId && primarySheetId !== single.id) || (!primarySheetId && Boolean(single.url));
+    return {
+      ...flow,
+      discoveredSheetCount: 1,
+      discoveredSheetNames: [flow.spreadsheetTitle || single.name],
+      ...(shouldHeal ? { autoHealedSheetUrl: single.url } : {}),
+    };
+  }
+
+  // Multi-sheet path: read every Sheet inside the exam Drive folder & nested subfolders
+  const merged: ImportedExamSheetFlow = {
+    examTitle: fallbackExamName.trim(),
+    workbookTabs: [],
+    rowsByTab: [],
+    durationMinutes: 60,
+    positiveMarks: 1,
+    negativeMarks: 0.25,
+    sections: [],
+    flowSteps: [],
+    rules: [],
+    questions: [],
+    headerValidationFailed: false,
+    missingRequiredHeaders: [],
+    catalogEntries: [],
+    catalogWarnings: [],
+    discoveredQuestionTabs: [],
+    discoveredSheetCount: 0,
+    discoveredSheetNames: [],
+    testsBySection: [],
+  };
+
+  const sectionMap = new Map<string, ImportedSheetSection>();
+  const flowStepSet = new Set<string>();
+  const ruleSet = new Set<string>();
+  const catalogByTestId = new Map<string, ExamCatalogEntry>();
+  const testGroupById = new Map<string, ImportedExamSheetFlow['testsBySection'][number]>();
+  const seenTabs = new Set<string>();
+  const seenDiscoveredTabs = new Set<string>();
+  let primaryReadable = false;
+  let validSheetCount = 0;
+  let firstWorkingUrl = '';
+  let lastMissingHeaders: string[] = [];
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const cand = candidates[i];
+    const sheetStartPct = 5 + Math.round((i / candidates.length) * 40);
+    const sheetSpanPct = Math.max(4, Math.round(40 / candidates.length));
+
+    let flow: ImportedExamSheetFlow;
+    try {
+      flow = await readExamFlowAndQuestionsFromSheet(cand.url, fallbackExamName, (p) => {
+        const innerRatio = Math.max(0, Math.min(1, p.percent / 100));
+        onProgress?.({
+          stage: `[${i + 1}/${candidates.length}] ${p.stage}`,
+          completed: p.completed,
+          total: p.total,
+          unit: p.unit,
+          percent: Math.min(48, sheetStartPct + Math.round(innerRatio * sheetSpanPct)),
+        });
+      });
+    } catch (err) {
+      if (err instanceof WorkspaceAuthExpiredError) throw err;
+      const msg = err instanceof Error ? err.message : '';
+      if (/401|403|permission|unauthenticated|forbidden/i.test(msg)) throw err;
+      if (/\b404\b|not found/i.test(msg)) {
+        // Skip deleted/missing Sheet when other Sheets exist in the folder
+        continue;
+      }
+      merged.catalogWarnings.push(`Could not read Sheet "${cand.name}": ${msg || 'read error'}`);
+      continue;
+    }
+
+    if (flow.headerValidationFailed) {
+      if (flow.missingRequiredHeaders.length > 0) {
+        lastMissingHeaders = flow.missingRequiredHeaders;
+      }
+      merged.catalogWarnings.push(
+        `Skipped Sheet "${flow.spreadsheetTitle || cand.name}" — no matching question columns found.`
+      );
+      continue;
+    }
+
+    validSheetCount += 1;
+    if (!firstWorkingUrl) firstWorkingUrl = cand.url;
+    if (cand.id === primarySheetId) primaryReadable = true;
+    merged.discoveredSheetNames?.push(flow.spreadsheetTitle || cand.name);
+
+    if (!merged.spreadsheetId) {
+      merged.spreadsheetId = flow.spreadsheetId || cand.id;
+      merged.spreadsheetTitle = flow.spreadsheetTitle || cand.name;
+      merged.durationMinutes = flow.durationMinutes;
+      merged.positiveMarks = flow.positiveMarks;
+      merged.negativeMarks = flow.negativeMarks;
+      if (flow.examTitle) merged.examTitle = flow.examTitle;
+    }
+
+    for (const t of flow.workbookTabs || []) {
+      const label = `${flow.spreadsheetTitle || cand.name}: ${t}`;
+      if (!seenTabs.has(label)) {
+        seenTabs.add(label);
+        merged.workbookTabs?.push(label);
+      }
+    }
+    for (const rt of flow.rowsByTab || []) {
+      merged.rowsByTab?.push({
+        tabName: candidates.length > 1 ? `${cand.name} / ${rt.tabName}` : rt.tabName,
+        rows: rt.rows,
+      });
+    }
+    for (const dt of flow.discoveredQuestionTabs || []) {
+      const label = `${cand.name} / ${dt}`;
+      if (!seenDiscoveredTabs.has(label)) {
+        seenDiscoveredTabs.add(label);
+        merged.discoveredQuestionTabs.push(label);
+      }
+    }
+    for (const sec of flow.sections) {
+      const key = sec.name.trim().toLowerCase();
+      const prev = sectionMap.get(key);
+      if (!prev) {
+        sectionMap.set(key, { ...sec, topics: [...sec.topics] });
+      } else {
+        const topicSet = new Set([...prev.topics, ...sec.topics]);
+        prev.topics = Array.from(topicSet);
+        if (!prev.minutes && sec.minutes) prev.minutes = sec.minutes;
+      }
+    }
+    for (const step of flow.flowSteps) {
+      if (!flowStepSet.has(step)) {
+        flowStepSet.add(step);
+        merged.flowSteps.push(step);
+      }
+    }
+    for (const rule of flow.rules) {
+      if (!ruleSet.has(rule)) {
+        ruleSet.add(rule);
+        merged.rules.push(rule);
+      }
+    }
+    for (const entry of flow.catalogEntries) {
+      const key = entry.testId.trim().toLowerCase();
+      if (!catalogByTestId.has(key)) {
+        catalogByTestId.set(key, entry);
+      }
+    }
+    for (const grp of flow.testsBySection) {
+      const key = grp.testId.trim().toLowerCase();
+      const prev = testGroupById.get(key);
+      // Keep the version with more questions (so a filled replacement Sheet always wins over a blank template)
+      if (!prev || grp.questions.length > prev.questions.length) {
+        testGroupById.set(key, grp);
+      }
+    }
+    for (const w of flow.catalogWarnings) {
+      merged.catalogWarnings.push(`${flow.spreadsheetTitle || cand.name}: ${w}`);
+    }
+  }
+
+  if (validSheetCount === 0) {
+    merged.headerValidationFailed = true;
+    merged.missingRequiredHeaders =
+      lastMissingHeaders.length > 0 ? lastMissingHeaders : [...REQUIRED_EXAM_SHEET_HEADERS];
+    return merged;
+  }
+
+  merged.discoveredSheetCount = validSheetCount;
+  merged.sections = Array.from(sectionMap.values());
+  merged.catalogEntries = Array.from(catalogByTestId.values());
+  merged.testsBySection = Array.from(testGroupById.values()).sort(
+    (a, b) => (a.displayOrder ?? 9999) - (b.displayOrder ?? 9999)
+  );
+  // Build merged questions strictly from the winning deduplicated test groups
+  merged.questions = merged.testsBySection.flatMap((g) => g.questions);
+
+  if (firstWorkingUrl && (!primarySheetId || !primaryReadable)) {
+    merged.autoHealedSheetUrl = firstWorkingUrl;
+  }
+
+  if ((merged.discoveredSheetCount ?? 0) > 1) {
+    merged.spreadsheetTitle = `${merged.discoveredSheetCount} Sheets in ${fallbackExamName} folder`;
+  }
+
+  return merged;
 }
 
 /**

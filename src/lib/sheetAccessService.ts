@@ -276,6 +276,86 @@ export function studentAccessRowToActivePass(row: StudentAccessRow): ActiveUserP
   };
 }
 
+const MASTER_CONFIG_CACHE_KEY = 'sv_master_sheet_config_v1';
+
+function mergeExamSourceLists(
+  existing: ExamSheetSource[] = [],
+  incoming: ExamSheetSource[] = []
+): ExamSheetSource[] {
+  const result = incoming.map((inc) => {
+    const prev = existing.find(
+      (p) =>
+        (inc.examNodeId && p.examNodeId && p.examNodeId === inc.examNodeId) ||
+        p.examKey.toLowerCase() === inc.examKey.toLowerCase() ||
+        p.id === inc.id
+    );
+    if (!prev) return inc;
+    return {
+      ...prev,
+      ...inc,
+      sheetUrlOrId: prev.sheetUrlOrId?.trim() || inc.sheetUrlOrId,
+      driveFolderUrlOrId: prev.driveFolderUrlOrId?.trim() || inc.driveFolderUrlOrId,
+      ...(prev.docUrlOrId || inc.docUrlOrId
+        ? { docUrlOrId: prev.docUrlOrId?.trim() || inc.docUrlOrId }
+        : {}),
+      ...(prev.imagesFolderUrlOrId || inc.imagesFolderUrlOrId
+        ? { imagesFolderUrlOrId: prev.imagesFolderUrlOrId?.trim() || inc.imagesFolderUrlOrId }
+        : {}),
+      tabNames: inc.tabNames && inc.tabNames.length > 0 ? inc.tabNames : prev.tabNames,
+      examNodeId: inc.examNodeId || prev.examNodeId,
+    };
+  });
+  for (const prev of existing) {
+    const present = result.some(
+      (r) =>
+        (r.examNodeId && prev.examNodeId && r.examNodeId === prev.examNodeId) ||
+        r.examKey.toLowerCase() === prev.examKey.toLowerCase() ||
+        r.id === prev.id
+    );
+    if (!present) result.push(prev);
+  }
+  return result;
+}
+
+export function readCachedMasterSheetConfig(): MasterSheetConfig | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(MASTER_CONFIG_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as MasterSheetConfig | null;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedMasterSheetConfig(
+  cfg: MasterSheetConfig,
+  options?: { replaceExamSources?: boolean }
+): MasterSheetConfig {
+  if (typeof window === 'undefined') return cfg;
+  try {
+    const prev = readCachedMasterSheetConfig();
+    const nextExamSources = options?.replaceExamSources
+      ? Array.isArray(cfg.examSources)
+        ? cfg.examSources
+        : []
+      : mergeExamSourceLists(
+          Array.isArray(prev?.examSources) ? prev!.examSources : [],
+          Array.isArray(cfg.examSources) ? cfg.examSources : []
+        );
+    const merged: MasterSheetConfig = {
+      ...prev,
+      ...cfg,
+      examSources: nextExamSources,
+    };
+    window.localStorage.setItem(MASTER_CONFIG_CACHE_KEY, JSON.stringify(merged));
+    return merged;
+  } catch {
+    return cfg;
+  }
+}
+
 export async function fetchMasterSheetConfig(): Promise<MasterSheetConfig> {
   const headers = await getBearerHeaders(true);
   const resp = await fetchWithRetry(
@@ -294,7 +374,7 @@ export async function fetchMasterSheetConfig(): Promise<MasterSheetConfig> {
   if (!resp.ok || !json.ok || !json.config) {
     throw new Error(json.error || 'Could not load master Google Sheet settings.');
   }
-  return json.config;
+  return writeCachedMasterSheetConfig(json.config, { replaceExamSources: false });
 }
 
 export async function saveMasterSheetConfig(
@@ -322,7 +402,9 @@ export async function saveMasterSheetConfig(
   if (!resp.ok || !json.ok || !json.config) {
     throw new Error(json.error || 'Could not save master Google Sheet settings.');
   }
-  return json.config;
+  return writeCachedMasterSheetConfig(json.config, {
+    replaceExamSources: Boolean(options?.allowRemoveExamSources),
+  });
 }
 
 export async function triggerSheetAutoSync(options?: {

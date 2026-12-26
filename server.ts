@@ -8898,6 +8898,166 @@ CRITICAL LOCALIZATION RULES:
       .trim();
   }
 
+  interface DiscoveredDriveSheet {
+    sheetId: string;
+    title: string;
+    folderId: string;
+  }
+
+  function parseEmbeddedFolderViewHtml(html: string): {
+    sheets: Array<{ id: string; title: string }>;
+    subfolders: Array<{ id: string; title: string }>;
+  } {
+    const sheets: Array<{ id: string; title: string }> = [];
+    const subfolders: Array<{ id: string; title: string }> = [];
+    const seenIds = new Set<string>();
+
+    const decodeEntities = (raw: string) =>
+      raw
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&#x27;/gi, "'")
+        .trim();
+
+    const entryRe =
+      /id="entry-([a-zA-Z0-9_-]{16,120})"[\s\S]{0,1600}?href="([^"]+)"[\s\S]{0,1200}?class="flip-entry-title"[^>]*>([\s\S]*?)<\/div>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = entryRe.exec(html)) !== null) {
+      const id = match[1];
+      const href = match[2] || '';
+      const title = decodeEntities(match[3].replace(/<[^>]+>/g, ''));
+      if (!id || seenIds.has(id)) continue;
+      if (/\/spreadsheets\/d\//i.test(href) || /docs\.google\.com\/spreadsheets/i.test(href)) {
+        seenIds.add(id);
+        sheets.push({ id, title: sanitizeServerShortText(title || id, 120) || id });
+      } else if (/\/drive\/folders\//i.test(href)) {
+        seenIds.add(id);
+        subfolders.push({ id, title: sanitizeServerShortText(title || id, 120) || id });
+      }
+    }
+
+    if (sheets.length === 0 && subfolders.length === 0) {
+      const sheetLinkRe = /https:\/\/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9_-]{16,120})/gi;
+      let sm: RegExpExecArray | null;
+      while ((sm = sheetLinkRe.exec(html)) !== null) {
+        const id = sm[1];
+        if (!seenIds.has(id)) {
+          seenIds.add(id);
+          sheets.push({ id, title: id });
+        }
+      }
+      const folderLinkRe = /https:\/\/drive\.google\.com\/drive\/folders\/([a-zA-Z0-9_-]{16,120})/gi;
+      let fm: RegExpExecArray | null;
+      while ((fm = folderLinkRe.exec(html)) !== null) {
+        const id = fm[1];
+        if (!seenIds.has(id)) {
+          seenIds.add(id);
+          subfolders.push({ id, title: id });
+        }
+      }
+    }
+
+    return { sheets, subfolders };
+  }
+
+  async function listDriveFolderChildrenServer(
+    folderId: string,
+    workspaceToken?: string
+  ): Promise<{
+    sheets: Array<{ id: string; title: string }>;
+    subfolders: Array<{ id: string; title: string }>;
+  }> {
+    const safeId = parseAllowedDriveFolderIdServer(folderId);
+    if (!safeId) return { sheets: [], subfolders: [] };
+
+    if (workspaceToken) {
+      try {
+        const q = `'${safeId.replace(/'/g, "\\'")}' in parents and trashed=false and (mimeType='application/vnd.google-apps.spreadsheet' or mimeType='application/vnd.google-apps.folder')`;
+        const apiUrl = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,mimeType)&pageSize=100&supportsAllDrives=true&includeItemsFromAllDrives=true`;
+        const resp = await fetch(apiUrl, {
+          headers: { Authorization: `Bearer ${workspaceToken}` },
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (resp.ok) {
+          const json = (await resp.json()) as {
+            files?: Array<{ id?: string; name?: string; mimeType?: string }>;
+          };
+          const sheets: Array<{ id: string; title: string }> = [];
+          const subfolders: Array<{ id: string; title: string }> = [];
+          for (const f of json.files || []) {
+            const fid = String(f.id || '').trim();
+            if (!/^[a-zA-Z0-9_-]{16,120}$/.test(fid)) continue;
+            const title = sanitizeServerShortText(String(f.name || fid), 120) || fid;
+            if (f.mimeType === 'application/vnd.google-apps.spreadsheet') {
+              sheets.push({ id: fid, title });
+            } else if (f.mimeType === 'application/vnd.google-apps.folder') {
+              subfolders.push({ id: fid, title });
+            }
+          }
+          return { sheets, subfolders };
+        }
+      } catch {
+        // Fall through to public embeddedfolderview
+      }
+    }
+
+    try {
+      const resp = await fetch(
+        `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(safeId)}#list`,
+        {
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ScoreVaultBot/1.0)' },
+          signal: AbortSignal.timeout(8_000),
+        }
+      );
+      if (!resp.ok) return { sheets: [], subfolders: [] };
+      const html = await resp.text();
+      if (!html || html.length > 2_000_000) return { sheets: [], subfolders: [] };
+      return parseEmbeddedFolderViewHtml(html);
+    } catch {
+      return { sheets: [], subfolders: [] };
+    }
+  }
+
+  async function discoverSpreadsheetsInDriveFolderServer(
+    rootFolderUrlOrId: string,
+    workspaceToken?: string
+  ): Promise<DiscoveredDriveSheet[]> {
+    const rootId = parseAllowedDriveFolderIdServer(rootFolderUrlOrId);
+    if (!rootId) return [];
+
+    const maxDepth = 3;
+    const maxFolders = 30;
+    const maxSheets = 40;
+    const visitedFolders = new Set<string>([rootId]);
+    const seenSheets = new Set<string>();
+    const discovered: DiscoveredDriveSheet[] = [];
+    const queue: Array<{ folderId: string; depth: number }> = [{ folderId: rootId, depth: 0 }];
+
+    while (queue.length > 0 && visitedFolders.size <= maxFolders && discovered.length < maxSheets) {
+      const current = queue.shift()!;
+      const children = await listDriveFolderChildrenServer(current.folderId, workspaceToken);
+      for (const s of children.sheets) {
+        if (discovered.length >= maxSheets) break;
+        if (seenSheets.has(s.id)) continue;
+        seenSheets.add(s.id);
+        discovered.push({ sheetId: s.id, title: s.title, folderId: current.folderId });
+      }
+      if (current.depth < maxDepth) {
+        for (const sf of children.subfolders) {
+          if (visitedFolders.size >= maxFolders) break;
+          if (visitedFolders.has(sf.id)) continue;
+          visitedFolders.add(sf.id);
+          queue.push({ folderId: sf.id, depth: current.depth + 1 });
+        }
+      }
+    }
+
+    return discovered;
+  }
+
   async function fetchWorkbookMetaServer(
     sheetId: string,
     workspaceToken?: string
@@ -9067,22 +9227,24 @@ CRITICAL LOCALIZATION RULES:
   }) {
     let rawUrl = (options.sheetUrlOrId ?? sheetState.config.sheetUrlOrId).trim();
     let masterTarget = rawUrl ? parseAllowedGoogleSheetTarget(rawUrl) : null;
+    const isValidExamSyncSource = (s: ServerExamSheetSource | null | undefined): s is ServerExamSheetSource =>
+      Boolean(
+        s &&
+          ((s.sheetUrlOrId && parseAllowedGoogleSheetTarget(s.sheetUrlOrId)?.mode === 'sheet_id') ||
+            (s.driveFolderUrlOrId && parseAllowedDriveFolderIdServer(s.driveFolderUrlOrId)))
+      );
     const validIncomingSources = Array.isArray(options.examSources)
-      ? options.examSources.filter(
-          (s) => s && s.sheetUrlOrId && parseAllowedGoogleSheetTarget(s.sheetUrlOrId)?.mode === 'sheet_id'
-        )
+      ? options.examSources.filter(isValidExamSyncSource)
       : [];
-    let examSources = (validIncomingSources.length > 0 ? validIncomingSources : sheetState.config.examSources ?? []).filter(
-      (s) => s && s.sheetUrlOrId && parseAllowedGoogleSheetTarget(s.sheetUrlOrId)?.mode === 'sheet_id'
-    );
+    let examSources = (
+      validIncomingSources.length > 0 ? validIncomingSources : sheetState.config.examSources ?? []
+    ).filter(isValidExamSyncSource);
 
     if ((!masterTarget || masterTarget.mode !== 'sheet_id') && examSources.length === 0 && options.adminToken) {
       await hydrateSheetConfigFromFirestore(options.adminToken).catch(() => {});
       rawUrl = (options.sheetUrlOrId ?? sheetState.config.sheetUrlOrId).trim();
       masterTarget = rawUrl ? parseAllowedGoogleSheetTarget(rawUrl) : null;
-      examSources = (sheetState.config.examSources ?? []).filter(
-        (s) => s && s.sheetUrlOrId && parseAllowedGoogleSheetTarget(s.sheetUrlOrId)?.mode === 'sheet_id'
-      );
+      examSources = (sheetState.config.examSources ?? []).filter(isValidExamSyncSource);
     }
 
     // If the admin client forwarded valid examSources and local server state was empty, persist them
@@ -9208,16 +9370,86 @@ CRITICAL LOCALIZATION RULES:
       });
     }
 
-    // Dynamically inspect EVERY connected exam workbook (ZERO hardcoded tab names like "Questions" or "Full Test 2"!)
+    // Dynamically inspect EVERY connected exam Drive folder (including nested subfolders & replaced Sheets)
+    let autoHealedConfig = false;
     for (const src of examSources) {
-      const t = parseAllowedGoogleSheetTarget(src.sheetUrlOrId);
-      if (!t || t.mode !== 'sheet_id') continue;
+      const primaryParsed = src.sheetUrlOrId ? parseAllowedGoogleSheetTarget(src.sheetUrlOrId) : null;
+      const primarySheetId =
+        primaryParsed && primaryParsed.mode === 'sheet_id' ? primaryParsed.sheetId : '';
       const srcLabel = src.label || src.examKey;
+
+      const discoveredInFolder = src.driveFolderUrlOrId
+        ? await discoverSpreadsheetsInDriveFolderServer(
+            src.driveFolderUrlOrId,
+            options.workspaceToken
+          )
+        : [];
+
+      const candidateSheets: Array<{ sheetId: string; title: string }> = [];
+      const seenCandidateIds = new Set<string>();
+      const pushCandidate = (sheetId: string, title: string) => {
+        if (!sheetId || seenCandidateIds.has(sheetId)) return;
+        seenCandidateIds.add(sheetId);
+        candidateSheets.push({ sheetId, title: title || srcLabel });
+      };
+
+      const primaryStillInFolder =
+        primarySheetId && discoveredInFolder.some((d) => d.sheetId === primarySheetId);
+
+      if (discoveredInFolder.length > 0) {
+        if (primaryStillInFolder) {
+          pushCandidate(
+            primarySheetId,
+            discoveredInFolder.find((d) => d.sheetId === primarySheetId)?.title || srcLabel
+          );
+        }
+        for (const d of discoveredInFolder) {
+          pushCandidate(d.sheetId, d.title);
+        }
+        // Only keep the old primary Sheet as fallback when it wasn't found in the folder
+        if (primarySheetId && !primaryStillInFolder) {
+          // Auto-heal permanently so future syncs & UI point straight to the replacement Sheet
+          const replacement = discoveredInFolder[0];
+          const storedIdx = (sheetState.config.examSources || []).findIndex(
+            (x) => x.id === src.id || (x.examNodeId && src.examNodeId && x.examNodeId === src.examNodeId)
+          );
+          const nextUrl = `https://docs.google.com/spreadsheets/d/${replacement.sheetId}/edit`;
+          if (storedIdx >= 0 && sheetState.config.examSources[storedIdx].sheetUrlOrId !== nextUrl) {
+            sheetState.config.examSources[storedIdx] = {
+              ...sheetState.config.examSources[storedIdx],
+              sheetUrlOrId: nextUrl,
+            };
+            autoHealedConfig = true;
+          }
+          src.sheetUrlOrId = nextUrl;
+        }
+      } else if (primarySheetId) {
+        pushCandidate(primarySheetId, srcLabel);
+      }
+
+      if (candidateSheets.length === 0) {
+        diagnosticsBySourceId.set(src.id, {
+          examSourceId: src.id,
+          label: srcLabel,
+          spreadsheetId: '',
+          spreadsheetTitle: srcLabel,
+          discoveredTabs: [],
+          catalogFound: false,
+          rowsPerTab: [],
+          warnings: [],
+          errors: [
+            `No Google Sheet found inside "${srcLabel}" Drive folder. Make sure the folder is shared as "Anyone with the link can view" or connect Google Drive.`,
+          ],
+          syncedAt: nowDiagIso,
+        });
+        continue;
+      }
+
       const diag: NonNullable<PersistedSheetState['lastDiagnostics']>[number] = {
         examSourceId: src.id,
         label: srcLabel,
-        spreadsheetId: t.sheetId,
-        spreadsheetTitle: srcLabel,
+        spreadsheetId: candidateSheets[0].sheetId,
+        spreadsheetTitle: candidateSheets.length > 1 ? `${srcLabel} (${candidateSheets.length} Sheets)` : candidateSheets[0].title,
         discoveredTabs: [],
         catalogFound: false,
         rowsPerTab: [],
@@ -9227,141 +9459,165 @@ CRITICAL LOCALIZATION RULES:
       };
       diagnosticsBySourceId.set(src.id, diag);
 
-      const meta = await fetchWorkbookMetaServer(t.sheetId, options.workspaceToken);
-      if (meta.title) diag.spreadsheetTitle = meta.title;
-      if (meta.tabs.length > 0) diag.discoveredTabs = [...meta.tabs];
-      if (meta.error) {
-        diag.errors.push(meta.error);
-      }
+      for (const cand of candidateSheets) {
+        const meta = await fetchWorkbookMetaServer(cand.sheetId, options.workspaceToken);
+        const sheetDisplayTitle = meta.title || cand.title || srcLabel;
+        if (candidateSheets.length === 1 && meta.title) {
+          diag.spreadsheetTitle = meta.title;
+        }
+        for (const tn of meta.tabs) {
+          const labelledTab = candidateSheets.length > 1 ? `${sheetDisplayTitle}: ${tn}` : tn;
+          if (!diag.discoveredTabs.includes(labelledTab)) diag.discoveredTabs.push(labelledTab);
+        }
+        if (meta.error) {
+          // Only report error if no other Sheet in the folder succeeds
+          if (candidateSheets.length === 1) diag.errors.push(meta.error);
+          else diag.warnings.push(`Skipped "${sheetDisplayTitle}": ${meta.error}`);
+          continue;
+        }
 
-      const catalogTabName =
-        meta.tabs.find((tn) => /^exam[\s_-]*catalog$/i.test(tn.trim())) ||
-        meta.tabs.find((tn) => /^(exam|test)[\s_-]*(catalog|catalogue|directory|index)\b/i.test(tn.trim())) ||
-        (meta.tabs.length === 0 ? 'Exam Catalog' : '');
+        const catalogTabName =
+          meta.tabs.find((tn) => /^exam[\s_-]*catalog$/i.test(tn.trim())) ||
+          meta.tabs.find((tn) => /^(exam|test)[\s_-]*(catalog|catalogue|directory|index)\b/i.test(tn.trim())) ||
+          (meta.tabs.length === 0 ? 'Exam Catalog' : '');
 
-      let catalogEntries: ServerExamCatalogRow[] = [];
-      let fallbackFirstTabRes:
-        | { tabName: string; ok: boolean; notModified: boolean; csv: string; hash: string; etag: string; error?: string }
-        | undefined;
+        let catalogEntries: ServerExamCatalogRow[] = [];
+        let sheetHasCatalog = false;
+        let fallbackFirstTabRes:
+          | { tabName: string; ok: boolean; notModified: boolean; csv: string; hash: string; etag: string; error?: string }
+          | undefined;
 
-      if (catalogTabName) {
-        const catRes = await fetchSheetTabWithTokenFallback(
-          t.sheetId,
-          catalogTabName,
-          undefined,
-          options.workspaceToken,
-          meta.tabGids[catalogTabName.toLowerCase()]
-        );
-        if (!catRes.ok) {
-          if (/401|403|permission|private|login/i.test(catRes.error || '')) {
-            diag.errors.push(catRes.error || `Permission error reading ${catalogTabName}.`);
-          }
-        } else {
-          const catMatrix = parseCsvMatrix(catRes.csv);
-          if (isExamCatalogMatrixServer(catMatrix)) {
-            diag.catalogFound = true;
-            if (!diag.discoveredTabs.some((x) => x.toLowerCase() === catalogTabName.toLowerCase())) {
-              diag.discoveredTabs.unshift(catalogTabName);
+        if (catalogTabName) {
+          const catRes = await fetchSheetTabWithTokenFallback(
+            cand.sheetId,
+            catalogTabName,
+            undefined,
+            options.workspaceToken,
+            meta.tabGids[catalogTabName.toLowerCase()]
+          );
+          if (!catRes.ok) {
+            if (/401|403|permission|private|login/i.test(catRes.error || '')) {
+              diag.errors.push(catRes.error || `Permission error reading ${catalogTabName}.`);
             }
-            const parsedCat = parseExamCatalogMatrixServer(catMatrix, srcLabel);
-            catalogEntries = parsedCat.entries;
-            if (parsedCat.warnings.length > 0) diag.warnings.push(...parsedCat.warnings);
           } else {
-            // Google gviz returned the workbook's default question tab because there is no Exam Catalog tab
-            fallbackFirstTabRes = catRes;
+            const catMatrix = parseCsvMatrix(catRes.csv);
+            if (isExamCatalogMatrixServer(catMatrix)) {
+              sheetHasCatalog = true;
+              diag.catalogFound = true;
+              const labelledCat = candidateSheets.length > 1 ? `${sheetDisplayTitle}: ${catalogTabName}` : catalogTabName;
+              if (!diag.discoveredTabs.some((x) => x.toLowerCase() === labelledCat.toLowerCase())) {
+                diag.discoveredTabs.unshift(labelledCat);
+              }
+              const parsedCat = parseExamCatalogMatrixServer(catMatrix, srcLabel);
+              catalogEntries = parsedCat.entries;
+              if (parsedCat.warnings.length > 0) diag.warnings.push(...parsedCat.warnings);
+            } else {
+              fallbackFirstTabRes = catRes;
+            }
           }
         }
-      }
 
-      if (diag.catalogFound && catalogEntries.length > 0) {
-        const tabSet = new Set<string>(diag.discoveredTabs.map((x) => x.toLowerCase()));
-        for (const entry of catalogEntries) {
-          if (entry.status === 'hidden') continue;
-          const targetTab = entry.sheetTabName.trim();
-          if (!targetTab) {
-            if (entry.status === 'live') {
-              diag.errors.push(`Exam Catalog row "${entry.testId}" (${entry.testName}) is missing Sheet Tab Name.`);
-            }
-            continue;
-          }
-          if (!tabSet.has(targetTab.toLowerCase())) {
-            diag.discoveredTabs.push(targetTab);
-            tabSet.add(targetTab.toLowerCase());
-          }
-          if (meta.tabs.length > 0) {
-            const matchedActual = meta.tabs.find((x) => x.trim().toLowerCase() === targetTab.toLowerCase());
-            if (!matchedActual) {
-              diag.errors.push(
-                `Tab "${targetTab}" listed in Exam Catalog for "${entry.testName}" was not found in "${diag.spreadsheetTitle}" (${t.sheetId}).`
-              );
+        const displayPrefix =
+          candidateSheets.length > 1 ? `${srcLabel} · ${sheetDisplayTitle}` : srcLabel;
+
+        if (sheetHasCatalog && catalogEntries.length > 0) {
+          const tabSet = new Set<string>(diag.discoveredTabs.map((x) => x.toLowerCase()));
+          for (const entry of catalogEntries) {
+            if (entry.status === 'hidden') continue;
+            const targetTab = entry.sheetTabName.trim();
+            if (!targetTab) {
+              if (entry.status === 'live') {
+                diag.errors.push(`Exam Catalog row "${entry.testId}" (${entry.testName}) is missing Sheet Tab Name.`);
+              }
               continue;
             }
+            const labelledTab = candidateSheets.length > 1 ? `${sheetDisplayTitle}: ${targetTab}` : targetTab;
+            if (!tabSet.has(labelledTab.toLowerCase())) {
+              diag.discoveredTabs.push(labelledTab);
+              tabSet.add(labelledTab.toLowerCase());
+            }
+            if (meta.tabs.length > 0) {
+              const matchedActual = meta.tabs.find((x) => x.trim().toLowerCase() === targetTab.toLowerCase());
+              if (!matchedActual) {
+                diag.errors.push(
+                  `Tab "${targetTab}" listed in Exam Catalog for "${entry.testName}" was not found in "${sheetDisplayTitle}" (${cand.sheetId}).`
+                );
+                continue;
+              }
+              pushJob({
+                cacheKey: `exam::${src.id}::${cand.sheetId}::${matchedActual}`,
+                displayName: `${displayPrefix} (${matchedActual})`,
+                sheetId: cand.sheetId,
+                tabName: matchedActual,
+                gid: meta.tabGids[matchedActual.toLowerCase()],
+                role: 'content',
+                examSourceId: src.id,
+                examNodeId: src.examNodeId,
+                examLabel: srcLabel,
+                catalogEntry: entry,
+              });
+            } else {
+              pushJob({
+                cacheKey: `exam::${src.id}::${cand.sheetId}::${targetTab}`,
+                displayName: `${displayPrefix} (${targetTab})`,
+                sheetId: cand.sheetId,
+                tabName: targetTab,
+                gid: meta.tabGids[targetTab.toLowerCase()],
+                role: 'content',
+                examSourceId: src.id,
+                examNodeId: src.examNodeId,
+                examLabel: srcLabel,
+                catalogEntry: entry,
+              });
+            }
+          }
+        } else if (meta.tabs.length > 0) {
+          const dataTabs = meta.tabs.filter((tn) => !examCatalogSkipRe.test(tn.trim()));
+          if (dataTabs.length === 0) {
+            diag.warnings.push(`No question tabs found in "${sheetDisplayTitle}" (${cand.sheetId}).`);
+          }
+          for (const tn of dataTabs.slice(0, 60)) {
             pushJob({
-              cacheKey: `exam::${src.id}::${matchedActual}`,
-              displayName: `${srcLabel} (${matchedActual})`,
-              sheetId: t.sheetId,
-              tabName: matchedActual,
-              gid: meta.tabGids[matchedActual.toLowerCase()],
+              cacheKey: `exam::${src.id}::${cand.sheetId}::${tn}`,
+              displayName: `${displayPrefix} (${tn})`,
+              sheetId: cand.sheetId,
+              tabName: tn,
+              gid: meta.tabGids[tn.toLowerCase()],
               role: 'content',
               examSourceId: src.id,
               examNodeId: src.examNodeId,
               examLabel: srcLabel,
-              catalogEntry: entry,
-            });
-          } else {
-            pushJob({
-              cacheKey: `exam::${src.id}::${targetTab}`,
-              displayName: `${srcLabel} (${targetTab})`,
-              sheetId: t.sheetId,
-              tabName: targetTab,
-              gid: meta.tabGids[targetTab.toLowerCase()],
-              role: 'content',
-              examSourceId: src.id,
-              examNodeId: src.examNodeId,
-              examLabel: srcLabel,
-              catalogEntry: entry,
             });
           }
-        }
-      } else if (meta.tabs.length > 0) {
-        const dataTabs = meta.tabs.filter((tn) => !examCatalogSkipRe.test(tn.trim()));
-        if (dataTabs.length === 0) {
-          diag.warnings.push(`No question tabs found in "${diag.spreadsheetTitle}" (${t.sheetId}).`);
-        }
-        for (const tn of dataTabs.slice(0, 60)) {
+        } else if (fallbackFirstTabRes && fallbackFirstTabRes.ok) {
+          const fallbackLabel = 'Default Tab';
+          if (diag.discoveredTabs.length === 0) diag.discoveredTabs.push(fallbackLabel);
+          diag.warnings.push(
+            `No "Exam Catalog" tab in "${sheetDisplayTitle}" (${cand.sheetId}) — synced workbook's first tab.`
+          );
           pushJob({
-            cacheKey: `exam::${src.id}::${tn}`,
-            displayName: `${srcLabel} (${tn})`,
-            sheetId: t.sheetId,
-            tabName: tn,
-            gid: meta.tabGids[tn.toLowerCase()],
+            cacheKey: `exam::${src.id}::${cand.sheetId}::default_tab`,
+            displayName: `${displayPrefix} (${fallbackLabel})`,
+            sheetId: cand.sheetId,
+            tabName: fallbackLabel,
             role: 'content',
             examSourceId: src.id,
             examNodeId: src.examNodeId,
             examLabel: srcLabel,
+            prefetchedRes: { ...fallbackFirstTabRes, tabName: fallbackLabel },
           });
+        } else if (diag.errors.length === 0 && candidateSheets.length === 1) {
+          diag.errors.push(
+            `No "Exam Catalog" tab or readable tabs found in "${sheetDisplayTitle}" (${cand.sheetId}).`
+          );
         }
-      } else if (fallbackFirstTabRes && fallbackFirstTabRes.ok) {
-        const fallbackLabel = 'Default Tab';
-        if (diag.discoveredTabs.length === 0) diag.discoveredTabs.push(fallbackLabel);
-        diag.warnings.push(
-          `No "Exam Catalog" tab in "${diag.spreadsheetTitle}" (${t.sheetId}) — synced workbook's first tab.`
-        );
-        pushJob({
-          cacheKey: `exam::${src.id}::default_tab`,
-          displayName: `${srcLabel} (${fallbackLabel})`,
-          sheetId: t.sheetId,
-          tabName: fallbackLabel,
-          role: 'content',
-          examSourceId: src.id,
-          examNodeId: src.examNodeId,
-          examLabel: srcLabel,
-          prefetchedRes: { ...fallbackFirstTabRes, tabName: fallbackLabel },
-        });
-      } else if (diag.errors.length === 0) {
-        diag.errors.push(
-          `No "Exam Catalog" tab or readable tabs found in "${diag.spreadsheetTitle}" (${t.sheetId}).`
-        );
+      }
+    }
+
+    if (autoHealedConfig) {
+      savePersistedSheetState();
+      if (options.adminToken) {
+        await saveSheetConfigToFirestore(options.adminToken).catch(() => {});
       }
     }
 
@@ -11228,14 +11484,14 @@ CRITICAL LOCALIZATION RULES:
         const s = rawSrc as Record<string, unknown>;
         const sheetRaw = String(s.sheetUrlOrId || '').trim();
         const parsedSheetTarget = sheetRaw ? parseAllowedGoogleSheetTarget(sheetRaw) : null;
-        if (!sheetRaw || !parsedSheetTarget) continue;
-        const canonicalSheetUrl =
-          parsedSheetTarget.mode === 'sheet_id' && parsedSheetTarget.sheetId
-            ? `https://docs.google.com/spreadsheets/d/${parsedSheetTarget.sheetId}/edit`
-            : sheetRaw.slice(0, 400);
         const driveRaw = String(s.driveFolderUrlOrId || '').trim();
         const driveId = driveRaw ? parseAllowedDriveFolderIdServer(driveRaw) : null;
         if (driveRaw && !driveId) continue;
+        if ((!sheetRaw || !parsedSheetTarget) && !driveId) continue;
+        const canonicalSheetUrl =
+          parsedSheetTarget && parsedSheetTarget.mode === 'sheet_id' && parsedSheetTarget.sheetId
+            ? `https://docs.google.com/spreadsheets/d/${parsedSheetTarget.sheetId}/edit`
+            : sheetRaw.slice(0, 400);
         const examKey = sanitizeServerShortText(String(s.examKey || 'EXAM'), 40).replace(/[^a-zA-Z0-9_-]/g, '_');
         const label = sanitizeServerShortText(String(s.label || examKey), 60) || examKey;
         const tabNames = Array.isArray(s.tabNames)

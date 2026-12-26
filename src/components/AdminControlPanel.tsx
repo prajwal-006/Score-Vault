@@ -159,6 +159,7 @@ import { deleteCustomHubButtonWithBoard } from '../lib/hubButtonsService';
 import { savePricingPlan } from '../lib/pricingService';
 import {
   fetchMasterSheetConfig,
+  readCachedMasterSheetConfig,
   saveMasterSheetConfig,
   triggerSheetAutoSync,
   type ExamSheetSource,
@@ -184,7 +185,7 @@ import {
   getWorkspaceLinkedEmail,
   grantCoOwnerEditorToAllFiles,
   isWorkspaceAccountLinked,
-  readExamFlowAndQuestionsFromSheet,
+  readExamFlowFromFolderAndSheets,
   REQUIRED_WORKSPACE_OWNER_EMAIL,
   SIMPLE_EXAM_SHEET_HEADERS,
   subscribeWorkspaceSession,
@@ -651,7 +652,9 @@ export function AdminControlPanel({
   const [desktopNavOpen, setDesktopNavOpen] = useState(true);
   const [canGoBackInAdmin, setCanGoBackInAdmin] = useState(false);
 
-  const [masterConfig, setMasterConfig] = useState<MasterSheetConfig | null>(null);
+  const [masterConfig, setMasterConfig] = useState<MasterSheetConfig | null>(() =>
+    readCachedMasterSheetConfig()
+  );
   const [wsConnected, setWsConnected] = useState(() => Boolean(getWorkspaceAccessToken()));
   const [wsEmail, setWsEmail] = useState<string | null>(() => getWorkspaceConnectedEmail());
 
@@ -746,13 +749,34 @@ export function AdminControlPanel({
       setMasterConfig(cfg);
       setConfigLoaded(true);
     } catch {
-      // ignore initial auth race
+      // Keep cached permanent exam links intact while retrying initial auth race
     }
   }, []);
 
   useEffect(() => {
-    void refreshConfig();
-  }, [refreshConfig]);
+    let cancelled = false;
+    let attempt = 0;
+    let retryTimer: number | null = null;
+    const load = async () => {
+      try {
+        const cfg = await fetchMasterSheetConfig();
+        if (cancelled) return;
+        setMasterConfig(cfg);
+        setConfigLoaded(true);
+      } catch {
+        if (cancelled) return;
+        attempt += 1;
+        if (attempt <= 4) {
+          retryTimer = window.setTimeout(() => void load(), attempt * 1200);
+        }
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+    };
+  }, []);
 
   const humanizeAdminNotice = useCallback((raw: string): string => {
     const text = String(raw || '').trim();
@@ -1056,6 +1080,7 @@ export function AdminControlPanel({
   }, [errorLogs]);
 
   const missingExamNodes = useMemo(() => {
+    if (!configLoaded) return [];
     const sources = Array.isArray(masterConfig?.examSources) ? masterConfig.examSources : [];
     return upscNodes.filter((n) => {
       if (n.nodeType !== 'exam') return false;
@@ -1066,7 +1091,7 @@ export function AdminControlPanel({
       );
       return !linked?.sheetUrlOrId?.trim() && !linked?.driveFolderUrlOrId?.trim();
     });
-  }, [upscNodes, masterConfig?.examSources]);
+  }, [configLoaded, upscNodes, masterConfig?.examSources]);
 
   const handleConnect = useCallback(async () => {
     setConnecting(true);
@@ -1621,8 +1646,8 @@ export function AdminControlPanel({
   // Pulls flow (sections) + tests + questions directly from that exact exam's Google Sheet
   const handleSyncExamFlow = useCallback(
     async (exam: UpscTreeNode, src?: ExamSheetSource) => {
-      if (!src?.sheetUrlOrId) {
-        showNotice(`"${exam.title}" does not have a Google Sheet link yet.`, 'error');
+      if (!src?.sheetUrlOrId && !src?.driveFolderUrlOrId) {
+        showNotice(`"${exam.title}" does not have a Google Drive folder or Sheet link yet.`, 'error');
         return;
       }
       setBusyKey(`flow_${exam.id}`);
@@ -1639,10 +1664,11 @@ export function AdminControlPanel({
       });
       try {
         await ensureWorkspaceReady();
-        const sheetFlow = await readExamFlowAndQuestionsFromSheet(
-          src.sheetUrlOrId,
-          exam.title,
-          (p) => {
+        const sheetFlow = await readExamFlowFromFolderAndSheets({
+          sheetUrlOrId: src.sheetUrlOrId,
+          driveFolderUrlOrId: src.driveFolderUrlOrId,
+          fallbackExamName: exam.title,
+          onProgress: (p) => {
             updateSyncJob('exam_flow', {
               stage: p.stage,
               completed: p.completed,
@@ -1650,8 +1676,21 @@ export function AdminControlPanel({
               unit: p.unit,
               percent: p.percent,
             });
-          }
-        );
+          },
+        });
+
+        // If the original Sheet was deleted/replaced inside the exam Drive folder, permanently auto-heal the link
+        if (
+          sheetFlow.autoHealedSheetUrl &&
+          sheetFlow.autoHealedSheetUrl.trim() !== (src.sheetUrlOrId || '').trim() &&
+          Array.isArray(masterConfig?.examSources)
+        ) {
+          const updatedSources = masterConfig.examSources.map((item) =>
+            item.id === src.id ? { ...item, sheetUrlOrId: sheetFlow.autoHealedSheetUrl! } : item
+          );
+          await saveMasterSheetConfig({ examSources: updatedSources }).catch(() => undefined);
+          void refreshConfig().catch(() => undefined);
+        }
 
         // STRICT HEADER LOCK: Abort sync cleanly if any required A1:V1 header is missing/renamed
         if (sheetFlow.headerValidationFailed) {
@@ -1731,10 +1770,11 @@ export function AdminControlPanel({
         // Create/update grouped tests anchored strictly to immutable Test ID so renaming Test Name never breaks saved progress
         let savedTests = 0;
         let uploadedQuestions = 0;
-        const totalQuestionsToUpload = Math.max(
-          1,
-          sheetFlow.testsBySection.reduce((sum, g) => sum + g.questions.length, 0)
+        const rawTotalQuestions = sheetFlow.testsBySection.reduce(
+          (sum, g) => sum + g.questions.length,
+          0
         );
+        const totalQuestionsToUpload = Math.max(1, rawTotalQuestions);
         const syncedTestIds = new Set<string>();
         for (let t = 0; t < sheetFlow.testsBySection.length; t += 1) {
           const grp = sheetFlow.testsBySection[t];
@@ -1860,7 +1900,7 @@ export function AdminControlPanel({
         updateSyncJob('exam_flow', {
           stage: 'Saving Offline Cache',
           completed: uploadedQuestions,
-          total: totalQuestionsToUpload,
+          total: rawTotalQuestions,
           unit: 'questions',
           percent: 96,
         });
@@ -1892,7 +1932,12 @@ export function AdminControlPanel({
 
         const catWarnSuffix =
           sheetFlow.catalogWarnings.length > 0
-            ? ` · ${sheetFlow.catalogWarnings.length} Exam Catalog warning(s) logged in Error Flags.`
+            ? ` · ${sheetFlow.catalogWarnings[0]}${sheetFlow.catalogWarnings.length > 1 ? ` (+${sheetFlow.catalogWarnings.length - 1} more in Error Flags)` : ''}`
+            : '';
+
+        const sheetCountSuffix =
+          (sheetFlow.discoveredSheetCount ?? 0) > 1
+            ? ` from ${sheetFlow.discoveredSheetCount} Sheets`
             : '';
 
         const tabSuffix =
@@ -1901,9 +1946,13 @@ export function AdminControlPanel({
             : '';
 
         if (sheetFlow.catalogWarnings.length > 0) {
+          const warnSummary =
+            sheetFlow.catalogWarnings.length === 1
+              ? sheetFlow.catalogWarnings[0]
+              : `${sheetFlow.catalogWarnings[0]} (+${sheetFlow.catalogWarnings.length - 1} more in Error Flags)`;
           failSyncJob(
             'exam_flow',
-            `${sheetFlow.catalogWarnings.length} catalog warning(s) logged in Error Flags.`,
+            warnSummary,
             {
               partial: true,
               stage: 'Partial Sync',
@@ -1925,14 +1974,14 @@ export function AdminControlPanel({
           .map((rt) => `${rt.tabName}: ${rt.rows} Q`)
           .join(', ');
         const wbLabel = sheetFlow.spreadsheetTitle
-          ? `${sheetFlow.spreadsheetTitle} (${sheetFlow.spreadsheetId || ''})`
+          ? `${sheetFlow.spreadsheetTitle}${sheetFlow.spreadsheetId && (sheetFlow.discoveredSheetCount ?? 1) <= 1 ? ` (${sheetFlow.spreadsheetId})` : ''}`
           : exam.title;
 
         onExamsChanged?.();
         showNotice(
           sheetFlow.sections.length === 0 && savedTests === 0
             ? `Connected to "${wbLabel}", no flow or questions found yet. Check "Exam Catalog" and its "Sheet Tab Name" rows.`
-            : `Synced "${wbLabel}"${tabSuffix}: ${savedTests} tests (${rowsSummary || `${sheetFlow.questions.length} Q`}) live & cache refreshed!${catWarnSuffix}`
+            : `Synced "${wbLabel}"${sheetCountSuffix}${tabSuffix}: ${savedTests} tests (${rowsSummary || `${sheetFlow.questions.length} Q`}) live & cache refreshed!${catWarnSuffix}`
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Could not sync exam flow.';
@@ -1947,7 +1996,7 @@ export function AdminControlPanel({
         setBusyKey(null);
       }
     },
-    [ensureWorkspaceReady, upscNodes, onExamsChanged, showNotice]
+    [ensureWorkspaceReady, masterConfig?.examSources, refreshConfig, upscNodes, onExamsChanged, showNotice]
   );
 
   const handleDeleteExam = useCallback(
@@ -3230,7 +3279,9 @@ export function AdminControlPanel({
                 <div className="divide-y divide-slate-100 dark:divide-slate-800">
                   {visibleExamRows.map(({ exam, childSections, childTests, counts, matchingTests }) => {
                     const src = findSourceForExam(exam);
-                    const hasSheet = Boolean(src?.sheetUrlOrId?.trim());
+                    const hasSheet = Boolean(
+                      src?.sheetUrlOrId?.trim() || src?.driveFolderUrlOrId?.trim()
+                    );
                     const singleLink = resolveSingleExamLink(src);
                     const deleting = deletingId === exam.id;
                     const syncingFlow = busyKey === `flow_${exam.id}`;
@@ -3302,20 +3353,27 @@ export function AdminControlPanel({
                               </a>
                             )}
                             {!src?.driveFolderUrlOrId?.trim() && !src?.sheetUrlOrId?.trim() && (
-                              <button
-                                type="button"
-                                disabled={busyKey === `files_${exam.id}`}
-                                onClick={() => void handleCreateExamFiles(exam, src)}
-                                title="Create Google Drive folder & Questions Sheet"
-                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                              >
-                                {busyKey === `files_${exam.id}` ? (
+                              configLoaded ? (
+                                <button
+                                  type="button"
+                                  disabled={busyKey === `files_${exam.id}`}
+                                  onClick={() => void handleCreateExamFiles(exam, src)}
+                                  title="Create Google Drive folder (1 subfolder + 1 Sheet)"
+                                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                                >
+                                  {busyKey === `files_${exam.id}` ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Plus className="w-3 h-3" />
+                                  )}
+                                  {busyKey === `files_${exam.id}` ? 'Creating…' : 'Create Files'}
+                                </button>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 h-7 px-2 text-[11px] font-medium text-slate-400 whitespace-nowrap">
                                   <Loader2 className="w-3 h-3 animate-spin" />
-                                ) : (
-                                  <Plus className="w-3 h-3" />
-                                )}
-                                {busyKey === `files_${exam.id}` ? 'Creating…' : 'Create Files'}
-                              </button>
+                                  Loading…
+                                </span>
+                              )
                             )}
                             {hasSheet && (
                               <button
